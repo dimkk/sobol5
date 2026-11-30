@@ -156,7 +156,15 @@ export function Compare({
             Две фиксированные точки · {result.out.readPoint.commitSeq} /{" "}
             {result.source.readPoint.commitSeq}
           </h3>
-          <Facts value={result.out.data} />
+          <p>Общий предок · {result.out.data.commonAncestorReadPoint?.commitSeq ?? "недоступен"}</p>
+          <table><thead><tr><th>Происхождение</th><th>Назначение</th><th>Источник</th><th>Изменение</th></tr></thead>
+            <tbody>{result.out.data.items.map(row=><tr key={JSON.stringify([row.originId,row.leftId,row.rightId])}><td>{row.originId}</td>
+            <td>{row.leftId??"—"}</td><td>{row.rightId??"—"}</td><td>{row.change}<small>{row.dimensions.join(" · ")}</small></td></tr>)}</tbody></table>
+          <details><summary>Сопоставимость ресурсов и контекста</summary>
+          <h3>Общий предок</h3><Facts value={result.out.data.commonAncestorMetrics}/>
+          <h3>Назначение · приращение</h3><Facts value={result.out.data.leftIncrementalMetrics}/><Facts value={result.out.data.leftContext}/>
+          <h3>Источник · приращение</h3><Facts value={result.out.data.rightIncrementalMetrics}/><Facts value={result.out.data.rightContext}/>
+          <h3>Ограничения сравнения</h3><Facts value={result.out.data.comparability}/></details>
           {result.out.page.hasMore && (
             <p>Показана первая страница. Остальные страницы доступны в разделе запросов.</p>
           )}
@@ -193,24 +201,10 @@ export function Compare({
                   </select>
                 </label>
               )}
-              {artifact && order?.criteriaRef && (
-                <Action
-                  op="result.transfer"
-                  key={artifact.digest}
-                  scope={scope}
-                  expected={expected}
-                  call={call}
-                  locked={{
-                    source: result.source,
-                    artifactRef: { id: artifact.id, digest: artifact.digest },
-                    criteriaRef: {
-                      id: order.criteriaRef.id,
-                      digest: order.criteriaRef.digest,
-                      revision: order.criteriaRef.revision,
-                    },
-                  }}
-                  onReceipt={onReceipt}
-                />
+              {artifact && order?.criteriaRef && available.includes("acceptance.get") && (
+                <AcceptedTransfer key={[result.source.readPoint.commitSeq,order.id,artifact.digest].join("/")}
+                  call={call} scope={scope} source={result.source} order={order} artifact={artifact}
+                  expected={expected} onReceipt={onReceipt}/>
               )}
             </section>
           )}
@@ -218,4 +212,35 @@ export function Compare({
       )}
     </section>
   );
+}
+
+function AcceptedTransfer({call,scope,source,order,artifact,expected,onReceipt}:{
+  call:Call;scope:Scope;source:Source;order:Work;artifact:Work["resultRefs"][number];
+  expected:Expected;onReceipt:(receipt:Receipt)=>void;
+}){
+  const [id,setId]=useState(""),[digest,setDigest]=useState(""),[error,fail]=useState(""),[busy,setBusy]=useState(false);
+  const [approved,approve]=useState<{id:string;digest:string;reviewer:string}|null>(null);
+  const criteria=order.criteriaRef;
+  async function verify(){
+    if(!criteria||busy)return;
+    setBusy(true);approve(null);fail("");
+    try{
+      const read=checked(await call("acceptance.get",{scope:source.scope,readPoint:source.readPoint,args:{acceptanceId:id}}));
+      const d=read.data.decision;
+      if(!d||d.id!==id||d.producerWorkOrderId!==order.id||d.decision!=="accepted"||d.mode!=="independent"||
+          d.independence!=="verified"||!d.validForReadPoint||d.artifactRef.id!==artifact.id||d.artifactRef.digest!==artifact.digest||
+          d.criteriaRef.id!==criteria.id||d.criteriaRef.digest!==criteria.digest||d.criteriaRef.revision!==criteria.revision){
+        throw Error("Решение не подтверждает независимую приёмку выбранной версии результата и критериев.");
+      }
+      approve({id,digest,reviewer:d.reviewerIdentityRef});
+    }catch(e){fail(String(e));}finally{setBusy(false);}
+  }
+  return <section><form onSubmit={e=>{e.preventDefault();void verify();}}><fieldset disabled={busy}>
+    <legend>Квитанция независимой приёмки</legend>
+    <label>Идентификатор решения<input required value={id} onChange={e=>{setId(e.target.value);approve(null);}}/></label>
+    <label>Отпечаток решения<input required pattern="sha256:[a-f0-9]{64}" value={digest} onChange={e=>{setDigest(e.target.value);approve(null);}}/></label>
+    <button>Проверить решение</button></fieldset></form>{error&&<p role="alert">{error}</p>}
+    {approved&&criteria&&<><p>Независимый приёмщик · {approved.reviewer}</p><Action op="result.transfer" call={call} scope={scope}
+      expected={expected} locked={{source,artifactRef:{id:artifact.id,digest:artifact.digest},acceptanceRef:{id:approved.id,digest:approved.digest},
+      criteriaRef:{id:criteria.id,digest:criteria.digest,revision:criteria.revision}}} onReceipt={onReceipt}/></>}</section>;
 }

@@ -29,11 +29,7 @@ export function argsSchema(op: SobolOperation) {
 }
 const resolve = (s: Schema, defs: Defs): Schema => (s.$ref ? defs[s.$ref.split("/").pop()!]! : s);
 const variants = (s: Schema) =>
-  s.oneOf ??
-  (s.anyOf?.every((v) => v.type || v.$ref || v.const !== undefined || v.enum)
-    ? s.anyOf
-    : undefined) ??
-  [];
+  [s.oneOf,s.anyOf].find(group => group?.every(v => v.type || v.$ref || v.const !== undefined || v.enum)) ?? [];
 export function initial(schema: Schema, defs: Defs): Value {
   const s = resolve(schema, defs);
   if (s.const !== undefined) return s.const;

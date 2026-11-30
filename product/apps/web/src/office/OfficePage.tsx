@@ -5,7 +5,9 @@ import {
   type SobolOutput,
 } from "@t3tools/contracts/sobol-office";
 import { usePrimaryEnvironmentId } from "../state/environments";
-import { officeClient, useOfficePermissions } from "./native";
+import type {EnvironmentId} from "@t3tools/contracts";
+import {watchOffice} from "./watch";
+import { officeClient, officeObserver, useOfficePermissions } from "./native";
 import { Action, ReceiptView } from "./Action";
 import { Facts, QueryPanel } from "./QueryPanel";
 import {
@@ -20,6 +22,7 @@ import {
 } from "./model";
 import { Fork } from "./Fork";
 import { Compare } from "./Compare";
+import { BranchControls } from "./BranchControls";
 import { WorkOrders } from "./WorkOrders";
 import { LiveAttention } from "./LiveAttention";
 import { organizationLevel, visibleMembers } from "./organization";
@@ -198,6 +201,7 @@ function Detail({
 }
 const tabs = ["Обзор", "Поручения", "История", "Ветви", "Управление", "Запросы"] as const;
 function Board({
+  environmentId,
   canOperate,
   call,
   organization,
@@ -208,6 +212,7 @@ function Board({
   call: Call;
   organization: string;
   branch: string;
+  environmentId: EnvironmentId;
   canOperate: boolean;
   location: Location;
   open: Open;
@@ -244,36 +249,15 @@ function Board({
   const [speed, setSpeed] = useState(1),
     [playing, setPlaying] = useState(false),
     playList = useRef<number[]>([]);
-  useEffect(() => {
-    let active = true,
-      timer: ReturnType<typeof setTimeout> | undefined,
-      prev: Page | null = null;
-    async function read() {
-      try {
-        const next = await loadPage(call, scope, location.cut, limit, prev, () => active);
-        if (active) {
-          setShown((old) =>
-            old?.coordinate === coordinate && old.page === next ? old : { coordinate, page: next },
-          );
-          prev = next;
-          setFailure("");
-        }
-      } catch (e) {
-        if (active) {
-          setShown(null);
-          prev = null;
-          setReceipt(null);
-          setFailure(String(e));
-        }
-      }
-      if (active) timer = setTimeout(() => void read(), location.cut === undefined ? 700 : 1500);
-    }
-    void read();
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [call, scope, location.cut, limit, version, coordinate]);
+  useEffect(() => watchOffice(
+    (previous,active)=>loadPage(call,scope,location.cut,limit,previous,active),
+    officeObserver(environmentId,scope),
+    next=>{
+      setShown(old=>old?.coordinate===coordinate && old.page===next ? old : {coordinate,page:next});
+      setFailure("");
+    },
+    message=>{setShown(null);setReceipt(null);setFailure(message);},
+  ),[call,environmentId,scope,location.cut,limit,version,coordinate]);
   const snapshot = page?.snapshot,
     seq = snapshot?.readPoint.commitSeq;
   const hasEvents = page?.capabilities.availableOperations.includes("events.read");
@@ -694,6 +678,9 @@ function Board({
                 onReceipt={record}
                 openBranch={(id) => open(organization, { branch: id })}
               />
+              {cut === undefined && expected && page.branches.filter(b=>b.id===branch).map(b=>(
+                <BranchControls key={b.id} call={call} scope={scope} branch={b} capabilities={page.capabilities} expected={expected} onReceipt={record}/>
+              ))}
               {available.includes("compare") && (
                 <Compare
                   call={call}
@@ -793,7 +780,7 @@ export default function OfficePage({ organization, location, open }: Props) {
   const env = usePrimaryEnvironmentId(),
     call = useMemo(() => (env ? officeClient(env) : null), [env]);
   const permissions = useOfficePermissions(env);
-  if (!call)
+  if (!env || !call)
     return (
       <main className="sobol-office">
         <h1>Соболь Office</h1>
@@ -808,6 +795,7 @@ export default function OfficePage({ organization, location, open }: Props) {
       key={[env, organization, location.branch, location.root ?? ""].join("\0")}
       organization={organization}
       canOperate={permissions.operate}
+      environmentId={env}
       branch={location.branch}
       location={location}
       open={open}

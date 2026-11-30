@@ -5,7 +5,7 @@ import {
   type SobolInput,
 } from "@t3tools/contracts/sobol-office";
 import { Fields, argsSchema, initial, type Value } from "./fields";
-import type { Call, Scope, Expected, Receipt } from "./model";
+import { checked, type Call, type Scope, type Expected, type Receipt } from "./model";
 export function ReceiptView({ receipt: r }: { receipt: Receipt }) {
   return (
     <section role="status" aria-label="Квитанция" className="so-receipt">
@@ -17,6 +17,8 @@ export function ReceiptView({ receipt: r }: { receipt: Receipt }) {
         <dd>{r.requestId}</dd>
         <dt>Фиксация</dt>
         <dd>{r.commitSeq}</dd>
+        {r.phase && <><dt>Фаза</dt><dd>{r.phase}</dd></>}
+        <dt>Канал</dt><dd>{r.audit.channel}</dd>
         <dt>Отпечаток</dt>
         <dd>{r.intentDigest}</dd>
         {r.resultRef && (
@@ -109,6 +111,21 @@ export function Action({
       setWorking(false);
     }
   }
+  async function reconcile() {
+    const requestId = pending?.requestId ?? receipt?.requestId;
+    if (!scope || !requestId || sending.current) return;
+    sending.current = true;
+    setWorking(true);
+    try {
+      const out = checked(await call("operation.get",{scope,readPoint:{mode:"live"},args:{requestId}}));
+      if(out.data.receipt.requestId!==requestId || out.data.receipt.audit.operation!==op) throw Error("Квитанция относится к другому запросу");
+      setPending(null);
+      setReceipt(out.data.receipt);
+      setError("");
+      onReceipt(out.data.receipt);
+    } catch(e) {setError(String(e));}
+    finally {sending.current=false;setWorking(false);}
+  }
   return (
     <section>
       <form
@@ -159,6 +176,8 @@ export function Action({
           </button>
         </section>
       )}
+      {scope && ((pending && error) || receipt?.status==="accepted" || receipt?.status==="running" || receipt?.status==="unknown") &&
+        <button disabled={working} onClick={reconcile}>Проверить квитанцию</button>}
       {error && <p role="alert">{error}</p>}
       {receipt && <ReceiptView receipt={receipt} />}
     </section>

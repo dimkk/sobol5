@@ -11,6 +11,7 @@ export type Page = {
   branches: readonly Branch[];
   more: boolean;
   limit: number;
+  observedThrough: number;
   liveExpected: import("./model").Expected | null;
 };
 export async function loadPage(
@@ -34,7 +35,8 @@ export async function loadPage(
     call("capabilities.get", { scope, args: {}, readPoint: { mode: "live" } }),
   ]);
   const snap = checked(head),
-    cap = checked(capabilities).data;
+    capabilityRead = checked(capabilities),
+    cap = capabilityRead.data;
   if (!active()) throw Error("Scope changed");
   if (
     cut === undefined &&
@@ -105,6 +107,7 @@ export async function loadPage(
     branches,
     more: result.more,
     limit,
+    observedThrough: cut === undefined ? snap.readPoint.commitSeq : capabilityRead.readPoint.commitSeq,
     liveExpected,
   };
 }

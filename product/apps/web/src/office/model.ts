@@ -3,7 +3,7 @@ export type Scope = SobolInput<"organization.get">["scope"];
 export type Snapshot = Extract<SobolOutput<"organization.get">, { data: unknown }>;
 export type Entity = Snapshot["data"]["entities"][number];
 export type Expected = SobolInput<"scope.pause">["expected"];
-export type Receipt = Extract<SobolOutput<SobolOperation>, { status: string }>;
+export type Receipt = Extract<SobolOutput<"operation.get">, {data:unknown}>["data"]["receipt"];
 export type Call = <Op extends SobolOperation>(
   op: Op,
   input: SobolInput<Op>,
