@@ -3,12 +3,60 @@
   "run": 46466780985,
   "artifacts": [
     {
+      "id": 15406305289,
+      "run": 46466780985,
+      "sha": "5737e9ddd0a807805f3f10b715b422e6693dfc0d",
+      "name": "candidate-receipts",
+      "zip": "f4ba5a2252309c4f9d1d04cab5cab0868750d06e700982416ef839efda9633cb",
+      "bytes": 524508
+    },
+    {
+      "id": 15405630988,
+      "run": 46466780985,
+      "sha": "5737e9ddd0a807805f3f10b715b422e6693dfc0d",
+      "name": "frozen-tally-trial",
+      "zip": "0ff67395784abd6b2691bccf4208efab90b05bcd3fb9a240ea3ba8511e7c0ca6",
+      "bytes": 7555
+    },
+    {
+      "id": 15405142096,
+      "run": 46466780985,
+      "sha": "5737e9ddd0a807805f3f10b715b422e6693dfc0d",
+      "name": "physical-delegated-siblings",
+      "zip": "c6ea4b9c96ce778022eaa2b8baf0d0409e82fc884e74d07438e4879f32787180",
+      "bytes": 7536
+    },
+    {
+      "id": 15404363269,
+      "run": 46466780985,
+      "sha": "5737e9ddd0a807805f3f10b715b422e6693dfc0d",
+      "name": "engineering-runtime-linux-x64",
+      "zip": "70fc916f5c94e931b96f092c5c3cab15ffe786384a6615333d529c30858cba9e",
+      "bytes": 530945507
+    },
+    {
+      "id": 15403804485,
+      "run": 46466780985,
+      "sha": "5737e9ddd0a807805f3f10b715b422e6693dfc0d",
+      "name": "native-audit-products",
+      "zip": "1b3299e27fa692ff56bf6b63eeaab089638306111fdb03725d4a65f1cdbd4f52",
+      "bytes": 7179
+    },
+    {
       "id": 15403656525,
       "run": 46466780985,
       "sha": "5737e9ddd0a807805f3f10b715b422e6693dfc0d",
       "name": "engineering-worker-oci-linux-x64",
       "zip": "715da8dd19ee00ec5975946ba2d2c741d17dfe2d4a2ade14745a06cf0ae8999a",
       "bytes": 462953153
+    },
+    {
+      "id": 15403554210,
+      "run": 46466780985,
+      "sha": "5737e9ddd0a807805f3f10b715b422e6693dfc0d",
+      "name": "native-child-checkpoint",
+      "zip": "5c69b0abf3f849c5cc08256aab432f0acc773475000f068c03e62b8badbd86c3",
+      "bytes": 5420
     },
     {
       "id": 15403232371,
