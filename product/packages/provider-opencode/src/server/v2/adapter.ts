@@ -4647,10 +4647,24 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
     ) {
       const mcpSession = yield* mcpSessions.read(turnInput.threadId);
+      const name = yield* mcpServerNameFor(turnInput.threadId);
+      if (turnInput.sobolPhysicalGrant) {
+        if (!connection.physicalChannel || !mcpSession || mcpSession.threadId !== turnInput.threadId ||
+            mcpSession.providerInstanceId !== instanceId) throw new Error("Managed dispatch requires the owned native engine.");
+        if (!mcpSession.nativeAdmissionEndpoint) throw new Error("This T3 listener has no local native admission authority.");
+        const endpoint = new URL(mcpSession.nativeAdmissionEndpoint);
+        if (endpoint.protocol !== "http:" || !["127.0.0.1","[::1]"].includes(endpoint.hostname) ||
+            endpoint.pathname !== "/api/sobol/v1/admit" || !endpoint.port || endpoint.search || endpoint.hash ||
+            endpoint.username || endpoint.password)
+          throw new Error("The native physical admission service must use the same local T3 authority.");
+        connection.physicalChannel.bind(sessionId, { ...turnInput.sobolPhysicalGrant,
+          officeMcpServer:name,endpoint:endpoint.toString(),model:turnInput.modelSelection.model,turnAttempt:turnInput.attemptId });
+      } else {
+        connection.physicalChannel?.bind(sessionId);
+      }
       const protectedOffice = !connection.external &&
         bindOfficeSession(instanceId, input.providerSessionId, turnInput.threadId, sessionId, mcpSession);
       const directory = turnInput.runtimePolicy.cwd ?? host.paths.cwd;
-      const name = yield* mcpServerNameFor(turnInput.threadId);
       // An external server may not reach T3's MCP endpoint, as with 1.x.
       const wanted =
         mcpSession === undefined || connection.external || protectedOffice
@@ -4678,6 +4692,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               type: "remote",
               url: mcpSession!.endpoint,
               headers: { Authorization: wanted.credential },
+              // Sobol workers call the scoped MCP tools by their advertised function names.
+              ...(turnInput.sobolPhysicalGrant ? { codemode: false } : {}),
               oauth: false,
             }),
           })
@@ -5093,6 +5109,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
+      supportsSobolPhysicalAdmission: !connection.external && connection.physicalChannel !== undefined,
       instanceId,
       driver,
       providerSessionId: input.providerSessionId,

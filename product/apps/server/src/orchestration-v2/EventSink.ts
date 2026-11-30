@@ -1,3 +1,4 @@
+import { issuePhysicalGrant } from "../sobol/officePhysicalAdmission.ts";
 import { officeReviewerContext } from "../sobol/officeManagedReview.ts";
 import { observeOfficeNativeTool } from "../sobol/officeNativeEffects.ts";
 import { officeRepairEvidence } from "../sobol/officeRepairEvidence.ts";
@@ -162,6 +163,7 @@ export interface EventSinkV2Shape {
     {
       readonly committed: boolean;
       readonly sobolContext?: string;
+      readonly sobolPhysicalGrant?: { readonly bearer:string; readonly workOrderId:string; readonly generation:number; readonly maxWallMs?:number };
       readonly storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>;
     },
     EventSinkV2Error
@@ -633,9 +635,11 @@ const layerBase: Layer.Layer<
             }
 
             let officeAdmitted=false;
+            let sobolPhysicalGrant: { bearer:string; workOrderId:string; generation:number; maxWallMs?:number } | undefined;
             if (input.ordinaryNativeTurn) {
               yield* assertOrdinaryNativeTurn(sql, input.ordinaryNativeTurn);
               officeAdmitted=yield* execute(sql, admitOfficeNativeTurn(input.ordinaryNativeTurn,officeRepairEvidence,officeReviewerContext));
+              if (officeAdmitted) sobolPhysicalGrant = yield* execute(sql, issuePhysicalGrant(input.threadId,input.activeAttemptId));
             }
             const normalized = yield* normalizeEvents(
               input.guardPendingUserInputCancellations === true
@@ -657,7 +661,7 @@ const layerBase: Layer.Layer<
               sobolContext = yield* portablePrompt(sql, input.sobolBinding.intent);
             }
             yield* effectOutbox.enqueue(input.effects ?? []);
-            return { committed: true as const, storedEvents, outcomes, ...(sobolContext ? { sobolContext } : {}) };
+            return { committed: true as const, storedEvents, outcomes, ...(sobolContext ? { sobolContext } : {}), ...(sobolPhysicalGrant ? { sobolPhysicalGrant } : {}) };
           }),
           (result) =>
             Effect.gen(function* () {

@@ -21,6 +21,15 @@ function work(g:Graph,e:Entity){
   let parent=e.parent;while(parent){const next=g.nodes.get(parent);if(!next)break;if(next.kind==="order")return next;parent=next.parent;}
   return invalid("Managed result has no producing order.");
 }
+export function orderCriterion(g:Graph,order:Entity,criterion:Entity):boolean{
+  if(criterion.kind!=="criteria")return false;
+  const expected=fields(order).criteriaRef;
+  if(!isRecord(expected))return work(g,criterion).key===order.key;
+  const {criteriaRef,draft}=fields(criterion);
+  return isRecord(criteriaRef) && criteriaRef.id===criterion.origin && expected.id===criteriaRef.id &&
+    expected.revision===criteriaRef.revision && expected.digest===criteriaRef.digest &&
+    !!draft && expected.digest==="sha256:"+hash(draft);
+}
 export function managedCriterion(g:Graph,criterion:Entity,oid:string):boolean{
   const data=fields(criterion),r=data.criteriaRef;
   if(!data.draft||!isRecord(r))return false;
@@ -31,7 +40,7 @@ const installed=function*():Program<boolean>{
   return !!(yield* rows("SELECT 1 FROM sqlite_schema WHERE name='sobol_control_native_orders'")).length;
 };
 function* sourceContext(g:Graph,order:Entity,item:Entity,criterion:Entity,job:OrgRow){
-  if(item.kind!=="artifact"||work(g,item).key!==order.key||work(g,criterion).key!==order.key||item.state==="input"||fields(item).role==="input")
+  if(item.kind!=="artifact"||work(g,item).key!==order.key||!orderCriterion(g,order,criterion)||item.state==="input"||fields(item).role==="input")
     return invalid("The managed source is outside the issuer's produced result and criteria.");
   const itemRefs=item.refs.filter(r=>r.kind==="artifact");
   if(itemRefs.length!==1)return invalid("A sealed result blob is required.");

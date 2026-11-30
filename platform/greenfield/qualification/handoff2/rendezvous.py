@@ -1,9 +1,11 @@
 """Public receipts exchanged by independent Linux receivers; the product stays offline."""
+import contextlib
 import json
 import os
 from pathlib import Path
 import re
 import time
+import threading
 import urllib.error
 from uuid import UUID
 
@@ -58,9 +60,10 @@ def reject_owner(origin, owner, http, body, reason):
     try:
         owner_command(origin, owner, http, body)
     except urllib.error.HTTPError as exc:
-        result = exc.read(16384).decode(errors="replace")
-        if exc.code != (403 if reason == "FORBIDDEN" else 409) or reason not in result:
+        result = json.loads(exc.read(16384))
+        if exc.code != (403 if reason == "FORBIDDEN" else 409) or result.get("error") != reason:
             raise AssertionError("cutover refused with a different HTTP status or reason") from exc
+        return {"request":body, "httpStatus":exc.code, "response":result}
     else:
         raise AssertionError("native owner accepted conflicting host authority")
 
@@ -108,15 +111,43 @@ def owner_rpc(args, origin, secret, tag, operation, input_value, denied=None):
     return public_rpc(args, origin, secret, "sobol.office" + tag, {"operation": operation, "input": input_value}, denied)
 
 
-def public_rpc(args, origin, secret, tag, payload, denied=None):
+@contextlib.contextmanager
+def owner_rpc_channel(args, origin, secret):
     with owner_browser(args, origin, secret, rpc_only=True) as browser:
         if receive(browser) != {"ready": True}:
             raise AssertionError("owner browser did not establish a native RPC identity")
-        send(browser, {"tag": tag, "payload": payload})
-        reply = receive(browser)["exit"]
+        lock = threading.Lock()
+        def exchange(tag, payload):
+            with lock:
+                send(browser, {"tag": tag, "payload": payload})
+                return receive(browser)["exit"]
+        yield exchange
         send(browser, {"stop": True})
         if browser.wait(timeout=30):
             raise AssertionError("owner RPC browser did not shut down normally")
+
+
+@contextlib.contextmanager
+def use_owner_rpc_channel(args, origin, secret):
+    with owner_rpc_channel(args, origin, secret) as exchange:
+        previous = getattr(args, "owner_channel", None)
+        args.owner_channel = (origin, secret, exchange)
+        try:
+            yield
+        finally:
+            args.owner_channel = previous
+
+
+def rpc_exit(args, origin, secret, tag, payload):
+    current = getattr(args, "owner_channel", None)
+    if current and current[:2] == (origin, secret):
+        return current[2](tag, payload)
+    with owner_rpc_channel(args, origin, secret) as exchange:
+        return exchange(tag, payload)
+
+
+def public_rpc(args, origin, secret, tag, payload, denied=None):
+    reply = rpc_exit(args, origin, secret, tag, payload)
     if denied:
         error = reply.get("cause") if reply["_tag"] == "Failure" else (reply.get("value") or {}).get("error")
         if not error or denied not in json.dumps(error):

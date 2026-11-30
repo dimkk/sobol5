@@ -1,0 +1,255 @@
+"""Drive an explicitly provisioned, physically running native advisor through its advertised Office tools."""
+import contextlib
+from dataclasses import dataclass, field
+import hashlib
+import json
+import queue
+import re
+import threading
+import time
+import urllib.request
+
+from execution_scenario import observe_settlement
+from handoff_host import branch_expected, canonical
+from native_mcp import NoRedirect, ProtocolFailure
+from office_mcp_scenario import administrative_token, owner_command, request_id
+from provider_mcp_scenario import locate_binding, select_office_tool, tool_result
+from rendezvous import owner_rpc
+
+
+# Only the frozen organizational vocabulary used by the actual advisor trials.
+TOOLS = {
+    "acceptance.request": ("sobol_acceptance_request", "sobol:acceptance:request"),
+    "acceptance.record": ("sobol_acceptance_record", "sobol:acceptance:record"),
+    "workOrder.delegate": ("sobol_work_order_delegate", "sobol:work:delegate"),
+    "events.read": ("sobol_events_read", "sobol:history:read"),
+    "branch.fork": ("sobol_branch_fork", "sobol:branch:fork"),
+    "branch.configure": ("sobol_branch_configure", "sobol:branch:configure"),
+    "budget.allocate": ("sobol_budget_allocate", "sobol:budget:allocate"),
+    "scope.resume": ("sobol_scope_resume", "sobol:control"),
+    "compare": ("sobol_compare", "sobol:history:read"),
+    "plan.set": ("sobol_plan_set", "sobol:work:write"),
+    "workOrder.update": ("sobol_work_order_update", "sobol:work:write"),
+    "operation.get": ("sobol_operation_get", "sobol:read"),
+    "organization.get": ("sobol_organization_get", "sobol:read"),
+    "entity.get": ("sobol_entity_get", "sobol:read"),
+    "branches.list": ("sobol_branches_list", "sobol:history:read"),
+    "resources.get": ("sobol_resources_get", "sobol:resources:read"),
+}
+MUTATIONS = {"acceptance.request", "acceptance.record", "workOrder.delegate", "branch.fork", "branch.configure", "budget.allocate", "scope.resume", "plan.set", "workOrder.update"}
+
+
+def wire_value(content, mutation):
+    if isinstance(content, str):
+        try:
+            content = json.loads(content)
+        except ValueError:
+            return None
+    if isinstance(content, dict):
+        if mutation and {"status","operationId","requestId","intentDigest","audit"} <= content.keys():
+            return content
+        if not mutation and isinstance(content.get("data"), dict) and isinstance(content.get("readPoint"), dict):
+            return content
+        if isinstance(content.get("error"), dict) and "code" in content["error"]:
+            return content
+        children = content.values()
+    elif isinstance(content, list):
+        children = content
+    else:
+        return None
+    for child in children:
+        value = wire_value(child, mutation)
+        if value is not None:
+            return value
+    return None
+
+
+@dataclass
+class Step:
+    operation: str
+    payload: dict
+    discard: bool
+    event: threading.Event = field(default_factory=threading.Event)
+    selected: dict | None = None
+    value: dict | None = None
+    error: Exception | None = None
+
+
+class NativeOfficeActor:
+    def __init__(self, witness):
+        self.witness = witness
+        self.queue = queue.Queue(maxsize=1)
+        self.ready, self.ended = threading.Event(), threading.Event()
+        self.serial = threading.Lock()
+        self.inflight = None
+        self.failure = None
+        self.calls = []
+        self.grants = []
+        self.binding = {}
+        self.scope = None
+        self.workspace_scope = None
+        self.settlement = None
+        self._provision = None
+
+    def _change(self, operation, scope, permissions):
+        rights = sorted(set(permissions))
+        allowed = {entry[1] for entry in TOOLS.values()}
+        if not rights or any(p not in allowed and not re.fullmatch(r"sobol:model:select:t3\.[a-f0-9]{64}", p) for p in rights):
+            raise ValueError("unknown advisor qualification permission")
+        reply = self._provision(operation, scope, rights)
+        self.grants.append({"operation": operation, "scope": scope, "permissions": rights, "commitSeq": reply["commitSeq"]})
+        return reply
+
+    def grant(self, scope, permissions):
+        return self._change("control.grant", scope, permissions)
+
+    def revoke(self, scope, permissions):
+        return self._change("control.revoke", scope, permissions)
+
+    def call(self, operation, payload, *, discard_result=False, timeout=90):
+        if operation not in TOOLS:
+            raise ValueError("unknown advisor qualification operation")
+        if not isinstance(payload.get("scope"), dict) or operation in MUTATIONS and not payload.get("requestId"):
+            raise ValueError("advisor calls require an explicit scope and stable mutation identity")
+        with self.serial:
+            if self.failure:
+                raise self.failure
+            step = Step(operation, payload, discard_result)
+            self.queue.put(step, timeout=timeout)
+            if not step.event.wait(timeout):
+                raise TimeoutError("physical advisor tool did not return to its model")
+            if step.error:
+                raise step.error
+            return step.value
+
+    def answer(self, request, ordinal):
+        current = self.inflight
+        try:
+            if current is not None:
+                call_id, content = tool_result(request, current.selected)
+                if any(c["toolCallId"] == call_id for c in self.calls):
+                    raise AssertionError("native advisor reused a physical tool-call ID")
+                evidence = {"operation": current.operation, "toolCallId": call_id,
+                            "inputSha256": hashlib.sha256(canonical(current.payload)).hexdigest(),
+                            "physicalRequestSha256": self.witness.request_digests[ordinal-1],
+                            "discardedAtModel": current.discard}
+                if not current.discard:
+                    value = wire_value(content, current.operation in MUTATIONS)
+                    if value is None:
+                        text = json.dumps(content, ensure_ascii=False)
+                        code = next((c for c in ("FORBIDDEN","BINDING_STALE","STALE_REVISION","SCOPE_MISMATCH",
+                                                  "UNSUPPORTED_CAPABILITY","NOT_FOUND") if c in text), None)
+                        if not code:
+                            raise AssertionError("advisor received no recognizable native Office wire value")
+                        current.error = ProtocolFailure("native advisor refused the call: " + code)
+                        evidence["denial"] = code
+                    else:
+                        if current.operation in MUTATIONS and (value.get("requestId") != current.payload["requestId"]
+                                or (value.get("audit") or {}).get("channel") != "mcp"):
+                            raise AssertionError("mutation result does not identify the provider's native Office call")
+                        current.value = value
+                        evidence["resultSha256"] = hashlib.sha256(canonical(value)).hexdigest()
+                self.calls.append(evidence)
+                self.inflight = None
+                current.event.set()
+            self.ready.set()
+            # The deterministic provider never selects a command on its own. The
+            # test may perform independent observations while this HTTP request waits.
+            current = self.queue.get(timeout=180)
+            if current is None:
+                self.ended.set()
+                return self.witness.response
+            self.inflight = current
+            current.selected = select_office_tool(request, TOOLS[current.operation][0], current.payload)
+            return current.selected
+        except Exception as error:
+            self.failure = error
+            if current is not None:
+                current.error = error
+                current.event.set()
+            self.ready.set()
+            self.ended.set()
+            return self.witness.response
+
+
+@contextlib.contextmanager
+def native_office_actor(args, origin, bootstrap, database, witness, current_scope, role="advisor", *, assignment=None):
+    """Open a paid native order or use assignment={scope,workOrderId,start}; start returns its activation receipt.
+
+    Grants are always resolved by the installed owner service. A string role
+    labels the test order and confers no Sobol principal or scope.
+    """
+    if role not in {"advisor","coordinator","keeper","review-finalizer"}:
+        raise ValueError("unknown native Office qualification role")
+    actor = NativeOfficeActor(witness)
+    http = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    administrative = administrative_token(origin, bootstrap, http)
+    def owner(kind, op, payload):
+        return owner_rpc(args, origin, bootstrap, kind, op, payload)
+    def read(op, scope, point=None, arguments=None):
+        return owner("Query",op,{"scope": scope, "readPoint": point or {"mode":"live"}, "args": arguments or {}})
+    def write(op, scope, arguments):
+        r=owner("Command",op,{"requestId":request_id(), "scope":scope, "expected":branch_expected(read,scope),"args":arguments})
+        if r.get("status") not in {"succeeded","accepted","running"}:
+            raise AssertionError("owner could not prepare a funded native advisor: " + str((r.get("error") or {}).get("code")))
+        return r
+    if assignment is None:
+        definition = {"id": "native-" + role, "digest": "sha256:" + hashlib.sha256(("external-test-" + role).encode()).hexdigest()}
+        scope = {**current_scope, "rootId": None, "extent": "subtree"}
+        organization = read("organization.get",scope)["data"]
+        if role == "advisor" and not organization["advisorId"]:
+            raise AssertionError("organization has no canonical advisor assignee")
+        drafted = write("workOrder.create", scope, {"title":"Witness one funded native " + role, "description":witness.prompt,
+                  "priority":"normal","assigneeId":organization["advisorId"] if role == "advisor" else None,
+                  "parentWorkOrderId":None,
+                  "criteria":{"kind":"draft","draft":{"items":[{"id":"native-evidence","description":"Record actual authorized Office calls",
+                  "verification":{"kind":"test","instruction":"Correlate physical provider requests with native receipts"},"required":True}]}}})
+        order = drafted["resultRef"]["id"]
+        order_scope = {**scope, "rootId": order}
+        owner_command(origin,administrative,http,{"op":"control.fund","requestId":request_id(),"scope":order_scope,
+                      "expected":branch_expected(read,order_scope),"authorizationRef":definition,
+                      "amount":{"money":{"currency":"XTS","minorUnits":100000},"tokens":100000,"wallTimeMs":None},
+                      "tariff":{"inputTokenMinorUnits":1,"outputTokenMinorUnits":4}})
+        def start():
+            write("scope.pause",order_scope,{"reason":"Fence only the new paid advisor order before its explicit activation"})
+            return write("scope.resume",order_scope,{"reason":"Begin the independently funded native " + role})
+    else:
+        scope, order, start = assignment["scope"], assignment["workOrderId"], assignment["start"]
+    actor.scope, actor.workspace_scope = {**scope,"rootId":order}, scope
+    if order in witness.routes:
+        raise ValueError("the real native order already has an active witness")
+    witness.routes[order] = actor.answer
+    try:
+        activation = start()
+        if not actor.ready.wait(100):
+            raise TimeoutError("the funded advisor did not reach its actual T3 model")
+        if actor.failure:
+            raise actor.failure
+        actor.binding = locate_binding(args,origin,bootstrap,read,scope,order)
+        def provision(op, target_scope, rights):
+            revision = read("capabilities.get",scope)["data"]["policyRevision"]
+            id_ = request_id()
+            result = owner_command(origin,administrative,http,{"op":op,"requestId":id_,"expected":{"policyRevision":revision},
+                 "scope":target_scope,"target":{k:actor.binding[k] for k in ("threadId","providerInstanceId","providerSessionId")},
+                 "permissions":rights})
+            if result.get("requestId") != id_ or result.get("policyRevision",-1) < revision or not result.get("commitSeq"):
+                raise AssertionError("native owner did not commit this exact live advisor grant")
+            return result
+        actor._provision = provision
+        yield actor
+    finally:
+        if not actor.ended.is_set():
+            try:
+                actor.queue.put(None, timeout=4)
+            except queue.Full:
+                pass
+            actor.ended.wait(8)
+        witness.routes.pop(order,None)
+    if actor.failure:
+        raise actor.failure
+    result=observe_settlement(database,order,activation["operationId"],time.monotonic()+90)
+    if (result["run"],result["attempt"],result["native_session"],result["provider_session"]) != (
+            actor.binding["runId"],actor.binding["attemptId"],actor.binding["nativeSessionId"],actor.binding["providerSessionId"]):
+        raise AssertionError("finished advisor execution differs from its captured live authority")
+    actor.settlement={"runId":result["run"],"attemptId":result["attempt"],"nativeSessionId":result["native_session"],
+                      "providerSessionId":result["provider_session"]}
