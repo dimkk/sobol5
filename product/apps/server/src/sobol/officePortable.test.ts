@@ -71,7 +71,10 @@ test("exported closure moves to a separately authorized store and restores exact
     native("pause",Number(savedAsset.at),{root:null,scope:"subtree"});
     const snap=await source.call("organization.get",{scope,readPoint:{mode:"live"},args:{}});
     assert.ok("data" in snap);
-    const expected={branchRevision:snap.readPoint.branchRevision,policyRevision:1,activationGeneration:0};
+    const listed=await source.call("branches.list",{scope,readPoint:{mode:"live"},args:{}});
+    assert.ok("data" in listed);
+    const origin=listed.data.items.find(item=>item.id===scope.branchId)!;
+    const expected={branchRevision:snap.readPoint.branchRevision,policyRevision:origin.policyRevision,activationGeneration:origin.activationGeneration};
     const cp=await source.call("checkpoint.create",{scope,expected,requestId:randomUUID(),args:{fromReadPoint:{
       mode:"at",branchId:scope.branchId,commitSeq:snap.readPoint.commitSeq},label:"Frozen closure",continuation:"portable",closureRequired:true}});
     assert.ok(cp.resultRef?.digest);
@@ -84,7 +87,7 @@ test("exported closure moves to a separately authorized store and restores exact
     const saved=source.db.prepare("SELECT checkpoint_id,branch FROM sobol_control_exports WHERE manifest_digest=?").get(manifestRef.digest)!;
     assert.equal(saved.checkpoint_id,cp.resultRef.id);
     assert.equal(saved.branch,scope.branchId);
-    const restore={scope:to,expected:{...expected,branchRevision:dest.branchRevision},requestId:randomUUID(),args:{
+    const restore={scope:to,expected:{policyRevision:1,activationGeneration:0,branchRevision:dest.branchRevision},requestId:randomUUID(),args:{
       manifestRef,expectedManifestDigest:manifestRef.digest,name:"Restored branch",initialState:"paused"}};
     const archive=join(source.store,manifestRef.id+".json"),accepted=join(target.store,manifestRef.id+".json");
     const sha=manifestRef.digest.slice(7);
