@@ -46,6 +46,15 @@ class Admission(unittest.TestCase):
                 with self.assertRaises(worker.Blocked):
                     self.check(bad)
 
+    def test_named_volume_has_no_driver_overrides(self):
+        name = self.name + "-work"
+        volume = {"Name": name, "Driver": "local", "Options": {}, "Labels": self.labels}
+        worker.validate_volume(volume, name, self.labels)
+        for field, invalid in (("Name", "other"), ("Driver", "other"),
+                               ("Options", {"device": "/unrelated"}), ("Labels", {})):
+            with self.subTest(field=field), self.assertRaises(worker.Blocked):
+                worker.validate_volume(volume | {field: invalid}, name, self.labels)
+
     def test_exact_recorded_id(self):
         for ref in ("", "short", "latest", "-" + self.ref):
             with self.subTest(ref=ref), self.assertRaises(worker.Blocked):

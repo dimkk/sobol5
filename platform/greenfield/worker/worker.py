@@ -87,8 +87,13 @@ def inspect(kind, ref):
 def volume(name, labels):
     label_args = [arg for k, v in labels.items() for arg in ("--label", f"{k}={v}")]
     engine("volume", "create", "--ignore", *label_args, name)
-    if not labels_match(inspect("volume", name).get("Labels") or {}, labels):
-        raise Blocked("volume belongs to another binding or profile")
+    validate_volume(inspect("volume", name), name, labels)
+
+
+def validate_volume(info, name, labels):
+    if (info["Name"] != name or info["Driver"] != "local" or info["Options"] not in (None, {}) or
+        not labels_match(info.get("Labels") or {}, labels)):
+        raise Blocked("volume name, driver options or owner mismatch")
 
 
 def checked_container(ref, order, gen):
@@ -97,6 +102,9 @@ def checked_container(ref, order, gen):
     name, labels = binding(order, gen)
     info = inspect("container", ref)
     validate_profile(info, ref, name, labels, locked_image()[1])
+    for suffix in ("-work", "-state"):
+        volume_name = name + suffix
+        validate_volume(inspect("volume", volume_name), volume_name, labels)
     return info
 
 
@@ -111,7 +119,7 @@ def validate_profile(info, ref, name, labels, image):
         if host.get(field) != wanted:
             raise Blocked(f"container {field}: expected {wanted!r}, observed {host.get(field)!r}")
     for kind in ("UidMap", "GidMap"):
-        maps = host.get("IDMappings", {}).get(kind) or []
+        maps = (host.get("IDMappings") or {}).get(kind) or []
         if not maps or not all(isinstance(entry, str) and
                                re.fullmatch(r"[0-9]+:[0-9]+:[1-9][0-9]*", entry)
                                for entry in maps):

@@ -1,0 +1,18 @@
+name: Worker protocol qualification
+on:
+  push:
+    branches: [work/worker]
+permissions:
+  contents: read
+jobs:
+  worker:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify recorded worker identity and configuration checks
+        run: python3 -m unittest discover -s platform/greenfield/worker -v
+      - name: Exercise the locked worker and actual Chromium clients
+        run: python3 platform/greenfield/worker/smoke.py
