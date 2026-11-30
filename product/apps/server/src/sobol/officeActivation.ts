@@ -1,3 +1,4 @@
+import { assertOfficeHostCanRun } from "./officeHostAuthority.ts";
 import { randomUUID } from "node:crypto";
 import { sobolOperation } from "@t3tools/contracts/sobol-office";
 import { historicalOrgGraph, instanceId, officeConfiguration, officeEntityModel, orgProgram, type Graph, type OrgRow } from "./orgTime.ts";
@@ -6,7 +7,7 @@ import { nativeSelectionId } from "./nativeModelSelection.ts";
 import { permittedModelIds, type ModelCatalog } from "./officeModels.ts";
 import { officeBudgetReady } from "./officeBudget.ts";
 
-export type ActivationContext = { catalog: ModelCatalog; workspaceRoot?: string; caller: OfficeCaller };
+export type ActivationContext = { catalog: ModelCatalog; workspaceRoot?: string | undefined; caller: OfficeCaller };
 export const activationScope = (a: OrgRow, g: Graph): Scope => ({
   organizationId: String(a.org), branchId: g.branch, rootId: a.root === null ? null : instanceId(g.namespace,String(a.root)),
   extent: a.extent === "self" ? "self" : "subtree",
@@ -14,6 +15,7 @@ export const activationScope = (a: OrgRow, g: Graph): Scope => ({
 
 export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{requestId:string}, actor:Actor,
     operationId:string, policy:number, context:ActivationContext) {
+  yield* assertOfficeHostCanRun(g.branch);
   const root = keyOf(g, scope.rootId);
   if (!g.fences.has(hash({root,scope:scope.extent}))) fail("BRANCH_NOT_PAUSED","The selected scope has no current pause.");
   const pending = yield* rows("SELECT root,extent FROM sobol_control_activations WHERE branch=? AND status IN ('preparing','ready')",g.branch);
@@ -58,6 +60,7 @@ export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{request
 }
 
 export function* assertActivationAuthority(a:OrgRow,g:Graph) {
+  yield* assertOfficeHostCanRun(g.branch);
   const scope=activationScope(a,g);
   const [branch]=yield* rows("SELECT * FROM sobol_control_branches WHERE branch=?",g.branch);
   const actor=yield* identify(JSON.parse(String(a.caller)));

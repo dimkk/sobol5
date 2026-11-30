@@ -77,6 +77,8 @@ import { isProviderCommand, outputInstructions } from "./runOutput.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
+import { nativeSelectionCatalog, nativeSelectionId } from "../sobol/nativeModelSelection.ts";
 import { readTurnIntent } from "../sobol/intent.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -423,6 +425,7 @@ export const layer: Layer.Layer<
     const setupScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+    const nativeRegistry = yield* Effect.serviceOption(ProviderRegistry);
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
@@ -2410,7 +2413,11 @@ export const layer: Layer.Layer<
           payload: runningRootNode,
         },
       ];
+      const mcpCredentialId = yield* (providerSessions.currentMcpCredential?.(projection.thread.id, run.providerInstanceId) ?? Effect.succeed(undefined));
+      const catalogSelectionAvailable = Option.isSome(nativeRegistry)
+        && nativeSelectionCatalog(yield* nativeRegistry.value.getProviders).has(nativeSelectionId(run.modelSelection));
       const nativeTurn = {
+        catalogSelectionAvailable, mcpCredentialId, nativeMessageId:run.userMessageId, t3ProviderSessionId:session.providerSessionId,
         model: run.modelSelection.model,
         threadId: projection.thread.id,
         runId: run.id,

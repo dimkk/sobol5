@@ -1,3 +1,4 @@
+import {activationReceipt,cancelOfficeActivations,enqueueOfficeActivation} from "./officeActivation.ts";
 import { configureOfficeBranch, type ModelCatalog } from "./officeModels.ts";
 import {editOffice,editOperations} from "./officeEdits.ts";
 import {publishNative} from "./officeNativeHistory.ts";
@@ -11,7 +12,7 @@ import {officeRead,available,type ReadInput} from "./officeRead.ts";
 const schemaVersion="sobol.office-mcp.v1";
 type Expected={policyRevision:number;branchRevision:number;activationGeneration:number};
 type Intent={scope?:Scope;requestId:string;expected:Partial<Expected>&{policyRevision:number};args:unknown};
-export type Change={scope:Scope;rev:number;kind:string;id:string;key:string|null;digest:string|null;event:string;phase:"paused"|null;relatedScope?:{branch:string;rev:number;generation:number;subject?:string|null}};
+export type Change={scope:Scope;rev:number;kind:string;id:string;key:string|null;digest:string|null;event:string;status?:"accepted"|"running"|"succeeded";phase:"preparing"|"ready"|"running"|"paused"|null;relatedScope?:{branch:string;rev:number;generation:number;subject?:string|null}};
 function classified(error:unknown):OfficeFault|null {
   if(error instanceof OfficeFault)return error;
   if(!(error instanceof Error))return null;
@@ -50,6 +51,7 @@ function* mutate(op:SobolOperation,intent:Intent,g:Graph,scope:Scope,actor:Actor
   if(editOperations.has(op))return yield* editOffice(op,intent.args,g,scope);
   const root=keyOf(g,scope.rootId);
   if(op==="scope.pause"){
+    yield* cancelOfficeActivations(g,scope);
     const pause=yield* orgProgram({op:"pause",branch:g.branch,root,scope:scope.extent,expected:g.at,request:"control."+randomUUID()});
     if(Number(pause.at)!==g.at)yield* rows("UPDATE sobol_control_branches SET generation=generation+1 WHERE branch=?",g.branch);
     return {scope,rev:Number(pause.at),kind:"scope",id:scope.rootId??g.branch,key:root,digest:null,event:"scope.paused",phase:"paused"};
@@ -95,7 +97,7 @@ function validated(op:SobolOperation,payload:unknown){
   if(Buffer.byteLength(JSON.stringify(result))>65536)fail("PAYLOAD_TOO_LARGE","Response exceeds transport byte budget.");
   return result;
 }
-export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unknown,catalog:ModelCatalog=new Map(),verifiedRoots:ReadonlySet<string>=new Set()):Program<unknown>{
+export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unknown,catalog:ModelCatalog=new Map(),verifiedRoots:ReadonlySet<string>=new Set(),workspaceRoot?:string):Program<unknown>{
   const spec=sobolOperation(op);
   if(!spec)fail("INVALID_ARGUMENT","Unknown operation.");
   const parsed=parseSobolInput(op,input),intent=parsed as unknown as Intent,scope=intent.scope;
@@ -117,7 +119,7 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
   }
   const digest="sha256:"+createHash("sha256").update(canonicalSobolIntent(op,parsed)).digest("hex");
   const [prior]=yield* rows("SELECT receipt,digest FROM sobol_control_commits WHERE principal=? AND request=?",actor.principal,intent.requestId);
-  if(prior?.digest===digest)return validated(op,JSON.parse(String(prior.receipt)));
+  if(prior?.digest===digest)return validated(op,yield* activationReceipt(String(prior.receipt)));
   const operationId=randomUUID(),recordedAt=new Date().toISOString();
   const current=g&&branch?{policyRevision:policy,branchRevision:g.at,activationGeneration:Number(branch.generation)}:null;
   const audit={actorRef:actor.principal,channel:caller.channel,causationRequestId:intent.requestId,operation:op,
@@ -136,6 +138,7 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
     if (op === "organization.create") result = yield* bootstrap(actor,intent);
     else if (op === "checkpoint.create") result = yield* createOfficePoint(actor,parsed as SobolInput<"checkpoint.create">,branch!,g!,operationId,recordedAt,verifiedRoots);
     else if (op === "branch.fork") result = yield* forkOfficePoint(actor,parsed as SobolInput<"branch.fork">,branch!,g!,operationId,verifiedRoots);
+    else if(op==="scope.resume")result=yield* enqueueOfficeActivation(g!,scope!,intent,actor,operationId,policy,{catalog,workspaceRoot,caller});
     else result = yield* mutate(op,intent,g!,scope!,actor,branch!,catalog);
   }catch(e){
     const known=classified(e);if(!known)throw e;
@@ -156,7 +159,7 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
     yield* rows("INSERT INTO sobol_control_commit_scopes(seq,branch,rev,generation,subject) VALUES(?,?,?,?,?)",seq,also.branch,also.rev,also.generation,also.subject??null);
     yield* rows("DELETE FROM sobol_control_pending WHERE branch=?",also.branch);
   }
-  const out=fault?reject(fault,seq):{...base,commitSeq:seq,branchRevision:rev,status:"succeeded",error:null,phase:result!.phase,
+  const out=fault?reject(fault,seq):{...base,commitSeq:seq,branchRevision:rev,status:result!.status??"succeeded",error:null,phase:result!.phase,
     resultRef:{kind:result!.kind,id:result!.id,scope:target,commitSeq:seq,branchRevision:rev,digest:result!.digest}};
   const response=validated(op,out);
   yield* rows("UPDATE sobol_control_commits SET receipt=? WHERE seq=?",JSON.stringify(response),seq);

@@ -1,7 +1,9 @@
+import { nativeOfficeActor, nativeOwnerProvisioningActor } from "./officeNativeAdmission.ts";
 import {createHash} from "node:crypto";
 import {canonical,instanceId,type OrgQuery,type OrgRow,type Graph} from "./orgTime.ts";
 
 export type OfficeCaller = {channel:"office"|"mcp";sessionId:string}
+  | {channel:"mcp";threadId:string;providerInstanceId:string;registryCredentialId:string}
   | {channel:"mcp";threadId:string;providerInstanceId:string;providerSessionId:string;nativeSessionId?:string;generation?:number;workOrderId?:string};
 export type Program<T> = Generator<OrgQuery,T,OrgRow[]>;
 export type Scope = {organizationId:string;branchId:string;rootId:string|null;extent:"self"|"subtree"};
@@ -22,6 +24,14 @@ export function* identify(caller:OfficeCaller, forOwnerProvisioning=false):Progr
     const owner=["desktop-bootstrap","administrative-bootstrap"].includes(String(row.subject))
       && scopes.includes("access:write");
     return {owner,epoch:0,write:owner||scopes.includes("orchestration:operate"),principal:owner?"installation-owner":"session:"+hash(caller.sessionId)};
+  }
+  if ("registryCredentialId" in caller) {
+    const actor = yield* nativeOfficeActor(caller.threadId,caller.providerInstanceId,caller.registryCredentialId);
+    return actor ?? fail("BINDING_STALE","No active managed work order for this T3 credential.");
+  }
+  if (forOwnerProvisioning) {
+    const actor = yield* nativeOwnerProvisioningActor(caller.threadId,caller.providerInstanceId,caller.providerSessionId);
+    if (actor) return actor;
   }
   if(!forOwnerProvisioning && (!caller.nativeSessionId || !caller.workOrderId || !Number.isSafeInteger(caller.generation)))
     fail("BINDING_STALE","Provider grant proof is incomplete.");

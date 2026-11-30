@@ -26,6 +26,10 @@ const currentCaller = (writes: boolean): Effect.Effect<Caller, McpSchema.Invalid
       ...scope.sobolOffice,
       providerInstanceId: scope.thread.providerInstanceId,
     });
+    if (scope?.thread && !scope.thread.subagent) return Effect.succeed<Caller>({
+      channel: "mcp", threadId: scope.thread.threadId, providerInstanceId: scope.thread.providerInstanceId,
+      registryCredentialId: scope.thread.providerSessionId,
+    });
     if (!scope?.client || scope.client.linked || (writes && scope.client.access === "read-only")) {
       return Effect.fail(invalid("FORBIDDEN"));
     }

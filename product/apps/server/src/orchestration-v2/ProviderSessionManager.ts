@@ -255,6 +255,7 @@ export const ProviderSessionManagerV2Error = Schema.Union([
 export type ProviderSessionManagerV2Error = typeof ProviderSessionManagerV2Error.Type;
 
 export interface ProviderSessionManagerV2Shape {
+  readonly currentMcpCredential?: (thread:ThreadId, instance:ProviderInstanceId) => Effect.Effect<string | undefined>;
   readonly shutdown: Effect.Effect<void>;
   readonly open: (input: {
     readonly threadId: ThreadId;
@@ -3374,6 +3375,7 @@ export const layerWithOptions = (
       );
 
       return ProviderSessionManagerV2.of({
+        currentMcpCredential: (thread,instance) => mcpSessions.read(thread).pipe(Effect.map(c => c?.providerInstanceId === instance ? c.providerSessionId : undefined)),
         shutdown,
         open: (input) =>
           sessionOpen.withLock(

@@ -28,7 +28,8 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 import { captureVisibleUpdate } from "../sobol/visibleTranscript.ts";
-import { portablePrompt } from "../sobol/orgRuntime.ts";
+import { admitOfficeNativeTurn, settleOfficeNativeUsage } from "../sobol/officeNativeAdmission.ts";
+import { execute, portablePrompt } from "../sobol/orgRuntime.ts";
 import { assertOrdinaryNativeTurn, bindProfile } from "../sobol/admission.ts";
 import type { SobolIntent, SobolTurn } from "../sobol/intent.ts";
 
@@ -474,6 +475,10 @@ const layerBase: Layer.Layer<
             yield* captureVisibleUpdate(sql, event.threadId, event.payload.messageId);
           }
         }
+        const changedRuns = new Set(storedEvents.flatMap(({event}) =>
+          event.type === "run.updated" || event.type === "provider-turn.updated" ? [event.threadId] : [],
+        ));
+        for (const thread of changedRuns) yield* execute(sql, settleOfficeNativeUsage(thread));
         const sequence = storedEvents.at(-1)?.sequence;
         if (sequence !== undefined) {
           const batch = yield* CurrentProviderBatch;
@@ -617,7 +622,10 @@ const layerBase: Layer.Layer<
               }
             }
 
-            if (input.ordinaryNativeTurn) yield* assertOrdinaryNativeTurn(sql, input.ordinaryNativeTurn);
+            if (input.ordinaryNativeTurn) {
+              yield* assertOrdinaryNativeTurn(sql, input.ordinaryNativeTurn);
+              yield* execute(sql, admitOfficeNativeTurn(input.ordinaryNativeTurn));
+            }
             const normalized = yield* normalizeEvents(
               input.guardPendingUserInputCancellations === true
                 ? yield* guardUserInputCancellations(input.events)

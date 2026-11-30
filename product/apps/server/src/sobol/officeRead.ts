@@ -1,3 +1,4 @@
+import {activationReceipt} from "./officeActivation.ts";
 import {editOperations,metadata} from "./officeEdits.ts";
 import { permittedModelIds, requireFreshPausedFork, type ModelCatalog } from "./officeModels.ts";
 import {compareOffice} from "./officeCompare.ts";
@@ -9,7 +10,7 @@ import {historicalOrgGraph,instanceId,officeEntityModel,type Graph,type OrgRow} 
 import {authorize,contains,fail,hash,keyOf,OfficeFault,rows,type Actor,type Program,type Scope} from "./officeAuthority.ts";
 
 export const available=new Set<SobolOperation>([...editOperations,"plan.get","dependencies.list","organization.create","workOrder.create","scope.pause",
-  "organization.get","entity.get","operation.get","workOrders.list","branches.list","compare","checkpoints.list","checkpoint.create","branch.fork","branch.configure","capabilities.get","events.read"]);
+  "organization.get","entity.get","operation.get","workOrders.list","branches.list","compare","checkpoints.list","checkpoint.create","branch.fork","branch.configure","scope.resume","capabilities.get","events.read"]);
 export const officeServerEpoch=randomUUID();
 const epoch=officeServerEpoch, secret=randomBytes(32);
 type Point={mode:"live"}|{mode:"at";branchId:string;commitSeq:number}|{mode:"time";branchId:string;recordedAt:string};
@@ -143,7 +144,7 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
     const [r]=yield* rows(projection+" AND c.principal=? AND s.seq<=? AND "+
       (byId?"c.operation_id=?":"c.request=?"),scope.branchId,actor.principal,cut,String(byId?args.operationId:args.requestId));
     if(!r?.receipt||(root!==null&&!visible.has(String(r.subject))))fail("NOT_FOUND","Receipt is unavailable.");
-    return reply({receipt:JSON.parse(String(r.receipt))});
+    return reply({receipt:yield* activationReceipt(String(r.receipt),cut)});
   }
   if (op === "compare") {
     const comparison = yield* compareOffice(actor,scope,args as SobolInput<"compare">["args"]);

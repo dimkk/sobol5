@@ -106,6 +106,10 @@ export function parseIntent(raw: unknown) {
 
 export type SobolIntent = ReturnType<typeof parseIntent>;
 export interface SobolTurn {
+  catalogSelectionAvailable?: boolean;
+  mcpCredentialId?: string | undefined;
+  nativeMessageId?: string;
+  t3ProviderSessionId?: string;
   model?: string;
   threadId: string;
   runId: string;
