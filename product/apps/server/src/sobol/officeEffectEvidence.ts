@@ -4,6 +4,7 @@ import { createPublicKey, verify } from "node:crypto";
 // @effect-diagnostics-next-line nodeBuiltinImport:off
 import { readFileSync } from "node:fs";
 import { canonical as signedCanonical, shaBytes } from "./reviewProof.ts";
+import { installedVerifierKeys } from "./reviewVerifierKeys.ts";
 import { attentionItems } from "./officeAttention.ts";
 import { fail, hash, rows, type Program } from "./officeAuthority.ts";
 import { instanceId, retainExternalObservation, type Graph } from "./orgTime.ts";
@@ -25,11 +26,13 @@ function signedObservation(value:unknown){
   const path=process.env.SOBOL_VERIFIER_PUBLIC_KEY;
   if(!path)return invalid();
   try {
-    const pem=readFileSync(path,"utf8");if(!pem.startsWith("-----BEGIN PUBLIC KEY-----"))return invalid();
-    const key=createPublicKey(pem),signature=Buffer.from(value.signature,"base64");
-    if(key.asymmetricKeyType!=="ed25519" || signature.length!==64 || signature.toString("base64")!==value.signature ||
-       !verify(null,Buffer.from(signedCanonical(body)),key,signature))return invalid();
-    return {body,signature:value.signature, principal:"verifier:"+shaBytes(key.export({type:"spki",format:"der"}))};
+    const keys=installedVerifierKeys(readFileSync(path));
+    const signature=Buffer.from(value.signature,"base64");
+    if(signature.length!==64 || signature.toString("base64")!==value.signature)return invalid();
+    const bytes=Buffer.from(signedCanonical(body));
+    const matches=keys.filter(spki=>verify(null,bytes,createPublicKey({key:Buffer.from(spki,"base64"),type:"spki",format:"der"}),signature));
+    if(matches.length!==1)return invalid();
+    return {body,signature:value.signature,principal:"verifier:"+shaBytes(Buffer.from(matches[0]!,"base64"))};
   } catch {return invalid();}
 }
 export function* prepareExternalObservation(branch:string,namespace:string,local:string,value:unknown){
