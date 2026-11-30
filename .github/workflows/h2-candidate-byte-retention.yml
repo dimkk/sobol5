@@ -1,13 +1,13 @@
 name: Preserve pinned H2 candidate bytes
 on:
   push:
-    branches: [recovery/h2-candidate-byte-retention]
+    branches: [recovery/h2-retention-10a3b9b3]
     paths: ['.github/workflows/h2-candidate-byte-retention.yml','recovery/h2-candidate-archive/**']
 permissions: {}
-concurrency: {group: capture-h2-pinned-candidate, cancel-in-progress: false}
+concurrency: {group: capture-h2-candidate-10a3b9b3, cancel-in-progress: false}
 jobs:
   archive:
-    if: github.repository == 'dimkk/sobol5' && github.ref == 'refs/heads/recovery/h2-candidate-byte-retention'
+    if: github.repository == 'dimkk/sobol5' && github.ref == 'refs/heads/recovery/h2-retention-10a3b9b3'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     permissions: {actions: read, contents: write}
