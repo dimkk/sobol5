@@ -5,7 +5,7 @@ import { isRecord } from "./intent.ts";
 import { rows } from "./officeAuthority.ts";
 import { managedPlanInput, managedProducer } from "./officeNativePlan.ts";
 import { execute } from "./orgRuntime.ts";
-import { planIdentifier } from "./planFormat.ts";
+import { opaqueAttempt, planIdentifier } from "./planFormat.ts";
 
 const sha = (text:string) => createHash("sha256").update(text).digest("hex");
 const refused = { allowed:false } as const;
@@ -13,7 +13,7 @@ const refused = { allowed:false } as const;
 // The OpenCode primary turn holds this bearer. Never accept an actor or an order ID from a tool.
 export function* nativeToolAdmission(bearer:string,b:Record<string,unknown>) {
   if (!/^[0-9a-f]{64}$/.test(bearer) || !planIdentifier(b.context) || !planIdentifier(b.invocation) ||
-      !planIdentifier(b.rootSession) || b.sessionID!==b.rootSession || !planIdentifier(b.turnAttempt) ||
+      !planIdentifier(b.rootSession) || b.sessionID!==b.rootSession || !opaqueAttempt(b.turnAttempt) ||
       typeof b.model!=="string" || !["office.tool.check","office.tool.reserve"].includes(String(b.kind)) ||
       b.tool!=="shell" || !isRecord(b.input) || Object.keys(b.input).length!==1 ||
       typeof b.input.command!=="string" || !b.input.command.length || b.input.command.length>32768 || b.input.command.includes("\0"))

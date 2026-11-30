@@ -13,6 +13,7 @@ import {workerPreview,type WorkerPreview} from "./officeWorkerPreview.ts";
 import {execute} from "./orgRuntime.ts";
 import {historicalOrgGraph,type OrgRow} from "./orgTime.ts";
 import {isRecord} from "./intent.ts";
+import {opaqueAttempt} from "./planFormat.ts";
 import {officePlanAt} from "./officePlans.ts";
 
 const reportCommand="cat /state/sobol-feedback.json";
@@ -57,7 +58,7 @@ export function* authorizeWorkerPlan(job:OrgRow,kind:Kind,context:unknown,report
 
 function* authorizeWorker(bearer:string,b:Record<string,unknown>):Program<Binding> {
   if(!/^[0-9a-f]{64}$/.test(bearer) || !identifier(b.rootSession) || b.sessionID!==b.rootSession ||
-     !identifier(b.turnAttempt) || !identifier(b.invocation) || (b.planContext!==undefined && !identifier(b.planContext)) ||
+     !opaqueAttempt(b.turnAttempt) || !identifier(b.invocation) || (b.planContext!==undefined && !identifier(b.planContext)) ||
      typeof b.model!=="string")return reject();
   const [job]=yield* rows(`SELECT j.*,a.branch,a.generation+1 AS generation FROM sobol_control_native_grants n
     JOIN sobol_control_native_orders j ON j.thread=n.thread AND j.attempt=n.turn_attempt

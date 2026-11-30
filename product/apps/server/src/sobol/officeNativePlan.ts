@@ -5,7 +5,7 @@ import {contains,fail,keyOf,rows,type Program} from "./officeAuthority.ts";
 import {nativeOfficeActor} from "./officeNativeAdmission.ts";
 import {publishNative} from "./officeNativeHistory.ts";
 import {officePlanAt} from "./officePlans.ts";
-import {canonicalPlan,planIdentifier} from "./planFormat.ts";
+import {canonicalPlan,opaqueAttempt,planIdentifier} from "./planFormat.ts";
 import {historicalOrgGraph,recordManagedPlan,type Graph,type OrgRow} from "./orgTime.ts";
 import {execute} from "./orgRuntime.ts";
 import {isRecord} from "./intent.ts";
@@ -66,7 +66,7 @@ export function* recordManagedPlanPost(job:OrgRow,attempt:string,session:string,
 
 export function* nativeWorkPlan(bearer:string,b:Record<string,unknown>){
   if(!/^[0-9a-f]{64}$/.test(bearer)|| !planIdentifier(b.context)||!planIdentifier(b.rootSession)||
-     b.sessionID!==b.rootSession || !planIdentifier(b.turnAttempt) || typeof b.model!=="string")return denied;
+     b.sessionID!==b.rootSession || !opaqueAttempt(b.turnAttempt) || typeof b.model!=="string")return denied;
   const [job]=yield* rows(`SELECT j.*,a.branch,a.org,a.generation+1 AS generation FROM sobol_control_native_grants n
     JOIN sobol_control_native_orders j ON j.thread=n.thread AND j.attempt=n.turn_attempt
     JOIN sobol_control_activations a ON a.id=j.activation WHERE n.bearer_sha=? AND n.turn_attempt=?

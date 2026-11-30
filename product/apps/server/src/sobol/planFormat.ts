@@ -24,6 +24,8 @@ export function canonicalPlan(raw: unknown) {
 }
 export const planIdentifier = (v: unknown): v is string =>
   typeof v === "string" && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$/.test(v);
+export const opaqueAttempt = (v: unknown): v is string =>
+  typeof v === "string" && v.length > 0 && v.length <= 512 && !/[\x00-\x20\x7f]/.test(v);
 export const planCommandDigest = (
   order: string,
   generation: number,
