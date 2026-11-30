@@ -54,8 +54,8 @@ def org_id(namespace, key):
 
 
 @contextlib.contextmanager
-def services(gen, state, provider):
-    home, project, env = config(gen, state, provider)
+def services(gen, state, provider, *, selection=None, access=None):
+    home, project, env = config(gen, state, provider, engineering=selection is None)
     listen, ocport = port(), port()
     while ocport == listen:
         ocport = port()
@@ -68,8 +68,14 @@ def services(gen, state, provider):
                     "shellEnvironmentPrepared":True,"desktopBootstrapToken":secret}))
         auth.seek(0)
         t3_log = stack.enter_context(tempfile.TemporaryFile())
-        argv = t3_args(gen, home, project, listen)
-        argv[-1:-1] = ["--bootstrap-fd",str(auth.fileno())]
+        if selection:
+            import sys
+            install, epoch, anchor = selection
+            argv=[sys.executable,"-B",str(Path(__file__).with_name("runtime_switch.py")),"serve",str(install),
+                  "--epoch",str(epoch),"--expect",anchor,"--port",str(listen),"--bootstrap-fd",str(auth.fileno())]
+        else:
+            argv = t3_args(gen, home, project, listen)
+            argv[-1:-1] = ["--bootstrap-fd",str(auth.fileno())]
         t3 = subprocess.Popen(argv, cwd=project, env=env, pass_fds=(auth.fileno(),),
                               stdout=t3_log, stderr=t3_log, start_new_session=True)
         stack.callback(stop, t3)
@@ -78,6 +84,8 @@ def services(gen, state, provider):
                     "requested_token_type":"urn:ietf:params:oauth:token-type:access_token","subject_token":secret}
         request = urllib.request.Request(origin + "/oauth/token",data=urllib.parse.urlencode(exchange).encode())
         token = read_when_ready(t3, request, t3_log)["access_token"]
+        if access is not None:
+            access.update(origin=origin,token=token)
         t3_exe = Path(f"/proc/{t3.pid}/exe").resolve(strict=True)
         argv = Path(f"/proc/{t3.pid}/cmdline").read_bytes().split(b"\0")
         require(t3_exe.samefile(gen / "bin/node") and os.fsencode(gen / "components" / T3) in argv,
@@ -207,3 +215,4 @@ if __name__ == "__main__":
         json.dump(record,report,indent=2,sort_keys=True)
     if record["verdict"]!="pass":
         p.exit(1,"Application transition: "+record["verdict"]+"\n")
+

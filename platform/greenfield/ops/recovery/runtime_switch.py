@@ -123,6 +123,12 @@ def select_locked(root, generation, anchor, expected, *, evidence=None, fault=No
     if expected:
         require(current["compatibility"] == compatibility,
                 "native state compatibility unqualified for this generation")
+    return publish_selection(root, next_state, fault)
+
+
+def publish_selection(root, next_state, fault=None):
+    """Atomically publish a prepared selection while holding the installation fence."""
+    expected, anchor, path = next_state["epoch"]-1, next_state["anchor"], next_state["generation"]
     slot_name = f"epochs/{expected + 1}-{anchor}"
     slot = root / slot_name
     with tempfile.TemporaryDirectory(dir=root, prefix=".switching-") as tmp:
@@ -197,3 +203,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+
