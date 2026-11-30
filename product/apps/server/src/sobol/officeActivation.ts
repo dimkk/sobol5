@@ -1,9 +1,9 @@
+import {authorizeResume,type ResumeAuthority} from "./officeKeeperRepair.ts";
 import { observeNativeOrder } from "./officeOrderHistory.ts";
 import { assertOfficeHostCanRun } from "./officeHostAuthority.ts";
 import { randomUUID } from "node:crypto";
-import { sobolOperation } from "@t3tools/contracts/sobol-office";
 import { historicalOrgGraph, instanceId, officeConfiguration, officeEntityModel, pausedOrgMembers, orgAdmissionProgram, orgProgram, type Graph, type OrgRow } from "./orgTime.ts";
-import { authorize, contains, fail, hash, identify, keyOf, rows, type Actor, type OfficeCaller, type Program, type Scope } from "./officeAuthority.ts";
+import { contains, fail, hash, identify, keyOf, rows, type Actor, type OfficeCaller, type Program, type Scope } from "./officeAuthority.ts";
 import { nativeSelectionId } from "./nativeModelSelection.ts";
 import { permittedModelIds, type ModelCatalog } from "./officeModels.ts";
 import { officeBudgetReady } from "./officeBudget.ts";
@@ -13,7 +13,7 @@ export type RepairEvidence={marker:string;report:string;assets:{name:string;oid:
 export type ReviewerContext={producerWorkOrderId:string;artifact:{id:string;digest:string;oid:string;name:string};
   criteria:{id:string;revision:number;digest:string;body:string};input:{path:string;oid:string;digest:string};plan:{revision:number;steps:unknown[];digest:string}};
 export type ActivationEvidence={review?:(g:Graph,order:string)=>Program<ReviewerContext|null>;repair?:(g:Graph,order:string,previousThread:string)=>Program<RepairEvidence|null>;plan?:(g:Graph,order:Entity)=>{planVersion:number|null;planRef:unknown;steps:readonly unknown[]}};
-export type ActivationContext = ActivationEvidence & { catalog: ModelCatalog; workspaceRoot?: string | undefined; caller: OfficeCaller };
+export type ActivationContext = ActivationEvidence & { catalog: ModelCatalog; workspaceRoot?: string | undefined; resume?:ResumeAuthority|undefined; caller: OfficeCaller };
 export const activationScope = (a: OrgRow, g: Graph): Scope => ({
   organizationId: String(a.org), branchId: g.branch, rootId: a.root === null ? null : instanceId(g.namespace,String(a.root)),
   extent: a.extent === "self" ? "self" : "subtree",
@@ -38,7 +38,7 @@ export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{request
   if (!orders.length) fail("INVALID_ARGUMENT","The scope contains no work orders.");
   const [project] = yield* rows("SELECT project_id,default_model_selection_json FROM projection_projects WHERE workspace_root=? AND archived_at IS NULL AND deleted_at IS NULL LIMIT 1",context.workspaceRoot??null);
   if (!project) fail("TEMPORARILY_UNAVAILABLE","The installation workspace needs a registered T3 project.");
-  const access = yield* permittedModelIds(actor,branch,scope,g,context.catalog);
+  const access = yield* permittedModelIds(actor,branch,context.resume?.grantScope??scope,g,context.catalog);
   const pref = project.default_model_selection_json ? JSON.parse(String(project.default_model_selection_json)) : null;
   const defaultId = pref && typeof pref.instanceId === "string" && typeof pref.model === "string" ? nativeSelectionId(pref) : undefined;
   yield* rows(`INSERT INTO sobol_control_activations(id,branch,org,root,extent,request,caller,principal,policy,generation,revision,status)
@@ -61,6 +61,8 @@ export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{request
     } else if (prior) fail("EXTERNAL_EFFECT_UNRESOLVED","This work order already has native execution evidence.");
     const modelId = officeEntityModel(g,e.key) ?? defaultId;
     const selection = modelId ? context.catalog.get(modelId) : undefined;
+    if(context.resume?.marker && (context.resume.marker!==repair?.marker || context.resume.priorModel!==modelId))
+      fail("EVIDENCE_INVALID","The returned work lost its signed marker or original registered model.");
     if (!modelId || !selection || !access.includes(modelId)) fail("MODEL_NOT_ALLOWED","The scope requires an authorized available T3 model.");
     const fields = e.text?.startsWith('{"officeV1":') ? JSON.parse(e.text).officeV1 : undefined;
     if (!fields?.title || typeof fields.description !== "string" || !fields.criteriaRef)
@@ -106,11 +108,11 @@ export function* assertActivationAuthority(a:OrgRow,g:Graph) {
   const [branch]=yield* rows("SELECT * FROM sobol_control_branches WHERE branch=?",g.branch);
   const [authority]=yield* rows("SELECT policy FROM sobol_control_authority WHERE singleton=1");
   if (!authority || authority.policy!==a.policy) fail("POLICY_CHANGED","The launch policy changed.");
-  const actor=yield* identify(JSON.parse(String(a.caller)));
+  const actor=yield* identify(JSON.parse(String(a.caller)),false,String(a.id));
   if (!branch || actor.principal!==a.principal || !actor.write) fail("BINDING_STALE","The issuing authority expired.");
-  yield* authorize(actor,branch,scope,sobolOperation("scope.resume")!.neededPermission,g);
+  const resume=yield* authorizeResume(actor,branch,scope,g);
   if (!(yield* officeBudgetReady(g,scope))) fail("INSUFFICIENT_BUDGET","The scope has no fresh spending authority.");
-  return {actor,branch,scope};
+  return {actor,branch,scope,resume};
 }
 
 export function* cancelOfficeActivations(g:Graph, scope:Scope) {
@@ -171,13 +173,14 @@ export function* readActivation(id:string, catalog:ModelCatalog,repairEvidence?:
   if (!a || !["preparing","ready"].includes(String(a.status))) return null;
   if(a.status==="ready" && (yield* rows("SELECT 1 FROM sobol_control_native_orders WHERE activation=? AND settled=0 AND (submitted=1 OR attempt IS NOT NULL) LIMIT 1",id)).length)return null;
   const g=yield* historicalOrgGraph(String(a.branch));
-  const {actor,branch,scope}=yield* assertActivationAuthority(a,g);
+  const {actor,branch,resume}=yield* assertActivationAuthority(a,g);
   if(a.status==="preparing" && (a.generation!==branch.generation || a.revision!==g.at)) fail("GENERATION_CHANGED","Preparation was superseded.");
-  const allowed=yield* permittedModelIds(actor,branch,scope,g,catalog);
+  const allowed=yield* permittedModelIds(actor,branch,resume.grantScope,g,catalog);
   const jobs=yield* rows("SELECT * FROM sobol_control_native_orders WHERE activation=? ORDER BY thread",id);
   for (const j of jobs) {
     yield* assertRepairCurrent(g,j,repairEvidence);
     yield* assertReviewerCurrent(g,j,reviewer);
+    if(resume.marker && (j.repair_marker!==resume.marker || j.model_id!==resume.priorModel))fail("EVIDENCE_INVALID","The queued repair no longer matches the authorized return.");
     const model=catalog.get(String(j.model_id));
     if (!model || !allowed.includes(String(j.model_id)) || model.instanceId!==j.instance || model.model!==j.model)
       fail("MODEL_NOT_ALLOWED","The native instance or selected model is unavailable.");

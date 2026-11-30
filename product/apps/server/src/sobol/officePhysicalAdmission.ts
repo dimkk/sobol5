@@ -6,7 +6,7 @@ import { validAttemptId, validDigest, validRequestKind, validUsage } from "./fix
 import { rows, type Program } from "./officeAuthority.ts";
 import { historicalOrgGraph } from "./orgTime.ts";
 import { chargeOfficeAttempt, dispatchAccount } from "./officeBudget.ts";
-import { nativeOfficeActor } from "./officeNativeAdmission.ts";
+import { nativeOfficePhysicalActor } from "./officeNativeAdmission.ts";
 import { execute } from "./orgRuntime.ts";
 
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -50,16 +50,23 @@ export function* physicalAdmission(bearer: string, body: Record<string, unknown>
   if (!job || (job.wall_ceiling!==null && maxWallMs>Number(job.wall_ceiling))) return denied;
   const receipt = { allowed: true as const, attemptID, logicalID, bodyDigest, turnAttempt, workOrderId:String(job.order_id), generation: Number(job.generation) };
   if (body.kind === "office.model.reserve") {
-    const actor = yield* nativeOfficeActor(String(job.thread),String(job.instance),String(job.credential_id));
+    const actor = yield* nativeOfficePhysicalActor(String(job.thread),String(job.instance),String(job.credential_id));
     if (!actor || actor.workOrder !== job.order_id ||
         !(yield* checkDelegatedOrder(String(job.branch), String(job.order_key), String(job.order_id)))) return denied;
     if ((yield* rows("SELECT 1 FROM sobol_control_charges WHERE attempt=?",attemptID)).length) return denied;
+    if (actor.continuationID) {
+      const observed = body.completedOfficeOperations;
+      if (requestKind !== "primary" || sessionID !== rootSession || !Array.isArray(observed) ||
+          observed.length !== 1 || observed[0] !== actor.continuationID ||
+          (yield* rows("SELECT 1 FROM sobol_control_keeper_continuations WHERE operation=?",actor.continuationID)).length) return denied;
+    }
     yield* chargeOfficeAttempt(String(job.order_id),attemptID,"reserve",0,0,
-      { inputTokens:maxInputTokens, outputTokens:maxOutputTokens, wallTimeMs:maxWallMs });
+      { inputTokens:maxInputTokens, outputTokens:maxOutputTokens, wallTimeMs:maxWallMs },String(job.model_id));
     yield* rows(`INSERT INTO sobol_control_native_physical(attempt,turn_attempt,work_order_id,generation,
       logical_id,session_id,model,endpoint,kind,body_digest,max_input,max_output,max_wall)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,attemptID,turnAttempt,String(job.order_id),Number(job.generation),
       logicalID,sessionID,model,endpoint,requestKind,bodyDigest,maxInputTokens,maxOutputTokens,maxWallMs);
+    if (actor.continuationID) yield* rows("INSERT INTO sobol_control_keeper_continuations(operation,attempt) VALUES(?,?)",actor.continuationID,attemptID);
     return receipt;
   }
   // Reconciliation after a pause can settle the precise existing liability.

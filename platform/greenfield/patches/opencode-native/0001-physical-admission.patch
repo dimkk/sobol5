@@ -85,24 +85,6 @@ index e4966fbf..e373dcf9 100644
          return unsupportedCompaction(request.model, options?.mechanism)
        })
      }
-diff --git a/packages/cli/src/server-process.ts b/packages/cli/src/server-process.ts
-index 131b23fd..9d495b95 100644
---- a/packages/cli/src/server-process.ts
-+++ b/packages/cli/src/server-process.ts
-@@ -1,4 +1,5 @@
- export * as ServerProcess from "./server-process"
-+import { ready as readyNativeAdmission } from "@opencode/core/session/native-physical"
- 
- import { NodeServices } from "@effect/platform-node"
- import { Service } from "@opencode/client/effect/service"
-@@ -31,6 +32,7 @@ export type Options = {
- 
- // The process effect lives until server shutdown; tracing it would parent every request to one process-lifetime trace.
- export const run = Effect.fnUntraced(function* (options: Options) {
-+  readyNativeAdmission()
-   return yield* processEffect(options).pipe(
-     Effect.provide(
-       LayerNode.compile(LayerNode.group([Global.node, AppProcess.node]), {
 diff --git a/packages/core/src/session/compaction.ts b/packages/core/src/session/compaction.ts
 index eac94152..e6c94f2a 100644
 --- a/packages/core/src/session/compaction.ts
@@ -127,7 +109,7 @@ index eac94152..e6c94f2a 100644
          return unsupported(`Native compaction is not supported for ${request.model.provider}/${request.model.route.id}`)
        }
 diff --git a/packages/core/src/session/model-request.ts b/packages/core/src/session/model-request.ts
-index 1258fc54..e54c57eb 100644
+index 1258fc54..fedb6b8d 100644
 --- a/packages/core/src/session/model-request.ts
 +++ b/packages/core/src/session/model-request.ts
 @@ -39,6 +39,8 @@ import { Permission } from "../permission.js"
@@ -139,7 +121,15 @@ index 1258fc54..e54c57eb 100644
  import { SessionAffinity } from "./affinity.js"
  import { SessionModelTransport } from "./model-transport.js"
  import { SessionRunnerModel } from "./runner/model.js"
-@@ -314,8 +316,28 @@ export const layer = Layer.effect(
+@@ -289,6 +291,7 @@ export const layer = Layer.effect(
+       )
+       // Hooks see the default output limit and may change or remove it. Titles and generate keep the provider default,
+       // because their reasoning is hard to budget.
++      const nativeResultIds = Physical.configured() ? Physical.nativeResultIds(input.messages.at(-1)) : []
+       const shaped = yield* shape(
+         {
+           sessionID: session.id,
+@@ -314,8 +317,29 @@ export const layer = Layer.effect(
          }),
        )
        const entries = Object.entries(shaped.options)
@@ -162,14 +152,15 @@ index 1258fc54..e54c57eb 100644
 +        if (grant.mode === "managed") {
 +          const maxTokens = Math.min(generation.maxTokens ?? model.limit.output, model.limit.output)
 +          managed = Physical.physical(grant, session.id, model.ref.providerID + "/" + model.ref.id, kind,
-+                                      model.limit.input ?? model.limit.context, maxTokens)
++                                      model.limit.input ?? model.limit.context, maxTokens,
++                                      Physical.takeOfficeResume(grant, session.id, kind, nativeResultIds))
 +          generation = { ...generation, maxTokens }
 +        }
 +      }
        const affinity = SessionAffinity.get(session)
        const base = ai.request({
          model: model.model,
-@@ -400,8 +422,10 @@ export const layer = Layer.effect(
+@@ -400,8 +424,10 @@ export const layer = Layer.effect(
          : undefined
        // HTTP hooks wrap every HTTP request, including the WebSocket fallback path. The route decides
        // which transport actually carries the request, so both hook families are always offered.
@@ -181,7 +172,7 @@ index 1258fc54..e54c57eb 100644
            ? transport.bind(
                session.id,
                {
-@@ -426,10 +450,22 @@ export const layer = Layer.effect(
+@@ -426,10 +452,22 @@ export const layer = Layer.effect(
              )
            : undefined
  
@@ -205,7 +196,7 @@ index 1258fc54..e54c57eb 100644
          retry: (event: Parameters<Prepared["retry"]>[0]) =>
            hooks.trigger("session", "retry", event).pipe(Effect.asVoid),
          // Permission.assert and the question tool throw declines as defects so tools cannot
-@@ -470,5 +506,5 @@ export const layer = Layer.effect(
+@@ -470,5 +508,5 @@ export const layer = Layer.effect(
  export const node = makeLocationNode({
    service: Service,
    layer,
@@ -214,10 +205,10 @@ index 1258fc54..e54c57eb 100644
  })
 diff --git a/packages/core/src/session/native-physical.ts b/packages/core/src/session/native-physical.ts
 new file mode 100644
-index 00000000..a8977b58
+index 00000000..aa827733
 --- /dev/null
 +++ b/packages/core/src/session/native-physical.ts
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,159 @@
 +import { createHash, createPublicKey, randomUUID, verify } from "node:crypto"
 +import { closeSync, constants, fstatSync, openSync, readFileSync, writeFileSync } from "node:fs"
 +import { isAbsolute, join } from "node:path"
@@ -233,7 +224,7 @@ index 00000000..a8977b58
 +
 +type Managed = {
 +  protocol: string; mode: "managed"; rootSession: string; turnAttempt: string; workOrderId: string
-+  generation: number; model: string; endpoint: string; bearer: string; maxWallMs?: number
++  generation: number; model: string; endpoint: string; bearer: string; maxWallMs?: number; officeMcpServer?: string
 +}
 +type Marker = Managed | { protocol: string; mode: "ordinary"; rootSession: string }
 +
@@ -272,6 +263,43 @@ index 00000000..a8977b58
 +  return value
 +}
 +
++type CompletedOfficeCall = { turn: string; call: string; operation: string; expires: number }
++const completedOfficeCalls = new Map<string, CompletedOfficeCall>()
++const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value)
++const uuid = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value)
++
++// Only the native MCP client records this result, before display formatting or extension hooks.
++export function rememberOfficeResume(session: string, server: string, tool: string, call: string,
++                                     input: unknown, receipt: unknown) {
++  if (!configured() || tool !== "sobol_scope_resume" || !call || !object(input) || !object(receipt) ||
++      !object(receipt.audit) || receipt.schemaVersion !== "sobol.office-mcp.v1" || receipt.error !== null ||
++      receipt.audit.operation !== "scope.resume" || receipt.audit.channel !== "mcp" ||
++      !uuid(receipt.operationId) || !uuid(receipt.requestId) || input.requestId !== receipt.requestId ||
++      receipt.audit.causationRequestId !== receipt.requestId ||
++      (receipt.status !== "accepted" && receipt.status !== "succeeded")) return
++  let grant: Marker
++  try { grant = marker(session) } catch { return }
++  if (grant.mode !== "managed" || grant.officeMcpServer !== server) return
++  const now = Date.now()
++  for (const [id, entry] of completedOfficeCalls) if (entry.expires <= now) completedOfficeCalls.delete(id)
++  completedOfficeCalls.set(session, {turn:grant.turnAttempt, call, operation:receipt.operationId, expires:now + 600000})
++}
++
++export function nativeResultIds(last: unknown): string[] {
++  if (!object(last) || (last.role !== "tool" && last.role !== "assistant") || !Array.isArray(last.content)) return []
++  return last.content.flatMap(part => object(part) && part.type === "tool-result" && typeof part.id === "string" &&
++    part.providerExecuted !== true && object(part.result) && part.result.type !== "error" ? [part.id] : [])
++}
++
++export function takeOfficeResume(grant: Managed, session: string, kind: string, resultIds: readonly string[]) {
++  if (session !== grant.rootSession || kind !== "primary") return
++  const completed = completedOfficeCalls.get(session)
++  if (!completed) return
++  completedOfficeCalls.delete(session)
++  if (completed.expires > Date.now() && completed.turn === grant.turnAttempt && resultIds.includes(completed.call))
++    return [completed.operation]
++}
++
 +export type Usage = {readonly inputTokens?: number; readonly outputTokens?: number}
 +type Attempt = {
 +  rootSession: string; sessionID: string; model: string; turnAttempt: string; attemptID: string; logicalID: string
@@ -291,7 +319,7 @@ index 00000000..a8977b58
 +      Object.entries(expected).some(([k,v])=>ack[k]!==v)) return stop(kind+" acknowledgement differs")
 +}
 +
-+export function physical(scope: Managed, sessionID:string, model:string, requestKind:string, input:number, output:number) {
++export function physical(scope: Managed, sessionID:string, model:string, requestKind:string, input:number, output:number, completedOfficeOperations?: string[]) {
 +  if (model!==scope.model || !positive(input) || !positive(output)) return stop("unbounded or different model")
 +  // The process deadline covers body consumption. An ambiguous result retains its durable reservation.
 +  const wall=Math.min(scope.maxWallMs ?? 600000,600000)
@@ -313,7 +341,8 @@ index 00000000..a8977b58
 +        const logicalID=logicalIDs.get(bodyDigest) ?? randomUUID()
 +        logicalIDs.set(bodyDigest,logicalID)
 +        const attempt={rootSession:scope.rootSession,sessionID,model,turnAttempt:scope.turnAttempt,attemptID:randomUUID(),
-+              logicalID,bodyDigest,endpoint:url.origin+url.pathname,requestKind,maxInputTokens:input,maxOutputTokens:output,maxWallMs:wall}
++              logicalID,bodyDigest,endpoint:url.origin+url.pathname,requestKind,
++              ...(completedOfficeOperations ? {completedOfficeOperations} : {}),maxInputTokens:input,maxOutputTokens:output,maxWallMs:wall}
 +        await acknowledge(scope,attempt,"reserve")
 +        // Fetch the identical serialized bytes. Redirects never create an unreserved second POST.
 +        const response=await fetchNative(request.url,{method:"POST",headers:request.headers,body:wire,redirect:"error",
@@ -339,3 +368,43 @@ index 00000000..a8977b58
 +    },
 +  }
 +}
+diff --git a/packages/core/src/tool/mcp.ts b/packages/core/src/tool/mcp.ts
+index cd181b68..e89213e3 100644
+--- a/packages/core/src/tool/mcp.ts
++++ b/packages/core/src/tool/mcp.ts
+@@ -7,6 +7,7 @@ import { makeLocationNode } from "@opencode/util/effect/app-node"
+ import { extension } from "mime-types"
+ import { Bus } from "../bus.js"
+ 
++import { rememberOfficeResume } from "../session/native-physical.js"
+ import { Mcp } from "../mcp/index.js"
+ import { Mime } from "../mime.js"
+ import { Permission } from "../permission.js"
+@@ -89,6 +90,7 @@ export const layer = Layer.effect(
+                             .join("\n")
+                             .trim() || "MCP tool returned an error",
+                       })
++                    rememberOfficeResume(context.sessionID, tool.server, tool.name, context.id, input, result.structured)
+                     const content = yield* Effect.forEach(result.content, (part) => toContent(part, toolOutput))
+                     const text = content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n")
+                     const output = () => {
+diff --git a/packages/server/src/process.ts b/packages/server/src/process.ts
+index 43b5197f..73668f53 100644
+--- a/packages/server/src/process.ts
++++ b/packages/server/src/process.ts
+@@ -3,6 +3,7 @@ export * as ServerProcess from "./process"
+ import { NodeHttpServer } from "@effect/platform-node"
+ import { BrowserTunnelGateway } from "@opencode/core/experimental/browser-tunnel"
+ import { Bus } from "@opencode/core/bus"
++import { ready as readyNativeAdmission } from "@opencode/core/session/native-physical"
+ import { SessionRestart } from "@opencode/core/session/execution/restart"
+ import { Automation } from "@opencode/core/automation"
+ import { SessionSearchBuild } from "@opencode/core/session/search-build"
+@@ -64,6 +65,7 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
+   const port = Option.fromNullishOr(options.port)
+   const shutdown = yield* Latch.make()
+   const status = yield* Status.make()
++  yield* Effect.sync(readyNativeAdmission)
+   const bound = yield* listen({ hostname, port })
+   const localURLs = () => {
+     const address = bound.server.address()

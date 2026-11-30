@@ -58,10 +58,7 @@ def qualify_push(args, evidence, origin, bootstrap, scope, client, book, new_wor
         send(browser, {"stop": True})
         require(browser.wait(timeout=20) == 0, "Office browser did not close cleanly")
 
-    with evidence.attempt("MC-17") as record, office(args, origin, bootstrap, scope) as browser:
-        ready = receive(browser)
-        record("office.browser-ready", **ready)
-        require(ready["ready"], "Office document did not open")
+    with evidence.attempt("MC-17") as record:
         orders = read(record, "workOrders.list")["data"]["items"]
         if not orders:
             seed = native_call(record, client, name("workOrder.create"), new_work(record))
@@ -84,26 +81,31 @@ def qualify_push(args, evidence, origin, bootstrap, scope, client, book, new_wor
                 message = take()
                 record("mcp.subscriptions/listen", requested=[uri], response=message)
                 ack(message, sub_id, [uri])
-                send(browser, {"update": {"id": old["id"], "title": new_title}})
-                receipt = receive(browser)
-                record("office.visible-receipt", request={"operation":"workOrder.update","id":old["id"],"title":new_title},
-                       response=receipt)
-                require(receipt["document"] == ready["document"] and receipt["channel"] == "office"
-                        and receipt["commitSeq"] > before["readPoint"]["commitSeq"], "normal Office form did not commit")
-                change = take()
-                record("mcp.directed-notification", response=change)
-                params = change.get("params", {})
-                require(change.get("method") == "notifications/resources/updated" and params.get("uri") == uri
-                        and params.get("_meta") == {"io.modelcontextprotocol/subscriptionId": sub_id},
-                        "freshly changed Office order had no directed native resource notification")
-                after = captured(record, "mcp.resources/read", {"uri": uri}, lambda: read_resource(subscriber, desc))
-                require(after["readPoint"]["commitSeq"] == receipt["commitSeq"]
-                        and any(e["id"] == old["id"] and e["title"] == new_title for e in after["data"]["entities"]),
-                        "MCP fresh read omitted Office's committed change")
-                record("receiver.physical-model-requests", before=counter, after=provider_count())
-                require(provider_count() == counter, "Office reaction unexpectedly forced a model request")
-                send(browser, {"stop": True})
-                require(browser.wait(timeout=20) == 0, "Office browser did not close cleanly")
+                with office(args, origin, bootstrap, scope) as browser:
+                    ready = receive(browser)
+                    record("office.browser-ready", **ready)
+                    require(ready["ready"] and ready["initialCommit"] >= before["readPoint"]["commitSeq"],
+                            "Office opened before the subscriber's native grant")
+                    send(browser, {"update": {"id": old["id"], "title": new_title}})
+                    receipt = receive(browser)
+                    record("office.visible-receipt", request={"operation":"workOrder.update","id":old["id"],"title":new_title},
+                           response=receipt)
+                    require(receipt["document"] == ready["document"] and receipt["channel"] == "office"
+                            and receipt["commitSeq"] > before["readPoint"]["commitSeq"], "normal Office form did not commit")
+                    change = take()
+                    record("mcp.directed-notification", response=change)
+                    params = change.get("params", {})
+                    require(change.get("method") == "notifications/resources/updated" and params.get("uri") == uri
+                            and params.get("_meta") == {"io.modelcontextprotocol/subscriptionId": sub_id},
+                            "freshly changed Office order had no directed native resource notification")
+                    after = captured(record, "mcp.resources/read", {"uri": uri}, lambda: read_resource(subscriber, desc))
+                    require(after["readPoint"]["commitSeq"] == receipt["commitSeq"]
+                            and any(e["id"] == old["id"] and e["title"] == new_title for e in after["data"]["entities"]),
+                            "MCP fresh read omitted Office's committed change")
+                    record("receiver.physical-model-requests", before=counter, after=provider_count())
+                    require(provider_count() == counter, "Office reaction unexpectedly forced a model request")
+                    send(browser, {"stop": True})
+                    require(browser.wait(timeout=20) == 0, "Office browser did not close cleanly")
             finally:
                 control(record, receiver_id, "control.revoke", ["sobol:read"])
                 terminal = take()

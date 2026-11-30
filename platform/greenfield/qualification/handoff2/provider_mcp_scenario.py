@@ -100,6 +100,41 @@ def locate_binding(args, origin, bootstrap, read, scope, order):
                 "nativeSessionId": native_id, "runId": running[0][0], "attemptId": running[0][1], "originId": entity["originId"]}
     raise TimeoutError("owner-visible running native turn did not acquire one strong provider binding")
 
+
+def prepare_provider_fork(opened, selection, read, write, fund):
+    source = opened["resultRef"]["scope"]
+    at = {"mode": "at", "branchId": source["branchId"], "commitSeq": opened["commitSeq"]}
+    checkpoint = write("checkpoint.create", source, {
+        "fromReadPoint": at, "continuation": "portable", "closureRequired": True,
+        "label": "Provider MCP source",
+    })
+    if checkpoint["status"] != "succeeded" or checkpoint["resultRef"]["kind"] != "checkpoint":
+        raise AssertionError("provider source checkpoint was not committed")
+    ref = {key: checkpoint["resultRef"][key] for key in ("id", "digest")}
+    fork = write("branch.fork", source, {
+        "checkpointRef": ref, "name": "Provider MCP execution", "initialState": "paused",
+        "continuation": "portable",
+    })
+    child = fork["resultRef"]["scope"]
+    if (fork["status"] != "succeeded" or child["organizationId"] != source["organizationId"]
+            or child["branchId"] == source["branchId"]):
+        raise AssertionError("provider qualification did not receive a distinct fork of its organization")
+    if selection not in read("capabilities.get", child)["data"]["allowedModelIds"]:
+        raise AssertionError("registered deterministic selection is unavailable")
+    configured = write("branch.configure", child, {"targetBranchId": child["branchId"], "modelId": selection})
+    amount = {"money": {"currency": "XTS", "minorUnits": 100000}, "tokens": 100000, "wallTimeMs": None}
+    opening = fund(source, amount)
+    allocated = write("budget.allocate", source, {
+        "sourceScope": source, "sourceBudgetId": opening["budgetId"], "sourceBudgetRevision": opening["budgetRevision"],
+        "targetScope": child, "targetExpected": branch_expected(read, child), "amount": amount,
+    })
+    if configured["status"] != "succeeded" or allocated["status"] != "succeeded":
+        raise AssertionError("native provider configuration and funding must both be committed")
+    return child, {"phase": "provider-mcp-configured-paused-fork", "source": source, "sourceCut": at,
+                   "checkpoint": ref, "fork": child, "modelId": selection, "configuration": configured["operationId"],
+                   "sourceBudget": opening["budgetId"], "allocation": allocated["operationId"]}
+
+
 def exercise_bound_provider(args, origin, bootstrap, database, witness, previous_scope):
     http = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     admin = administrative_token(origin, bootstrap, http)
@@ -117,11 +152,17 @@ def exercise_bound_provider(args, origin, bootstrap, database, witness, previous
     definition = {"id": "provider-bound-reader", "digest": "sha256:" + hashlib.sha256(b"bound-reader").hexdigest()}
     opened = domain("Command", "organization.create", {"requestId": request_id(), "expected": {"policyRevision": previous["policyRevision"]},
              "args": {"name": "Provider MCP qualification", "initialState": "paused", "advisorDefinitionRef": definition}})
-    scope = opened["resultRef"]["scope"]
+    if opened["status"] != "succeeded":
+        raise AssertionError("provider qualification could not create its source organization")
+    def fund(source, amount):
+        return owner_command(origin, admin, http, {
+            "op": "control.fund", "requestId": request_id(), "scope": source, "expected": branch_expected(read, source),
+            "authorizationRef": {"id": "provider-mcp-witness", "digest": definition["digest"]}, "amount": amount,
+            "tariff": {"inputTokenMinorUnits": 1, "outputTokenMinorUnits": 4},
+        })
     selection = "t3." + hashlib.sha256(canonical(["opencode", witness.selection])).hexdigest()
-    if selection not in read("capabilities.get", scope)["data"]["allowedModelIds"]:
-        raise AssertionError("registered deterministic selection is unavailable")
-    write("branch.configure", scope, {"targetBranchId": scope["branchId"], "modelId": selection})
+    scope, preparation = prepare_provider_fork(opened, selection, read, write, fund)
+    args.verified.append(preparation)
     title = "Private provider-MCP work " + request_id()
     draft = write("workOrder.create", scope, {"title": title, "description": witness.prompt,
           "criteria": {"kind": "draft", "draft": {"items": [{"id": "bound-read", "description": "Complete a scoped native read and observe revocation",
@@ -130,10 +171,6 @@ def exercise_bound_provider(args, origin, bootstrap, database, witness, previous
     order = draft["resultRef"]["id"]
     subtree = {**scope, "rootId": order}
     arguments = {"scope": subtree, "readPoint": {"mode": "live"}, "args": {"entityId": order}}
-    owner_command(origin, admin, http, {"op": "control.fund", "requestId": request_id(), "scope": scope,
-        "expected": branch_expected(read, scope), "authorizationRef": {"id": "provider-mcp-witness", "digest": definition["digest"]},
-        "amount": {"money": {"currency": "XTS", "minorUnits": 100000}, "tokens": 100000, "wallTimeMs": None},
-        "tariff": {"inputTokenMinorUnits": 1, "outputTokenMinorUnits": 4}})
     binding, proof, requests, failures = {}, {}, [], []
     completed = threading.Event()
 

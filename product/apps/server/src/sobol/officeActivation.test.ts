@@ -8,26 +8,28 @@ import { orgSchema } from "./orgSchema.ts";
 import { officeSchema } from "./officeSchema.ts";
 import { nativeHistorySchema } from "./officeNativeHistory.ts";
 import { officeActivationSchema } from "./officeActivationSchema.ts";
+import { officeBranchSchema } from "./officeBranchSchema.ts";
 import { officeBudgetSchema } from "./officeBudgetSchema.ts";
 import { officeRestoreSchema } from "./officeRestoreSchema.ts";
 import { requireOfficeHostQuiescence } from "./officeHostAuthority.ts";
 import { officeHostSchema } from "./officeHostSchema.ts";
 import { commitStageInput, parseStageInput } from "./officeInputProgram.ts";
+import { officePhysicalPriceSchema } from "./officePhysicalPriceSchema.ts";
 import { officePhysicalSchema } from "./officePhysicalSchema.ts";
 import { delegationSchema } from "./delegation.ts";
 import { issuePhysicalGrant, physicalAdmission } from "./officePhysicalAdmission.ts";
 import { chargeOfficeAttempt, openOfficeBudget } from "./officeBudget.ts";
 import { officeProgram } from "./officeProgram.ts";
-import { historicalOrgGraph, orgAdmissionProgram, runOrg } from "./orgTime.ts";
+import { historicalOrgGraph, instanceId, orgAdmissionProgram, runOrg } from "./orgTime.ts";
 import { releasePreparedActivation } from "./officeActivation.ts";
 import { admitOfficeNativeTurn, nativeOfficeActor, settleOfficeNativeUsage, attachNativeWorkspace } from "./officeNativeAdmission.ts";
 import { nativeSelectionId } from "./nativeModelSelection.ts";
-import type { Program } from "./officeAuthority.ts";
+import type { Program, Scope } from "./officeAuthority.ts";
 import type { SobolTurn } from "./intent.ts";
 
 const selection={instanceId:"test-instance",model:"local-catalog/lab-model-v42"};
 const catalog=new Map([[nativeSelectionId(selection),selection]]);
-function fixture(){
+function fixture(assignCanonicalAdvisor=false){
   const db=new DatabaseSync(":memory:");
   for(const statement of [...orgSchema,...officeSchema,...nativeHistorySchema,...officeActivationSchema,...officeBudgetSchema,...officeRestoreSchema,...officeHostSchema])db.exec(statement);
   db.exec(`CREATE TABLE auth_sessions(session_id TEXT,subject TEXT,scopes TEXT,expires_at TEXT,revoked_at TEXT);
@@ -40,7 +42,7 @@ function fixture(){
     CREATE TABLE orchestration_v2_projection_provider_turns(thread_id TEXT,run_attempt_id TEXT,status TEXT,payload_json TEXT)`);
   db.exec("CREATE TABLE sobol_model_attempts(work_order_id TEXT,attempt_id TEXT PRIMARY KEY,state TEXT,generation INTEGER)");
   db.exec("CREATE TABLE sobol_tool_reservations(work_order_id TEXT,invocation_id TEXT PRIMARY KEY,action_digest TEXT,generation INTEGER)");
-  for (const sql of [...delegationSchema,...officePhysicalSchema]) db.exec(sql);
+  for (const sql of [...delegationSchema,...officePhysicalSchema,...officePhysicalPriceSchema]) db.exec(sql);
   db.prepare("INSERT INTO projection_projects VALUES ('project','/workspace',?,NULL,NULL)").run(JSON.stringify(selection));
   function tx<T>(p:Program<T>):T{
     db.exec("BEGIN IMMEDIATE");
@@ -53,14 +55,15 @@ function fixture(){
     advisorDefinitionRef:{id:"advisor",digest:"sha256:"+"a".repeat(64)}}});
   const scope=org.resultRef.scope;
   const expected=(branchRevision:number)=>({branchRevision,activationGeneration:0,policyRevision:1});
+  const advisor=assignCanonicalAdvisor?request("organization.get",{scope,readPoint:{mode:"live"},args:{}}).data.advisorId:null;
   const work=request("workOrder.create",{scope,requestId:randomUUID(),expected:expected(org.branchRevision),args:{
-    title:"Verify",description:"Publish a verified file",priority:"normal",assigneeId:null,parentWorkOrderId:null,criteria:{kind:"draft",draft:{
+    title:"Verify",description:"Publish a verified file",priority:"normal",assigneeId:advisor,parentWorkOrderId:null,criteria:{kind:"draft",draft:{
       items:[{id:"digest",description:"File has expected digest",verification:{kind:"test",instruction:"Hash it."},required:true}]}}}});
   const resume=(rev:number)=>({scope,requestId:randomUUID(),expected:expected(rev),args:{reason:"Begin assigned work."}});
-  function fund(){
+  function fund(tariff:Record<string,unknown>={inputTokenMinorUnits:0,outputTokenMinorUnits:0}, money:{currency:string;minorUnits:number}|null=null){
     return JSON.parse(JSON.stringify(tx(openOfficeBudget("owner",{op:"control.fund",scope,requestId:randomUUID(),
       expected:expected(work.branchRevision),authorizationRef:{id:"owner-opening",digest:"sha256:"+"c".repeat(64)},
-      amount:{money:null,tokens:500,wallTimeMs:null},tariff:{inputTokenMinorUnits:0,outputTokenMinorUnits:0}})))).branchRevision as number;
+      amount:{money,tokens:500,wallTimeMs:null},tariff})))).branchRevision as number;
   }
   function job(){
     const row=db.prepare("SELECT * FROM sobol_control_native_orders LIMIT 1").get()!;
@@ -120,7 +123,9 @@ test("parent resume prepares its eligible sibling and preserves the independent 
 test("native identity, grant, physical reservation, receipt and terminal usage share a writer",()=>{
   const f=fixture();
   try{
-    const input=f.resume(f.fund()), receipt=f.request("scope.resume",input), {row,turn}=f.job();
+    const selected=nativeSelectionId(selection);
+    const tariff={inputTokenMinorUnits:1,outputTokenMinorUnits:4,modelRates:{[selected]:{inputTokenMinorUnits:1,outputTokenMinorUnits:2}}};
+    const input=f.resume(f.fund(tariff,{currency:"XTS",minorUnits:500})), receipt=f.request("scope.resume",input), {row,turn}=f.job();
     f.db.prepare("UPDATE sobol_control_native_orders SET prepared=1").run();
     f.tx(releasePreparedActivation(receipt.operationId,catalog));
     assert.equal(f.request("scope.resume",input).phase,"ready");
@@ -149,6 +154,10 @@ test("native identity, grant, physical reservation, receipt and terminal usage s
       bodyDigest:call.bodyDigest,turnAttempt:turn.attemptId,workOrderId:row.order_id,generation:issued.generation});
     assert.equal(f.tx(physicalAdmission(issued.bearer,call)).allowed,false);
     assert.equal(f.tx(physicalAdmission(issued.bearer,secondCall)).allowed,true);
+    const quote=f.db.prepare("SELECT model_id,input_rate,output_rate FROM sobol_control_native_prices WHERE attempt=?").get(call.attemptID)!;
+    assert.deepEqual({...quote},{model_id:selected,input_rate:1,output_rate:2});
+    assert.equal(JSON.parse(String(f.db.prepare("SELECT hold FROM sobol_control_charges WHERE attempt=?").get(call.attemptID)!.hold)).money.minorUnits,32);
+    assert.throws(()=>f.db.prepare("UPDATE sobol_control_native_prices SET output_rate=4 WHERE attempt=?").run(call.attemptID),/immutable/);
     const target={threadId:turn.threadId,providerInstanceId:turn.providerInstanceId,providerSessionId:turn.t3ProviderSessionId};
     const scope={...f.scope,rootId:row.order_id,extent:"subtree"},permission=sobolOperation("entity.get")!.neededPermission;
     const grant={op:"control.grant",requestId:randomUUID(),scope,expected:{policyRevision:1},target,permissions:[permission]};
@@ -166,6 +175,8 @@ test("native identity, grant, physical reservation, receipt and terminal usage s
     assert.equal(f.tx(physicalAdmission(issued.bearer,firstSettle)).allowed,true);
     assert.equal(f.tx(physicalAdmission(issued.bearer,firstSettle)).allowed,true);
     assert.equal(f.tx(physicalAdmission(issued.bearer,{...secondCall,kind:"office.model.settle",inputTokens:3,outputTokens:2})).allowed,true);
+    const account=f.request("resources.get",{scope:f.scope,readPoint:{mode:"live"},args:{}}).data.total;
+    assert.deepEqual(account.spent,{currency:"XTS",minorUnits:13});assert.equal(account.reserved.minorUnits,0);
     f.db.prepare("UPDATE orchestration_v2_projection_runs SET status='completed'").run();
     f.tx(settleOfficeNativeUsage(turn.threadId));
     assert.equal(f.db.prepare("SELECT settled FROM sobol_control_native_orders").get()?.settled,0);
@@ -247,4 +258,86 @@ test("owner-scoped input import binds the exact paused order and preserves a ret
     const g=f.tx(historicalOrgGraph(f.scope.branchId));
     assert.ok([...g.nodes.values()].some(e=>e.kind==="artifact"&&e.state==="input"&&e.refs[0]?.oid===snapshot.results[0]!.oid));
   }finally{f.db.close();}
+});
+
+for(const assigned of [false,true])test(assigned
+  ? "live canonical advisor can research only explicitly granted modules and its own separately granted fork"
+  : "a regular native order cannot receive an advisor grant over a neighboring module",()=>{
+  const f=fixture(assigned);
+  try {
+    for(const ddl of officeBranchSchema)f.db.exec(ddl);
+    f.fund();
+    const owner={channel:"office" as const,sessionId:"owner"};
+    const live=(scope:Scope,args:object={})=>({scope,readPoint:{mode:"live"},args});
+    const expected=(s:Scope)=>({branchRevision:f.tx(historicalOrgGraph(s.branchId)).at,
+      policyRevision:Number(f.db.prepare("SELECT policy FROM sobol_control_authority").get()!.policy),
+      activationGeneration:Number(f.db.prepare("SELECT generation FROM sobol_control_branches WHERE branch=?").get(s.branchId)!.generation)});
+    const envelope=(s:Scope,args:object)=>({scope:s,requestId:randomUUID(),expected:expected(s),args});
+    const advisor=f.request("organization.get",live(f.scope)).data.advisorId;
+    const createModule=(name:string)=>f.request("structure.change",envelope(f.scope,{action:"create_module",
+      parentId:f.request("organization.get",live(f.scope)).data.entities.find((e:{parentId:string|null})=>e.parentId===null).id,
+      guardianId:advisor,name})).resultRef.id;
+    const research={...f.scope,rootId:createModule("Research")},sibling={...f.scope,rootId:createModule("Product")};
+    const funded=()=>[...f.tx(historicalOrgGraph(f.scope.branchId)).nodes.values()].find(e=>e.kind==="budget"&&e.state==="funded")!;
+    const base=JSON.parse(funded().text!).officeBudget,graph=f.tx(historicalOrgGraph(f.scope.branchId));
+    const stored=f.request("budget.allocate",envelope(f.scope,{sourceScope:f.scope,targetScope:research,sourceBudgetId:instanceId(graph.namespace,base.key),
+      sourceBudgetRevision:base.revision,targetExpected:expected(research),amount:{tokens:50,money:null,wallTimeMs:null}}));
+    assert.equal(stored.status,"succeeded");
+    const readPoint=f.request("organization.get",live(research)).readPoint;
+    const checkpoint=f.request("checkpoint.create",envelope(research,{fromReadPoint:{mode:"at",branchId:research.branchId,commitSeq:readPoint.commitSeq},
+      continuation:"portable",label:"Authorized research module",closureRequired:true}));
+    assert.equal(checkpoint.status,"succeeded");
+    const issuing=f.request("scope.resume",envelope(f.scope,{reason:"Start the canonical advisor"})),{turn}=f.job();
+    f.db.prepare("UPDATE sobol_control_native_orders SET prepared=1").run();
+    f.tx(releasePreparedActivation(issuing.operationId,catalog));
+    f.tx(admitOfficeNativeTurn(turn));
+    f.db.prepare("INSERT INTO orchestration_v2_projection_threads VALUES (?,?,NULL,NULL)").run(turn.threadId,turn.providerThreadId);
+    f.db.prepare("INSERT INTO orchestration_v2_projection_runs VALUES (?,?,'running',?)").run(turn.threadId,turn.runId,JSON.stringify({activeAttemptId:turn.attemptId}));
+    f.db.prepare("INSERT INTO orchestration_v2_projection_run_attempts VALUES (?,?,?,?,'running')").run(turn.threadId,turn.runId,turn.attemptId,turn.providerThreadId);
+    f.db.prepare("INSERT INTO orchestration_v2_projection_provider_threads VALUES (?,?,'active',NULL,?,?)").run(turn.threadId,turn.providerThreadId,turn.t3ProviderSessionId!,
+      JSON.stringify({providerInstanceId:turn.providerInstanceId,nativeThreadRef:{strength:"strong",nativeId:turn.sessionID}}));
+    const caller={channel:"mcp" as const,threadId:turn.threadId,providerInstanceId:turn.providerInstanceId,registryCredentialId:turn.mcpCredentialId!};
+    const selector={threadId:turn.threadId,providerInstanceId:turn.providerInstanceId,providerSessionId:turn.t3ProviderSessionId};
+    const provision=(op:string,s:Scope,permissions:string[])=>f.tx(provisionProgram("owner",{op,scope:s,requestId:randomUUID(),target:selector,
+      expected:{policyRevision:expected(s).policyRevision},permissions},new Set(catalog.keys())));
+    const command=(op:Parameters<typeof officeProgram>[1],args:unknown,who:typeof caller|typeof owner=caller)=>
+      JSON.parse(JSON.stringify(f.tx(officeProgram(who,op,args,catalog))));
+    const denied=(op:()=>unknown)=>assert.throws(op,(err:unknown)=>(err as {code?:string}).code==="FORBIDDEN");
+    denied(()=>command("events.read",live(research)));
+    denied(()=>provision("control.grant",f.scope,["sobol:read"]));
+    denied(()=>provision("control.grant",research,[sobolOperation("result.transfer")!.neededPermission]));
+    const rights=["sobol:history:read","sobol:read","sobol:branch:fork","sobol:budget:allocate"];
+    if(!assigned){denied(()=>provision("control.grant",research,rights));return;}
+    provision("control.grant",research,rights);
+    assert.ok(command("events.read",live(research)).data);
+    denied(()=>command("events.read",live(sibling)));
+    const fork={checkpointRef:{id:checkpoint.resultRef.id,digest:checkpoint.resultRef.digest},initialState:"paused",continuation:"portable"};
+    const foreign=command("organization.create",{requestId:randomUUID(),expected:{policyRevision:expected(research).policyRevision},
+      args:{name:"Independent organization",initialState:"paused",advisorDefinitionRef:{id:"other",digest:"sha256:"+"a".repeat(64)}}},owner);
+    denied(()=>provision("control.grant",foreign.resultRef.scope,["sobol:read"]));
+    const inherited=command("branch.fork",envelope(research,{...fork,name:"Owner sibling"}),owner).resultRef.scope;
+    denied(()=>provision("control.grant",inherited,["sobol:read"]));
+    const issued=command("branch.fork",envelope(research,{...fork,name:"Advisor experiment"}));
+    assert.equal(issued.status,"succeeded");
+    const child=issued.resultRef.scope;
+    denied(()=>command("organization.get",live(child)));
+    provision("control.grant",child,["sobol:read","sobol:control","sobol:budget:allocate","sobol:branch:configure",
+      "sobol:model:select:"+nativeSelectionId(selection)]);
+    assert.ok(command("organization.get",live(child)).data);
+    denied(()=>command("scope.pause",envelope(child,{reason:"The owner did not authorize pause"})));
+    assert.equal(command("branch.configure",envelope(child,{targetBranchId:child.branchId,modelId:nativeSelectionId(selection)})).status,"succeeded");
+    const transfer={sourceScope:research,targetScope:child,sourceBudgetId:stored.resultRef.id,sourceBudgetRevision:1,
+      targetExpected:expected(child),amount:{tokens:50,money:null,wallTimeMs:null}};
+    denied(()=>command("budget.allocate",envelope(research,{...transfer,sourceBudgetId:instanceId(graph.namespace,base.key)})));
+    assert.equal(command("budget.allocate",envelope(research,{...transfer,amount:{tokens:51,money:null,wallTimeMs:null}})).error.code,"INSUFFICIENT_BUDGET");
+    assert.equal(command("budget.allocate",envelope(research,transfer)).status,"succeeded");
+    provision("control.revoke",research,["sobol:branch:fork"]);
+    denied(()=>command("organization.get",live(child)));
+    provision("control.grant",research,["sobol:branch:fork"]);
+    denied(()=>command("organization.get",live(child)));
+    provision("control.grant",child,["sobol:read"]);
+    assert.ok(command("organization.get",live(child)).data);
+    f.db.prepare("UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id=?").run(turn.runId);
+    assert.throws(()=>command("organization.get",live(child)),(err:unknown)=>(err as {code?:string}).code==="BINDING_STALE");
+  } finally { f.db.close(); }
 });

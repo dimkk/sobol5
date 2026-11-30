@@ -131,3 +131,15 @@ jobs:
           path: ${{ runner.temp }}/public/
           retention-days: 30
           if-no-files-found: error
+
+  receive-browser:
+    if: ${{ inputs.subject != '' }}
+    needs: reviewer-controls
+    uses: ./.github/workflows/h2-installed-mcp-browser.yml
+    with:
+      source: ${{ inputs.source }}
+      subject: ${{ inputs.subject }}
+      manifest: ${{ inputs.manifest }}
+      runtime: ${{ inputs.runtime }}
+      generation: ${{ inputs.generation }}
+      extractor: ${{ inputs.extractor }}

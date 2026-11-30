@@ -2,9 +2,11 @@
 import base64
 import hashlib
 import json
+import re
 from pathlib import Path
 import subprocess
 import time
+import urllib.error
 import urllib.request
 
 from advisor_scenario import native_office_actor
@@ -25,6 +27,17 @@ def amount(n):
 def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,standard,specs):
     http=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
     owner=administrative_token(origin,secret,http)
+    def provision(command):
+        try:
+            return owner_command(origin,owner,http,command)
+        except urllib.error.HTTPError as exc:
+            try:
+                code=json.loads(exc.read(1024)).get("error")
+            except (ValueError,AttributeError):
+                code=None
+            if not isinstance(code,str) or not re.fullmatch(r"[A-Z_]{2,64}|owner_authorization_required|organization_command_rejected",code):
+                code="unknown"
+            raise AssertionError(f"owner operation {command['op']} returned HTTP {exc.code} ({code})") from exc
     identity=lambda selection:"t3."+hashlib.sha256(canonical(["opencode",selection])).hexdigest()
     selections=[identity(witness.selection),identity(witness.alternate_selection)]
     by_op={row["operation"]:row for row in specs}
@@ -55,9 +68,9 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
             return domain("Command",by_tool[tool]["operation"],payload)
     criteria={"items":[{"id":"separate","description":"Retain the verified two-client tally.",
                "verification":{"kind":"test","instruction":"Verify two independent clients after a Node restart."},"required":True}]}
-    def draft(scope,title,who,description):
+    def draft(scope,title,who,description,parent=None):
         return write("workOrder.create",scope,{"title":title,"description":witness.prompt+" "+description,
-               "priority":"normal","assigneeId":who,"parentWorkOrderId":None,"criteria":{"kind":"draft","draft":criteria}})["resultRef"]["id"]
+               "priority":"normal","assigneeId":who,"parentWorkOrderId":parent,"criteria":{"kind":"draft","draft":criteria}})["resultRef"]["id"]
     fixture=json.loads(Path(__file__).with_name("organization.fixture.v1.json").read_bytes())
     opened=domain("Command","organization.create",{"requestId":request_id(),"expected":{"policyRevision":1},
            "args":{"name":fixture["organization"]["name"],"initialState":"paused","advisorDefinitionRef":{
@@ -74,32 +87,59 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
             "projectId":standard["nativeProject"],"defaultModelSelection":{"instanceId":"opencode","model":witness.selection}})
     study={**scope,"rootId":ids["research"]}
     advisor_order=draft(scope,"Coordinate authorized research fork",ids["advisor"],"Only use the specifically issued Office permissions.")
-    original=owner_command(origin,owner,http,{"op":"control.fund","scope":scope,"expected":branch_expected(read,scope),
-           "requestId":request_id(),"amount":amount(100000),"tariff":{"inputTokenMinorUnits":1,"outputTokenMinorUnits":4},
+    pricing=fixture["pricing"]
+    def tariff(alias):
+        rates=pricing["ratesPerToken"][alias]
+        return {"inputTokenMinorUnits":rates["inputMinorUnits"],"outputTokenMinorUnits":rates["outputMinorUnits"]}
+    price_card={**tariff("inert"),"modelRates":{selections[0]:tariff("inert"),selections[1]:tariff("inert-alt")}}
+    original=provision({"op":"control.fund","scope":scope,"expected":branch_expected(read,scope),
+           "requestId":request_id(),"amount":amount(pricing["rootBudgetMinorUnits"]),"tariff":price_card,
            "authorizationRef":{"id":"seed-8017","digest":"sha256:"+hashlib.sha256(b"authorized 8017").hexdigest()}})
-    wallet=write("budget.allocate",scope,{"sourceScope":scope,"targetScope":study,"sourceBudgetId":original["budgetId"],
-           "sourceBudgetRevision":original["budgetRevision"],"targetExpected":branch_expected(read,study),"amount":amount(20000)})
+    root_revision=original["budgetRevision"]
+    def allocate_root(target,units):
+        nonlocal root_revision
+        allocated=write("budget.allocate",scope,{"sourceScope":scope,"targetScope":target,"sourceBudgetId":original["budgetId"],
+                "sourceBudgetRevision":root_revision,"targetExpected":branch_expected(read,target),"amount":amount(units)})
+        root_revision+=1
+        return allocated
+    wallet=allocate_root(study,pricing["experimentAllocationMinorUnits"])
     product_scope={**scope,"rootId":ids["product"]}
-    product_work=draft(product_scope,"Advance the neighboring product module",ids["builder"],"Retain the obligation while research is replayed.")
     keeper_order=draft(product_scope,"Coordinate the independent product change",ids["keeper_product"],"Submit the authorized factual update.")
-    keeper_self={**scope,"rootId":keeper_order,"extent":"self"}
-    write("scope.pause",keeper_self,{"reason":"Start the product guardian only after the research checkpoint"})
+    keeper_scope={**product_scope,"rootId":keeper_order}
+    product_work=draft(keeper_scope,"Advance the neighboring product module",None,
+                       "Retain the pending product obligation while research is replayed.",parent=keeper_order)
+    advisor_self={**scope,"rootId":advisor_order,"extent":"self"}
+    write("scope.pause",advisor_self,{"reason":"Start the advisor only after the owner completes the read-only replay"})
     write("scope.pause",{**scope,"rootId":product_work,"extent":"self"},{"reason":"Keep the factual neighboring work pending"})
-    def begin():
-        return write("scope.resume",scope,{"reason":"Start the sole registered canonical advisor under the original research authorization"})
-    with native_office_actor(args,origin,secret,database,witness,scope,"advisor",
-           assignment={"scope":scope,"workOrderId":advisor_order,"start":begin}) as actor:
-        primary=draft(study,"Investigate the shared tally",ids["researcher_a"],"Study the retained application and its frozen behavior.")
-        source_local={**scope,"rootId":primary,"extent":"self"}
-        write("scope.pause",source_local,{"reason":"Prepare the isolated immutable research input"})
-        source_bytes=Path(__file__).with_name("shared-canvas.mjs").read_bytes()
-        staged=owner_command(origin,owner,http,{"op":"control.stageInput","scope":study,"workOrderId":primary,
-               "requestId":request_id(),"expected":branch_expected(read,study),"reviewInputPath":"app.mjs",
-               "files":[{"path":"app.mjs","executable":False,"contentBase64":base64.b64encode(source_bytes).decode()}]})
-        steps=[{"id":"independent-result","text":"Check the two-client application.","verify":"Use independent persisted identities after restart."}]
-        authored=write("plan.set",study,{"workOrderId":primary,"basedOnPlanVersion":None,"steps":steps})
+    allocate_root({**scope,"rootId":advisor_order},20000)
+    allocate_root({**scope,"rootId":keeper_order},4000)
+    primary=draft(study,"Investigate the shared tally",ids["researcher_a"],"Study the retained application and its frozen behavior.")
+    source_local={**scope,"rootId":primary,"extent":"self"}
+    write("scope.pause",source_local,{"reason":"Prepare the isolated immutable research input"})
+    allocate_root({**study,"rootId":primary},12000)
+    source_bytes=Path(__file__).with_name("shared-canvas.mjs").read_bytes()
+    staged=provision({"op":"control.stageInput","scope":study,"workOrderId":primary,
+           "requestId":request_id(),"expected":branch_expected(read,study),"reviewInputPath":"app.mjs",
+           "files":[{"path":"app.mjs","executable":False,"contentBase64":base64.b64encode(source_bytes).decode()}]})
+    steps=[{"id":"independent-result","text":"Check the two-client application.","verify":"Use independent persisted identities after restart."}]
+    authored=write("plan.set",study,{"workOrderId":primary,"basedOnPlanVersion":None,"steps":steps})
+    def total_limit(projection):
+        amounts=[group["limit"]["money"] for group in projection["data"]["groups"] if group["limit"]]
+        if any(not value or value["currency"]!=pricing["currency"] for value in amounts):
+            raise AssertionError("the scoped wallet has an unexpected currency or unknown measure")
+        return sum(value["minorUnits"] for value in amounts)
+    funded=read("resources.get",scope)
+    total=total_limit(funded)
+    if total!=pricing["rootBudgetMinorUnits"]:
+        raise AssertionError("scoped research allowances changed the single opening authorization")
+    args.verified.append({"phase":"seed-8017-scoped-funding","opening":original["budgetId"],"commitSeq":funded["readPoint"]["commitSeq"],
+                          "currency":pricing["currency"],"totalLimits":total,"researchAllowance":wallet["resultRef"]["id"]})
+    def begin_keeper():
+        return write("scope.resume",scope,{"reason":"Start the product guardian while the funded research remains paused"})
+    with native_office_actor(args,origin,secret,database,witness,product_scope,"coordinator",
+            assignment={"scope":product_scope,"workOrderId":keeper_order,"start":begin_keeper}) as keeper:
         key=request_id()
-        defined=owner_command(origin,owner,http,{"op":"put","branch":scope["branchId"],"request":request_id(),
+        defined=provision({"op":"put","branch":scope["branchId"],"request":request_id(),
                      "expected":branch_expected(read,scope)["branchRevision"],"entity":{"key":key,"parent":instance_key(ids["research"]),
                      "kind":"instruction","text":"Retain both clients and their persisted identities when comparing the experiment.",
                      "links":[],"refs":[]}})
@@ -108,30 +148,38 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
         checkpoint=write("checkpoint.create",study,{"fromReadPoint":point,"label":"Seed 8017 research complete scope",
                               "continuation":"portable","closureRequired":True})
         ref={k:checkpoint["resultRef"][k] for k in ("id","digest")}
+        args.verified.append({"phase":"research-portable-checkpoint","scenarioId":"E2E-02","stepId":"S02",
+                              "surface":"api","coverage":"operation_and_assertions","readPoint":point,"receipt":checkpoint})
         source_data=members(study,point)
         before_neighbor=read("entity.get",product_scope,point,{"entityId":product_work})["data"]
-        def begin_keeper():
-            return write("scope.resume",keeper_self,{"reason":"Commit one factual change through the product guardian"})
-        with native_office_actor(args,origin,secret,database,witness,product_scope,"coordinator",
-                assignment={"scope":product_scope,"workOrderId":keeper_order,"start":begin_keeper}) as keeper:
-            keeper.grant(product_scope,[by_op["workOrder.update"]["neededPermission"]])
-            new_title="Product obligation advanced after the frozen research cut"
-            updated=keeper.call("workOrder.update",envelope(product_scope,{"workOrderId":product_work,"title":new_title}))
-            if updated["status"]!="succeeded" or updated["commitSeq"]<=point["commitSeq"]:
-                raise AssertionError("the product guardian did not advance the neighboring live module")
-        if (read("entity.get",product_scope,point,{"entityId":product_work})["data"]!=before_neighbor or
-                read("entity.get",product_scope,arguments={"entityId":product_work})["data"]["entity"]["title"]!=new_title):
-            raise AssertionError("the neighboring module did not diverge from its immutable historical projection")
-        args.verified.append({"phase":"neighbor-advanced-after-research-cut","scenarioId":"E2E-02","stepId":"S03",
-                              "surface":"mcp_native","coverage":"operation_and_assertions","keeper":keeper.settlement,"receipt":updated})
-        history={"scope":study,"studyMember":ids["researcher_a"],"at":point["commitSeq"],"expectedNodes":source_data}
-        before_replay=len(witness.request_digests)
-        with owner_browser(args,origin,secret,historical=history) as view:
-            replay=receive(view)["replay"]
-            if view.wait(timeout=40) or not replay.get("completed") or len(witness.request_digests)!=before_replay:
-                raise AssertionError("replaying the historical research cut produced side effects or failed factual UI checks")
-        args.verified.append({"phase":"physical-fixed-research-replay","scenarioId":"E2E-02","stepId":"S05","surface":"office",
-                              "coverage":"partial","physicalRequestDelta":len(witness.request_digests)-before_replay,"report":replay})
+        keeper.grant(keeper_scope,[by_op["workOrder.update"]["neededPermission"]])
+        new_title="Product obligation advanced after the frozen research cut"
+        updated=keeper.call("workOrder.update",envelope(keeper_scope,{"workOrderId":product_work,"title":new_title}))
+        if updated["status"]!="succeeded" or updated["commitSeq"]<=point["commitSeq"]:
+            raise AssertionError("the product guardian did not advance the neighboring live module")
+    if (read("entity.get",product_scope,point,{"entityId":product_work})["data"]!=before_neighbor or
+            read("entity.get",product_scope,arguments={"entityId":product_work})["data"]["entity"]["title"]!=new_title):
+        raise AssertionError("the neighboring module did not diverge from its immutable historical projection")
+    args.verified.append({"phase":"neighbor-advanced-after-research-cut","scenarioId":"E2E-02","stepId":"S03",
+                          "surface":"mcp_native","coverage":"operation_and_assertions","keeper":keeper.settlement,"receipt":updated})
+    history={"scope":study,"studyMember":ids["researcher_a"],"at":point["commitSeq"],"expectedNodes":source_data}
+    before_replay=len(witness.request_digests)
+    with owner_browser(args,origin,secret,historical=history) as view:
+        replay=receive(view)["replay"]
+        if view.wait(timeout=40) or not replay.get("completed") or len(witness.request_digests)!=before_replay:
+            raise AssertionError("replaying the historical research cut produced side effects or failed factual UI checks")
+    l1=next(level for level in replay["levels"] if level["label"]=="L1" and level["root"] is None)
+    l1_shot=next(shot for shot in replay["shots"] if shot["name"]=="replay-L1-3d")
+    if replay["at"]!=point["commitSeq"] or not l1["draws"] or not l1["rooms"]:
+        raise AssertionError("the physical L1 Claw3D view did not retain the requested research cut")
+    args.verified.append({"phase":"physical-fixed-research-selection","scenarioId":"E2E-02","stepId":"S04",
+                          "surface":"office","coverage":"operation_and_assertions","readPoint":point,"level":l1,"screenshot":l1_shot})
+    args.verified.append({"phase":"physical-fixed-research-replay","scenarioId":"E2E-02","stepId":"S05","surface":"office",
+                          "coverage":"partial","physicalRequestDelta":len(witness.request_digests)-before_replay,"report":replay})
+    def begin_advisor():
+        return write("scope.resume",advisor_self,{"reason":"Start this funded advisor after the observable product mutation and replay"})
+    with native_office_actor(args,origin,secret,database,witness,scope,"advisor",
+            assignment={"scope":scope,"workOrderId":advisor_order,"start":begin_advisor}) as actor:
         source_by_id={row["id"]:row for row in source_data}
         strategy_origin=next(row["originId"] for row in source_data if row["kind"]=="instruction" and instance_key(row["id"])==key)
         policy=read("capabilities.get",study)["data"]["policyRevision"]
@@ -158,6 +206,9 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
         if (sum(b["name"]=="experiment/model-b" for b in branches)!=1 or
                 members(study)!=source_before):
             raise AssertionError("retry created another branch or mutated the source")
+        args.verified.append({"phase":"advisor-recovers-committed-fork","scenarioId":"E2E-02","stepId":"S09",
+                              "surface":"mcp_native","coverage":"operation_and_assertions","queried":known,"retried":recovered,
+                              "recoveredBranches":1,"nativeCalls":actor.calls[-2:]})
         if read("resources.get",child)["data"]["groups"]:
             raise AssertionError("the newly forked research scope inherited active funds")
         from office_mcp_scenario import assert_denied
@@ -182,16 +233,21 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
         actor.grant(child,rights)
         configured=actor.call("branch.configure",envelope(child,{"targetBranchId":child["branchId"],"modelId":selections[1],
                                          "strategyRef":{"id":strategy["id"],"digest":"sha256:"+defined["digest"].removeprefix("sha256:")}}))
+        if configured["status"]!="succeeded":
+            raise AssertionError("the advisor could not configure its fresh authorized experiment")
+        args.verified.append({"phase":"advisor-configures-fresh-fork","scenarioId":"E2E-02","stepId":"S10","surface":"mcp_native",
+                              "coverage":"operation_and_assertions","model":selections[1],"strategy":strategy["id"],"receipt":configured})
         allocated=actor.call("budget.allocate",envelope(study,{"sourceScope":study,"targetScope":child,
                   "sourceBudgetId":wallet["resultRef"]["id"],"sourceBudgetRevision":1,
                   "targetExpected":branch_expected(read,child),"amount":amount(20000)}))
-        if configured["status"]!="succeeded" or allocated["status"]!="succeeded":
-            raise AssertionError("native advisor did not retain both branch configuration and preauthorized allocation")
-        # Parent research dashboard has no free allocation left. Its own native
-        # source task receives an explicitly independent scoped authorization.
-        owner_command(origin,owner,http,{"op":"control.fund","scope":{**study,"rootId":primary},"requestId":request_id(),
-                "expected":branch_expected(read,study),"amount":amount(12000),"tariff":{"inputTokenMinorUnits":1,"outputTokenMinorUnits":4},
-                "authorizationRef":{"id":"source-8017","digest":"sha256:"+hashlib.sha256(b"source research 8017").hexdigest()}})
+        if allocated["status"]!="succeeded":
+            raise AssertionError("the advisor did not retain the preauthorized research allocation")
+        source_funds,child_funds=read("resources.get",scope),read("resources.get",child)
+        child_limit=total_limit(child_funds)
+        if child_limit!=pricing["experimentAllocationMinorUnits"] or total_limit(source_funds)+child_limit!=pricing["rootBudgetMinorUnits"]:
+            raise AssertionError("cross-branch funding created or lost part of the original authorization")
+        args.verified.append({"phase":"conserved-research-funding","scenarioId":"E2E-02","stepId":"S11","surface":"mcp_native",
+                              "coverage":"operation_and_assertions","receipt":allocated,"source":source_funds,"child":child_funds})
         args.verified.append({"phase":"native-advisor-configures-portable-fork","sourceCut":point,"child":child,
               "checkpoint":ref,"plan":authored["operationId"],"workspaceTree":staged["tree"],"calls":list(actor.calls),
               "childOpening":allocated["resultRef"],"sourceWalletXTS":20000})
@@ -228,9 +284,12 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
         def approve_main(row):
             if build_calls and not main_approvals:
                 approve_bounded_command(args,origin,secret,row,"mkdir -p results && cp app.mjs results/app.mjs",main_approvals)
+        from physical_request_witness import PhysicalRequestWitness
+        main_wire=PhysicalRequestWitness(database,primary,witness,[])
+        alternate_wire=PhysicalRequestWitness(database,alternate,witness,[])
         race=overlap_and_pause(witness,database,primary,alternate,
               lambda:domain("Command","scope.resume",source_start),lambda:actor.call("scope.resume",alternate_start),
-              prepare_obligation_and_pause,paused,handler,approve_main)
+              prepare_obligation_and_pause,paused,handler,approve_main,main_wire,alternate_wire)
         args.verified.append(race)
         if len(build_calls)!=2 or "outcomeSha256" not in build_calls[-1] or not follow:
             raise AssertionError("main build or the funded child obligation was not observed across the pause")
@@ -239,15 +298,25 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
         # Preserve the observed old order and its late response. Only the new,
         # independently funded obligation may enter the worker after reopening.
         write("scope.pause",{**child,"rootId":alternate,"extent":"self"},{"reason":"Fence the old interrupted native attempt"})
-        child_good=owner_command(origin,owner,http,{"op":"control.stageInput","scope":child,"workOrderId":follow,
+        child_good=provision({"op":"control.stageInput","scope":child,"workOrderId":follow,
             "requestId":request_id(),"expected":branch_expected(read,child),"reviewInputPath":"app.mjs",
             "files":[{"path":"app.mjs","executable":False,"contentBase64":base64.b64encode(source_bytes).decode()}]})
         child_plan=read("plan.get",child,arguments={"workOrderId":follow})["data"]
+        resumed_wire=PhysicalRequestWitness(database,follow,witness,[])
         next_job,child_artifact=build_result(args,origin,secret,database,witness,child,follow,child_plan,
             lambda:write("scope.resume",child,{"reason":"Complete the pre-funded pending research with its remaining amount"}),
-            read,source_bytes,"b")
+            read,source_bytes,"b",resumed_wire)
         if next_job["thread"] in (race["source"]["thread"],race["child"]["thread"]) or next_job["model"]!=witness.alternate_selection:
             raise AssertionError("continued experiment reused an old session or the wrong model")
+        wire_prices={"main":main_wire.verify(fixture),
+                     "pausedExperiment":alternate_wire.verify(fixture,model_alias="inert-alt",request_count=1,
+                                     allow_unsettled=True,expected_model=witness.alternate_selection),
+                     "resumedExperiment":resumed_wire.verify(fixture,model_alias="inert-alt",expected_model=witness.alternate_selection)}
+        cumulative=read("resources.get",child)
+        if total_limit(cumulative)!=child_limit:
+            raise AssertionError("the resumed research received a renewed allowance")
+        args.verified.append({"phase":"measured-branch-physical-costs","scenarioId":"E2E-02","stepId":"S17","surface":"api",
+                              "coverage":"partial","organizationLimit":total,"childResources":cumulative,"wireRequests":wire_prices})
         # The review module is outside the forked research subtree. Provision the
         # experiment's own reviewer from the fixture definition under its remapped root.
         definition=next(e for e in fixture["organization"]["nodes"] if e["alias"]=="reviewer_b")
