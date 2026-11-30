@@ -78,7 +78,8 @@ jobs:
       - name: Native T3 SQLite binding and reservation tests
         run: |
           cd "$RUNNER_TEMP/source/t3"
-          node --test apps/server/src/sobol/admission.test.ts
+          node --test apps/server/src/sobol/admission.test.ts apps/server/src/sobol/semanticHistory.test.ts
+          pnpm --filter t3 exec vp test run --config ../../vite.config.ts src/orchestration-v2/ProjectionMaintenance.test.ts -t 'retains Sobol history'
           pnpm --filter t3 exec vp test run --config ../../vite.config.ts src/sobol/modelAdmission.test.ts
       - name: Install OpenCode dependencies
         run: |
