@@ -72,7 +72,9 @@ try {
     await page.goto(origin + "/api/auth/session");
     const { captureHistoricalReplay } = await import("./office_historical_replay.mjs");
     const evidence=await captureHistoricalReplay({browser,context,origin,...historicalReplay,
-      outputDirectory:dirname(screenshotPath)+"/historical-replay",ownerRpc:async(tag,payload)=>{
+      outputDirectory:dirname(screenshotPath)+"/historical-replay",
+      onSelection:historicalReplay.reportSelection?selection=>send({historicalSelection:selection}):undefined,
+      ownerRpc:async(tag,payload)=>{
         const exit=await ownerRpc(page,tag,payload);
         assert.equal(exit._tag,"Success");
         return exit.value;
