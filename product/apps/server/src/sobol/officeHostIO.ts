@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-export class OfficeHostIOError extends Schema.TaggedError<OfficeHostIOError>()("OfficeHostIOError", {
+export class OfficeHostIOError extends Schema.TaggedError<OfficeHostIOError, { readonly brand: unique symbol }>()("OfficeHostIOError", {
   operation: Schema.String,
   cause: Schema.Defect(),
 }) {}
