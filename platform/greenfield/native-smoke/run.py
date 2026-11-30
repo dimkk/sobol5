@@ -161,7 +161,10 @@ def check(args):
         require(subprocess.check_output([binpath, "--version"], text=True).strip() == version,
                 "toolchain version mismatch: " + version)
     repair = None
-    if args.audit_output:
+    if args.delegated_siblings:
+        from delegated_siblings import LevelModel, SiblingTrial
+        local_model = LevelModel("right")
+    elif args.audit_output:
         sys.path.insert(0, str(HERE.parent/"acceptance"/"audit-pilot"/"native"))
         import audit_trial as repair
         local_model = repair.AuditModel(args.audit_output)
@@ -192,12 +195,13 @@ def check(args):
         thread = str(uuid.uuid4())
         graph = None
         graph_scope = None
+        siblings = SiblingTrial(control,args.delegated_siblings) if args.delegated_siblings else None
         if args.graph_product:
             from graph_product import Product
             graph = Product(control, base, model.output)
             graph_scope = cleanup.enter_context(contextlib.ExitStack())
         scope = repair.prepare(model, work) if repair else worker_probe.retained(work, args.observe)
-        binding = cleanup.enter_context(scope) if model.build and not args.organization_fork and not graph else None
+        binding = cleanup.enter_context(scope) if model.build and not args.organization_fork and not graph and not siblings else None
         worker_id = binding[0] if binding else secrets.token_hex(32)
         intent = {"commandId": str(uuid.uuid4()), "workOrderId": work, "threadId": thread,
                   "providerInstanceId": "opencode", "generation": 1, "workerId": worker_id,
@@ -269,6 +273,9 @@ def check(args):
             env["SOBOL_ORG_SEALS_DIR"] = str(control/"seals")
             env["SOBOL_ORG_GIT_DIR"] = str(git_dir)
             env["SOBOL_ORG_WORKSPACE_RECEIPT"] = str(control / "child.receipt")
+        if siblings:
+            env["SOBOL_ORG_GIT_DIR"] = str(siblings.repo)
+            env["SOBOL_VERIFIER_PUBLIC_KEY"] = str(siblings.public)
         if graph:
             env.update(graph.env())
         if args.record_plan:
@@ -331,6 +338,26 @@ def check(args):
                         time.sleep(0.5)
                 else:
                     raise TimeoutError("T3 did not finish its startup migrations")
+                if siblings:
+                    siblings.prepare(cleanup,origin,bearer,model,env,cli,base/"userdata"/"settings.json")
+                    os.killpg(server.pid,signal.SIGTERM)
+                    server.wait(timeout=25)
+                    server = launch()
+                    for _ in range(180):
+                        require(server.poll() is None,"T3 exited while loading delegated orders")
+                        try:
+                            if siblings.call("view")["branch"] == "physical-studio": break
+                        except (OSError,urllib.error.URLError):
+                            time.sleep(.5)
+                    else:
+                        raise TimeoutError("T3 did not reload delegated provider grants")
+                    writer = server.pid
+                    data = siblings.execute(node,t3,base,env,entered,verify_db)
+                    require(server.pid==writer and server.poll() is None,"native writer changed between turns")
+                    data["writerPid"] = writer
+                    return {"delegation":data,"sources":provenance,"executables":{
+                        "t3":{"type":"node-bundle","entrySHA256":file_hash(t3_entry)},
+                        "opencode":{"type":"compiled-binary","entrySHA256":file_hash(oc_entry),"version":version}}}
                 if graph:
                     work = graph.start(origin, bearer, model.name if args.local_model_dir else "inert")
                     binding = graph_scope.enter_context(repair.prepare(model, work, graph))
@@ -525,6 +552,7 @@ def main():
     parser.add_argument("--organization-fork", action="store_true", help="fork an order, materialize its exact workspace in a new worker and run the alternate loopback model")
     parser.add_argument("--organization-cpu-model-dir", type=Path, help="qualify a real locally pinned model in a separate fork")
     parser.add_argument("--organization-parallel", action="store_true", help="exercise concurrent original and child native turns under a single T3 writer")
+    parser.add_argument("--delegated-siblings",type=Path,help="qualify two physical native children, their signed levels and parent settlement under one writer")
     parser.add_argument("--audit-output", type=Path, help="produce and repair the synthetic X1 audit pair in a new output directory")
     args = parser.parse_args()
     if args.scoped_line_edit and not args.local_model_dir:
@@ -541,6 +569,10 @@ def main():
         args.organization_fork = True
     if args.organization_fork and (args.negative_only or args.observe or args.record_plan or args.repair_output):
         parser.error("--organization-fork requires a retained worker and its dedicated continuation fixture")
+    if args.delegated_siblings:
+        if args.audit_output or args.negative_only or args.organization_fork or args.observe or args.repair_output or not args.t3_bundle or not args.opencode_bin:
+            parser.error("--delegated-siblings requires both compiled runtimes and its two dedicated workers")
+        args.record_plan = True
     if args.audit_output:
         if args.negative_only or args.observe or args.repair_output or args.organization_fork or args.local_model_dir or not args.t3_bundle or not args.opencode_bin:
             parser.error("audit qualification requires one fresh native worker and both compiled runtimes")
@@ -551,7 +583,7 @@ def main():
         args.observe = args.record_plan = True
     if args.observe and args.negative_only:
         parser.error("--observe requires the retained worker")
-    result = {"schema": 1, "scope": "native-synthetic-audit-turn" if args.audit_output else "native-open-weight-tally" if args.local_model_dir else "native-organization-parallel" if args.organization_parallel else "native-organization-fork-turn" if args.organization_fork else "native-a2-repair-turn" if args.repair_output else "native-a2-plan-turn" if args.record_plan else "native-a1-negative-control" if args.negative_only else "native-a1-retained-worker", "pins": {"t3": T3_PIN, "opencode": OC_PIN}}
+    result = {"schema": 1, "scope": "native-delegated-sibling-turns" if args.delegated_siblings else "native-synthetic-audit-turn" if args.audit_output else "native-open-weight-tally" if args.local_model_dir else "native-organization-parallel" if args.organization_parallel else "native-organization-fork-turn" if args.organization_fork else "native-a2-repair-turn" if args.repair_output else "native-a2-plan-turn" if args.record_plan else "native-a1-negative-control" if args.negative_only else "native-a1-retained-worker", "pins": {"t3": T3_PIN, "opencode": OC_PIN}}
     try:
         result.update(check(args))
         result["status"] = "PASS"

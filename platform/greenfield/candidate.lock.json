@@ -138,9 +138,13 @@
         {
           "path": "patches/t3/0014-scoped-source-line-edit.patch",
           "sha256": "e05420958793a792a1c35ceeb294aabb1c196be72f30486904e756f1531a412f"
+        },
+        {
+          "path": "patches/t3/0015-parent-agreement.patch",
+          "sha256": "7464d26ec4505a593bf592411f16052a1487ee8da712d92d3dd22a23059628f2"
         }
       ],
-      "patchedTree": "74d314c4945570615e0b055e81ee4cb3d9d61a7b"
+      "patchedTree": "5a0d18d98cf21dcfb39a8326ae804191ffae3b36"
     },
     "opencode": {
       "url": "https://github.com/anomalyco/opencode.git",

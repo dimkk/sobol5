@@ -1,0 +1,102 @@
+{
+  "schema": "sobol.open-weight-trial-evidence.v1",
+  "date": "2026-11-30",
+  "trial": 3,
+  "sourceCommit": "d57ec37cea58125ddf598ad9007a7abf47ebfb8e",
+  "run": "https://github.com/dimkk/sobol5/actions/runs/46416192446",
+  "producerJob": 141839374000,
+  "independentJob": 141845355947,
+  "model": "qwen3-vl-2b-instruct-q4km",
+  "runtime": "ggml-org/llama.cpp@bf062c60187c94a50aa292ed79fda3e1f0e03ab1",
+  "modelRevision": "52d6c8ffea26cc873ac5ad116f8631268d7eb503",
+  "modelSha256": "089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae",
+  "visionProjectionSha256": "f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82",
+  "originalInteraction": "two clients observed click totals [2,4], target [1,2]",
+  "generationProfile": {
+    "contextTokens": 16384,
+    "editMode": "scoped-line-cas-v1",
+    "outputTokens": 1536
+  },
+  "effectivePhysicalOutputLimits": [
+    1536
+  ],
+  "maximumMeasuredOutputTokens": 279,
+  "modelPlanDigest": "7aa0977723acda20da47d54316021c2edecf1ac4b53346ded410ec6edada025d",
+  "workerActionKinds": [
+    "readSignedVerdict",
+    "readSource",
+    "browser"
+  ],
+  "proposedEdit": {
+    "tool": "replaceLine",
+    "oldMatchesSeed": false,
+    "distinct": false,
+    "withinGrant": false
+  },
+  "modelAttempts": 11,
+  "attemptQuota": 11,
+  "settledAttempts": 11,
+  "inputTokens": 58435,
+  "outputTokens": 565,
+  "inferenceProviderCharge": 0,
+  "modelToolCallsVisibleInLastPhysicalRequest": [
+    "recordPlan",
+    "shell",
+    "shell",
+    "browser_screenshot",
+    "replaceLine",
+    "shell",
+    "shell",
+    "shell",
+    "shell",
+    "shell"
+  ],
+  "physicalRequestsCarryingViewport": 7,
+  "nativeRun": "failed",
+  "terminalOutcome": "All 11 physical attempts were settled. The next native provider request returned HTTP 403.",
+  "productOutcome": "repair",
+  "independentRecheck": "completed",
+  "frozenAfterArtifactAvailable": true,
+  "frozenBeforeArtifact": "ecd37cced6344617972105d085a27100f46efe8cc5b21ac4f089c94ce8266b57",
+  "frozenAfterArtifact": "ecd37cced6344617972105d085a27100f46efe8cc5b21ac4f089c94ce8266b57",
+  "changed": false,
+  "independentEvidence": {
+    "afterRestart": [
+      4,
+      4
+    ],
+    "beforeRestart": [
+      4,
+      4
+    ],
+    "clickTotals": [
+      2,
+      4
+    ],
+    "identitiesDistinct": true,
+    "identitiesStable": true,
+    "viewportChanged": true
+  },
+  "signedDecisions": {
+    "after": "repair",
+    "before": "repair"
+  },
+  "limits": "The model committed a plan, read the signed refusal and source, and received a real screenshot. Its requested replacement proposed identical strings and did not match the authorized original line. The worker recorded only the signed refusal read, source read and screenshot. Later calls repeated the read of the signed refusal. Frozen bytes were unchanged. A fresh evaluation independently exercised both versions and the restart.",
+  "artifacts": [
+    {
+      "name": "local-model-independent-verdicts",
+      "id": 15377242696,
+      "sha256": "d6b2cd4485e99c9203c466f9c847b7476b39cc4f176b94891c5bc65962fb1de1"
+    },
+    {
+      "name": "local-model-product",
+      "id": 15376563190,
+      "sha256": "5324f732785904ac5ce96c914ccde4bab7f8d7724e48dcb850f565fdf395e1b0"
+    },
+    {
+      "name": "local-model-native-receipt",
+      "id": 15376383395,
+      "sha256": "f2bc4a566a86c3f1ad604e266ca6e90a512630ed5118a708a9c4cb2ad3dcd810"
+    }
+  ]
+}

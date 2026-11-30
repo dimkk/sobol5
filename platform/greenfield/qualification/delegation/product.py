@@ -4,6 +4,7 @@ import base64
 from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -60,7 +61,7 @@ def produce(tree, dest, private):
             begin = monotonic_ns()
             worker_command("exec", p["worker"], p["id"], "1", "--", "/bin/sh", "-ec", p["command"])
             return {"key": p["key"], "id": p["id"], "width": p["width"], "worker": p["worker"],
-                    "actionDigest": p["actionDigest"], "beginNs": begin, "endNs": monotonic_ns()}
+                    "actionDigest": p["actionDigest"], "planDigest": p["planDigest"], "beginNs": begin, "endNs": monotonic_ns()}
 
         with ThreadPoolExecutor(max_workers=2) as pool:
             outputs = list(pool.map(execute, permits))
@@ -69,6 +70,9 @@ def produce(tree, dest, private):
         budgets = native("fence")
         for p in outputs:
             p["artifact"] = freeze.freeze_worker(p["worker"], p["id"], "1", dest / "store")
+        native("freeze",[{**p,"manifest":str(dest/"store"/(p["artifact"]+".json"))} for p in outputs])
+        with sqlite3.connect(db) as original, sqlite3.connect(private/"replay.sqlite") as copy:
+            original.backup(copy)
         result = {"format": "sobol.d1.paired-work.v1", "image": image, "outputs": outputs, "closed": budgets}
         (dest / "delivery.json").write_bytes(freeze.canonical(result))
         print(json.dumps(result))
@@ -105,8 +109,12 @@ def evaluate(frozen, dest):
         for job in workers:
             width, solution = JOBS[job["key"]]
             binding = {"workOrderId": job["id"], "generation": 1, "artifact": job["artifact"],
-                       "input": level_input(width), "plan": freeze.sha(b"Generate, freeze, independently solve"),
+                       "input": level_input(width), "plan": freeze.sha(freeze.canonical({"steps":[{
+                           "text":f"Generate the corridor of width {width}",
+                           "verify":"Freeze the exact bytes and independently solve the level"}]})),
                        "criteria": freeze.sha(freeze.canonical(CRITERIA))}
+            if job["planDigest"] != binding["plan"]:
+                raise ValueError("independently expected plan differs from native commitment")
             receipt = verify.issue(frozen / "store", binding, CRITERIA, key)
             if verify.check(frozen / "store", binding, CRITERIA, public, receipt) != "accepted":
                 raise ValueError("independent solver rejected level")

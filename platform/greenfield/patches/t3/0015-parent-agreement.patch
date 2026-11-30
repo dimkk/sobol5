@@ -1,0 +1,516 @@
+diff --git a/apps/server/src/sobol/agreement.ts b/apps/server/src/sobol/agreement.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..b0087c12df1a8f68d23fa200261af7121e2f3274
+--- /dev/null
++++ b/apps/server/src/sobol/agreement.ts
+@@ -0,0 +1,272 @@
++// A parent can finalize its existing allocations only when each actual child
++// has a current signed result. This command writes one ordinary graph decision.
++import { createHash } from "node:crypto";
++import type { DatabaseSync } from "node:sqlite";
++import { isRecord } from "./intent.ts";
++import { fact } from "./reviewProof.ts";
++import {
++  canonical,
++  historicalOrgGraph,
++  instanceId,
++  acceptedBinding,
++  type AcceptedOrgBinding,
++  recordParentAgreement,
++  runOrg,
++  type OrgQuery,
++  type OrgRow,
++} from "./orgTime.ts";
++
++type Program<T> = Generator<OrgQuery, T, OrgRow[]>;
++const hash = (v: unknown) =>
++  createHash("sha256").update(canonical(v)).digest("hex");
++function requireAgreement<T>(v: T): asserts v {
++  if (!v) throw Error("incomplete_or_stale_parent_agreement");
++}
++
++function* decision(
++  c: Record<string, unknown>,
++  cutoff: number,
++): Program<Record<string, unknown>> {
++  const { branch, order, expected, decisions } = c;
++  requireAgreement(
++    typeof branch === "string" &&
++      typeof order === "string" &&
++      typeof expected === "number" &&
++      isRecord(decisions),
++  );
++  const g = yield* historicalOrgGraph(branch, expected);
++  const parent = g.nodes.get(order);
++  requireAgreement(parent?.kind === "order");
++  const parentId = instanceId(g.namespace, order);
++  const allocations = yield {
++    sql: `SELECT g.work_order,g.parent_order,g.lineage,g.state,g.units,g.returned,
++       (SELECT COUNT(*) FROM sobol_model_attempts a WHERE a.work_order_id=g.work_order) AS own
++       FROM sobol_delegation_grants g WHERE g.work_order=? OR g.parent_order=? ORDER BY g.work_order`,
++    params: [parentId, parentId],
++  };
++  const root = allocations.find((r) => r.work_order === parentId),
++    kids = allocations.filter((r) => r.parent_order === parentId);
++  requireAgreement(
++    root &&
++      kids.length > 0 &&
++      kids.length === Object.keys(decisions).length &&
++      allocations.every((r) => r.state === "closed"),
++  );
++  requireAgreement(
++    Number(root.units) ===
++      Number(root.returned) +
++        Number(root.own) +
++        kids.reduce(
++          (total, kid) => total + Number(kid.units) - Number(kid.returned),
++          0,
++        ),
++  );
++  function sameLineage(key: string, row: OrgRow) {
++    const owners: string[] = [];
++    let node = g.nodes.get(key);
++    while (node?.parent !== null && node?.parent !== undefined) {
++      node = g.nodes.get(node.parent);
++      if (node?.kind === "matryoshka")
++        owners.push(instanceId(g.namespace, node.key));
++    }
++    return canonical(owners) === row.lineage;
++  }
++  requireAgreement(sameLineage(order, root));
++  const details = [],
++    links = [],
++    refs = new Map<string, { kind: string; oid: string }>();
++  for (const key of Object.keys(decisions).sort()) {
++    const child = g.nodes.get(key),
++      childId = instanceId(g.namespace, key);
++    const alloc = kids.find((r) => r.work_order === childId);
++    const selected: unknown = decisions[key];
++    requireAgreement(
++      child?.kind === "order" &&
++        alloc &&
++        sameLineage(key, alloc) &&
++        typeof selected === "string",
++    );
++    const [outcome]: OrgRow[] = yield {
++      sql: `SELECT sequence,payload_json,metadata_json FROM orchestration_events WHERE aggregate_kind='sobol'
++        AND event_type='sobol.review.recorded' AND correlation_id=? AND sequence<=? ORDER BY sequence DESC LIMIT 1`,
++      params: [childId, cutoff],
++    };
++    requireAgreement(outcome);
++    const { cmd, proof }: ReturnType<typeof fact> = fact(
++      JSON.parse(String(outcome.payload_json)).record,
++    );
++    requireAgreement(
++      cmd.branch === branch &&
++        cmd.order === key &&
++        cmd.key === selected &&
++        proof.workOrderId === childId &&
++        proof.decision === "accepted" &&
++        JSON.parse(String(outcome.metadata_json)).principal === proof.principal,
++    );
++    const input = child.refs.filter((r) => r.kind === "input");
++    const [latestPlan]: OrgRow[] = yield {
++      sql: `SELECT v.revision,v.digest FROM sobol_plan_versions v
++      JOIN orchestration_command_receipts r ON r.command_id=v.native_command_id
++      WHERE v.work_order_id=? AND v.generation=? AND r.result_sequence<=? ORDER BY v.revision DESC LIMIT 1`,
++      params: [childId, cmd.generation, cutoff],
++    };
++    requireAgreement(
++      input.length === 1 &&
++        input[0]?.oid === cmd.inputOid &&
++        latestPlan?.revision === cmd.expectedPlanRevision &&
++        latestPlan.digest === proof.plan,
++    );
++    const verified: AcceptedOrgBinding = yield* acceptedBinding(
++      g,
++      cmd.result,
++      selected,
++    );
++    requireAgreement(
++      verified.proof.mode === "verified" &&
++        verified.proof.verifiedReceipt === proof.proof &&
++        verified.criteria.key === cmd.criteria &&
++        verified.item.refs.some(
++          (r) => r.kind === "artifact" && r.oid === cmd.artifactOid,
++        ) &&
++        verified.criteria.refs.some(
++          (r) => r.kind === "criteria" && r.oid === cmd.criteriaOid,
++        ),
++    );
++    function nearest(key: string) {
++      let n = g.nodes.get(key);
++      while (n && n.kind !== "order")
++        n = n.parent === null ? undefined : g.nodes.get(n.parent);
++      return n?.key;
++    }
++    requireAgreement(
++      nearest(cmd.result) === key &&
++        nearest(cmd.criteria) === key &&
++        nearest(selected) === key,
++    );
++    for (const [kind, oid] of [
++      ["artifact", cmd.artifactOid],
++      ["criteria", cmd.criteriaOid],
++      ["evidence", cmd.receiptOid],
++      ["input", cmd.inputOid],
++    ] as const)
++      refs.set(kind + ":" + oid, { kind, oid });
++    links.push({ rel: "requires-accepted", to: selected });
++    details.push({
++      order: key,
++      workOrderId: childId,
++      decision: selected,
++      result: cmd.result,
++      sequence: outcome.sequence,
++      receipt: proof.proof,
++      principal: proof.principal,
++      units: alloc.units,
++      charged: Number(alloc.units) - Number(alloc.returned),
++      returned: alloc.returned,
++    });
++  }
++  return {
++    key: "d." + hash(["parent-agreement", parentId]).slice(0, 38),
++    kind: "decision",
++    state: "agreed",
++    parent: order,
++    links,
++    refs: [...refs.values()],
++    text: canonical({
++      format: "sobol.parent-agreement.v1",
++      cutoff,
++      command: c,
++      children: details,
++      units: root.units,
++      returned: root.returned,
++      charged: Number(root.units) - Number(root.returned),
++    }),
++  };
++}
++
++export function* agree(
++  c: Record<string, unknown>,
++): Program<Record<string, unknown>> {
++  const [row] = yield {
++    sql: "SELECT MAX(sequence) AS sequence FROM orchestration_events",
++    params: [],
++  };
++  requireAgreement(row && Number.isSafeInteger(row.sequence));
++  const agreed = yield* decision(c, Number(row.sequence));
++  return yield* recordParentAgreement(
++    String(c.branch),
++    Number(c.expected),
++    agreed,
++  );
++}
++
++export function verifyAgreements(db: DatabaseSync) {
++  const table = (name: string) =>
++    !!db.prepare("SELECT 1 FROM sqlite_schema WHERE name=?").get(name);
++  const registry = table("sobol_delegation_receipts");
++  if (!table("sobol_org_events")) {
++    requireAgreement(
++      !registry ||
++        !db
++          .prepare(
++            "SELECT 1 FROM sobol_delegation_receipts WHERE json_type(reply,'$.agreement') IS NOT NULL LIMIT 1",
++          )
++          .get(),
++    );
++    return;
++  }
++  const rows = db
++    .prepare(
++      `SELECT e.branch,e.rev,e.subject,e.value,v.body FROM sobol_org_events e JOIN sobol_org_versions v
++      ON e.kind='put' AND e.value=v.digest WHERE e.subject GLOB 'd.*' AND json_extract(v.body,'$.state')='agreed'`,
++    )
++    .all();
++  if (!registry) {
++    requireAgreement(rows.length === 0);
++    return;
++  }
++  const seen = new Set<string>();
++  for (const row of rows) {
++    const stored = JSON.parse(String(row.body)),
++      body = JSON.parse(stored.text);
++    const c = body.command;
++    requireAgreement(
++      c.op === "delegation.agree" &&
++        c.branch === row.branch &&
++        c.expected === Number(row.rev) - 1 &&
++        typeof c.request === "string",
++    );
++    const expected = runOrg(db, null, decision(c, body.cutoff));
++    const graph = runOrg(db, null, historicalOrgGraph(c.branch, c.expected));
++    requireAgreement(
++      canonical({
++        ...expected,
++        origin: instanceId(graph.namespace, String(expected.key)),
++      }) === row.body,
++    );
++    const receipt = db
++      .prepare(
++        "SELECT digest,reply FROM sobol_delegation_receipts WHERE request=?",
++      )
++      .get(c.request);
++    requireAgreement(receipt?.digest === hash(c));
++    const reply = JSON.parse(String(receipt.reply));
++    requireAgreement(
++      hash(stored) === row.value &&
++        reply.agreementDigest === row.value &&
++        reply.agreement === row.subject &&
++        reply.at === row.rev &&
++        reply.order === c.order &&
++        reply.branch === c.branch,
++    );
++    seen.add(c.request);
++  }
++  const receipts = db
++    .prepare(
++      "SELECT request FROM sobol_delegation_receipts WHERE json_type(reply,'$.agreement') IS NOT NULL",
++    )
++    .all();
++  requireAgreement(
++    receipts.length === seen.size &&
++      receipts.every((r) => seen.has(String(r.request))),
++  );
++}
+diff --git a/apps/server/src/sobol/delegation.ts b/apps/server/src/sobol/delegation.ts
+index b0969f87ddb109aff82a0ebfb03ffa97ccd005fb..0d19efe17fa93ca8fbacd624f027efea1cf52ab0 100644
+--- a/apps/server/src/sobol/delegation.ts
++++ b/apps/server/src/sobol/delegation.ts
+@@ -1,3 +1,4 @@
++import { agree } from "./agreement.ts";
+ // Finite owner commands. OpenCode remains the only executor of a child's work order.
+ import { createHash } from "node:crypto";
+ import {
+@@ -37,6 +38,7 @@ const operations: Record<string, string[]> = {
+   "delegation.close": ["order"],
+   "delegation.cancel": ["order"],
+   "delegation.inspect": ["order"],
++  "delegation.agree": ["order", "decisions"],
+ };
+ export const delegationSchema = [
+   `CREATE TABLE sobol_delegation_grants(
+@@ -269,7 +271,14 @@ export function* delegationProgram(c: Cmd): Program<Record<string, unknown>> {
+     rev = Number(saved.at);
+     published.push(key);
+   }
+-  if (op === "delegation.close" || op === "delegation.cancel") {
++  let agreement: string | undefined, agreementDigest: string | undefined;
++  if (op === "delegation.agree") {
++    const saved = yield* agree(c);
++    rev = Number(saved.at);
++    agreement = String(saved.key);
++    agreementDigest = String(saved.digest);
++    published.push(agreement);
++  } else if (op === "delegation.close" || op === "delegation.cancel") {
+     requireValue(prior?.state === "active", "inactive delegation");
+     const tree = yield* sql(
+       `WITH RECURSIVE subtree(work,depth) AS (VALUES(?,0) UNION ALL
+@@ -400,6 +409,7 @@ export function* delegationProgram(c: Cmd): Program<Record<string, unknown>> {
+     order: target.key,
+     orderId: target.id,
+     events: published,
++    ...(agreement ? { agreement, agreementDigest } : {}),
+   };
+   yield* sql(
+     "INSERT INTO sobol_delegation_receipts VALUES(?,?,?)",
+diff --git a/apps/server/src/sobol/orgTime.ts b/apps/server/src/sobol/orgTime.ts
+index 2dc16dec4ba68769f9a1a8d0b1e9ccf84a4e81f1..d8fdc5c567ea0e8e3f7fbaf05045ad4591482d61 100644
+--- a/apps/server/src/sobol/orgTime.ts
++++ b/apps/server/src/sobol/orgTime.ts
+@@ -1013,6 +1013,81 @@ function* approve(
+   yield* unique("approvals", saved.digest, canonical(binding));
+   return { ...saved, decisionMode: mode };
+ }
++export type AcceptedOrgBinding = {
++  item: Entity;
++  decision: Entity;
++  proof: Record<string, unknown>;
++  criteria: Entity;
++};
++export function* acceptedBinding(
++  source: Graph,
++  key: string,
++  selected: string,
++): Program<AcceptedOrgBinding> {
++  const item = source.nodes.get(key);
++  const decision = source.nodes.get(selected);
++  if (
++    !item ||
++    item.kind !== "artifact" ||
++    !item.refs.length ||
++    decision?.kind !== "acceptance" ||
++    !decision.text
++  )
++    fail("accepted immutable artifact and its decision required");
++  const [seal] = yield* sql(
++    "SELECT body FROM sobol_org_approvals WHERE digest=?",
++    digest(decision),
++  );
++  if (!seal || seal.body !== decision.text)
++    fail("unattested decision on this installation");
++  const proof = obj(JSON.parse(decision.text));
++  const imported = portableDecisionScope(source, digest(decision));
++  if (proof.mode === "verified" && imported !== null) {
++    const [local] = yield* sql(
++      `SELECT 1 FROM sobol_org_receipts WHERE request GLOB 'sobol.reattest:*'
++         AND json_extract(reply,'$.format')='sobol.portable-review-reattest.v1'
++         AND json_extract(reply,'$.namespace')=? AND json_extract(reply,'$.checkpoint')=?
++         AND json_extract(reply,'$.digest')=? LIMIT 1`,
++      source.namespace,
++      imported,
++      digest(decision),
++    );
++    if (!local) fail("verified result requires reattestation for this branch");
++  }
++  const criteriaLink = decision.links.find(
++    (l) => l.rel === "criteria" && !l.external,
++  );
++  const criteria = criteriaLink ? source.nodes.get(criteriaLink.to) : undefined;
++  if (
++    proof.format !== "sobol.org.acceptance.v1" ||
++    proof.result !== item.origin ||
++    proof.artifactVersion !== digest(item) ||
++    !criteria ||
++    proof.criteria !== criteria.origin ||
++    proof.criteriaVersion !== digest(criteria)
++  )
++    fail("stale decision binding");
++  return { item, decision, proof, criteria };
++}
++export function* recordParentAgreement(
++  branch: string,
++  expected: number,
++  entity: unknown,
++): Program<Reply> {
++  const g = yield* graph(branch),
++    e = parseEntity(entity);
++  if (
++    g.at !== expected ||
++    e.kind !== "decision" ||
++    e.state !== "agreed" ||
++    !/^d\.[0-9a-f]{38}$/.test(e.key) ||
++    g.nodes.has(e.key) ||
++    !e.parent ||
++    g.nodes.get(e.parent)?.kind !== "order"
++  )
++    fail("invalid or finalized parent agreement");
++  return yield* save(g, e);
++}
+ function* mutate(
+   op: string,
+   c: Record<string, unknown>,
+@@ -1188,53 +1263,12 @@ function* mutate(
+       source = yield* graph(from);
+     if (integer(c.sourceAt) !== source.at) fail("stale source revision");
+     if (from === branch) fail("transfer requires distinct branches");
+-    const key = token(c.key),
+-      item = source.nodes.get(key);
+-    const decision = source.nodes.get(token(c.decision));
+-    if (
+-      !item ||
+-      item.kind !== "artifact" ||
+-      !item.refs.length ||
+-      decision?.kind !== "acceptance" ||
+-      !decision.text
+-    )
+-      fail("accepted immutable artifact and its decision required");
+-    const [seal] = yield* sql(
+-      "SELECT body FROM sobol_org_approvals WHERE digest=?",
+-      digest(decision),
+-    );
+-    if (!seal || seal.body !== decision.text)
+-      fail("unattested decision on this installation");
+-    const proof = obj(JSON.parse(decision.text));
+-    const imported = portableDecisionScope(source, digest(decision));
+-    if (proof.mode === "verified" && imported !== null) {
+-      const [local] = yield* sql(
+-        `SELECT 1 FROM sobol_org_receipts WHERE request GLOB 'sobol.reattest:*'
+-         AND json_extract(reply,'$.format')='sobol.portable-review-reattest.v1'
+-         AND json_extract(reply,'$.namespace')=? AND json_extract(reply,'$.checkpoint')=?
+-         AND json_extract(reply,'$.digest')=? LIMIT 1`,
+-        source.namespace,
+-        imported,
+-        digest(decision),
+-      );
+-      if (!local)
+-        fail("verified result requires reattestation for this branch");
+-    }
+-    const criteriaLink = decision.links.find(
+-      (l) => l.rel === "criteria" && !l.external,
++    const key = token(c.key);
++    const { item, decision, proof } = yield* acceptedBinding(
++      source,
++      key,
++      token(c.decision),
+     );
+-    const criteria = criteriaLink
+-      ? source.nodes.get(criteriaLink.to)
+-      : undefined;
+-    if (
+-      proof.format !== "sobol.org.acceptance.v1" ||
+-      proof.result !== item.origin ||
+-      proof.artifactVersion !== digest(item) ||
+-      !criteria ||
+-      proof.criteria !== criteria.origin ||
+-      proof.criteriaVersion !== digest(criteria)
+-    )
+-      fail("stale decision binding");
+     // Results cross as publications. Keep links qualified to their source. They cannot enroll
+     // another order or obligation or make a coincidentally named target into a dependency.
+     const chosen = new Map([[key, item]]),
+@@ -1591,7 +1625,9 @@ export type OrgAdmission = {
+   model?: string;
+   reason?: string;
+ };
+-export function parseInstanceId(id: string): { namespace: string; key: string } | null {
++export function parseInstanceId(
++  id: string,
++): { namespace: string; key: string } | null {
+   const parts = id.split(".");
+   if (parts.length !== 3) return null;
+   const ns = Buffer.from(parts[1]!, "base64url").toString("hex"),
+@@ -1604,7 +1640,9 @@ export function parseInstanceId(id: string): { namespace: string; key: string }
+     return null;
+   return { namespace: ns, key };
+ }
+-function* resolveInstance(id: string): Program<{ branch: string; key: string } | null> {
++function* resolveInstance(
++  id: string,
++): Program<{ branch: string; key: string } | null> {
+   const instance = parseInstanceId(id);
+   if (!instance) return null;
+   const [row] = yield* sql(
+@@ -1758,7 +1796,11 @@ export function runOrg<T = Reply>(
+ export function orgTransaction(db: DatabaseSync, command: unknown): Reply {
+   const op = obj(command).op;
+   const read =
+-    op === "catalog" || op === "view" || op === "replay" || op === "export" || op === "compare";
++    op === "catalog" ||
++    op === "view" ||
++    op === "replay" ||
++    op === "export" ||
++    op === "compare";
+   db.exec(read ? "BEGIN" : "BEGIN IMMEDIATE");
+   try {
+     const reply = runOrg(db, command);
+diff --git a/apps/server/src/sobol/verifyHistory.ts b/apps/server/src/sobol/verifyHistory.ts
+index 0cf291f0a5be1fc1235c65e571716bb2b759a233..4cfe27ca59988a6d1f0e02a160f78e8914c6e110 100644
+--- a/apps/server/src/sobol/verifyHistory.ts
++++ b/apps/server/src/sobol/verifyHistory.ts
+@@ -1,3 +1,4 @@
++import { verifyAgreements } from "./agreement.ts";
+ import { verifyPortableReviews } from "./reviewReattest.ts";
+ import { verifyReviewGraph, verifyVerifiedSealSet } from "./reviewClosure.ts";
+ import { canonical as canonicalReview, fact as reviewFact, reviewCommandId, shaBytes } from "./reviewProof.ts";
+@@ -180,6 +181,7 @@ export function verifyFile(filename: string, trustedVerifierFingerprints?: Reado
+     }
+     verifyPortableReviews(db, verifiedSeals, trusted);
+     verifyVerifiedSealSet(db, verifiedSeals);
++    verifyAgreements(db);
+     const reviews = db.prepare("SELECT command_id FROM orchestration_command_receipts WHERE command_type='sobol.review.submit'").all();
+     if (reviews.length!==ids.size || reviews.some(r=>!ids.has(String(r.command_id)))) throw new Error("orphan_review_receipt");
+     db.exec("COMMIT");

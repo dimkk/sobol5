@@ -1,6 +1,7 @@
 """Owner-side evidence for a fresh native fork. Uses only T3's authenticated public commands."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -142,4 +143,9 @@ def live_seal(cleanup, control, git_dir, origin, bearer, source_binding, child_b
         raise ValueError("fork did not restore the worker's modified product")
     if worker_probe.cli("exec",*source_binding,"--","cat","branch.txt")!="source":
         raise ValueError("sealing child disturbed running source")
-    return {**saved,"restoredWorkspaceOrder":order,"restoredProduct":"child","sourceProduct":"source"}
+    evidence={**saved,"restoredWorkspaceOrder":order,"restoredProduct":"child","sourceProduct":"source"}
+    if output:=os.environ.get("SOBOL_QUALIFICATION_EXPORT_DIR"):
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"qualification"/"organization"))
+        from physical_restore import publish
+        evidence["portableExport"]=publish(do,git_dir,output,saved,child_binding[1])
+    return evidence

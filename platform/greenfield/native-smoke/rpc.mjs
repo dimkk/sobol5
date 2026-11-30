@@ -51,7 +51,7 @@ await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
     runtimeMode: "full-access", interactionMode: "default", workspaceStrategy: { type: "root" },
   });
   if (readyDirectory) {
-    const counterpart = { "sobol-source":"sobol-alternative","sobol-alternative":"sobol-source" }[providerInstance];
+    const counterpart = { "sobol-source":"sobol-alternative","sobol-alternative":"sobol-source", "keeper-left":"keeper-right", "keeper-right":"keeper-left" }[providerInstance];
     if (!counterpart) throw new Error("unknown branch launch participant");
     yield* Effect.promise(() => writeFile(join(readyDirectory,providerInstance+".ready"),"ready",{ flag:"wx" }));
     for (let n=0; n<400; n++) {

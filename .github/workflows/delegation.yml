@@ -5,12 +5,14 @@ on:
     paths:
       - 'platform/greenfield/qualification/delegation/**'
       - 'platform/greenfield/patches/t3/*delegation*'
+      - 'platform/greenfield/patches/t3/*agreement*'
       - '.github/workflows/delegation.yml'
   push:
     branches: [main]
     paths:
       - 'platform/greenfield/qualification/delegation/**'
       - 'platform/greenfield/patches/t3/*delegation*'
+      - 'platform/greenfield/patches/t3/*agreement*'
       - '.github/workflows/delegation.yml'
 permissions:
   contents: read
@@ -18,6 +20,8 @@ jobs:
   produce:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
+    outputs:
+      state_sha256: ${{ steps.owner.outputs.state }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -42,6 +46,16 @@ jobs:
         run: node platform/greenfield/qualification/organization/delegation-independent.mjs "$RUNNER_TEMP/source/t3"
       - name: Execute two scoped orders in separate rootless workers
         run: python3 platform/greenfield/qualification/delegation/product.py produce "$RUNNER_TEMP/source/t3" "$RUNNER_TEMP/frozen" "$RUNNER_TEMP/owner"
+      - name: Pin the closed synthetic owner database
+        id: owner
+        run: |
+          hash=$(sha256sum "$RUNNER_TEMP/owner/replay.sqlite" | cut -d' ' -f1)
+          echo "state=$hash" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: delegated-owner-replay
+          path: ${{ runner.temp }}/owner/replay.sqlite
+          if-no-files-found: error
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: delegated-frozen-levels
@@ -51,6 +65,8 @@ jobs:
     needs: produce
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    outputs:
+      key_sha256: ${{ steps.signer.outputs.public }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -63,8 +79,49 @@ jobs:
         run: |
           chmod -R a-w "$RUNNER_TEMP/frozen"
           python3 platform/greenfield/qualification/delegation/product.py verify "$RUNNER_TEMP/frozen" "$RUNNER_TEMP/verified"
+      - name: Pin the independent verifier public key
+        id: signer
+        run: |
+          hash=$(sha256sum "$RUNNER_TEMP/verified/verifier-public.pem" | cut -d' ' -f1)
+          echo "public=$hash" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: delegated-accepted-levels
           path: ${{ runner.temp }}/verified
+          if-no-files-found: error
+  agree:
+    needs: [produce, verify]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare-review-runtime
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: delegated-owner-replay
+          path: ${{ runner.temp }}/owner
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: delegated-frozen-levels
+          path: ${{ runner.temp }}/frozen
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: delegated-accepted-levels
+          path: ${{ runner.temp }}/verified
+      - name: Record, recover and independently reconcile both signed dependency results in T3
+        env:
+          STATE_SHA: ${{ needs.produce.outputs.state_sha256 }}
+          VERIFIER_SHA: ${{ needs.verify.outputs.key_sha256 }}
+        run: |
+          set -euo pipefail
+          chmod -R a-w "$RUNNER_TEMP/frozen" "$RUNNER_TEMP/verified"
+          python3 platform/greenfield/qualification/delegation/agreement_control.py agree \
+            "$RUNNER_TEMP/source/t3" "$RUNNER_TEMP/owner/replay.sqlite" "$RUNNER_TEMP/frozen" \
+            "$RUNNER_TEMP/verified" "$STATE_SHA" "$VERIFIER_SHA" | tee "$RUNNER_TEMP/parent-agreement.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: delegated-parent-agreement
+          path: ${{ runner.temp }}/parent-agreement.json
           if-no-files-found: error
