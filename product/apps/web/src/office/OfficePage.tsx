@@ -24,6 +24,7 @@ import {
 import { Fork } from "./Fork";
 import { Compare } from "./Compare";
 import { BranchControls } from "./BranchControls";
+import { HistoryTime } from "./HistoryTime";
 import { WorkOrders } from "./WorkOrders";
 import { LiveAttention } from "./LiveAttention";
 import { organizationLevel, visibleMembers } from "./organization";
@@ -621,6 +622,10 @@ function Board({
                 </label>
                 <button>Открыть срез</button>
               </form>
+              <HistoryTime key={coordinate} call={call} scope={scope} openCut={(cut) => {
+                setPlaying(false);
+                open(organization, { ...location, cut });
+              }} />
               <div className="so-toolbar">
                 <button
                   onClick={() => {
@@ -666,7 +671,9 @@ function Board({
                     >
                       {e.commitSeq}
                     </button>{" "}
-                    {e.type} · {e.subjectId} · {e.recordedAt ?? "Время неизвестно"}
+                    {e.type} · {e.subjectId}
+                    {e.recordedAt && " · Зафиксировано " + e.recordedAt}
+                    {e.sourceOccurredAt ? " · Время источника " + e.sourceOccurredAt : " · Время источника неизвестно"}
                   </li>
                 ))}
               </ol>
