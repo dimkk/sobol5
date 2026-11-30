@@ -1,5 +1,6 @@
 """Calibrate the detached transcript reader against the receiver. No release receipts are issued here."""
 import contextlib
+from copy import deepcopy
 import hashlib
 from http.server import ThreadingHTTPServer
 import json
@@ -13,7 +14,7 @@ import urllib.request
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE.parents[2]/"ops/recovery"))
 import native_admission_smoke as smoke
-from physical_observations import CASES,trace
+from physical_observations import CASES,change_retry,trace
 
 
 class PhysicalReaderCalibration(unittest.TestCase):
@@ -53,7 +54,7 @@ class PhysicalReaderCalibration(unittest.TestCase):
                             continue
                         content = downstream.prompt + ("" if name=="retry" else str(i))
                         wire = json.dumps({"model":model,"messages":[{"role":"user","content":content}]}).encode()
-                        identity = {"attemptID":"physical-"+str(i),"logicalID":"logical" if name=="retry" else "logical-"+str(i),
+                        identity = {"attemptID":"physical-"+str(i),"logicalID":"logical-"+str(i),
                                     "turnAttempt":"attempt-"+name,"rootSession":root,"sessionID":session,"model":downstream.selection,
                                     "endpoint":origin+"/v1/chat/completions","requestKind":"primary","bodyDigest":hashlib.sha256(wire).hexdigest(),
                                     "maxInputTokens":256,"maxOutputTokens":64,"maxWallMs":10000}
@@ -70,6 +71,12 @@ class PhysicalReaderCalibration(unittest.TestCase):
                                 control("settle",inputTokens=17,outputTokens=5)
                     case = smoke.public_case(server.case)
                     self.assertEqual(trace(case,[17,5])["physicalPosts"],len(server.case["posts"]))
+                    if name=="retry":
+                        for field,value in (("turnAttempt","another"),("bodyDigest","0"*64),("attemptID",case["reserves"][0])):
+                            damaged = deepcopy(case)
+                            change_retry(damaged,field,value)
+                            with self.assertRaises(ValueError):
+                                trace(damaged,[17,5])
                     for event in case["events"]:
                         if event["action"] in ("reserve","settle"):
                             outcome = event["response"]

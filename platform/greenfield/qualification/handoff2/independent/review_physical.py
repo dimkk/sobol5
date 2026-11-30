@@ -13,7 +13,7 @@ REPO = PACKAGE.parents[1]
 sys.path.insert(0, str(PACKAGE / "ops/release"))
 from assess import H2_PROFILE, bounded, canonical, key_identity, object_record, read_pinned, sha, validate_h2_delivery
 from attest import sign
-from physical_observations import office_entries, require, verify_transport, verify_office, verify_pause
+from physical_observations import change_retry, office_entries, require, verify_transport, verify_office, verify_pause
 
 ELF = "components/opencode-native/cli-linux-x64/bin/opencode"
 NATIVE = "components/evidence/native-opencode.json"
@@ -100,6 +100,9 @@ def reject_changes(transport, office, pause, transport_args, office_args, pause_
     test("malformed ACK observed as HTTP success",transport,lambda d:event(case(d,"malformed"),"reserve")["response"].update(matchesExpected=True),verify_transport,transport_args)
     test("settlement changed its attempt",transport,lambda d:event(case(d,"two-steps"),"settle")["request"].update(attemptID="different"),verify_transport,transport_args)
     test("native child replaced by its root",transport,lambda d:case(d,"subagent").update(exercisedSession=case(d,"subagent")["rootSession"]),verify_transport,transport_args)
+    retry = case(transport,"retry")
+    for key,value in (("turnAttempt","other-native-turn"),("bodyDigest","0"*64),("attemptID",retry["reserves"][0])):
+        test("retry substituted "+key,transport,lambda d:change_retry(case(d,"retry"),key,value),verify_transport,transport_args)
     test("wallet attached to another work order",office,lambda d:office_wire(d)["committedReserves"][0].update(work_order_id="other"),verify_office,office_args)
     test("journal retains another provider body",office,lambda d:office_wire(d)["committedReserves"][0].update(body_digest="0"*64),verify_office,office_args)
     test("price changed",office,lambda d:office_wire(d)["committedReserves"][0].update(input_rate=-1),verify_office,office_args)
