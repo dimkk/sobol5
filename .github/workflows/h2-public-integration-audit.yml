@@ -1,0 +1,65 @@
+name: Integrated product TypeScript validation
+on:
+  pull_request:
+    branches: [work/h2-control-facade]
+  push:
+    branches: [qualification/h2-facade-native]
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tree: candidate
+            source: ac075e93df6b0eaf7507d125a15b868b70c252c3
+          - tree: before-handoff
+            source: 42614ea4901c2f678a78c2a4d5a472ad5c1d6ddc
+    name: ${{ matrix.tree }}
+    steps:
+      - name: Fetch the integrated candidate Git tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ matrix.source }}
+        run: |
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git -c submodule.recurse=false fetch --no-tags --depth=1 origin "$SOURCE_SHA"
+          git -c submodule.recurse=false checkout -q --detach "$SOURCE_SHA"
+      - name: Install pinned engineering runtime
+        run: |
+          dir="$RUNNER_TEMP/h2-tools"
+          mkdir "$dir"
+          cp platform/greenfield/ops/demo-tools/package*.json "$dir/"
+          npm ci --prefix "$dir" --include=optional --ignore-scripts --no-audit --no-fund
+          echo "$dir/node_modules/node-linux-x64/bin" >> "$GITHUB_PATH"
+          echo "$dir/node_modules/@pnpm/exe.linux-x64" >> "$GITHUB_PATH"
+      - name: Install locked T3 dependencies
+        working-directory: product
+        run: |
+          test "$(node --version)" = v26.13.1
+          test "$(pnpm --version)" = 12.14.0
+          pnpm --filter 't3...' --filter '@t3tools/web...' --filter '@t3tools/scripts...' install --frozen-lockfile --reporter=append-only
+      - name: Typecheck the integrated contracts, T3 server and Office renderer
+        working-directory: product
+        run: |
+          status=0
+          for project in packages/contracts/tsconfig.json apps/server/tsconfig.json apps/web/tsconfig.json; do
+            echo "::group::$project"
+            log="$RUNNER_TEMP/$(basename "$(dirname "$project")")-types.log"
+            if pnpm exec effect-tsgo tsrs --noEmit -p "$project" > "$log" 2>&1; then
+              echo "Project passes all TypeScript diagnostics"
+            else
+              status=1
+              grep -E -A 12 'runtimeLayer.test.ts\(518,|DelegatedCompletionDelivery.test.ts\(334,|ProjectSettingsUpgrade.integration.test.ts\(184,|provider-opencode/src/server/driver.ts\(272,' "$log" || true
+              grep -E '(error TS|error effect|ERR_PNPM|Command .*not found)' "$log" | cut -c 1-450 || tail -40 "$log"
+            fi
+            echo "::endgroup::"
+          done
+          exit "$status"
