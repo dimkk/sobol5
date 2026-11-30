@@ -1,0 +1,52 @@
+{
+  "checks": {
+    "LIFE-03": {
+      "assertions": {
+        "artifact and decisions retained": true,
+        "installed Node patcher matches reviewed source": true,
+        "installed operator programs": true,
+        "native writes before and after switch": true,
+        "one native writer": true,
+        "one preserved pre-upgrade decision": true,
+        "physical A/B/A": true,
+        "pre-upgrade bytes and native Git reference remain readable on B": true,
+        "previous artifact passed through selected A/B epochs": true,
+        "same durable database": true,
+        "three monotonic selected epochs": true
+      },
+      "mutationsRejected": [
+        "transitions.steps.1.nodeSha256",
+        "transitions.failedSchemaTrial.artifactSha256",
+        "upgrade.blobAfterUpgrade"
+      ],
+      "outcome": "pass"
+    },
+    "LIFE-04": {
+      "assertions": {
+        "artifact and decisions retained": true,
+        "compatible rollback restored previous runtime": true,
+        "installed Node patcher matches reviewed source": true,
+        "installed operator programs": true,
+        "late B selection write refused with intact epochs and native history": true,
+        "late B writer fenced after rollback": true,
+        "latest B fact survived on writable A": true,
+        "native writes before and after switch": true,
+        "one native writer": true,
+        "physical A/B/A": true,
+        "same durable database": true,
+        "three monotonic selected epochs": true,
+        "unactivated damaged trial": true
+      },
+      "mutationsRejected": [
+        "rollback.currentEpoch",
+        "rollback.afterRejectedStartEventCount",
+        "rollback.lateSelectionWrite.exit"
+      ],
+      "outcome": "pass"
+    }
+  },
+  "rawSha256": "cde0f858632f4e9995d7d1d0b6d26796d3a8eae0cb5eee1a58693c75263ed34c",
+  "scope": "independent assertion checks on locally installed 10a3 using reviewed source; no release signature",
+  "source": "10a3b9b3f0e401ea8000680b245389da206618ef",
+  "subject": "40fdb9d4dcdaf1305f21febebad3fec9226ee6e3b301e9088d59ad9c0d531156"
+}
