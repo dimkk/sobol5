@@ -54,7 +54,7 @@ function fixture(){
   }
   function job(){
     const row=db.prepare("SELECT * FROM sobol_control_native_orders LIMIT 1").get()!;
-    const turn:SobolTurn={mcpCredentialId:"registry-credential",t3ProviderSessionId:"projected-provider-session",
+    const turn:SobolTurn={mcpCredentialId:"registry-credential",mcpFingerprint:"a".repeat(64),t3ProviderSessionId:"projected-provider-session",
       nativeMessageId:String(row.message),threadId:String(row.thread),attemptId:"actual-attempt",runId:"actual-run",
       providerThreadId:"actual-provider-thread",providerInstanceId:selection.instanceId,model:selection.model,
       driver:"opencode",sessionID:"actual-native-session",catalogSelectionAvailable:true};
@@ -113,5 +113,12 @@ test("native identity, grant, physical reservation, receipt and terminal usage s
     f.tx(settleOfficeNativeUsage(turn.threadId));f.tx(settleOfficeNativeUsage(turn.threadId));
     assert.equal(f.db.prepare("SELECT settlement FROM sobol_control_charges WHERE attempt=?").get(turn.attemptId)?.settlement,"[7,3]");
     assert.equal(f.tx(nativeOfficeActor(turn.threadId,turn.providerInstanceId,turn.mcpCredentialId!)),undefined);
+    const detail=(readPoint:object)=>f.request("entity.get",{scope:f.scope,readPoint,args:{entityId:row.order_id}});
+    const done=detail({mode:"live"}).data;
+    assert.equal(done.entity.executionState,"completed");assert.equal(done.metrics.tokens,10);
+    assert.equal(done.entity.runtimeId,turn.threadId);assert.equal(done.entity.nativeSessionId,turn.sessionID);
+    assert.equal(done.links[0].ref,turn.threadId);
+    const before=detail({mode:"at",branchId:f.scope.branchId,commitSeq:receipt.commitSeq}).data;
+    assert.equal(before.entity.nativeSessionId,null);assert.equal(before.metrics.tokens,null);
   }finally{f.db.close();}
 });

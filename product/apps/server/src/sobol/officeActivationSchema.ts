@@ -8,11 +8,11 @@ export const officeActivationSchema = [
   `CREATE TABLE sobol_control_native_orders(
     thread TEXT PRIMARY KEY, activation TEXT NOT NULL REFERENCES sobol_control_activations(id),
     order_id TEXT NOT NULL, order_key TEXT NOT NULL, project TEXT NOT NULL, model_id TEXT NOT NULL,
-    instance TEXT NOT NULL, model TEXT NOT NULL, title TEXT NOT NULL, prompt TEXT NOT NULL,
+    tree_oid TEXT, instance TEXT NOT NULL, model TEXT NOT NULL, title TEXT NOT NULL, prompt TEXT NOT NULL,
     create_id TEXT NOT NULL UNIQUE, dispatch_id TEXT NOT NULL UNIQUE, message TEXT NOT NULL UNIQUE,
     prepared INTEGER NOT NULL DEFAULT 0, submitted INTEGER NOT NULL DEFAULT 0,
     run TEXT, attempt TEXT, provider_thread TEXT, provider_session TEXT, native_session TEXT,
-    stop_id TEXT UNIQUE, credential_id TEXT UNIQUE, settled INTEGER NOT NULL DEFAULT 0, UNIQUE(activation,order_id), UNIQUE(instance,native_session)
+    stop_id TEXT UNIQUE, credential_id TEXT UNIQUE, credential_digest TEXT, settled INTEGER NOT NULL DEFAULT 0, UNIQUE(activation,order_id), UNIQUE(instance,native_session)
   ) STRICT`,
   "CREATE INDEX sobol_native_order_lookup ON sobol_control_native_orders(order_id,activation)",
   `CREATE TABLE sobol_control_activation_receipts(operation TEXT NOT NULL REFERENCES sobol_control_activations(id),

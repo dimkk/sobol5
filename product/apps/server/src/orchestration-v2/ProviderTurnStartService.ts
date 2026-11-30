@@ -2413,11 +2413,11 @@ export const layer: Layer.Layer<
           payload: runningRootNode,
         },
       ];
-      const mcpCredentialId = yield* (providerSessions.currentMcpCredential?.(projection.thread.id, run.providerInstanceId) ?? Effect.succeed(undefined));
+      const mcpCredential = yield* (providerSessions.currentMcpCredential?.(projection.thread.id, run.providerInstanceId) ?? Effect.succeed(undefined));
       const catalogSelectionAvailable = Option.isSome(nativeRegistry)
         && nativeSelectionCatalog(yield* nativeRegistry.value.getProviders).has(nativeSelectionId(run.modelSelection));
       const nativeTurn = {
-        catalogSelectionAvailable, mcpCredentialId, nativeMessageId:run.userMessageId, t3ProviderSessionId:session.providerSessionId,
+        catalogSelectionAvailable, mcpCredentialId:mcpCredential?.id, mcpFingerprint:mcpCredential?.fingerprint, nativeMessageId:run.userMessageId, t3ProviderSessionId:session.providerSessionId,
         model: run.modelSelection.model,
         threadId: projection.thread.id,
         runId: run.id,

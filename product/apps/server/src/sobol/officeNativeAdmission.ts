@@ -12,14 +12,14 @@ const tableInstalled = function*(): Program<boolean> {
   return !!installed;
 };
 
-export function* admitOfficeNativeTurn(turn:SobolTurn):Program<void> {
-  if (!(yield* tableInstalled())) return;
+export function* admitOfficeNativeTurn(turn:SobolTurn):Program<boolean> {
+  if (!(yield* tableInstalled())) return false;
   const [job]=yield* rows(`SELECT * FROM sobol_control_native_orders
     WHERE thread=? OR provider_thread=? OR (instance=? AND native_session=?) LIMIT 1`,
     turn.threadId,turn.providerThreadId,turn.providerInstanceId,turn.sessionID);
-  if (!job) return;
+  if (!job) return false;
   const [a]=yield* rows("SELECT * FROM sobol_control_activations WHERE id=?",String(job.activation));
-  if (!a || a.status!=="ready" || !job.prepared || job.attempt!==null || job.thread!==turn.threadId ||
+  if (!a || !/^[a-f0-9]{64}$/.test(turn.mcpFingerprint??"") || a.status!=="ready" || !job.prepared || job.attempt!==null || job.thread!==turn.threadId ||
       job.instance!==turn.providerInstanceId || job.model!==turn.model || job.message!==turn.nativeMessageId ||
       !turn.sessionID || !turn.mcpCredentialId || !turn.t3ProviderSessionId || !turn.catalogSelectionAvailable ||
       nativeSelectionId({instanceId:turn.providerInstanceId,model:turn.model!})!==job.model_id)
@@ -40,13 +40,14 @@ export function* admitOfficeNativeTurn(turn:SobolTurn):Program<void> {
     if(key===null&&!roots.has(""))fail("MODEL_NOT_ALLOWED","The model grant has expired.");
   }
   yield* chargeOfficeAttempt(String(job.order_id),turn.attemptId,"reserve");
-  const bound=yield* rows(`UPDATE sobol_control_native_orders SET run=?,attempt=?,provider_thread=?,provider_session=?,native_session=?,credential_id=?
+  const bound=yield* rows(`UPDATE sobol_control_native_orders SET run=?,attempt=?,provider_thread=?,provider_session=?,native_session=?,credential_id=?,credential_digest=?
     WHERE thread=? AND attempt IS NULL RETURNING thread`, turn.runId,turn.attemptId,turn.providerThreadId,turn.t3ProviderSessionId,
-    turn.sessionID,turn.mcpCredentialId,turn.threadId);
+    turn.sessionID,turn.mcpCredentialId,turn.mcpFingerprint!,turn.threadId);
   if(!bound.length)fail("BINDING_STALE","The native work order was already admitted.");
   yield* observeNativeOrder(turn.threadId,"running");
   const [pending]=yield* rows("SELECT 1 FROM sobol_control_native_orders WHERE activation=? AND attempt IS NULL LIMIT 1",String(a.id));
   if(!pending)yield* recordActivation(a,"running");
+  return true;
 }
 
 // A standard T3 managed MCP credential is issued by its in-process registry.
@@ -57,6 +58,7 @@ export function* nativeOfficeActor(thread:string,instance:string,credential:stri
   const [bound]=yield* rows(`SELECT j.thread,j.order_id,a.generation,a.branch FROM sobol_control_native_orders j
     JOIN sobol_control_activations a ON a.id=j.activation AND a.status IN ('ready','running')
     JOIN sobol_control_branches b ON b.branch=a.branch AND b.generation=a.generation+1
+    JOIN sobol_control_authority k ON k.singleton=1 AND k.policy=a.policy
     JOIN orchestration_v2_projection_threads t ON t.thread_id=j.thread AND t.active_provider_thread_id=j.provider_thread
        AND t.deleted_at IS NULL AND t.archived_at IS NULL
     JOIN orchestration_v2_projection_runs r ON r.run_id=j.run AND r.thread_id=t.thread_id AND r.status='running'

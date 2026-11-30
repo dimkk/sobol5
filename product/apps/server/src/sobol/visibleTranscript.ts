@@ -68,7 +68,7 @@ function retain(sql: SqlClient.SqlClient, row: Row) {
     }
     if (
       secret.test(m.text) ||
-      [...m.text.matchAll(/\b[a-f0-9]{64}\b/g)].some(
+      [...m.text.matchAll(/(?<![A-Za-z0-9_-])(?:[a-f0-9]{64}|[A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])/g)].some(
         ([token]) => sha(token) === row.credential_digest,
       )
     ) {
@@ -120,6 +120,22 @@ export function captureVisibleUpdate(
          AND t.type=CASE m.role WHEN 'user' THEN 'user_message' ELSE 'assistant_message' END
          AND json_extract(t.payload_json,'$.messageId')=m.message_id))`;
     for (const row of rows) yield* retain(sql, row);
+    const jobs=yield* sql`SELECT 1 FROM sqlite_schema WHERE name='sobol_control_native_orders'`;
+    if(!jobs.length)return;
+    const [bound]=yield* sql`SELECT 1 FROM sobol_control_native_orders WHERE thread=${threadId} AND attempt IS NOT NULL`;
+    if(!bound)return;
+    const observed=yield* sql<Row>`SELECT j.order_id AS work_order_id,a.generation+1 AS generation,j.run AS run_id,
+      m.message_id,m.role,m.updated_at,m.payload_json,j.credential_digest FROM sobol_control_native_orders j
+      JOIN sobol_control_activations a ON a.id=j.activation
+      JOIN orchestration_v2_projection_runs r ON r.run_id=j.run AND r.thread_id=j.thread
+      JOIN orchestration_v2_projection_messages m ON m.thread_id=j.thread AND (m.run_id=j.run OR (m.run_id IS NULL AND m.role='user' AND m.message_id=j.message))
+      WHERE j.thread=${threadId} AND m.message_id=${messageId} AND m.streaming=0 AND m.role IN ('user','assistant')
+      AND (m.node_id IS NULL OR m.node_id=json_extract(r.payload_json,'$.rootNodeId') OR EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_turn_items t WHERE t.run_id=j.run AND t.thread_id=j.thread AND t.node_id=m.node_id
+         AND t.provider_thread_id=j.provider_thread AND t.status='completed'
+         AND t.type=CASE m.role WHEN 'user' THEN 'user_message' ELSE 'assistant_message' END
+         AND json_extract(t.payload_json,'$.messageId')=m.message_id))`;
+    for (const row of observed)yield* retain(sql,row);
   });
 }
 

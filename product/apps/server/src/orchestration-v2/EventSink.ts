@@ -626,9 +626,10 @@ const layerBase: Layer.Layer<
               }
             }
 
+            let officeAdmitted=false;
             if (input.ordinaryNativeTurn) {
               yield* assertOrdinaryNativeTurn(sql, input.ordinaryNativeTurn);
-              yield* execute(sql, admitOfficeNativeTurn(input.ordinaryNativeTurn));
+              officeAdmitted=yield* execute(sql, admitOfficeNativeTurn(input.ordinaryNativeTurn));
             }
             const normalized = yield* normalizeEvents(
               input.guardPendingUserInputCancellations === true
@@ -640,6 +641,8 @@ const layerBase: Layer.Layer<
               events: normalized,
             });
             const outcomes = yield* applyStoredEvents(storedEvents);
+            if(officeAdmitted && input.ordinaryNativeTurn?.nativeMessageId)
+              yield* captureVisibleUpdate(sql,input.threadId,input.ordinaryNativeTurn.nativeMessageId);
             let sobolContext = "";
             if (input.sobolBinding !== undefined) {
               const sequence = storedEvents.at(-1)?.sequence;

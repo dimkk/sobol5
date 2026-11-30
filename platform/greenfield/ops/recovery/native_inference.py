@@ -60,6 +60,8 @@ def deterministic_provider(seed):
             self.end_headers()
             for delta, finish in (({"role":"assistant"}, None), ({"content":response}, None), ({}, "stop")):
                 item = dict(base, choices=[{"index":0,"delta":delta,"finish_reason":finish}])
+                if finish:
+                    item["usage"] = {"prompt_tokens": 17, "completion_tokens": 5, "total_tokens": 22}
                 self.wfile.write(("data: " + json.dumps(item) + "\n\n").encode())
             self.wfile.write(b"data: [DONE]\n\n")
 
