@@ -47,5 +47,5 @@ jobs:
           set -uo pipefail
           rc=0
           pnpm exec effect-tsgo tsrs --noEmit > "$RUNNER_TEMP/review-types.txt" 2>&1 || rc=$?
-          if rg 'src/sobol/(officeAcceptance|officeReviewObjects|officeReviewerIdentity|officeSignedAssets|officeManagedReview|officeRepairEvidence|reviewVerifierKeys|reviewGit|review)\.(ts|native\.test\.ts)\(' "$RUNNER_TEMP/review-types.txt"; then exit 1; fi
-          if test "$rc" != 0 && ! rg -q 'error TS[0-9]+' "$RUNNER_TEMP/review-types.txt"; then cat "$RUNNER_TEMP/review-types.txt"; exit "$rc"; fi
+          if grep -E 'src/sobol/(officeAcceptance|officeReviewObjects|officeReviewerIdentity|officeSignedAssets|officeManagedReview|officeRepairEvidence|reviewVerifierKeys|reviewGit|review)\.(ts|native\.test\.ts)\(' "$RUNNER_TEMP/review-types.txt"; then exit 1; fi
+          if test "$rc" != 0 && ! grep -Eq 'error TS[0-9]+' "$RUNNER_TEMP/review-types.txt"; then cat "$RUNNER_TEMP/review-types.txt"; exit "$rc"; fi

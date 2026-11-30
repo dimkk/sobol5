@@ -8,13 +8,15 @@ import { execute } from "./orgRuntime.ts";
 import { prepareReview, pinReview } from "./reviewGit.ts";
 import { canonical, fact, reviewCommandId, shaBytes, type ReviewFact } from "./reviewProof.ts";
 
+const invalidReview = (cause:unknown) => cause instanceof Error ? cause : new Error("invalid_signed_review",{cause});
+
 export function submitReview(
   sql: SqlClient.SqlClient,
   payload: unknown,
   dir?: string,
   trust?: string,
 ) {
-  return Effect.tryPromise(() => prepareReview(payload, dir, trust)).pipe(
+  return Effect.tryPromise({try:() => prepareReview(payload, dir, trust),catch:invalidReview}).pipe(
     Effect.flatMap((record) => recordReview(sql, record, dir ?? process.env.SOBOL_ORG_GIT_DIR!)),
   );
 }
@@ -22,7 +24,7 @@ export function submitReview(
 function recordReview(sql: SqlClient.SqlClient, record: ReviewFact, dir: string) {
   return sql.withTransaction(
     Effect.gen(function* () {
-      const { cmd, proof } = yield* Effect.try(() => fact(record));
+      const { cmd, proof } = yield* Effect.try({try:() => fact(record),catch:invalidReview});
       const nativeId = reviewCommandId(cmd.request);
       const tie = shaBytes(canonical(record));
       const [prior] = yield* sql<{
@@ -36,13 +38,13 @@ function recordReview(sql: SqlClient.SqlClient, record: ReviewFact, dir: string)
       };
       if (prior) {
         if (prior.sobol_command_digest !== tie) return yield* Effect.fail("review_request_reused");
-        yield* Effect.tryPromise(() => pinReview(dir, cmd, proof.proof));
+        yield* Effect.tryPromise({try:() => pinReview(dir, cmd, proof.proof),catch:invalidReview});
         const [stock]=yield* sql<{event_id:string}>`SELECT event_id FROM orchestration_events WHERE command_id=${nativeId} AND aggregate_kind=\'sobol-office-review\'`;
         return stock?{...ack,eventId:stock.event_id}:ack;
       }
       const managed=yield* execute(sql,submitManagedReview(record));
       if(managed){
-        yield* Effect.tryPromise(()=>pinReview(dir,cmd,proof.proof));
+        yield* Effect.tryPromise({try:()=>pinReview(dir,cmd,proof.proof),catch:invalidReview});
         return managed;
       }
       yield* execute(sql, verifyRepairResult(record));
@@ -150,7 +152,7 @@ function recordReview(sql: SqlClient.SqlClient, record: ReviewFact, dir: string)
           }),
         );
       }
-      yield* Effect.tryPromise(() => pinReview(dir, cmd, proof.proof));
+      yield* Effect.tryPromise({try:() => pinReview(dir, cmd, proof.proof),catch:invalidReview});
       const stored = yield* sql<{
         sequence: number;
         occurred_at: string;

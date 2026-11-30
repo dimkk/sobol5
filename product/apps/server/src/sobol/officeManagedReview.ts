@@ -101,7 +101,7 @@ export function* submitManagedReview(record:ReviewFact):Program<{decision:string
   if(tuple.artifact.oid!==cmd.artifactOid||tuple.artifact.digest!=="sha256:"+proof.artifact||tuple.input.oid!==cmd.inputOid||
     tuple.input.digest!=="sha256:"+proof.input||tuple.plan.revision!==cmd.expectedPlanRevision||tuple.plan.digest!=="sha256:"+proof.plan||
     tuple.criteria.digest!=="sha256:"+proof.criteria||!managedCriterion(g,criterion,cmd.criteriaOid))return invalid("Submitted digests differ from sealed input, plan, criteria or output.");
-  const eventId="managed-review."+randomUUID(),nativeId=reviewCommandId(cmd.request),date=new Date().toISOString();
+  const eventId="managed-review."+randomUUID(),nativeId=reviewCommandId(cmd.request),date=String((yield* rows("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now') AS now"))[0]!.now);
   const [same]=yield* rows("SELECT 1 FROM orchestration_events WHERE aggregate_kind='sobol-office-review' AND correlation_id=? AND json_extract(payload_json,'$.record.command.receiptOid')=? LIMIT 1",record.workOrderId,cmd.receiptOid);
   if(same)return invalid("The signed independent decision already exists.");
   yield* recordManagedReviewDecision(g,cmd,proof.decision,proof.proof);
