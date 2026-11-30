@@ -4692,6 +4692,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               type: "remote",
               url: mcpSession!.endpoint,
               headers: { Authorization: wanted.credential },
+              // Sobol workers call the scoped MCP tools by their advertised function names.
+              ...(turnInput.sobolPhysicalGrant ? { codemode: false } : {}),
               oauth: false,
             }),
           })
