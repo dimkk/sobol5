@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {randomUUID} from "node:crypto";
+import {createHash,randomUUID} from "node:crypto";
 import {mkdtempSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
@@ -21,7 +21,7 @@ import {observeOfficeFrames,readOfficeFrame} from "./officeStream.ts";
 import {notifyOfficeCommit} from "./officeSignal.ts";
 import {officeProgram} from "./officeProgram.ts";
 import {type OfficeCaller} from "./officeAuthority.ts";
-import {orgAdmissionProgram,orgTransaction,runOrg} from "./orgTime.ts";
+import {captureOrgNativeProgram,orgAdmissionProgram,orgTransaction,runOrg} from "./orgTime.ts";
 
 const owner:OfficeCaller={channel:"office",sessionId:"owner"};
 const ownerMcp:OfficeCaller={channel:"mcp",sessionId:"owner"};
@@ -335,5 +335,34 @@ test("owner selection grants require an exact native instance and model, survive
     assert.equal(db.prepare("SELECT COUNT(*) AS count FROM sobol_control_grants WHERE permission=?").get("sobol:model:select:"+selected)?.count,1);
     provision({...req,op:"control.revoke",requestId:randomUUID(),expected:{policyRevision:first.policyRevision}},new Set());
     assert.equal(db.prepare("SELECT COUNT(*) AS count FROM sobol_control_grants WHERE permission=?").get("sobol:model:select:"+selected)?.count,0);
+  }finally{db.close();}
+});
+
+test("an Office self read projects the exact captured native plan, stable steps and earlier generations",()=>{
+  const db=install();
+  try{
+    const c=call(db,owner,"organization.create",create()),scope=c.resultRef.scope;
+    const w=call(db,owner,"workOrder.create",draft(scope,3)),work=w.resultRef.id;
+    const self={...scope,rootId:work,extent:"self"};
+    db.exec("CREATE TABLE sobol_model_attempts(work_order_id,generation,attempt_id,state); CREATE TABLE sobol_tool_reservations(work_order_id,generation,invocation_id); CREATE TABLE sobol_plan_versions(work_order_id,generation,revision,digest); CREATE TABLE sobol_plan_blobs(digest,body)");
+    function record(generation:number,revision:number,text:string){
+      const body=JSON.stringify({steps:[{text,verify:"Read the test output"}]}),digest=createHash("sha256").update(body).digest("hex");
+      db.exec("BEGIN IMMEDIATE");
+      try{db.prepare("INSERT INTO sobol_plan_blobs VALUES (?,?)").run(digest,body);
+        db.prepare("INSERT INTO sobol_plan_versions VALUES (?,?,?,?)").run(work,generation,revision,digest);
+        runOrg(db,null,captureOrgNativeProgram(work));db.exec("COMMIT");}
+      catch(e){db.exec("ROLLBACK");throw e;}
+      return "sha256:"+digest;
+    }
+    const firstDigest=record(1,2,"Run first model's checks"),initial=call(db,owner,"plan.get",live(self,{workOrderId:work}));
+    assert.equal(initial.data.planVersion,2);assert.equal(initial.data.planRef.digest,firstDigest);
+    assert.equal(initial.data.steps[0].text,"Run first model's checks");
+    const secondDigest=record(2,1,"Run fresh generation");
+    const changed=call(db,owner,"plan.get",live(self,{workOrderId:work}));
+    assert.equal(changed.data.planVersion,1);assert.equal(changed.data.planRef.digest,secondDigest);
+    assert.notEqual(initial.data.steps[0].id,changed.data.steps[0].id);
+    const old=call(db,owner,"plan.get",{scope:self,readPoint:{mode:"at",branchId:scope.branchId,commitSeq:initial.readPoint.commitSeq},args:{workOrderId:work}});
+    assert.deepEqual(old.data,initial.data);
+    assert.deepEqual(call(db,owner,"workOrders.list",live(self)).data.items[0].planRef,changed.data.planRef);
   }finally{db.close();}
 });

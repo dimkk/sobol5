@@ -1,5 +1,6 @@
+import {officePlanAt} from "./officePlans.ts";
 import {scopeResources} from "./officeResources.ts";
-import {editOperations,metadata} from "./officeEdits.ts";
+import {editOperations} from "./officeEdits.ts";
 import {createHmac,randomBytes,randomUUID,timingSafeEqual} from "node:crypto";
 import {sobolOperations,sobolOperation,type SobolOperation} from "@t3tools/contracts/sobol-office";
 import {historicalOrgGraph,instanceId,type Graph,type OrgRow} from "./orgTime.ts";
@@ -56,10 +57,11 @@ function orderSummary(g:Graph,e:Entity,visible:Set<string>){
   const criterion=[...g.nodes.values()].find(c=>c.kind==="criteria" && authored(c)?.criteriaRef?.id===f.criteriaRef.id
     && authored(c)?.criteriaRef?.digest===f.criteriaRef.digest && authored(c)?.criteriaRef?.revision===f.criteriaRef.revision);
   const criteriaRef=criterion?{...f.criteriaRef,id:instanceId(g.namespace,criterion.key)}:f.criteriaRef;
-  const plan=[...g.nodes.values()].find(n=>n.parent===e.key && n.kind==="plan" && visible.has(n.key) && authored(n)?.version);
+  let planRef=null;
+  try{planRef=officePlanAt(g,e).planRef;}catch(error){if(!(error instanceof OfficeFault&&error.code==="HISTORY_UNAVAILABLE"))throw error;}
   return {id:item.id,originId:item.originId,title:item.title,assigneeId:assigned?instanceId(g.namespace,assigned.to):null,
     parentWorkOrderId:parent?.kind==="order"?instanceId(g.namespace,parent.key):null,status:item.executionState,priority:f.priority,criteriaRef,
-    planRef:plan?{id:instanceId(g.namespace,plan.key),digest:"sha256:"+hash(plan)}:null,resultRefs:[],acceptanceState:"none"};
+    planRef,resultRefs:[],acceptanceState:"none"};
 }
 export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:OrgRow,live:Graph,policy:number):Program<unknown>{
   const {scope,readPoint,args}=req;
@@ -109,11 +111,7 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
   if(op==="plan.get"){
     const order=selected.find(n=>n.kind==="order"&&instanceId(g.namespace,n.key)===args.workOrderId);
     if(!order)fail("NOT_FOUND","Work order is unavailable.");
-    const plans=[...g.nodes.values()].filter(e=>e.parent===order.key && e.kind==="plan" && visible.has(e.key));
-    const retained=plans.filter(e=>authored(e)?.version).sort((a,b)=>Number(metadata(b).version)-Number(metadata(a).version))[0];
-    if(plans.some(e=>!authored(e)?.version))fail("HISTORY_UNAVAILABLE","The retained native plan has no matching step identity.");
-    return reply({workOrderId:args.workOrderId,planRef:retained?{id:instanceId(g.namespace,retained.key),digest:"sha256:"+hash(retained)}:null,
-      planVersion:retained?metadata(retained).version:null,steps:retained?metadata(retained).steps:[]});
+    return reply(officePlanAt(g,order));
   }
   if(op==="dependencies.list"){
     const relations=["depends_on","blocks","delegates_to","requires_review","communicates_with"];

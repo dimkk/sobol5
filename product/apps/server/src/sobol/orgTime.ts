@@ -731,6 +731,7 @@ function* nativeObservations(
           "native-plan",
           [p.generation, p.revision],
           canonical({
+            generation: p.generation,
             revision: p.revision,
             orderOrigin: nodes.get(parent)!.origin,
             sha256: p.digest,
