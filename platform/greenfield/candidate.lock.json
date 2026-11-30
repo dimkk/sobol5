@@ -150,9 +150,17 @@
         {
           "path": "patches/t3/0016-pinned-4b-repair-profile.patch",
           "sha256": "f76ea564057f928e7317632cc2a5533e95c19bd900fd3a74bd53092297071448"
+        },
+        {
+          "path": "patches/t3/0017-reviewed-completion-claim.patch",
+          "sha256": "4cb33d09d1eb3a452931df19618489f5bdb5db8c12c9e276d61694b0dc099eee"
+        },
+        {
+          "path": "patches/t3/0017b-independent-native-idle.patch",
+          "sha256": "7979e5c5d5459a2a9fc013e67a50b3c3d34b06111a6411589dfb2f5ecc5c3a9b"
         }
       ],
-      "patchedTree": "c263a8551b456a216c133ae312c9ed49078b6e5e"
+      "patchedTree": "31ef526290fd66c6afc311c638a20f6740c911e0"
     },
     "opencode": {
       "url": "https://github.com/anomalyco/opencode.git",
@@ -213,9 +221,21 @@
         {
           "path": "patches/opencode/0016-pinned-4b-repair-profile.patch",
           "sha256": "c19fe365407a01b3e59a91ccba47a9ddd2b95ea68fb88bd81f966eb264b4b527"
+        },
+        {
+          "path": "patches/opencode/0017-native-review-idle.patch",
+          "sha256": "a73b20e81abb180e7b904a501748eac8bd05f6a588db88712510231a3e8d7e70"
+        },
+        {
+          "path": "patches/opencode/0017a-retry-idle-ack.patch",
+          "sha256": "0ea39b714aca3a7a9eeca472ed3f71ea8815ddcd9203e3c19836fa792bfd7354"
+        },
+        {
+          "path": "patches/opencode/0017b-independent-native-idle.patch",
+          "sha256": "acc0944262d1ea0226d1795bc67ffbbb6e283b11ccc4097b85f7de59ef72622a"
         }
       ],
-      "patchedTree": "1b5e8e5f7baaddc5025e2c21221c0c65257cdc28"
+      "patchedTree": "a99de48c14b5b3ce1a00efc7c84c2b5162fce3c3"
     }
   }
 }

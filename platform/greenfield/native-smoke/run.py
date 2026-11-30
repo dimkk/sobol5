@@ -175,7 +175,7 @@ def check(args):
             from open_weight import LocalInference
             local_model = LocalInference(args.local_model_dir, args.repair_output, oc if args.scoped_line_edit else None, args.local_model)
         else:
-            local_model = repair.RepairModel(args.repair_output)
+            local_model = repair.RepairModel(args.repair_output, completion=args.completion_profile)
     else:
         local_model = LocalModel(record_plan=args.record_plan, build=not args.negative_only,
                                  browser_url=worker_probe.BROWSER_URL if args.observe else None)
@@ -200,6 +200,8 @@ def check(args):
             from graph_product import Product
             graph = Product(control, base, model.output)
             graph_scope = cleanup.enter_context(contextlib.ExitStack())
+            if args.completion_profile:
+                model.completion_graph = graph
         scope = repair.prepare(model, work) if repair else worker_probe.retained(work, args.observe)
         binding = cleanup.enter_context(scope) if model.build and not args.organization_fork and not graph and not siblings else None
         worker_id = binding[0] if binding else secrets.token_hex(32)
@@ -210,6 +212,8 @@ def check(args):
                   "maxModelAttempts": model.expected_attempts, "allowedCommands": model.commands if repair else [BUILD_CMD] if model.build else []}
         if args.record_plan:
             intent["planEnabled"] = True
+        if args.completion_profile:
+            intent["completionEnabled"] = True
         if args.observe:
             intent["browserUrl"] = model.browser_url
         intent_file = control / "work-order.json"
@@ -280,6 +284,8 @@ def check(args):
             env.update(graph.env())
         if args.record_plan:
             env["SOBOL_PLAN_PROFILE"] = "1"
+        if args.completion_profile:
+            env["SOBOL_COMPLETION_PROFILE"] = "1"
         subprocess.run(["git", "init", "-q", "-b", "main", str(workspace)], env=env, check=True)
         subprocess.run(["git", "-C", str(workspace), "-c", "user.name=Smoke", "-c", "user.email=smoke@localhost",
                         "commit", "-q", "--allow-empty", "-m", "Isolated fixture"], env=env, check=True)
@@ -431,6 +437,8 @@ def check(args):
                 require(model.denial and not (workspace / MARKER).exists(),
                         "negative-control marker, worker, or tool response failed check")
                 proof = verify_db(base, intent, json.loads(snapshot.read_text()), model)
+                if args.completion_profile:
+                    proof["naturalCompletion"] = model.completion_evidence(base)
                 entries = [json.loads(line) for line in entered.read_text().splitlines()] if entered.exists() else []
                 expected = [["exec", *binding, "--", "/bin/sh", "-c", BUILD_CMD]] if binding else []
                 if repair:
@@ -544,6 +552,8 @@ def main():
     parser.add_argument("--negative-only", action="store_true", help="exercise just denied dispatch without Podman")
     parser.add_argument("--observe", action="store_true", help="verify the browser PNG in the raw model POST")
     parser.add_argument("--record-plan", action="store_true", help="verify the native C plan tool in a physical loopback model turn")
+    parser.add_argument("--completion-profile", action="store_true",
+                        help="qualify a premature natural stop and one signed repair using the native idle hook")
     parser.add_argument("--graph-product", action="store_true", help="execute a real graph-owned product and retain the signed acceptance through fork and transfer")
     parser.add_argument("--scoped-line-edit", action="store_true", help="use one immutable source/line grant with a model-authored bounded replacement")
     parser.add_argument("--local-model",choices=("qwen3-vl-2b-instruct-q4km","qwen3-vl-4b-instruct-q4km"),
@@ -561,6 +571,8 @@ def main():
         parser.error("4B is qualified only for a scoped single-order repair")
     if args.scoped_line_edit and not args.local_model_dir:
         parser.error("--scoped-line-edit requires --local-model-dir")
+    if args.completion_profile and (not args.graph_product or args.local_model_dir):
+        parser.error("--completion-profile requires the scripted retained graph product")
     if args.graph_product and not args.repair_output:
         parser.error("--graph-product requires --repair-output")
     if args.local_model_dir and not args.repair_output:

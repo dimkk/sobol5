@@ -1,0 +1,71 @@
+{
+  "harnessSha256": {
+    "opencode": "091494439e19bede5ad32328379dec5826494daa478b00a18ed4f469898169b7",
+    "t3": "f21b9b152bcf989f3a5d1131300ae7b0921320253ecfa5336868a5fa5ec757fc"
+  },
+  "limits": [
+    "Synthetic material and separately generated verifier key. TestLLM returns deterministic text. Real model behavior and product improvement require separate trials."
+  ],
+  "observed": {
+    "accepted": {
+      "distinctInboxIds": 0,
+      "firstPromptRequests": 1,
+      "mode": "accepted",
+      "modelRequests": 2,
+      "repeatHookSubmissions": 0,
+      "settled": true,
+      "syntheticEvents": 0
+    },
+    "no-review": {
+      "distinctInboxIds": 0,
+      "firstPromptRequests": 1,
+      "mode": "no-review",
+      "modelRequests": 2,
+      "repeatHookSubmissions": 0,
+      "settled": true,
+      "syntheticEvents": 0
+    },
+    "repair": {
+      "distinctInboxIds": 1,
+      "firstPromptRequests": 2,
+      "mode": "repair",
+      "modelRequests": 3,
+      "repeatHookSubmissions": 2,
+      "settled": true,
+      "syntheticEvents": 1
+    },
+    "second-review": {
+      "distinctInboxIds": 0,
+      "firstPromptRequests": 1,
+      "mode": "second-review",
+      "modelRequests": 2,
+      "repeatHookSubmissions": 0,
+      "settled": true,
+      "syntheticEvents": 0
+    }
+  },
+  "recovery": {
+    "intactOrdinal": 6,
+    "partialRejected": [
+      "sobol_org_receipts",
+      "orchestration_command_receipts"
+    ]
+  },
+  "schema": "sobol.independent-native-signed-idle/v1",
+  "scope": "local isolated native T3 + OpenCode SessionRunner and native model request compiler, deterministic TestLLM terminal fixture",
+  "sourceSha256": {
+    "opencodeIdleHook": "5e75a916ae5c4123ef71dfac6f78c447f72705d1e0a5610915399df096054322",
+    "t3Completion": "dea0b606505122a5541a05f88475b671a610eee62f3f862297465411d6784bb9"
+  },
+  "verdict": "pass",
+  "verified": {
+    "actualT3Http": true,
+    "addressedRepairInCompiledRequest": true,
+    "claimsInT3": 1,
+    "differentNativeForkHeld": true,
+    "newIndependentReviewerKey": true,
+    "newSignedObservationSameMaterialsHeld": true,
+    "paidInference": 0,
+    "userInitiatedLaterPromptAddsExactlyOne": true
+  }
+}
