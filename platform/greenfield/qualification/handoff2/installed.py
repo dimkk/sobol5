@@ -57,6 +57,11 @@ def launch(kit, generation, exercise_provider, *, route_provider=True):
             fixture = deterministic_provider("4387", reply_to_request=respond) if route_provider else deterministic_provider("4387")
             witness = stack.enter_context(fixture)
             witness.routes = routes
+            if route_provider:
+                limits = json.loads(Path(__file__).with_name("organization.fixture.v1.json").read_bytes())["pricing"]["perAttemptReservation"]
+                for provider in witness.config["providers"].values():
+                    for model in provider["models"].values():
+                        model["limit"].update(input=limits["maxInputTokens"], output=limits["maxOutputTokens"])
             settings_file = home / "userdata/settings.json"
             settings = json.loads(settings_file.read_bytes())
             if settings["providerInstances"]["opencode"]["config"]["binaryPath"] != str(runtime / "bin/opencode"):

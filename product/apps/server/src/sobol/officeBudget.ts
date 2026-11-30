@@ -6,8 +6,9 @@ import {publishNative} from "./officeNativeHistory.ts";
 import type {Change} from "./officeProgram.ts";
 
 type Amount=SobolInput<"budget.allocate">["args"]["amount"];
+export type DispatchCeiling = { inputTokens: number; outputTokens: number; wallTimeMs: number };
 type Account={key:string;subject:string;source:string|null;revision:number;currency:string|null;
-  limit:Amount;spent:Amount;reserved:Amount;inputRate:number;outputRate:number;branch:string};
+  limit:Amount;spent:Amount;reserved:Amount;inputRate:number;outputRate:number;branch:string;maxWallMs?:number};
 type Dimensions={money:number|null;tokens:number|null;wallTimeMs:number|null};
 const dimensions=["money","tokens","wallTimeMs"] as const;
 const none=(v:Amount):Amount=>({money:v.money?{minorUnits:0,currency:v.money.currency}:null,tokens:v.tokens===null?null:0,wallTimeMs:v.wallTimeMs===null?null:0});
@@ -147,7 +148,9 @@ export function* openOfficeBudget(sessionId:string,cmd:unknown):Program<unknown>
     ||!fields(cmd.scope,["organizationId","branchId","rootId","extent"])||!opaque(cmd.scope.organizationId)||!opaque(cmd.scope.branchId)
     ||(cmd.scope.rootId!==null&&!opaque(cmd.scope.rootId))||cmd.scope.extent!=="subtree"
     ||!validAmount(cmd.amount)||!positive(cmd.amount)
-    ||!fields(cmd.tariff,["inputTokenMinorUnits","outputTokenMinorUnits"])||!unit(cmd.tariff.inputTokenMinorUnits)||!unit(cmd.tariff.outputTokenMinorUnits))
+    ||!(fields(cmd.tariff,["inputTokenMinorUnits","outputTokenMinorUnits"]) ||
+         (fields(cmd.tariff,["inputTokenMinorUnits","outputTokenMinorUnits","maxWallMs"]) && unit(cmd.tariff.maxWallMs) && cmd.tariff.maxWallMs>0)) ||
+       !unit(cmd.tariff.inputTokenMinorUnits)||!unit(cmd.tariff.outputTokenMinorUnits))
     fail("INVALID_ARGUMENT","Invalid owner opening envelope.");
   const scope=cmd.scope as Scope;
   yield* rows("UPDATE sobol_control_authority SET policy=policy WHERE singleton=1");
@@ -175,7 +178,8 @@ export function* openOfficeBudget(sessionId:string,cmd:unknown):Program<unknown>
   if(officeAccounts(g).some(a=>a.subject===subject))fail("INVALID_ARGUMENT","An opening account already exists for this subject.");
   const a:Account={key:randomUUID(),subject,source:null,revision:1,currency:cmd.amount.money?.currency??null,
     limit:cmd.amount,reserved:none(cmd.amount),spent:none(cmd.amount),inputRate:cmd.tariff.inputTokenMinorUnits,
-    outputRate:cmd.tariff.outputTokenMinorUnits,branch:g.branch};
+    outputRate:cmd.tariff.outputTokenMinorUnits,branch:g.branch,
+    ...(unit(cmd.tariff.maxWallMs) ? {maxWallMs:cmd.tariff.maxWallMs} : {})};
   const balance=yield* put(g,a);
   const operationId=randomUUID(),recordedAt=new Date().toISOString();
   const [pos]=yield* rows(`INSERT INTO sobol_control_commits
@@ -194,7 +198,34 @@ export function* openOfficeBudget(sessionId:string,cmd:unknown):Program<unknown>
   yield* rows("INSERT INTO sobol_control_opening VALUES(?,?,?,?,?,?)",cmd.authorizationRef.id,digest,actor.principal,g.branch,cmd.requestId,JSON.stringify(result));
   return result;
 }
-export function* chargeOfficeAttempt(workOrderId:string,attempt:string,action:"reserve"|"settle",inputTokens=0,outputTokens=0):Program<void>{
+export function dispatchAccount(g: Graph, key: string, wallets = officeAccounts(g)): Account {
+  let subject: string | null = key;
+  while (subject !== null) {
+    const eligible = wallets.filter(wallet => wallet.subject === subject);
+    if (eligible.length > 1) fail("INVALID_ARGUMENT","An order requires one unambiguous active envelope.");
+    if (eligible.length) return eligible[0]!;
+    subject = g.nodes.get(subject)?.parent ?? null;
+  }
+  return fail("INSUFFICIENT_BUDGET","Work order has no active scoped budget.");
+}
+
+export function dispatchHold(available: Amount, inputRate: number, outputRate: number, ceiling: DispatchCeiling): Amount {
+  const tokens = ceiling.inputTokens + ceiling.outputTokens;
+  const cost = ceiling.inputTokens * inputRate + ceiling.outputTokens * outputRate;
+  if (![inputRate, outputRate, ceiling.inputTokens, ceiling.outputTokens, ceiling.wallTimeMs, tokens, cost].every(unit) ||
+      ceiling.outputTokens === 0 || ceiling.wallTimeMs === 0) {
+    fail("INVALID_ARGUMENT", "Invalid physical resource ceiling.");
+  }
+  const hold = {
+    tokens: available.tokens === null ? null : tokens,
+    money: available.money ? { currency: available.money.currency, minorUnits: cost } : null,
+    wallTimeMs: available.wallTimeMs === null ? null : ceiling.wallTimeMs,
+  };
+  calc(available, hold, -1);
+  return hold;
+}
+
+export function* chargeOfficeAttempt(workOrderId:string,attempt:string,action:"reserve"|"settle",inputTokens=0,outputTokens=0,ceiling?:DispatchCeiling):Program<void>{
   if(!workOrderId.startsWith("s5."))return;
   const [installed]=yield* rows("SELECT 1 FROM sqlite_schema WHERE name='sobol_control_managed'");
   if(!installed)return;
@@ -211,19 +242,12 @@ export function* chargeOfficeAttempt(workOrderId:string,attempt:string,action:"r
   const wallets=officeAccounts(g);
   if(action==="reserve"){
     if(charge)fail("IDEMPOTENCY_CONFLICT","Physical attempt already reserved.");
-    let subject:string|null=key;
-    while(subject!==null){
-      const eligible=wallets.filter(w=>w.subject===subject);
-      if(eligible.length>1)fail("INVALID_ARGUMENT","An order requires one unambiguous active envelope.");
-      if(eligible.length){a=eligible[0];break;}
-      subject=g.nodes.get(subject)?.parent??null;
-    }
-    if(!a)fail("INSUFFICIENT_BUDGET","Work order has no active scoped budget.");
-    // Without a qualified smaller upper bound, hold the entire available
-    // envelope for this physical dispatch. A lost reply remains reserved.
-    const hold=free(a);
+    a=dispatchAccount(g,key,wallets);
+    const available=free(a);
+    // Historical engineering bindings can lack a per-call price ceiling.
+    const hold=ceiling ? dispatchHold(available,a.inputRate,a.outputRate,ceiling) : available;
     observed=hold;
-    if(dimensions.some(k=>numbers(hold)[k]===0))fail("INSUFFICIENT_BUDGET","A resource dimension is exhausted.");
+    if(!ceiling && dimensions.some(k=>numbers(hold)[k]===0))fail("INSUFFICIENT_BUDGET","A resource dimension is exhausted.");
     a.reserved=calc(a.reserved,hold,1);
     yield* rows("INSERT INTO sobol_control_charges(attempt,branch,account,hold,started) VALUES(?,?,?,?,?)",attempt,g.branch,a.key,JSON.stringify(hold),Date.now());
   }else{
