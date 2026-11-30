@@ -35,6 +35,7 @@ install -m 444 "$tools/../../production-repair/contract.py" "$verifier/tally_con
 install -m 444 "$tools/../../qualification/owner-ui/"{package.json,package-lock.json} "$verifier/driver/"
 npm ci --prefix "$verifier/driver" --ignore-scripts --no-fund --no-audit
 install -m 444 "$tools/../../qualification/handoff2/contracts/mcp-tool-catalog.v1.json" "$verifier/catalog.json"
+install -m 444 "$tools/../release/h2-registry.json" "$verifier/h2-registry.json"
 chromium=$(command -v google-chrome || command -v chromium)
 test -x "$chromium"
 sudo useradd --no-create-home --home-dir "$work/home" --user-group "$user"; created=1
@@ -57,6 +58,7 @@ sudo unshare --mount --net -- bash -euc '
   exec setpriv --reuid="$2" --regid="$2" --init-groups env -i HOME="$1/home" PATH=/usr/bin:/bin \
     /bin/bash -euc '\''python3 -I "$1/extract.py" extract "$1/runtime.tar.gz" "$2" "$HOME/kit" > extracted.json
       cd "$HOME/kit"
+      cmp "$1/independent/h2-registry.json" platform/greenfield/ops/release/h2-registry.json
       python3 -I platform/greenfield/ops/recovery/verify_toolkit.py generation --expect "$3"
       python3 -B platform/greenfield/ops/recovery/runtime_generation.py health generation --expect "$3" --owner-tools "$HOME/kit/platform/greenfield/ops/organization" > "$HOME/health.json"
       transfer=()

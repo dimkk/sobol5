@@ -153,7 +153,9 @@ for(const unknown of [false,true]) test(unknown ? "a drained source retains its 
       const oldTrust=process.env.SOBOL_VERIFIER_PUBLIC_KEY;
       const signer=generateKeyPairSync("ed25519"),wrong=generateKeyPairSync("ed25519");
       const publicPath=join(dir,"independent-public.pem");
-      writeFileSync(publicPath,signer.publicKey.export({type:"spki",format:"pem"}));
+      const signingPem=signer.publicKey.export({type:"spki",format:"pem"}).toString();
+      const otherPem=generateKeyPairSync("ed25519").publicKey.export({type:"spki",format:"pem"}).toString();
+      writeFileSync(publicPath,otherPem+signingPem);
       process.env.SOBOL_VERIFIER_PUBLIC_KEY=publicPath;
       try{
         const external=JSON.parse(retained.text!);
@@ -168,6 +170,9 @@ for(const unknown of [false,true]) test(unknown ? "a drained source retains its 
         assert.throws(()=>invoke(b,payload({...body,operationId:randomUUID()})),/independently signed/);
         assert.throws(()=>invoke(c,payload(body)),/independently signed/);
         assert.throws(()=>invoke(b,payload(body),"paired"),/Installation owner/);
+        writeFileSync(publicPath,signingPem+signingPem);
+        assert.throws(()=>invoke(b,payload(body)),/independently signed/);
+        writeFileSync(publicPath,otherPem+signingPem);
         const registration=payload(body);
         const receipt=invoke(b,registration);
         assert.deepEqual(invoke(b,registration),receipt);
