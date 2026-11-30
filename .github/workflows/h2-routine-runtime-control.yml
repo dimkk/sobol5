@@ -1,0 +1,58 @@
+name: Hosted receiving-account runtime control
+on:
+  push:
+    branches: [qualification/h2-routine-xdg-control]
+permissions: {contents: read}
+jobs:
+  worker-environment:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 71eccf75446a74a32ee40cb707532d13cdbe4dca
+          persist-credentials: false
+          sparse-checkout: platform/greenfield/ops/recovery
+      - name: Check the original gateway against this hosted account and explicit private directories
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B - <<'PY'
+          import json, os, tempfile
+          from pathlib import Path
+          import sys
+          sys.path.insert(0,'platform/greenfield/ops/recovery')
+          from runtime_health import config
+          initial=os.environ.get('XDG_RUNTIME_DIR')
+          with tempfile.TemporaryDirectory() as td:
+              p=Path(td)
+              root=p/'generation'
+              (root/'worker').mkdir(parents=True)
+              (root/'worker/worker.py').touch()
+              shared=p/'shared';shared.mkdir();shared.chmod(0o755)
+              private=p/'private';private.mkdir(mode=0o700)
+              rows=[]
+              for name,directory in [('inherited',initial),('shared',str(shared)),('private',str(private))]:
+                  if directory is None:os.environ.pop('XDG_RUNTIME_DIR',None)
+                  else:os.environ['XDG_RUNTIME_DIR']=directory
+                  actual=Path(os.environ.get('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}'))
+                  info=actual.stat() if actual.is_dir() else None
+                  try:
+                      _,_,environment=config(root,p/('state-'+name),engineering=False)
+                      outcome='forwarded' if 'XDG_RUNTIME_DIR' in environment else 'unset'
+                  except ValueError as exc:
+                      assert str(exc)=='worker runtime directory must be owned and private'
+                      outcome='rejected'
+                  rows.append(dict(kind=name,isDirectory=info is not None,uidMatches=info.st_uid==os.getuid() if info else None,
+                           mode=oct(info.st_mode & 0o777) if info else None,outcome=outcome))
+              assert rows[1]['outcome']=='rejected' and rows[2]['outcome']=='forwarded'
+              Path('observed.json').write_text(json.dumps(dict(source='71eccf75446a74a32ee40cb707532d13cdbe4dca',
+                  scope='hosted gateway configuration with a present worker entry point; no model, worker or product qualification implied',cases=rows),
+                  indent=2)+'\n')
+          PY
+          cat observed.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: original-hosted-runtime-environment
+          path: observed.json
+          retention-days: 14
