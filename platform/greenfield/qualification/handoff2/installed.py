@@ -5,7 +5,9 @@ import contextlib
 import hashlib
 import json
 from pathlib import Path
+import os
 import secrets
+import signal
 import sqlite3
 import traceback
 import subprocess
@@ -25,7 +27,7 @@ def digest(path):
 
 
 @contextlib.contextmanager
-def launch(kit, generation):
+def launch(kit, generation, exercise_provider):
     operators = kit / "platform/greenfield/ops/recovery"
     runtime = kit / "generation"
     subprocess.run([sys.executable, "-I", operators / "verify_toolkit.py", runtime,
@@ -38,6 +40,18 @@ def launch(kit, generation):
     with tempfile.TemporaryDirectory(prefix="h2-receiver-") as temporary, contextlib.ExitStack() as stack:
         state = Path(temporary)
         home, project, env = runner.config(runtime, state)
+        witness = None
+        if exercise_provider:
+            from native_inference import deterministic_provider
+            witness = stack.enter_context(deterministic_provider("4387"))
+            settings_file = home / "userdata/settings.json"
+            settings = json.loads(settings_file.read_bytes())
+            controls = {"OPENCODE_CONFIG_CONTENT": json.dumps(witness.config),
+                        "OPENCODE_DISABLE_MODELS_FETCH": "1", "OPENCODE_DISABLE_AUTOUPDATE": "1",
+                        "OPENCODE_DISABLE_FFF": "1"}
+            settings["providerInstances"]["opencode"]["environment"] = [
+                {"name": key, "value": value} for key, value in controls.items()]
+            settings_file.write_text(json.dumps(settings))
         port = runner.port()
         origin = f"http://127.0.0.1:{port}"
         secret = secrets.token_hex(32)
@@ -50,10 +64,26 @@ def launch(kit, generation):
         log = stack.enter_context(tempfile.TemporaryFile())
         argv = runner.t3_args(runtime, home, project, port)
         argv[-1:-1] = ["--bootstrap-fd", str(fd.fileno())]
-        proc = subprocess.Popen(argv, cwd=project, env=env, stdout=log, stderr=log,
-                                pass_fds=(fd.fileno(),), start_new_session=True)
-        stack.callback(runner.stop, proc)
-        runner.read_when_ready(proc, urllib.request.Request(origin + "/api/auth/session"), log)
+        def start():
+            fd.seek(0)
+            proc = subprocess.Popen(argv, cwd=project, env=env, stdout=log, stderr=log,
+                                    pass_fds=(fd.fileno(),), start_new_session=True)
+            stack.callback(runner.stop, proc)
+            runner.read_when_ready(proc, urllib.request.Request(origin + "/api/auth/session"), log)
+            return proc
+
+        proc = start()
+
+        def crash_and_restart():
+            nonlocal proc
+            os.killpg(proc.pid, signal.SIGKILL)
+            if proc.wait(timeout=10) != -signal.SIGKILL:
+                raise AssertionError("T3 did not terminate by the requested signal")
+            proc = start()
+
+        def test_standard_turn():
+            return physical_turn(argv[:2], home, project, env, witness)
+
         issued = subprocess.run([*argv[:2], "auth", "session", "issue", "--subject", "mcp-client",
                                  "--scope", "orchestration:read", "--scope", "orchestration:operate",
                                  "--json", "--base-dir", home], cwd=project, env=env,
@@ -61,13 +91,36 @@ def launch(kit, generation):
         session = json.loads(issued.stdout)
         if session["subject"] != "mcp-client" or not session["token"] or not session["sessionId"]:
             raise RuntimeError("native CLI did not issue an identified MCP client credential")
-        yield origin, secret, session["sessionId"], Mcp(origin, session["token"]), home / "userdata/statev2.sqlite"
+        yield (origin, secret, session["sessionId"], Mcp(origin, session["token"]),
+               home / "userdata/statev2.sqlite", crash_and_restart, test_standard_turn)
+
+
+
+def physical_turn(executable, home, project, env, witness):
+    if witness is None:
+        raise ValueError("missing loopback deterministic provider")
+    def invoke(arguments):
+        return subprocess.run([*executable, *arguments, "--base-dir", home], check=True,
+                              cwd=project, env=env, stdout=subprocess.PIPE, text=True, timeout=150)
+    invoke(["project", "add", project])
+    answer = json.loads(invoke(["thread", "start", "--provider", "opencode", "--model", witness.selection,
+                                "--wait", "--json", project, witness.prompt]).stdout)
+    if answer.get("status") != "completed" or answer.get("reply") != witness.response:
+        raise AssertionError("installed T3 did not retain the deterministic provider's exact response")
+    if len(witness.request_digests) != 1 or not answer.get("runId") or not answer.get("threadId"):
+        raise AssertionError("native turn does not match exactly one physical provider request")
+    return {"seed": 4387, "nativeRun": answer["runId"], "nativeThread": answer["threadId"],
+            "requestSha256": witness.request_digests[0], "physicalRequests": 1,
+            "responseSha256": hashlib.sha256(witness.response.encode()).hexdigest(),
+            "providerModel": witness.selection, "scope": "ordinary-T3-thread"}
 
 
 def run(args):
     if digest(args.archive) != args.runtime_sha256:
         raise ValueError("runtime tar differs from the producing job's digest")
-    with launch(args.kit.resolve(strict=True), args.generation) as (origin, secret, session_id, mcp, database):
+    service = launch(args.kit.resolve(strict=True), args.generation,
+                     bool(args.playwright_root and args.catalog and not args.historical_control))
+    with service as (origin, secret, session_id, mcp, database, crash_and_restart, standard_turn):
         def attempts():
             with contextlib.closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
                 return db.execute("SELECT COUNT(*) FROM sobol_model_attempts").fetchone()[0]
@@ -91,8 +144,11 @@ def run(args):
                 raise ValueError("positive mode requires --chromium, --playwright-root and --catalog")
             from office_mcp_scenario import qualify
             specs = json.loads(args.catalog.read_bytes())
+            standard = standard_turn()
+            args.verified.append({"phase": "installed-standard-provider", **standard})
             observation = qualify(args, origin, secret, session_id, mcp, catalog,
-                                  specs if isinstance(specs, list) else specs["operations"])
+                                  specs if isinstance(specs, list) else specs["operations"], crash_and_restart)
+            observation["ordinaryNativeTurn"] = standard
         after = attempts()
         if not before == after == 0:
             raise AssertionError("Control-plane observations issued unexpected inference")
@@ -113,6 +169,7 @@ def main():
     parser.add_argument("--catalog", type=Path, help="independent frozen Handoff 2 operation catalog")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    args.verified = []
     try:
         result = run(args)
     except Exception as exc:
@@ -123,7 +180,7 @@ def main():
                       if Path(frame.filename).name in {"installed.py", "office_mcp_scenario.py", "native_mcp.py"}), "launch")
         finding = {"schema": "sobol.h2.receiver-counterexample.v1", "disposition": "hold",
                    "runtimeSha256": args.runtime_sha256, "generation": args.generation,
-                   "phase": phase, "errorType": type(exc).__name__, "file": Path(location.filename).name,
+                   "completed": args.verified, "phase": phase, "errorType": type(exc).__name__, "file": Path(location.filename).name,
                    "line": location.lineno, "check": (location.line or "")[:240]}
         if isinstance(exc, (AssertionError, TimeoutError, ValueError)):
             finding["reason"] = str(exc)[:240]
