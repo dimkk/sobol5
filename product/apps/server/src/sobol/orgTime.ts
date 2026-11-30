@@ -916,13 +916,30 @@ function* preserveBoundModel(g: Graph, e: Entity): Program<void> {
       fail("bound model change requires a fresh execution lineage");
   }
 }
+function nativeDraftMetadata(entity:Entity|undefined){
+  if(entity?.kind!=="order" || !entity.text?.startsWith('{"officeV1":'))return undefined;
+  try{
+    const record=JSON.parse(entity.text).officeV1;
+    return record && typeof record==="object" && !Array.isArray(record)?record as Record<string,unknown>:undefined;
+  }catch{return undefined;}
+}
 function* save(
   g: Graph,
   input: Entity,
   externalOrigin = false,
   revoking = false,
+  authoringDraft = false,
 ) {
   const known = g.nodes.get(input.key);
+  if(input.kind==="order"){
+    const before=nativeDraftMetadata(known),after=nativeDraftMetadata(input);
+    if(after?.nativeIssuance==="sobol.office.work-lifecycle.v1" && before?.nativeIssuance!==after.nativeIssuance && !authoringDraft)
+      fail("native work lifecycle is immutable");
+    if(before?.nativeIssuance==="sobol.office.work-lifecycle.v1" && after?.nativeIssuance!==before.nativeIssuance){
+      if(!after)fail("native work lifecycle is immutable");
+      input={...input,text:JSON.stringify({officeV1:{...after,nativeIssuance:before.nativeIssuance}})};
+    }
+  }
   const origin =
     known?.origin ??
     (externalOrigin ? input.origin : instanceId(g.namespace, input.key));
@@ -982,11 +999,11 @@ export function* authorOfficeDraft(g: Graph, entity: Entity) {
       || entity.links.some(link => link.rel !== "assigned" || link.external
         || g.nodes.get(link.to)?.kind !== "matryoshka"))
     fail("invalid new office draft");
-  const saved=yield* save(g,parseEntity(entity),false,true);
-  if(entity.kind!=="order")return saved;
-  const current=yield* graph(g.branch,saved.at);
-  const at=yield* recordNativeWorkState(current,entity.key,"pending");
-  return {...saved,at};
+  if(entity.kind==="order"){
+    const metadata=nativeDraftMetadata(entity);
+    if(metadata)entity={...entity,text:JSON.stringify({officeV1:{...metadata,nativeIssuance:"sobol.office.work-lifecycle.v1"}})};
+  }
+  return yield* save(g,parseEntity(entity),false,true,true);
 }
 // Author-only definitions are recognized by their versioned payload. This
 // path cannot edit native observations, review decisions, model selections,
@@ -1165,7 +1182,7 @@ function* retainOrganizationPoint(g: Graph, p: Point): Program<Reply> {
 const lifecycleKey=(order:string)=>"n."+digest(["sobol.office.work-lifecycle.v1",order]).slice(0,38);
 export function nativeWorkState(g:Graph,order:string):"pending"|"admitted"|"terminal"|undefined{
   const node=g.nodes.get(lifecycleKey(order));
-  if(!node)return undefined;
+  if(!node)return nativeDraftMetadata(g.nodes.get(order))?.nativeIssuance==="sobol.office.work-lifecycle.v1"?"pending":undefined;
   if(node.kind!=="decision" || node.parent!==order || !node.text)fail("invalid native work lifecycle");
   const record=obj(JSON.parse(node.text));
   if(record.format!=="sobol.office.work-lifecycle.v1" || record.orderOrigin!==g.nodes.get(order)?.origin ||
