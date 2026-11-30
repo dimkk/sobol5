@@ -1,0 +1,43 @@
+name: Reproduce retained H2 initial release dossier
+on:
+  push:
+    branches: [recovery/h2-actions-evidence-20261130]
+    paths: ['recovery/h2-initial-dossier/**','.github/workflows/h2-initial-dossier-retention.yml']
+permissions: {}
+concurrency:
+  group: h2-374af-initial-dossier
+  cancel-in-progress: false
+jobs:
+  recover:
+    if: github.repository == 'dimkk/sobol5' && github.ref == 'refs/heads/recovery/h2-actions-evidence-20261130'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions: {actions: read, contents: write}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: runner
+          sparse-checkout: |
+            recovery/h2-initial-dossier
+            recovery/h2-actions-evidence
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ccdf57a3f717a1e623c7b3fcf56b8fdf0928c2d1
+          path: builder
+          sparse-checkout: |
+            platform/greenfield/ops
+            platform/greenfield/acceptance
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 374af2f992834b6cdedff03de46c6c1b6ccb611b
+          path: source
+          sparse-checkout: |
+            product/apps/server/src/sobol
+            platform/greenfield
+          persist-credentials: false
+      - name: Assert pinned manifest, initial HOLD and all reconstructed file hashes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B runner/recovery/h2-initial-dossier/archive.py archive "$RUNNER_TEMP/evidence" --builder builder --source source
