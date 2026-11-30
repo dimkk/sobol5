@@ -194,7 +194,7 @@ def complete(message, sub_id):
         raise AssertionError("native subscription completion leaked data or had the wrong identity")
 
 
-def exercise_resources(origin, native_mcp, scope, ids, issue_grant, revoke_grant, mutate, *, foreign_scope, partial=False):
+def exercise_resources(origin, native_mcp, scope, ids, issue_grant, revoke_grant, mutate, *, foreign_scope, partial=False, primary=None):
     """Callbacks use the real owner or an independent writer. mutate returns a committed receipt."""
     if native_mcp.url != origin.rstrip("/") + "/mcp" or foreign_scope == scope:
         raise ValueError("resources need a running native host and a distinct, ungranted scope")
@@ -216,55 +216,103 @@ def exercise_resources(origin, native_mcp, scope, ids, issue_grant, revoke_grant
         assert_hidden(native_mcp, {**d, "scope": foreign_scope})
     uris = [address(d) for d in descs.values()]
     fixed_uris = [address(d) for d in fixed.values()]
-    # Bound is 16 per external identity; seven live + seven historical URIs
-    # also prove that a clock/revision/coverage change alone cannot fan out.
-    expected = uris + fixed_uris
-    with listen(native_mcp, expected) as (sub_id, take):
-        ack(take(), sub_id, expected)
-        if len(expected) * 2 > 16:
-            with listen(native_mcp, expected) as (over_id, take_over):
-                ack(take_over(), over_id, [])
-                complete(take_over(), over_id)
+    frames = []
+    evidence = {"phase":"installed-native-resource-subscription-frames", "scope":scope,
+                "runtimeProtocol":VERSION,"families":sorted(descs),"grant":granted,"frames":frames,
+                "initialSnapshots":first,"fixedDescriptors":fixed,"fixedAfter":{}}
+    if primary is not None:
+        primary.append(evidence)
+
+    def sample(stream, label, requested):
+        subscription_id, consume = stream
+        record = {"case":label,"subscriptionId":subscription_id,"requested":requested,"packets":[]}
+        frames.append(record)
+        def take(timeout=30):
+            packet = consume(timeout)
+            record["packets"].append(packet)
+            return packet
+        return subscription_id, take
+
+    def refused(requested, label):
+        with listen(native_mcp, requested) as stream:
+            sub_id, take = sample(stream, label, requested)
+            ack(take(), sub_id, [])
+            complete(take(), sub_id)
+
+    # A fixed resource is readable but ineligible for subscription. Including a
+    # fixed URI in the same subscription request invalidates the entire batch.
+    refused(fixed_uris, "historical")
+    refused(uris + fixed_uris, "mixed-live-historical")
+
+    with contextlib.ExitStack() as subscriptions:
+        listeners = []
+        occupied = 0
+        while occupied < 16:
+            requested = uris[:16 - occupied]
+            stream = subscriptions.enter_context(listen(native_mcp, requested))
+            sub_id, take = sample(stream, "live", requested)
+            ack(take(), sub_id, requested)
+            listeners.append((sub_id, take, set(requested), set()))
+            occupied += len(requested)
+        refused(uris[:1], "seventeenth-live-descriptor")
+        # Establish the baseline after the live listeners are acknowledged, before
+        # the one independently committed stimulus.
+        baseline = {kind:read(native_mcp, desc) for kind,desc in descs.items()}
+        evidence["subscribedSnapshots"] = baseline
         receipt = mutate()
+        evidence["mutation"] = receipt
         if receipt.get("status") != "succeeded" or not isinstance(receipt.get("commitSeq"), int):
             raise AssertionError("subscription stimulus requires a durably committed scoped change")
-        second = {kind: read(native_mcp, d) for kind, d in descs.items()}
-        def visible(s):
-            return (s["data"], (s.get("page") or {}).get("hasMore"))
-        changes = {address(d) for kind, d in descs.items() if visible(first[kind]) != visible(second[kind])}
+        second = {kind:read(native_mcp, desc) for kind,desc in descs.items()}
+        evidence["liveAfter"] = second
+        def visible(snapshot):
+            return snapshot["data"], (snapshot.get("page") or {}).get("hasMore")
+        changes = {address(d) for kind,d in descs.items() if visible(baseline[kind]) != visible(second[kind])}
         if address(descs["state"]) not in changes:
             raise AssertionError("the verifier's controlled mutation did not change the observed organization")
-        observed = set()
-        def changed(message):
+        for kind, desc in fixed.items():
+            unchanged = read(native_mcp, desc)
+            evidence["fixedAfter"][kind] = unchanged
+            previous = first[kind]
+            # history.lastCommitSeq describes the available retention window,
+            # including the new write. The resolved cut and its contents are fixed.
+            current_history_head = second[kind]["coverage"]["history"]["lastCommitSeq"]
+            if not isinstance(current_history_head,int) or current_history_head < receipt["commitSeq"]:
+                raise AssertionError("the live resource omitted the independent committed stimulus")
+            history = {**previous["coverage"]["history"], "lastCommitSeq":current_history_head}
+            expected_coverage = {**previous["coverage"], "history":history}
+            if (visible(unchanged) != visible(previous) or unchanged["coverage"] != expected_coverage
+                    or unchanged["readPoint"] != previous["readPoint"]):
+                raise AssertionError("a historical resource changed inside its resolved cut")
+        def changed(message, sub_id, allowed, observed):
             params = message.get("params", {})
-            if (set(message) != {"method","params","jsonrpc"} or message.get("method") != "notifications/resources/updated" or set(params) != {"uri", "_meta"}
-                    or params["_meta"] != {META + "subscriptionId": sub_id} or params["uri"] not in changes):
-                raise AssertionError("unexpected recipient, content, historical update or out-of-scope URI")
-            if params["uri"] in observed:
-                raise AssertionError("one controlled visible change generated duplicate notifications")
+            if (set(message) != {"method","params","jsonrpc"} or message.get("method") != "notifications/resources/updated"
+                    or set(params) != {"uri","_meta"} or params["_meta"] != {META+"subscriptionId":sub_id}
+                    or params["uri"] not in allowed or params["uri"] in observed):
+                raise AssertionError("undirected, duplicate or unchanged resource update")
             observed.add(params["uri"])
         until = time.monotonic() + 30
-        while observed != changes:
-            changed(take(max(.1, until - time.monotonic())))
+        for sub_id,take,requested,observed in listeners:
+            allowed = requested & changes
+            while observed != allowed:
+                changed(take(max(.1, until - time.monotonic())), sub_id, allowed, observed)
         revoked = revoke_grant()
-        while True:
-            event = take()
-            if "result" in event:
-                complete(event, sub_id)
-                break
-            changed(event)
+        evidence["revocation"] = revoked
+        for sub_id,take,requested,observed in listeners:
+            # Every promised update was already consumed. A notification after
+            # native authority revocation may disclose the URI itself.
+            complete(take(), sub_id)
     for d in [*descs.values(), *fixed.values()]:
         assert_hidden(native_mcp, d)
-    with listen(native_mcp, expected) as (denied_id, take):
-        ack(take(), denied_id, [])
-        complete(take(), denied_id)
+    refused(uris, "revoked-live")
     return {"phase": "installed-native-resource-families" if not missing else "installed-native-resource-subset",
             "families": sorted(descs), "missingFamilies": missing, "allSeven": not missing,
             "grantCommitSeq": granted["commitSeq"], "writeCommitSeq": receipt["commitSeq"],
-            "revokeCommitSeq": revoked["commitSeq"], "changedFamilies": sorted(k for k, d in descs.items() if address(d) in observed),
+            "revokeCommitSeq": revoked["commitSeq"], "changedFamilies": sorted(k for k,d in descs.items() if address(d) in changes),
             "foreignScopeDenied": sorted(descs), "historicalUrisWithoutFalseUpdates": len(fixed),
-            "revokedReadDenied": len(expected), "revokedSubscriptionsHonored": 0,
-            "concurrentOverLimitRejected": len(expected) * 2 > 16,
+            "revokedReadDenied":len(uris)+len(fixed_uris), "revokedSubscriptionsHonored":0,
+            "occupiedLiveDescriptorSlots":occupied, "overflowSubscriptionsHonored":0, "historicalSubscriptionsHonored":0,
+            "concurrentOverLimitRejected":occupied==16,
             "snapshotDigests": {k: hashlib.sha256(canonical(v["data"])).hexdigest() for k, v in first.items()}}
 
 
@@ -318,5 +366,5 @@ def exercise_seeded_resources(args, origin, bootstrap, session_id, mcp, previous
                "checkpointId": point["resultRef"]["id"]}, lambda: grant_op("control.grant", perms),
                lambda: grant_op("control.revoke", perms),
                lambda: owner("Command", "workOrder.create", draft(scope, "New work updates the state descriptor")),
-               foreign_scope=foreign, partial=True)
+               foreign_scope=foreign, partial=True, primary=args.verified)
     return scope, proof

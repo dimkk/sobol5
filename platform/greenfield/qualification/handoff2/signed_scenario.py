@@ -335,7 +335,7 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
                     {"reason":"Hold the distinct research module while the independent observer records a live state change"})
     resources=exercise_resources(origin,mcp,scope,{"entityId":order,"operationId":final["receipt"]["operationId"],
               "checkpointId":checkpoint["id"],"artifactRef":final["artifactRef"],"acceptanceId":acceptance["id"]},
-              lambda:provision("control.grant",observer),lambda:provision("control.revoke",observer),stimulus,foreign_scope=target)
+              lambda:provision("control.grant",observer),lambda:provision("control.revoke",observer),stimulus,foreign_scope=target,primary=args.verified)
     return {"phase":"signed-native-repair-and-acceptance","initial":first,"final":final,
             "crossBranchTransfer":{"receipt":transfer,"artifact":imported,"sourceAcceptance":acceptance,"independentViews":visual},
             "resources":resources,
