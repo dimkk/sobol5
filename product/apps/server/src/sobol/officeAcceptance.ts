@@ -1,5 +1,6 @@
-import {createPublicKey,randomUUID} from "node:crypto";
+import {randomUUID} from "node:crypto";
 import {readFileSync} from "node:fs";
+import {installedVerifierKeys} from "./reviewVerifierKeys.ts";
 import {isAbsolute} from "node:path";
 import type {SobolInput,SobolOutput} from "@t3tools/contracts/sobol-office";
 import {acceptedBinding, authorOfficeDraft, canonical, historicalOrgGraph, instanceId, parseInstanceId, recordOfficeReviewMarker, type Graph, type OrgRow} from "./orgTime.ts";
@@ -124,8 +125,7 @@ function requireVerifier(spki:string) {
   try{
     const path=process.env.SOBOL_VERIFIER_PUBLIC_KEY;
     if(!path||!isAbsolute(path))throw Error("key");
-    const key=createPublicKey(readFileSync(path)).export({format:"der",type:"spki"}).toString("base64");
-    if(key!==spki)throw Error("key");
+    if(!installedVerifierKeys(readFileSync(path)).includes(spki))throw Error("key");
   }catch{return fail("EVIDENCE_INVALID","The signing identity is outside installed verifier authority.");}
 }
 

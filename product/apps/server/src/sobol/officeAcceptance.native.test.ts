@@ -28,9 +28,10 @@ import type {SobolOperation} from "@t3tools/contracts/sobol-office";
 
 for (const verdict of ["accepted","rejected"] as const) test("H2 "+verdict+" verdict binds a separate native reviewer and exact Git bytes across current and historical Office reads",async()=>{
   const dir=mkdtempSync(join(tmpdir(),"sobol-office-review-")),git=join(dir,"objects.git"),pem=join(dir,"key.pem");
-  const keys=generateKeyPairSync("ed25519");
+  const keysA=generateKeyPairSync("ed25519"),keysB=generateKeyPairSync("ed25519");
+  const keys=verdict==="accepted"?keysB:keysA;
   execFileSync("git",["init","-q","--bare",git]);
-  writeFileSync(pem,keys.publicKey.export({type:"spki",format:"pem"}));
+  writeFileSync(pem,[keysA,keysB].map(k=>k.publicKey.export({type:"spki",format:"pem"})).join("\n"));
   const previous=[process.env.SOBOL_ORG_GIT_DIR,process.env.SOBOL_VERIFIER_PUBLIC_KEY,process.env.SOBOL_PLAN_PROFILE];
   process.env.SOBOL_ORG_GIT_DIR=git;process.env.SOBOL_VERIFIER_PUBLIC_KEY=pem;process.env.SOBOL_PLAN_PROFILE="1";
   const blob=(bytes:string)=>execFileSync("git",["--git-dir",git,"hash-object","-w","--stdin"],{input:bytes}).toString().trim();
