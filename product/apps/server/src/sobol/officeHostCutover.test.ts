@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import { randomUUID } from "node:crypto";
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
@@ -79,6 +82,7 @@ test("receiver-bound retirement survives restart; a second clean host and old so
       db.prepare("INSERT INTO sobol_control_branches(branch,org,name,creator) VALUES(?,?,?,?)").run(dest.branchId,dest.organizationId,"Recovered","installation-owner");
       command(db,dest.branchId,"pause",{expected:0,scope:"subtree",root:null});
       const authority=a.prepare("SELECT id FROM sobol_control_authority").get()!.id;
+      assert.ok(typeof authority==="string");
       db.prepare("INSERT INTO sobol_control_restores VALUES(?,?,?,?,?,?,?,?,?,?,?)").run(dest.branchId,authority,org,branch,sourceGraph.namespace,sourceSeq,sourceGraph.at,checkpointId,pointDigest,nativeDigest,manifestDigest);
     }
     restored(b);restored(c);
