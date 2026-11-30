@@ -11,9 +11,9 @@ from pathlib import Path
 
 REPO = "dimkk/sobol5"
 API = f"repos/{REPO}"
-TAG = "evidence-only-h2-374af2f9-46449834399"
-SOURCE = "374af2f992834b6cdedff03de46c6c1b6ccb611b"
-TITLE = "H2 raw Actions evidence · 374af2f9 · HOLD"
+TAG = "evidence-only-h2-720410be-46443543717"
+SOURCE = "720410be3c638d06517f433a09cd05690a66af2e"
+TITLE = "H2 raw Actions evidence · 720410be · HOLD"
 BODY = "Private draft for exact-byte retention. H2 qualification is incomplete. No release, installation approval, cutover, or owner acceptance."
 
 
