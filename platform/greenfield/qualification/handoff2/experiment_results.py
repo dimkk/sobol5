@@ -4,8 +4,9 @@ import hashlib
 import time
 
 from execution_scenario import approve_bounded_command, observe_settlement, output_artifact, producer_script
-from handoff_host import canonical
+from handoff_host import canonical, public_snapshot
 from office_mcp_scenario import owner_browser, receive
+from scenario_surface import physical_office
 from signed_scenario import review_frozen_result
 
 
@@ -51,14 +52,30 @@ def compare_and_transfer(args, origin, secret, actor, mcp, tools, main, child, l
     left_point, right_point = fixed(main, left), fixed(child, right)
     compare_args = {"left": {"scope": main, "readPoint": left_point}, "right": {"scope": child, "readPoint": right_point},
                     "dimensions": ["structure", "results", "cost", "performance"]}
-    query = {"scope": main, "readPoint": left_point, "args": compare_args}
+    page_cursor = {"limit":50, "cursor":None}
+    query = {"scope": main, "readPoint": left_point, "args": compare_args, "page":page_cursor}
     comparison = actor.call("compare", query)["data"]
     external = mcp.call(tools["compare"]["mcpName"], query)["data"]
-    if comparison != external or comparison != read("compare", main, left_point, compare_args)["data"]:
+    rendered, physical = physical_office(args, origin, secret, "E2E-02", "S19", "compare", "Query", query)
+    if (comparison != external or comparison != read("compare", main, left_point, compare_args, page_cursor)["data"]
+            or comparison != rendered["data"] or rendered["page"]["nextCursor"] is not None
+            or not physical.get("visibleQueryResult")):
         raise AssertionError("the advisor, independent MCP observer and native Office disagree at the two accepted cuts")
     if (comparison["leftReadPoint"]["commitSeq"] != left_point["commitSeq"] or
         comparison["rightReadPoint"]["commitSeq"] != right_point["commitSeq"] or not comparison["commonAncestorReadPoint"]):
         raise AssertionError("comparison did not bind the accepted cuts to their common ancestor")
+    def origins(scope, point):
+        rows = public_snapshot(read, scope, point)
+        by_origin = {row["originId"]:row["id"] for row in rows}
+        if None in by_origin or len(by_origin) != len(rows):
+            raise AssertionError("independent fixed projection has ambiguous semantic origins")
+        return by_origin
+    left_origins = origins(main, left_point)
+    right_origins = origins(child, right_point)
+    actual = {row["originId"]:(row["leftId"],row["rightId"]) for row in comparison["items"]}
+    expected = {key:(left_origins.get(key),right_origins.get(key)) for key in left_origins.keys() | right_origins.keys()}
+    if len(actual) != len(comparison["items"]) or actual != expected:
+        raise AssertionError("comparison failed to match the two independent historical projections by origin")
     for side in ("left", "right"):
         total = comparison[side + "Metrics"]["spent"]
         delta = comparison[side + "IncrementalMetrics"]["spent"]
@@ -67,6 +84,11 @@ def compare_and_transfer(args, origin, secret, actor, mcp, tools, main, child, l
             raise AssertionError("comparison could not measure split branch costs in the supplied currency")
         if total["minorUnits"] != shared["minorUnits"] + delta["minorUnits"]:
             raise AssertionError("branch total differs from common ancestry plus its incremental cost")
+    args.verified.append({"phase":"advisor-and-owner-compare-two-fixed-cuts","scenarioId":"E2E-02","stepId":"S19",
+                          "surface":"mcp_native","coverage":"operation_and_assertions","left":left_point,"right":right_point,
+                          "comparisonSha256":hashlib.sha256(canonical(comparison)).hexdigest(),"physical":physical,
+                          "comparedOrigins":len(expected),
+                          "nativeObservation":actor.calls[-1]})
     selection = {"sourceScope": child, "targetScope": main, "workOrderId": right["producer"]["workOrderId"],
                  "artifactRef": right["artifactRef"], "acceptanceRef": {k:right["receipt"]["resultRef"][k] for k in ("id","digest")},
                  "reviewerIdentityRef": right["reviewed"]["reviewerIdentityRef"]}

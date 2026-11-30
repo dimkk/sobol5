@@ -87,12 +87,16 @@ try {
     phase="stage-"+operation;
     await button(container,"Проверить команду").click();
     const confirmation = container.locator("section.so-confirm");
+    phase="staged-heading-"+operation;
     await confirmation.getByRole("heading",{name:operation,exact:true}).waitFor();
     const scope=payload.scope;
     const visibleScope=scope?[scope.organizationId,scope.branchId,scope.rootId??"Вся организация",scope.extent].join(" / "):"Новая организация";
+    phase="staged-scope-"+operation;
     await confirmation.getByText(visibleScope,{exact:true}).waitFor();
+    phase="staged-expectation-"+operation;
     const expected=await confirmation.getByText(/^Ожидаемое состояние ·/).innerText();
     assert.deepEqual(JSON.parse(expected.replace(/^Ожидаемое состояние · /,"")),payload.expected);
+    phase="staged-arguments-"+operation;
     await confirmation.getByText("Параметры",{exact:true}).click();
     assert.deepEqual(JSON.parse(await confirmation.locator("pre").innerText()),payload.args);
     physical.uiRequestId=(await confirmation.locator("code").innerText()).trim();
@@ -116,7 +120,7 @@ try {
     }
     return result;
   }
-  const input={page,browser,context,origin,scenarioId,stepId,operation,payload,openBoard,stage,observeQuery:observe};
+  const input={page,browser,context,origin,scenarioId,stepId,operation,payload,physical,openBoard,stage,observeQuery:observe};
   let result;
   if (operation==="checkpoint.create") {
     await openBoard(payload.scope,{cut:payload.args.fromReadPoint.commitSeq});

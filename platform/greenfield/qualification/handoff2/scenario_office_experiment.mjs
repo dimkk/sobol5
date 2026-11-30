@@ -1,31 +1,78 @@
 import assert from "node:assert/strict";
+import {createHash} from "node:crypto";
 
-/** Submit the selected result at the declared historical source cut in the real typed form. */
-export async function experimentOfficeCommand({page,operation,payload,openBoard,stage}) {
+const group=(parent,name)=>parent.getByRole("group",{name,exact:true});
+const field=(parent,name)=>parent.getByLabel(name,{exact:true});
+
+async function nullableId(parent,name,value) {
+  const block=group(parent,name);
+  await field(block,"Вариант").selectOption({label:value===null?"Не задано":"Id"});
+  if (value!==null) await field(block,name).fill(value);
+}
+async function fixedSide(container,name,side) {
+  const member=group(container,name);
+  const scope=group(member,"Область");
+  await field(scope,"Организация").fill(side.scope.organizationId);
+  await field(scope,"Ветвь").fill(side.scope.branchId);
+  await nullableId(scope,"Корень",side.scope.rootId);
+  await scope.getByRole("combobox",{name:/^Охват/}).selectOption(side.scope.extent);
+  const point=group(member,"readPoint");
+  await field(point,"Ветвь").fill(side.readPoint.branchId);
+  await field(point,"Номер фиксации").fill(String(side.readPoint.commitSeq));
+}
+
+async function visibleComparison(page,data,seq) {
+  const heading=page.getByRole("heading",{name:"compare · "+seq,exact:true});
+  await heading.waitFor();
+  const facts=heading.locator("..").locator(":scope > dl");
+  // Read every displayed definition and array before comparing it to the independently
+  // observed typed response. DOM values stay strings until shape and presence are checked.
+  const rendered=await facts.evaluate(root=>{
+    function read(node) {
+      if(node.tagName==="DL") return Object.fromEntries([...node.children].map(pair=>[
+        pair.querySelector(":scope > dt").innerText,read(pair.querySelector(":scope > dd").firstElementChild)]));
+      if(node.tagName==="OL") return [...node.children].map(item=>read(item.firstElementChild));
+      return node.innerText;
+    }
+    return read(root);
+  });
+  function display(value) {
+    if(value===null) return "—";
+    if(Array.isArray(value)) return value.length?value.map(display):"Нет записей";
+    if(typeof value==="object") return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,display(v)]));
+    return String(value);
+  }
+  assert.deepEqual(rendered,display(data));
+  return createHash("sha256").update(JSON.stringify(rendered)).digest("hex");
+}
+
+export async function experimentOfficeCommand({page,operation,payload,openBoard,stage,observeQuery,physical}) {
+  const button=name=>page.getByRole("button",{name,exact:true});
+  const args=payload.args;
+  if (operation==="compare") {
+    await openBoard(payload.scope,{cut:payload.readPoint.commitSeq});
+    await button("Запросы").click();
+    await page.getByRole("combobox",{name:/^Запрос/}).selectOption(operation);
+    const form=page.locator("form").filter({has:button("Прочитать")});
+    await fixedSide(form,"left",args.left);
+    await fixedSide(form,"right",args.right);
+    const dimensions=group(form,"dimensions");
+    for(let index=0;index<args.dimensions.length;index++) {
+      const slots=dimensions.getByRole("combobox");
+      if(await slots.count()===index) await dimensions.getByRole("button",{name:"Добавить строку",exact:true}).click();
+      await slots.nth(index).selectOption(args.dimensions[index]);
+    }
+    const result=await observeQuery(()=>button("Прочитать").click());
+    physical.visibleResultSha256=await visibleComparison(page,result.data,payload.readPoint.commitSeq);
+    physical.visibleQueryResult=true;
+    return result;
+  }
   assert.equal(operation,"result.transfer");
   await openBoard(payload.scope);
-  const button=name=>page.getByRole("button",{name,exact:true});
   await button("Управление").click();
   await page.getByLabel("Операция",{exact:true}).selectOption(operation);
   const form=page.locator("form").filter({has:button("Проверить команду")});
-  const group=(parent,name)=>parent.getByRole("group",{name,exact:true});
-  const field=(parent,name)=>parent.getByLabel(name,{exact:true});
-  const args=payload.args;
-  const source=group(form,"source");
-  const scope=group(source,"Область");
-  await field(scope,"Организация").fill(args.source.scope.organizationId);
-  await field(scope,"Ветвь").fill(args.source.scope.branchId);
-  async function nullableId(parent,name,value) {
-    const block=group(parent,name);
-    await field(block,"Вариант").selectOption({label:value===null?"Не задано":"Id"});
-    if (value!==null) await field(block,name).fill(value);
-  }
-  await nullableId(scope,"Корень",args.source.scope.rootId);
-  // Enum controls have nested labels in older installed kits; match the actual displayed label text.
-  await scope.getByRole("combobox",{name:/^Охват/}).selectOption(args.source.scope.extent);
-  const readPoint=group(source,"readPoint");
-  await field(readPoint,"Ветвь").fill(args.source.readPoint.branchId);
-  await field(readPoint,"Номер фиксации").fill(String(args.source.readPoint.commitSeq));
+  await fixedSide(form,"source",args.source);
   for (const [label,ref] of [["Версия результата",args.artifactRef],["acceptanceRef",args.acceptanceRef],["Версия критериев",args.criteriaRef]]) {
     const block=group(form,label);
     await field(block,"Идентификатор").fill(ref.id);

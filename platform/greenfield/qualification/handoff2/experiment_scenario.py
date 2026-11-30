@@ -67,7 +67,7 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
     def grant_surface(scope,permissions):
         policy=read("capabilities.get",scope)["data"]["policyRevision"]
         return change_grant(origin,owner,http,session_id,scope,policy,"control.grant",permissions)
-    surface=ScenarioSurface(args,origin,secret,database,mcp,specs,domain,grant_mcp=grant_surface,scenario_id="E2E-02")
+    surface=ScenarioSurface(args,origin,secret,database,mcp,specs,domain,grant_mcp=grant_surface,scenario_id="E2E-02",role="experiment")
     def variant_write(step,op,scope,arguments):
         out=surface.invoke(step,op,envelope(scope,arguments))
         if out.get("status") not in {"succeeded","accepted","running"}:

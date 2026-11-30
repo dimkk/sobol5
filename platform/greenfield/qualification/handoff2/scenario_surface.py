@@ -6,12 +6,27 @@ import re
 import subprocess
 import urllib.parse
 
-from handoff_host import canonical
+from handoff_host import canonical, machine
 from native_mcp import ProtocolFailure
 
 
+def physical_office(args, origin, bootstrap, scenario_id, step_id, operation, kind, payload, expected_error=None):
+    script = Path(__file__).with_name("scenario_office.mjs")
+    public_input = {"scenarioId": scenario_id, "stepId": step_id, "operation": operation,
+                    "kind": kind, "payload": payload, "expectedError": expected_error}
+    driver = subprocess.run([args.kit.resolve() / "generation/bin/node", script,
+            args.playwright_root, args.chromium], text=True, capture_output=True, timeout=65,
+            input=json.dumps({**public_input, "origin": origin, "bootstrap": bootstrap}))
+    if driver.returncode:
+        diagnostic = next((s for s in driver.stderr.splitlines() if s.startswith("OFFICE_STAGE ")), "")
+        raise AssertionError("physical Office failed at " + diagnostic.removeprefix("OFFICE_STAGE ")[:100])
+    answer = json.loads(driver.stdout)
+    return answer["result"], answer["physical"]
+
+
 class ScenarioSurface:
-    def __init__(self, args, origin, bootstrap, database, mcp, catalog_rows, owner_call, *, grant_mcp=None, scenario_id=None):
+    def __init__(self, args, origin, bootstrap, database, mcp, catalog_rows, owner_call, *,
+                 grant_mcp=None, scenario_id=None, role="standalone"):
         self.args = args
         self.origin = origin
         self.bootstrap = bootstrap
@@ -33,6 +48,14 @@ class ScenarioSurface:
             raise ValueError("missing or ambiguous frozen scenario")
         scenario = json.loads(files[0].read_bytes())
         self.steps = {step["id"]: step for step in scenario["steps"] if step["surface"] == "variant"}
+        if role not in ("standalone", "donor", "receiver", "experiment"):
+            raise ValueError("unknown installation role")
+        self.world = {"schema":"sobol.h2.scenario-variant-world.v1", "phase":"scenario-variant-world",
+                      "scenarioId":self.scenario_id, "variant":self.variant, "role":role,
+                      "runtimeSha256":args.runtime_sha256, "generation":args.generation,
+                      "fixtureSha256":hashlib.sha256(files[0].read_bytes()).hexdigest(), **machine(origin)}
+        self.world_digest = hashlib.sha256(canonical(self.world)).hexdigest()
+        self.args.verified.append(self.world)
         self.observations = []
 
     def prepare(self, step_id, operation, scope):
@@ -60,18 +83,8 @@ class ScenarioSurface:
             raise ValueError("invalid expected Office fault code")
         physical = None
         if self.variant == "office":
-            script = Path(__file__).with_name("scenario_office.mjs")
-            public_input = {"scenarioId": self.scenario_id, "stepId": step_id, "operation": operation,
-                            "kind": kind, "payload": payload, "expectedError": expected_error}
-            driver = subprocess.run([self.args.kit.resolve() / "generation/bin/node", script,
-                    self.args.playwright_root, self.args.chromium], text=True, capture_output=True, timeout=65,
-                    input=json.dumps({**public_input, "origin": self.origin, "bootstrap": self.bootstrap}))
-            if driver.returncode:
-                diagnostic = next((s for s in driver.stderr.splitlines() if s.startswith("OFFICE_STAGE ")), "")
-                raise AssertionError("physical Office failed at " + diagnostic.removeprefix("OFFICE_STAGE ")[:100])
-            answer = json.loads(driver.stdout)
-            physical = answer["physical"]
-            result = answer["result"]
+            result, physical = physical_office(self.args, self.origin, self.bootstrap, self.scenario_id,
+                                               step_id, operation, kind, payload, expected_error)
         elif self.variant == "mcp":
             # Inspect the real structured result even when the tool marks it as an error.
             try:
@@ -90,9 +103,19 @@ class ScenarioSurface:
         error = (result.get("error") or {}).get("code")
         if error != expected_error:
             raise AssertionError(f"{self.variant} {operation} expected {expected_error!r}, observed {error!r}")
-        observation = {"phase":"frozen-owner-surface", "scenarioId":self.scenario_id, "stepId":step_id,
+        raw_input = payload
+        if physical and physical.get("uiRequestId"):
+            raw_input = {**payload,"requestId":physical["uiRequestId"]}
+        observation = {"schema":"sobol.h2.scenario-variant-operation.v1", "phase":"frozen-owner-surface",
+                       "scenarioId":self.scenario_id, "stepId":step_id, "worldSha256":self.world_digest,
                        "surface":self.variant, "coverage":"operation", "operation":operation,
+                       "outcome":error or result.get("status","read"),
+                       "requestSha256":hashlib.sha256(canonical(raw_input)).hexdigest(),
                        "responseSha256":hashlib.sha256(canonical(result)).hexdigest()}
+        # Preserve the primary contract values alongside their digests. The
+        # public operation has no transport cookie, credential or HTTP headers.
+        observation["request"] = raw_input
+        observation["response"] = result
         if physical is not None:
             observation["physical"] = physical
         if error:
