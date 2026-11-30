@@ -27,3 +27,5 @@
 - Новые runtime tests, новый build, merge23 или architecture implementation в рамках этого PR не выполнялись.
 
 Механически проверены JSON, арифметика counts, регистры35/17, относительные ссылки и readback документов из GitHub. Реализация будущей архитектуры потребует отдельной независимой проверки на exact artifacts.
+
+Дополнительная проверка первоисточника root подтвердила существующий assertV2MigrationsCanRun/skippedV2Migrations: current id/name collision вызывает BadState. Документы уточнены: речь о риске несовместимости/блокировки обновления и сохранении guard при adoption, не о воспроизведённом silent migration skip.
