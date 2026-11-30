@@ -1,3 +1,5 @@
+import { assertOfficeHostCanRun } from "./officeHostAuthority.ts";
+import { parseInstanceId } from "./orgTime.ts";
 import { completionClaim, enrollmentKey, enrollmentDigest } from "./completion.ts";
 import { lineEdit, lineReservation } from "./scopedLineEdit.ts";
 import { bindNextRun } from "./continueRun.ts";
@@ -120,6 +122,12 @@ export const admit = (
         const settled = yield* handleModelAdmission(sql, { ...p, workOrderId: body.workOrderId, generation: body.generation }, body);
         if (settled.allowed) yield* retainNativeFacts(sql, body.workOrderId);
         return settled;
+      }
+      const bound = parseInstanceId(body.workOrderId);
+      if (bound) {
+        const [host] = yield* sql<{branch:string}>`SELECT branch FROM sobol_org_branches WHERE namespace=${bound.namespace}`;
+        if (!host) return yield* Effect.fail("admission_denied");
+        yield* execute(sql,assertOfficeHostCanRun(host.branch));
       }
       const prompt = typeof body.turnPrompt === "string" ? body.turnPrompt : null;
       const [row] = yield* sql<{

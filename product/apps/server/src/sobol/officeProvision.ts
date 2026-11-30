@@ -1,3 +1,4 @@
+import {assertOfficeHostCanRun} from "./officeHostAuthority.ts";
 import {publishNative} from "./officeNativeHistory.ts";
 import {randomUUID} from "node:crypto";
 import {sobolOperations} from "@t3tools/contracts/sobol-office";
@@ -34,6 +35,7 @@ export function* provisionProgram(sessionId:string,cmd:unknown):Program<unknown>
   const owner=yield* identify({channel:"office",sessionId});
   if(!owner.owner)fail("FORBIDDEN","Installation owner is required.");
   yield* publishNative(scope.branchId);
+  if(cmd.op==="control.grant")yield* assertOfficeHostCanRun(scope.branchId);
   const [branch]=yield* rows("SELECT * FROM sobol_control_branches WHERE branch=? AND org=? AND creator=?",scope.branchId,scope.organizationId,owner.principal);
   if(!branch)fail("FORBIDDEN","Scope is unavailable.");
   const g=yield* historicalOrgGraph(scope.branchId);

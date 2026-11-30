@@ -1,5 +1,6 @@
 import {createHash} from "node:crypto";
-import {canonical,instanceId,type OrgQuery,type OrgRow,type Graph} from "./orgTime.ts";
+import {hostFenceReason} from "./officeHostGuard.ts";
+import {canonical,instanceId,parseInstanceId,type OrgQuery,type OrgRow,type Graph} from "./orgTime.ts";
 
 export type OfficeCaller = {channel:"office"|"mcp";sessionId:string}
   | {channel:"mcp";threadId:string;providerInstanceId:string;providerSessionId:string;nativeSessionId?:string;generation?:number;workOrderId?:string};
@@ -40,6 +41,11 @@ export function* identify(caller:OfficeCaller, forOwnerProvisioning=false):Progr
     WHERE b.thread_id=? AND p.provider_session_id=? AND b.provider_instance_id=?`,
     caller.threadId,caller.providerSessionId,caller.providerInstanceId);
   if(!b || (!forOwnerProvisioning && (b.native_session_id!==caller.nativeSessionId || b.work_order_id!==caller.workOrderId || b.generation!==caller.generation))) fail("BINDING_STALE","No current native provider binding.");
+  const parsed=parseInstanceId(String(b.work_order_id));
+  if(parsed){
+    const [branch]=yield* rows("SELECT branch FROM sobol_org_branches WHERE namespace=?",parsed.namespace);
+    if(!branch || (yield* hostFenceReason(String(branch.branch))))fail("BINDING_STALE","Provider host authority is fenced");
+  }
   return {owner:false,write:true,workOrder:String(b.work_order_id),epoch:Number(b.generation),principal:"binding:"+String(b.command_digest)};
 }
 export function keyOf(graph:Graph,id:string|null):string|null{
@@ -58,6 +64,7 @@ export function contains(graph:Graph,root:string|null,subject:string|null){
 }
 export function* authorize(actor:Actor,branch:OrgRow,scope:Scope,permission:string,g:Graph):Program<void>{
   if(!actor.write && !permission.endsWith(":read"))fail("FORBIDDEN","The native session is read-only.");
+  if(!permission.endsWith(":read") && (yield* hostFenceReason(scope.branchId))==="source-retired")fail("BINDING_STALE","source-retired");
   if(scope.organizationId!==branch.org)fail("FORBIDDEN","Scope is unavailable.");
   if(actor.owner && actor.principal===branch.creator){keyOf(g,scope.rootId);return;}
   const grants=yield* rows("SELECT root FROM sobol_control_grants WHERE principal=? AND branch=? AND epoch=? AND permission=?",

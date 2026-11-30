@@ -1,3 +1,4 @@
+import { hostFenceReason } from "./officeHostGuard.ts";
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
@@ -1754,6 +1755,8 @@ export function* orgAdmissionProgram(id: string): Program<OrgAdmission> {
   if (!resolved)
     return { tracked: true, allowed: false, reason: "invalid-instance" };
   const { branch, key } = resolved;
+  const hostReason = yield* hostFenceReason(branch);
+  if (hostReason) return {tracked:true,allowed:false,branch,key,reason:hostReason};
   const g = yield* graph(branch),
     e = g.nodes.get(key);
   if (!e || e.kind !== "order")
