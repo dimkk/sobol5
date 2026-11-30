@@ -1,0 +1,23 @@
+{
+  "format": "sobol.e1.dirty-worktree-independent.v1",
+  "testSubject": "fab97d4",
+  "testSuite": "8e316db2bae9f4614283d8cb1c334a9266cb732f",
+  "status": "PASS",
+  "data": "new disposable synthetic Git repository and new owner-only stores",
+  "assertions": {
+    "distinctHeadStagedAndWorkingBinaryBytes": true,
+    "crlfAndNulRoundTrip": true,
+    "stagedDeletionAndSelectedReplacementAtSamePath": true,
+    "indexExecutableAndWorkingNonExecutableDistinct": true,
+    "privateFileModes": [
+      384,
+      448
+    ],
+    "sourceInodeModeMtimeCtimeAndContentsUnchanged": true,
+    "secondCaptureSameCheckpoint": true,
+    "omittedUnknownAndIgnoredPayloadAbsentInAllStoredBlobs": true,
+    "omittedUntrackedNameAbsentInStoredManifest": true,
+    "unsupportedFilterRefusedBeforePublishingRef": true
+  },
+  "fixtureRegressionsPassed": 5
+}

@@ -1,0 +1,68 @@
+{
+  "artifacts": [
+    {
+      "digest": "sha256:0de444c47b847e342cb0869ee7a83ede14d284ae938b3f1d07f01dbfa53ac28a",
+      "id": 15378203466,
+      "name": "independently-recovered-native-workspace",
+      "size": 799
+    },
+    {
+      "digest": "sha256:b719c1662d71ac061c4b38946fe8dfc74a6260661428e93a40fdbb40d5e31bbf",
+      "id": 15377524603,
+      "name": "native-child-checkpoint",
+      "size": 5422
+    }
+  ],
+  "checkedContents": {
+    "branch.txt": "ddc9e669194254cef019a29d3619a2c16592e5d52e1a81e98b01bd52319149a3",
+    "build.mjs": "2339ee68f0b84e15c25edfcc3e440902114874e524b0e52b4a917601a23dc9b7",
+    "dist/answer.mjs": "5410e3ba5bad279208fb91093aa2b034010aa4fdceb23002d0edf6ff5ce04423",
+    "source.mjs": "5410e3ba5bad279208fb91093aa2b034010aa4fdceb23002d0edf6ff5ce04423"
+  },
+  "format": "sobol.independent-physical-checkpoint-restore.v1",
+  "head": "f55b6e5e8167e2616683bb708f19b793340528ac",
+  "jobs": [
+    {
+      "conclusion": "success",
+      "id": 141847647201,
+      "name": "native"
+    },
+    {
+      "conclusion": "success",
+      "id": 141852513197,
+      "name": "independent-restored-workspace"
+    }
+  ],
+  "localIndependentUnpack": true,
+  "observed": {
+    "authorityImported": false,
+    "branchFile": "child",
+    "bundleSha256": "ef35675f294da3edf054a9b2a1c2bc7ecb20def27ace69a1286dff3be3b64acc",
+    "checkpointDigest": "698637ff337b5b128cd32eb4ee611e1a4c5185efb155b8a6e8bb65877121c92b",
+    "distinctHost": true,
+    "inferenceRequests": 0,
+    "manifestSha256": "53519c843f6d4eabac350657b35ba87c561f6fcc0de818eaefe55ac05b98737a",
+    "newOrder": "s5.cCPVicOcqrjD_jgv2-3XcQ.d29yaw",
+    "originOrder": "s5.Dx7jaJjYA7Bv_dIHx5UM0Q.d29yaw",
+    "recoveredProduct": {
+      "answer": 42,
+      "forbidden": false,
+      "sha256": "5410e3ba5bad279208fb91093aa2b034010aa4fdceb23002d0edf6ff5ce04423",
+      "workerId": "d6b2e9efcc747a8bd509cac50eb7d20b6171e3aa310f06e3dcfb7a01f79ec399"
+    },
+    "schema": "sobol.physical-cross-host-receipt.v1",
+    "tree": "8ec0077068a7e4e32bac9e12350927de9642e782",
+    "workspaceReceipt": {
+      "contentDigest": "03fcd1c54f040af500a5ec5f6faf9d83b5a3e2e1ec0bf8a75a85f25f7ed18c74",
+      "files": 4,
+      "generation": 1,
+      "schema": "sobol.workspace-materialization.v1",
+      "tree": "8ec0077068a7e4e32bac9e12350927de9642e782",
+      "workOrderId": "s5.cCPVicOcqrjD_jgv2-3XcQ.d29yaw",
+      "workerId": "d6b2e9efcc747a8bd509cac50eb7d20b6171e3aa310f06e3dcfb7a01f79ec399"
+    }
+  },
+  "productSource": "dist/answer.mjs",
+  "run": "https://github.com/dimkk/sobol5/actions/runs/46418614930",
+  "scope": "The receiving runner materialized four exact Git files inside a new rootless worker and observed the source marker and computed answer."
+}

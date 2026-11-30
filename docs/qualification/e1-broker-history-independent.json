@@ -1,0 +1,33 @@
+{
+  "actualNativeReaderAndGitTrial": {
+    "activeAuthorities": 0,
+    "archiveSignatures": {
+      "archive-signature-verified": 2,
+      "unsigned": 2
+    },
+    "captures": 4,
+    "foreignSignerDeclined": true,
+    "historyIssues": {
+      "conflicting-history": 1,
+      "revision-gap": 1,
+      "unresolved-conversation": 4
+    },
+    "nativeMessages": 2,
+    "pinnedNativeMessageCreation": true,
+    "pinnedSourceReaderExercised": true,
+    "rawCommitAndTreeProofsMatched": true,
+    "resumedAndReplayedWithoutDuplicates": true,
+    "schema": "sobol.e1.broker-message-archive.v1",
+    "unresolvedPrincipalBindings": 16,
+    "verifiedMessageAuthors": 0,
+    "visibleObservations": 8
+  },
+  "adapterSha256": "027ff43d4a3771080e85a1842ae8f79ec7be1c8fe3eca8fee2e684ec73c65c3a",
+  "data": "synthetic source rows only",
+  "earlierReplyDoesNotSeeFutureRoot": true,
+  "format": "sobol.independent-mig06-visible-slots.v1",
+  "laterObservationCanResolveNewRoot": true,
+  "sameCommitReplySortedBeforeRootResolved": true,
+  "sourceReaderSha256": "2b99367efbc0b7dffb929de5a2f797d56055a5a33258e8f3e1c932a812b99b9f",
+  "verdict": "pass"
+}
