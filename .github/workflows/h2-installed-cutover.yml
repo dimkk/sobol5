@@ -41,6 +41,10 @@ jobs:
           nohup env -u GH_TOKEN bash "$VERIFIER/start_cutover.sh" "$ROLE" "$RUNTIME_SHA" "$GENERATION" "$EXTRACTOR_SHA" "$work" \
             < /dev/null > "$work/supervisor.log" 2>&1 &
           echo "$!" > "$work/supervisor.pid"
+      - name: Start independently keyed native grading service on the donor
+        if: matrix.role == 'donor'
+        run: |
+          nohup env -u GH_TOKEN python3 "$VERIFIER/host_exchange.py" grade reviews < /dev/null > "$CUTOVER_WORK/reviewer-control.log" 2>&1 &
       - name: Await the receiver's actual reservation
         if: matrix.role == 'receiver'
         run: python3 "$VERIFIER/host_exchange.py" wait target
@@ -76,6 +80,7 @@ jobs:
         run: |
           python3 "$VERIFIER/host_exchange.py" receive portable
           python3 "$VERIFIER/host_exchange.py" receive source
+          python3 "$VERIFIER/host_exchange.py" regrade recovered
           python3 "$VERIFIER/host_exchange.py" attest effect
           python3 "$VERIFIER/host_exchange.py" wait activated
       - name: Publish witnessed recipient activation and competing-target refusal
@@ -88,9 +93,6 @@ jobs:
       - name: Supply active receiver receipt to the original donor before its final reboot
         if: matrix.role == 'donor'
         run: python3 "$VERIFIER/host_exchange.py" receive activated
-      - name: Grade both frozen producer outcomes with separate external private keys
-        if: matrix.role == 'donor'
-        run: python3 "$VERIFIER/host_exchange.py" grade reviews
       - name: Require installed program to complete all local and peer checks
         run: python3 "$VERIFIER/host_exchange.py" wait end
       - name: Retain checked phases and first counterexample
@@ -98,5 +100,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: h2-installed-${{ matrix.role }}-${{ github.run_attempt }}
-          path: ${{ env.CUTOVER_WORK }}/receipt.json
+          path: |
+            ${{ env.CUTOVER_WORK }}/receipt.json
+            ${{ env.CUTOVER_WORK }}/public/
           if-no-files-found: warn

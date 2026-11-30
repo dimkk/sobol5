@@ -15,6 +15,22 @@ finish() {
     jq -n --arg digest "$runtime_sha" --arg generation "$generation" --arg phase "$phase" --argjson code "$rc" \
       '{schema:"sobol.h2.receiver-counterexample.v1",disposition:"hold",runtimeSha256:$digest,generation:$generation,phase:$phase,exitCode:$code}' > "$work/receipt.json"
   fi
+  mkdir -p "$work/public"
+  for name in office-fanout.json receipt.png signed-transfer-views/office-visual-decision.json \
+      signed-transfer-views/compare-provenance.png signed-transfer-views/compare-cost-split.png \
+      signed-transfer-views/independent-review.png signed-transfer-views/staged-transfer.png \
+      receipt.defective.grader/observed.json receipt.defective.grader/tally.png \
+      receipt.fixed.grader/observed.json receipt.fixed.grader/tally.png; do
+    if sudo test -s "$work/home/$name"; then
+      mkdir -p "$work/public/$(dirname "$name")"
+      sudo cat "$work/home/$name" > "$work/public/$name"
+    fi
+  done
+  for slot in a b; do
+    if [[ -s $work/reviewer/grading-$slot/verdict.json ]]; then
+      cp -- "$work/reviewer/grading-$slot/verdict.json" "$work/public/reviewer-$slot-verdict.json"
+    fi
+  done
   printf '%s\n' "$rc" > "$work/end.partial"
   mv -- "$work/end.partial" "$work/end"
 }
@@ -42,11 +58,11 @@ for key in a b; do
   openssl genpkey -algorithm ed25519 -out "$work/reviewer/$key.pem"
   openssl pkey -in "$work/reviewer/$key.pem" -pubout -out "$work/reviewer/$key.pub"
 done
-cat "$work/reviewer/"{a,b}.pub > "$work/independent/receiver-public.pem"
 if [[ $role == receiver ]]; then
   openssl genpkey -algorithm ed25519 -out "$work/reviewer/key.pem"
-  openssl pkey -in "$work/reviewer/key.pem" -pubout >> "$work/independent/receiver-public.pem"
+  openssl pkey -in "$work/reviewer/key.pem" -pubout > "$work/independent/receiver-public.pem"
 fi
+cat "$work/reviewer/"{a,b}.pub >> "$work/independent/receiver-public.pem"
 chmod 444 "$work/independent/receiver-public.pem"
 chrome=$(command -v google-chrome || command -v chromium)
 phase=isolated-installation

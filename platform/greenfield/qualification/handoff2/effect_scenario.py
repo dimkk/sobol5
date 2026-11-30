@@ -83,10 +83,7 @@ def source_order(args, origin, secret, session_id, mcp, state, specs, standard, 
     public_rpc(args,origin,secret,"projects.mutate",{"type":"project.update","commandId":request_id(),
                     "projectId":standard["nativeProject"],"defaultModelSelection":model})
     declaration=open_witness["declaration"]
-    org=owner_rpc(args,origin,secret,"Command","organization.create",{"requestId":request_id(),"expected":{"policyRevision":cap["policyRevision"]},
-           "args":{"name":"Recovered external effect 9001","initialState":"paused","advisorDefinitionRef":{"id":"advisor-9001",
-           "digest":"sha256:"+hashlib.sha256(b"qualified advisor 9001").hexdigest()}}})
-    scope=org["resultRef"]["scope"]
+    scope = previous
     rights={catalog[x]["neededPermission"] for x in ("capabilities.get","branches.list","organization.get","operation.get",
             "entity.get","scope.resume","scope.pause","workOrder.create","checkpoint.create","state.export","attention.list")}
     identity="t3."+hashlib.sha256(canonical(["opencode",witness.selection])).hexdigest()
@@ -95,16 +92,17 @@ def source_order(args, origin, secret, session_id, mcp, state, specs, standard, 
              "description":witness.prompt+" "+open_witness["endpoint"],"priority":"normal","parentWorkOrderId":None,"assigneeId":None,
              "criteria":{"kind":"draft","draft":{"items":[{"id":"once","description":"Observe one external ledger effect.",
                  "verification":{"kind":"test","instruction":"Read the independently persisted ledger before explicit reconciliation."},"required":True}]}}})["resultRef"]["id"]
+    local_scope={**scope,"rootId":order,"extent":"self"}
+    if write("scope.pause",local_scope,{"reason":"Bind the one declared external action"})["status"]!="succeeded":
+        raise AssertionError("selected live task could not be paused before staging")
     intent=canonical({"version":1,**declaration,"method":"POST","target":open_witness["endpoint"],"maxDeliveries":1})
     imported=owner_command(origin,owner,http,{"op":"control.stageInput","scope":scope,"requestId":request_id(),
              "expected":branch_expected(read,scope),"workOrderId":order,"declaredEffects":[declaration],
              "files":[{"path":"effect-intent.json","contentBase64":base64.b64encode(intent).decode(),"executable":False}]})
     if imported["inputs"][0]["digest"]!="sha256:"+hashlib.sha256(intent).hexdigest():
         raise AssertionError("staged external effect differs from the independent witness contract")
-    owner_command(origin,owner,http,{"op":"control.fund","scope":scope,"requestId":request_id(),"expected":branch_expected(read,scope),
-                  "authorizationRef":{"id":"external-effect-9001","digest":"sha256:"+hashlib.sha256(intent).hexdigest()},
-                  "amount":{"money":{"currency":"XTS","minorUnits":100000},"tokens":100000,"wallTimeMs":None},
-                  "tariff":{"inputTokenMinorUnits":1,"outputTokenMinorUnits":4}})
+    # It shares the original bounded account of the signed source organization.
+    # Introducing another funding authorization here would conceal earlier spending.
     delivered=[]
     def model(request,number):
         if not delivered:
@@ -126,7 +124,7 @@ def source_order(args, origin, secret, session_id, mcp, state, specs, standard, 
         return "Stopped at an unexpected effect boundary."
     witness.routes[order]=model
     try:
-        issued=write("scope.resume",scope,{"reason":"One authorized declared external effect"})
+        issued=write("scope.resume",local_scope,{"reason":"One authorized declared external effect"})
         approvals=[]
         def approve(row):
             if delivered and not approvals:

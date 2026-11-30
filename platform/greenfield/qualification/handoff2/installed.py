@@ -201,27 +201,6 @@ def run(args):
             raise AssertionError("Control-plane observations issued unexpected inference")
         observation["controlPlaneModelAttempts"] = 0 if not authorized_recovery else observation["checkedIdleModelAttempts"]
         observation["controlPlaneProviderRequests"] = 0
-        if args.transport_out:
-            from handoff_host import create_export
-            source_mcp = Mcp(origin,mcp.token)
-            source_mcp.initialize()
-            names = {row["operation"]: row["mcpName"] for row in specs}
-            def read_source(op,scope,point=None):
-                return source_mcp.call(names[op],{"scope":scope,"args":{},"readPoint":point or {"mode":"live"}})
-            with contextlib.ExitStack() as source_lifetime:
-                export_scope = observation["testedScope"]
-                if args.rendezvous:
-                    from effect_scenario import lost_ack_witness, source_order
-                    external = source_lifetime.enter_context(lost_ack_witness())
-                    export_scope,args.external_effect = source_order(args,origin,secret,session_id,source_mcp,state,specs,
-                                               standard,witness,external,export_scope)
-                    args.verified.append({"phase":"actual-external-effect-with-lost-reply",**args.external_effect})
-                exported = create_export(args,origin,source_mcp,state,export_scope,names.__getitem__,read_source,
-                                         crash_and_restart,secret)
-                if args.rendezvous and external["attest"]()!=args.external_effect["physical"]:
-                    raise AssertionError("another external delivery reached the original witness during recovery")
-                args.verified.append(exported)
-                observation["hostExport"]=exported
         if witness and not args.transport_in:
             from execution_scenario import exercise
             from provider_mcp_scenario import exercise_bound_provider
@@ -247,6 +226,32 @@ def run(args):
                     failed.append(phase)
             if failed:
                 raise AssertionError("installed native scenarios failed: " + ", ".join(failed))
+        if args.transport_out:
+            from handoff_host import create_export
+            source_mcp = Mcp(origin,mcp.token)
+            source_mcp.initialize()
+            names = {row["operation"]: row["mcpName"] for row in specs}
+            def read_source(op,scope,point=None):
+                return source_mcp.call(names[op],{"scope":scope,"args":{},"readPoint":point or {"mode":"live"}})
+            with contextlib.ExitStack() as source_lifetime:
+                export_scope = observation["testedScope"]
+                if args.rendezvous:
+                    from effect_scenario import lost_ack_witness, source_order
+                    external = source_lifetime.enter_context(lost_ack_witness())
+                    export_scope,args.external_effect = source_order(args,origin,secret,session_id,source_mcp,state,specs,
+                                               standard,witness,external,observation["fundedNativeWorkOrder"]["organizationScope"])
+                    signed=observation["fundedNativeWorkOrder"]["signedRepair"]["final"]
+                    args.accepted_source={"artifactRef":signed["artifactRef"],"acceptanceRef":signed["receipt"]["resultRef"],
+                                          "criteriaRef":signed["criteriaRef"],"originProducer":signed["producer"]["workOrderId"],
+                                          "nativeVerifierSha256":signed["verifierSha256"],"proofRef":signed["evidenceRef"],
+                                          "nativeCommand":signed["nativeCommand"],"binding":signed["binding"]}
+                    args.verified.append({"phase":"actual-external-effect-with-lost-reply",**args.external_effect})
+                exported = create_export(args,origin,source_mcp,state,export_scope,names.__getitem__,read_source,
+                                         crash_and_restart,secret)
+                if args.rendezvous and external["attest"]()!=args.external_effect["physical"]:
+                    raise AssertionError("another external delivery reached the original witness during recovery")
+                args.verified.append(exported)
+                observation["hostExport"]=exported
     return {"schema": "sobol.h2.installed-probe.v1", "runtimeSha256": args.runtime_sha256,
             "generation": args.generation, "nativeToolCount": len(catalog), **observation}
 

@@ -78,11 +78,12 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
         receipt_oid=blob(store,canonical(report))
         criterion_oid=blob(store,canonical(draft["args"]["criteria"]["draft"]),disclosed["binding"]["criteria"])
         app=next(x for x in stage["inputs"] if x["path"]=="app.mjs")
-        native=owner_command(origin,owner,http,{"op":"review.submit","branch":scope["branchId"],"request":request_id(),
+        command={"op":"review.submit","branch":scope["branchId"],"request":request_id(),
             "expected":branch_expected(read,scope)["branchRevision"],"order":instance_key(order),
             "result":instance_key(physical["ref"]["id"]),"criteria":instance_key(criteria["id"]),
             "key":str(uuid.uuid4()),"generation":producer["generation"],"expectedPlanRevision":issued_plan["planVersion"],
-            "artifactOid":physical["artifactOid"],"criteriaOid":criterion_oid,"inputOid":app["oid"],"receiptOid":receipt_oid})
+            "artifactOid":physical["artifactOid"],"criteriaOid":criterion_oid,"inputOid":app["oid"],"receiptOid":receipt_oid}
+        native=owner_command(origin,owner,http,command)
         ref={"id":native["eventId"],"digest":"sha256:"+hashlib.sha256(canonical(report)).hexdigest()}
         if native["receiptRef"]!=ref["digest"] or native["decision"]!=expected:
             raise AssertionError("native review writer changed the independently signed proof")
@@ -94,7 +95,8 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
         witness.routes.pop(review_order,None)
         return {"producer":disclosed["producer"],"reviewer":disclosed["reviewer"],"evidenceRef":ref,
                 "artifactRef":physical["ref"],"criteriaRef":criteria,"receipt":decision,"reviewed":resolved,
-                "pngSha256":evidence["viewportSha256"],"verifierSha256":external["reviewerKeySha256"]}
+                "pngSha256":evidence["viewportSha256"],"verifierSha256":external["reviewerKeySha256"],
+                "nativeCommand":command,"binding":disclosed["binding"]}
     first=review("a",prior,product,plan,"repair")
     args.verified.append({"phase":"actual-independent-first-review","receipt":first["receipt"]["operationId"],
                           "record":first["evidenceRef"],"png":first["pngSha256"]})
@@ -186,3 +188,38 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
             "crossBranchTransfer":{"receipt":transfer,"artifact":imported,"sourceAcceptance":acceptance,"independentViews":visual},
             "resources":resources,
             "actualNativeRepairRequests":trace,"repaired":after["ref"]}
+
+
+def reattest_receiver(args,origin,secret,owner,http,scope,state,read,record):
+    archive=record["independentlyAccepted"]
+    source_cmd=archive["nativeCommand"]
+    git_dir=state/"artifacts.git"
+    def content(oid):
+        return subprocess.check_output(["git","--git-dir",git_dir,"cat-file","blob",oid])
+    native_receipt=content(source_cmd["receiptOid"])
+    raw=content(source_cmd["artifactOid"])
+    if (archive["proofRef"]["digest"]!="sha256:"+hashlib.sha256(native_receipt).hexdigest() or
+            hashlib.sha256(raw).hexdigest()!=archive["binding"]["artifact"]):
+        raise AssertionError("received run, signed tuple or archived Git product changed")
+    binding={"format":"sobol.office.managed-reattest.v1","checkpoint":archive["nativeDigest"],
+             "sourceReceiptDigest":archive["proofRef"]["digest"],"sourceSigner":"verifier:"+archive["nativeVerifierSha256"],
+             "sourceDecisionOrigin":archive["sourceDecisionOrigin"],"receiverBranch":scope["branchId"],
+             "manifestDigest":"sha256:"+record["bundleSha256"]}
+    signal(args.rendezvous,"regrade.json",{"reattest":binding,"artifactBase64":base64.b64encode(raw).decode()})
+    opinion=await_signal(args.rendezvous,"regraded.json")
+    proof=opinion["receipt"]
+    if (proof["body"]["binding"]!=archive["binding"] or proof["body"]["decision"]!="accepted" or
+            proof["body"]["evidence"]["reattest"]!=binding or opinion["verifierSha256"]==archive["nativeVerifierSha256"] or
+            proof["body"]["evidence"]["observations"]["afterRestart"]!=[2,2]):
+        raise AssertionError("fresh receiver grader did not independently reattest the exact archived success")
+    local_oid=blob(git_dir,canonical(proof))
+    command={**source_cmd,"op":"review.reattest","branch":scope["branchId"],"request":request_id(),
+             "expected":branch_expected(read,scope)["branchRevision"],"checkpoint":archive["nativeDigest"],
+             "sourceReceiptOid":source_cmd["receiptOid"],"receiptOid":local_oid}
+    result=owner_command(origin,owner,http,command)
+    if owner_command(origin,owner,http,command)!=result:
+        raise AssertionError("native restored reattestation duplicated its original witness")
+    return {"phase":"independent-fresh-host-replay-and-reattest","sourceDecisionOrigin":archive["sourceDecisionOrigin"],
+            "sourceReceiptSha256":archive["proofRef"]["digest"],"receiverReceiptSha256":hashlib.sha256(canonical(proof)).hexdigest(),
+            "sourceVerifier":archive["nativeVerifierSha256"],"receiverVerifier":opinion["verifierSha256"],
+            "observations":proof["body"]["evidence"]["observations"],"native":result}

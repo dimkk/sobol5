@@ -94,6 +94,10 @@ def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart
     if args.rendezvous:
         effect=args.external_effect
         frozen=json.loads(path.read_bytes())["snapshot"]["entities"]
+        archive_review=args.accepted_source
+        native_decision=next(row for row in frozen if row["key"]==archive_review["nativeCommand"]["key"] and row["kind"]=="decision")
+        archive_review["sourceDecisionOrigin"]=native_decision["origin"]
+        archive_review["nativeDigest"]=json.loads(path.read_bytes())["officeOrigin"]["nativeDigest"]
         native_item=next(row for row in frozen if row["kind"]=="effect" and row["origin"]==effect["effectOrigin"])
         body=json.loads(native_item["text"])
         expected={"format":"sobol.native-tool-effect.v1","workOrderId":effect["workOrderId"],
@@ -115,6 +119,7 @@ def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart
     if native:
         manifest["nativeCutover"] = native
         manifest["externalEffect"] = args.external_effect
+        manifest["independentlyAccepted"] = args.accepted_source
     output = destination / "manifest.json"
     output.write_bytes(canonical(manifest))
     with tempfile.TemporaryDirectory() as private:
@@ -215,6 +220,9 @@ def accept_export(args, origin, secret, session_id, mcp, state, specs):
         if target_handle != native["target"]:
             raise AssertionError("native donor seal was addressed to a different reservation")
         from effect_scenario import reconcile_receiver
+        from signed_scenario import reattest_receiver
+        rechecked=reattest_receiver(args,origin,secret,owner,http,target,state,read,record)
+        args.verified.append(rechecked)
         reconciled = reconcile_receiver(args,origin,secret,owner,http,target,read,record)
         args.verified.append(reconciled)
         activated = rendezvous.activate(origin, owner, http, target, branch_expected(read, target), native, pins["sealDigest"])
@@ -243,7 +251,7 @@ def accept_export(args, origin, secret, session_id, mcp, state, specs):
                   "expectedSealDigest": pins["sealDigest"]}, "FORBIDDEN")
             if before_other != rendezvous.status(other_origin, other_owner, other_http, other_target):
                 raise AssertionError("denied competing handover changed receiver authority")
-        transfer = {"activated": activated, "competingTarget": competing, "otherReceiverRefused": True, "effectReconciled":reconciled}
+        transfer = {"activated": activated, "competingTarget": competing, "otherReceiverRefused": True, "effectReconciled":reconciled,"archivedAcceptance":rechecked}
         if model_attempts()!=before_model or len(args.physical_witness.request_digests)!=before_physical:
             raise AssertionError("receiver replay, reconciliation or activation triggered an unexpected model call")
         transfer["checkedIdleModelAttempts"]=0
