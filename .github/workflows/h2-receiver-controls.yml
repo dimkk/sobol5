@@ -1,0 +1,48 @@
+name: H2 installed receiver controls
+on:
+  pull_request:
+    paths:
+      - 'platform/greenfield/qualification/handoff2/installed.py'
+      - 'platform/greenfield/qualification/handoff2/native_mcp.py'
+      - '.github/workflows/h2-receiver-controls.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  previous-generation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Fetch preserved pre-Handoff generation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          directory="$RUNNER_TEMP/pre-h2"
+          mkdir -m 700 "$directory"
+          gh release download engineering-offline-46420133150-f0730436a504 --repo "$GITHUB_REPOSITORY" \
+            --pattern 'sobol-engineering-linux-x64.tar.gz' --pattern extract_kit.py --dir "$directory"
+      - name: Verify independent digest and exercise the supplied client and service offline
+        env:
+          GENERATION: d6ec77392b8ee73dac5e2097610039dac73188ad17ee07f97f20274a1c2bd837
+          RUNTIME_SHA: 70da0e38f5058ab86d3ac3c45d2d27c4e0ba851b5d5d088519538a80a23aa7e8
+        run: |
+          set -euo pipefail
+          driver="$GITHUB_WORKSPACE/platform/greenfield/qualification/handoff2/installed.py"
+          cd "$RUNNER_TEMP/pre-h2"
+          echo 'cdbd8939538cf37f121a549cfba41855af537f4f64cbc39941c09f770bd9f4aa  extract_kit.py' | sha256sum --check --strict
+          python3 -I extract_kit.py extract sobol-engineering-linux-x64.tar.gz "$RUNTIME_SHA" "$PWD/kit"
+          sudo unshare --net -- bash -euc '
+            ip link set lo up
+            exec sudo -u "$1" -- python3 -B "$2" --kit "$3/kit" \
+              --archive "$3/sobol-engineering-linux-x64.tar.gz" --runtime-sha256 "$4" \
+              --generation "$5" --historical-control --output "$3/control.json"
+          ' _ "$(id -un)" "$driver" "$PWD" "$RUNTIME_SHA" "$GENERATION"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: h2-previous-generation-native-control
+          path: ${{ runner.temp }}/pre-h2/control.json
+          if-no-files-found: error
