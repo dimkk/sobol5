@@ -1,0 +1,35 @@
+{
+  "schema": "sobol.h2.installed-resource-continuation-controls.v1",
+  "sourceSha": "5737e9ddd0a807805f3f10b715b422e6693dfc0d",
+  "verifierSha": "ebca366d388563a448a63761cfead6791ddf8693",
+  "runtimeSha256": "b4be6186d03d2409c85b90a3d12bfd154ebcc37b6d69342121825a0fc512086e",
+  "generation": "f0b470b21d915982f192b479fc9cec9f6d33eb85fcc91bb7b2b5ccbc91ac4a02",
+  "scope": "Existing installed five-family scope. Separate disposable installations supply the original negative and the fixed run. No model or production endpoints. The immutable accepted asset and its signed acceptance family remain unmeasured.",
+  "caseState": "HOLD",
+  "cases": {
+    "original-rejection": {
+      "evidence": "original-rejection.json.gz",
+      "rawBytes": 139280,
+      "rawSha256": "837c14aeff6abe3d171ad53171eacde9eacdb2e29bcbbe6480fca4deb1d44053",
+      "sha256": "4446754efe78f9fe2bb6a3f7eb648e5cb8cccfe6995ab78fa811d072769f9780"
+    },
+    "installed-paged": {
+      "evidence": "installed-paged.json.gz",
+      "rawBytes": 512623,
+      "rawSha256": "68964d9e25d6752dd4d030d77321972931816f5f27dbdd740ed39b4f009a7d3f",
+      "sha256": "99bd9624748e91bedec03afb3875aeb269e6a1dc9530df6c8faab7229220e348"
+    },
+    "independent-checks": {
+      "evidence": "independent-checks.json.gz",
+      "rawBytes": 833,
+      "rawSha256": "1cab2179920cb71ab4b18d928eaf96fcfab01cc102a7bc46c7733afb51db075d",
+      "sha256": "d5a75cf6d62d3fc244dc0e7763be74061ace3940141cf1af5d3001878ad9cf82"
+    },
+    "regrade-source": {
+      "evidence": "regrade-source.json.gz",
+      "rawBytes": 6011,
+      "rawSha256": "fdab27ca0a9ebbeddf5ad2f787182562d0533e086865ad9843d46f1ffb55d40b",
+      "sha256": "8faa726ce9f5f2c1267d81e21304022a4e835c715d394bb4c581b6aa7e4a679e"
+    }
+  }
+}
