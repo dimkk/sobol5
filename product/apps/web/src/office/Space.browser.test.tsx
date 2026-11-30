@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../test/render";
-import type { Entity } from "./model";
+import {rooms,type Entity} from "./model";
 import Space from "./Space";
 import { buildScene, renderer, project } from "./scene";
 import "./office.css";
@@ -86,9 +86,12 @@ it("profiles a 500-workstation GL framebuffer with real pixel readback at 960 ×
   const context=gl!,driver=renderer(context);
   try{
     const workers=Array.from({length:500},(_,i)=>({...idle,id:"fixture-"+i,title:"Рабочее место "+i}));
-    const scene=buildScene(workers);
-    const extent=Math.max(3,...scene.positions.map(p=>Math.hypot(p.x,p.z)+2.5));
+    const positions=rooms(workers.map(w=>w.id));
+    const extent=Math.max(3,...positions.map(p=>Math.hypot(p.x,p.z)+2.5));
     const scale=Math.min(width,height)*.46/extent;
+    const scene=buildScene(workers,undefined,scale,positions);
+    expect(scene.positions).toHaveLength(500);
+    expect(buildScene(workers,undefined,scale*4,positions).instances.length).toBeGreaterThan(scene.instances.length);
     driver.update(scene.instances);
     const frame=()=>new Promise<number>(resolve=>requestAnimationFrame(resolve));
     const intervals:number[]=[],costs:number[]=[],pixel=new Uint8Array(4);

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { buildScene, project, floorPoint, renderer } from "./scene";
 import license from "./Claw3D.LICENSE?raw";
 import provenance from "./claw3d-source.json";
-import type { Entity } from "./model";
+import { rooms, type Entity } from "./model";
 const cameraViews = new Map<string, {angle:number;zoom:number;focus:{x:number;z:number}}>();
 export default function Space({
   cameraKey,
@@ -30,9 +30,11 @@ export default function Space({
     cameraViews.set(cameraKey,{angle,zoom,focus});
     if(cameraViews.size>64) cameraViews.delete(cameraViews.keys().next().value!);
   },[cameraKey,angle,zoom,focus]);
-  const scene = useMemo(() => buildScene(entities, selected), [entities, selected]);
-  const extent = Math.max(3, ...scene.positions.map((p) => Math.hypot(p.x, p.z) + 2.5));
+  const positions=useMemo(()=>rooms(entities.map(e=>e.id)),[entities]);
+  const extent=useMemo(()=>Math.max(3,...positions.map(p=>Math.hypot(p.x,p.z)+2.5)),[positions]);
   const scale = ((Math.min(size.w, size.h) * 0.46) / extent) * zoom;
+  const detail=scale<9?0:Infinity;
+  const scene=useMemo(()=>buildScene(entities,selected,detail,positions),[entities,selected,detail,positions]);
   const [cameraX,cameraY]=project(focus.x,0,focus.z,angle);
   const labelled=scene.positions.filter(p=>scene.positions.length<=4 || scale>=36 || p.id===selected);
   const names = useMemo(() => new Map(entities.map((e) => [e.id, e.title])), [entities]);
