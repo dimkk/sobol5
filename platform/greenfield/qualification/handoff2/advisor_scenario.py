@@ -72,6 +72,8 @@ class Step:
     payload: dict
     discard: bool
     guard: dict | None = None
+    sealed_retry_id: str | None = None
+    rejected_commands: list = field(default_factory=list)
     actual_request: dict | None = None
     event: threading.Event = field(default_factory=threading.Event)
     selected: dict | None = None
@@ -122,7 +124,13 @@ class NativeOfficeActor:
             raise AssertionError("native writer supplied no verifiable conditional intent")
         return step.actual_request, step.value
 
-    def _invoke(self, operation, payload, discard_result, timeout, guard=None):
+    def call_sealed_review(self, payload, *, timeout=90):
+        if not getattr(self.witness, "managed_office_code_mode", False):
+            return payload, self.call("acceptance.record", payload, timeout=timeout), []
+        step = self._invoke("acceptance.record", payload, False, timeout, sealed_retry_id=request_id())
+        return step.actual_request, step.value, step.rejected_commands
+
+    def _invoke(self, operation, payload, discard_result, timeout, guard=None, *, sealed_retry_id=None):
         if operation not in TOOLS:
             raise ValueError("unknown advisor qualification operation")
         if not isinstance(payload.get("scope"), dict) or operation in MUTATIONS and not payload.get("requestId"):
@@ -130,7 +138,7 @@ class NativeOfficeActor:
         with self.serial:
             if self.failure:
                 raise self.failure
-            step = Step(operation, payload, discard_result, guard)
+            step = Step(operation, payload, discard_result, guard, sealed_retry_id)
             self.queue.put(step, timeout=timeout)
             if not step.event.wait(timeout):
                 raise TimeoutError("physical advisor tool did not return to its model")
@@ -150,7 +158,15 @@ class NativeOfficeActor:
                             "physicalRequestSha256": self.witness.request_digests[ordinal-1],
                             "discardedAtModel": current.discard}
                 if not current.discard:
-                    value = wire_value(content, current.operation in MUTATIONS)
+                    issued = current.payload
+                    if current.sealed_retry_id is not None:
+                        from sealed_review_call import review_response
+                        issued, value, current.rejected_commands = review_response(
+                            content, issued, current.sealed_retry_id, self.binding["threadId"])
+                        evidence["sealedWire"] = content
+                        evidence["sealedWireSha256"] = hashlib.sha256(content.encode()).hexdigest()
+                    else:
+                        value = wire_value(content, current.operation in MUTATIONS)
                     if value is None and current.selected["name"] == "execute" and current.operation in MUTATIONS:
                         value = failed_scoped_wire(content, current.operation, current.payload.get("requestId"))
                     if value is None:
@@ -162,11 +178,11 @@ class NativeOfficeActor:
                         current.error = ProtocolFailure("native advisor refused the call: " + code)
                         evidence["denial"] = code
                     else:
-                        if current.operation in MUTATIONS and (value.get("requestId") != current.payload["requestId"]
+                        if current.operation in MUTATIONS and (value.get("requestId") != issued["requestId"]
                                 or (value.get("audit") or {}).get("channel") != "mcp"):
                             raise AssertionError("mutation result does not identify the provider's native Office call")
                         if current.selected["name"] == "execute" and current.operation in MUTATIONS:
-                            current.actual_request = applied_request(current.operation, current.payload, value,
+                            current.actual_request = applied_request(current.operation, issued, value,
                                                                      fresh=current.guard is not None,
                                                                      thread_id=self.binding["threadId"])
                             evidence["inputSha256"] = hashlib.sha256(canonical(current.actual_request)).hexdigest()
@@ -187,7 +203,10 @@ class NativeOfficeActor:
                 return self.witness.response
             self.inflight = current
             tool = TOOLS[current.operation][0]
-            if getattr(self.witness, "managed_office_code_mode", False):
+            if current.sealed_retry_id is not None:
+                from sealed_review_call import select_review
+                current.selected = select_review(request, current.payload, current.sealed_retry_id, self.binding["threadId"])
+            elif getattr(self.witness, "managed_office_code_mode", False):
                 offered = {entry.get("function", {}).get("name", "") for entry in request.get("tools", [])}
                 direct = any(name == tool or name.endswith("_" + tool) for name in offered)
                 if current.guard is not None or not direct:

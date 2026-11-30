@@ -108,7 +108,7 @@ def finalize_signed_review(args, origin, bootstrap, owner, http, database, witne
     with native_office_actor(args, origin, bootstrap, database, witness, scope, "review-finalizer", assignment=assignment) as actor:
         actor.grant(local, ["sobol:acceptance:record"])
         payload = {"scope": local, "expected": branch_expected(read, local), "requestId": request_id(), "args": record_args}
-        recorded = actor.call("acceptance.record", payload)
+        payload, recorded, rejected = actor.call_sealed_review(payload)
         if recorded["status"] != "succeeded" or recorded["audit"]["actorRef"] != "native:" + actor.binding["threadId"]:
             raise AssertionError("the signed event was not finalized by the real native reviewer: " + str(recorded.get("error")))
         if actor.call("acceptance.record", payload) != recorded:
@@ -117,7 +117,7 @@ def finalize_signed_review(args, origin, bootstrap, owner, http, database, witne
     evidence = {"phase": "native-signed-review-finalization", "decision": record_args["verdict"],
                 "reviewerWorkOrderId": record_args["reviewWorkOrderId"], "reviewerId": reviewer_id, "workOrderId": finalizer,
                 "signedEvidenceRef": record_args["signedEvidenceRef"], "tupleDigest": pin["inputs"][0]["digest"],
-                "command":payload, "receipt": recorded,"binding": actor.binding, "settlement": actor.settlement, "calls": actor.calls, "grants": actor.grants}
+                "rejectedCommands":rejected, "command":payload, "receipt": recorded,"binding": actor.binding, "settlement": actor.settlement, "calls": actor.calls, "grants": actor.grants}
     args.verified.append(evidence)
     return recorded, evidence
 
@@ -243,7 +243,7 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
             inputs["app.mjs"],draft["args"]["criteria"]["draft"],stage,producer,physical,issued_plan,expected,
             read,send,run_order,request_review=lambda request:request_review(slot,request))
     first=review("a",prior,product,plan,"repair")
-    args.verified.append({"phase":"E2E-01.S14",**{k:first["nativeFinalization"][k] for k in ("reviewerId","signedEvidenceRef","tupleDigest","command","receipt","binding","calls")}})
+    args.verified.append({"phase":"E2E-01.S14",**{k:first["nativeFinalization"][k] for k in ("reviewerId","signedEvidenceRef","tupleDigest","command","rejectedCommands","receipt","binding","calls")}})
     args.verified.append({"phase":"actual-independent-first-review","receipt":first["receipt"]["operationId"],
                           "record":first["evidenceRef"],"png":first["pngSha256"]})
     changes=[{"id":"fix-increment","text":"Restore one hit per canvas click",
@@ -324,7 +324,7 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
         "worker":witness_result,"requests":trace,"physicalRequestSha256":[event["bodySha256"] for event in measured],
         "artifact":after["ref"],"accepted":bool(accepted),"grading":after["observed"]})
     final=review("b",fixed,after,second_plan,"accepted")
-    args.verified.append({"phase":"E2E-01.S19",**{k:final["nativeFinalization"][k] for k in ("reviewerId","signedEvidenceRef","tupleDigest","command","receipt","binding","calls")}})
+    args.verified.append({"phase":"E2E-01.S19",**{k:final["nativeFinalization"][k] for k in ("reviewerId","signedEvidenceRef","tupleDigest","command","rejectedCommands","receipt","binding","calls")}})
     fixed_cut={"mode":"at","branchId":scope["branchId"],"commitSeq":final["receipt"]["commitSeq"]}
     surface.prepare("S20","organization.get",scope)
     fixed_result=surface.invoke("S20","organization.get",{"scope":scope,"readPoint":fixed_cut,
