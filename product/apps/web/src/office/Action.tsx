@@ -17,8 +17,14 @@ export function ReceiptView({ receipt: r }: { receipt: Receipt }) {
         <dd>{r.requestId}</dd>
         <dt>Фиксация</dt>
         <dd>{r.commitSeq}</dd>
-        {r.phase && <><dt>Фаза</dt><dd>{r.phase}</dd></>}
-        <dt>Канал</dt><dd>{r.audit.channel}</dd>
+        {r.phase && (
+          <>
+            <dt>Фаза</dt>
+            <dd>{r.phase}</dd>
+          </>
+        )}
+        <dt>Канал</dt>
+        <dd>{r.audit.channel}</dd>
         <dt>Отпечаток</dt>
         <dd>{r.intentDigest}</dd>
         {r.resultRef && (
@@ -44,6 +50,7 @@ export function Action({
   call,
   defaults,
   locked,
+  preparedArgsOnly = false,
   onReceipt,
 }: {
   op: SobolOperation;
@@ -52,6 +59,7 @@ export function Action({
   call: Call;
   defaults?: Record<string, Value> | undefined;
   locked?: Record<string, Value> | undefined;
+  preparedArgsOnly?: boolean;
   onReceipt: (r: Receipt) => void;
 }) {
   const { schema, defs } = useMemo(() => argsSchema(op), [op]);
@@ -117,14 +125,21 @@ export function Action({
     sending.current = true;
     setWorking(true);
     try {
-      const out = checked(await call("operation.get",{scope,readPoint:{mode:"live"},args:{requestId}}));
-      if(out.data.receipt.requestId!==requestId || out.data.receipt.audit.operation!==op) throw Error("Квитанция относится к другому запросу");
+      const out = checked(
+        await call("operation.get", { scope, readPoint: { mode: "live" }, args: { requestId } }),
+      );
+      if (out.data.receipt.requestId !== requestId || out.data.receipt.audit.operation !== op)
+        throw Error("Квитанция относится к другому запросу");
       setPending(null);
       setReceipt(out.data.receipt);
       setError("");
       onReceipt(out.data.receipt);
-    } catch(e) {setError(String(e));}
-    finally {sending.current=false;setWorking(false);}
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      sending.current = false;
+      setWorking(false);
+    }
   }
   return (
     <section>
@@ -145,7 +160,9 @@ export function Action({
               ))}
             </dl>
           )}
-          <Fields name="args" schema={editSchema} defs={defs} value={value} change={setValue} />
+          {!preparedArgsOnly && (
+            <Fields name="args" schema={editSchema} defs={defs} value={value} change={setValue} />
+          )}
           <button type="submit">Проверить команду</button>
         </fieldset>
       </form>
@@ -176,8 +193,15 @@ export function Action({
           </button>
         </section>
       )}
-      {scope && ((pending && error) || receipt?.status==="accepted" || receipt?.status==="running" || receipt?.status==="unknown") &&
-        <button disabled={working} onClick={reconcile}>Проверить квитанцию</button>}
+      {scope &&
+        ((pending && error) ||
+          receipt?.status === "accepted" ||
+          receipt?.status === "running" ||
+          receipt?.status === "unknown") && (
+          <button disabled={working} onClick={reconcile}>
+            Проверить квитанцию
+          </button>
+        )}
       {error && <p role="alert">{error}</p>}
       {receipt && <ReceiptView receipt={receipt} />}
     </section>

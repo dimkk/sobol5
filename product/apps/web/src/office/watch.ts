@@ -1,6 +1,6 @@
 type ObservedProjection = {
   observedThrough: number;
-  capabilities: {serverEpoch:string;bindingEpoch:number;grantEpoch:number};
+  capabilities: { serverEpoch: string; bindingEpoch: number; grantEpoch: number };
 };
 
 export type FeedCursor = {
@@ -73,20 +73,24 @@ export function watchOffice<Page extends ObservedProjection>(
         bindingEpoch: last.capabilities.bindingEpoch,
       };
     };
-    const cleanup = observe(cursor, value => {
-      if (!active || epoch !== subscriptionEpoch) return;
-      if (value.kind === "incompatible") {
-        recover(value.detail, false);
-      } else if (value.kind === "resnapshot") {
-        recover("Поток изменился. Чтение нового среза…", true);
-      } else if (last && value.through > last.observedThrough) {
-        through = Math.max(through, value.through);
-        dirty = true;
-        void drain();
-      }
-    }, error => {
-      if (active && epoch === subscriptionEpoch) recover(error, true);
-    });
+    const cleanup = observe(
+      cursor,
+      (value) => {
+        if (!active || epoch !== subscriptionEpoch) return;
+        if (value.kind === "incompatible") {
+          recover(value.detail, false);
+        } else if (value.kind === "resnapshot") {
+          recover("Поток изменился. Чтение нового среза…", true);
+        } else if (last && value.through > last.observedThrough) {
+          through = Math.max(through, value.through);
+          dirty = true;
+          void drain();
+        }
+      },
+      (error) => {
+        if (active && epoch === subscriptionEpoch) recover(error, true);
+      },
+    );
     if (active && epoch === subscriptionEpoch) stop = cleanup;
     else cleanup();
   }
@@ -99,10 +103,19 @@ export function watchOffice<Page extends ObservedProjection>(
         dirty = false;
         const requestEpoch = epoch;
         const current = () => active && epoch === requestEpoch;
-        const page = await read(last, current);
+        let page: Page;
+        try {
+          page = await read(last, current);
+        } catch (error) {
+          if (!current()) continue;
+          throw error;
+        }
         if (!current()) continue;
-        const changedBinding = last && (last.capabilities.grantEpoch !== page.capabilities.grantEpoch ||
-          last.capabilities.bindingEpoch !== page.capabilities.bindingEpoch || last.capabilities.serverEpoch !== page.capabilities.serverEpoch);
+        const changedBinding =
+          last &&
+          (last.capabilities.grantEpoch !== page.capabilities.grantEpoch ||
+            last.capabilities.bindingEpoch !== page.capabilities.bindingEpoch ||
+            last.capabilities.serverEpoch !== page.capabilities.serverEpoch);
         if (changedBinding) unsubscribe();
         if (page.observedThrough < through) {
           // A lagging replica cannot satisfy this invalidation. Reopen the authoritative snapshot.
@@ -117,7 +130,9 @@ export function watchOffice<Page extends ObservedProjection>(
       }
     } catch (e) {
       if (active) recover(e, true);
-    } finally { reading = false; }
+    } finally {
+      reading = false;
+    }
   }
   void drain();
   return () => {

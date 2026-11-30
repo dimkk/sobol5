@@ -54,7 +54,11 @@ export function WorkOrders({
         const data = checked(v);
         if (active) {
           setOrders(data.data.items);
-          setNextCursor(data.page.nextCursor ? {token:data.page.nextCursor,cut:data.readPoint.commitSeq} : null);
+          setNextCursor(
+            data.page.nextCursor
+              ? { token: data.page.nextCursor, cut: data.readPoint.commitSeq }
+              : null,
+          );
           setError("");
         }
       })
@@ -193,7 +197,10 @@ export function WorkOrders({
               ([op]) =>
                 available.includes(op) &&
                 (op === "workOrder.create" || !!current) &&
-                (op !== "plan.set" || !!currentPlan),
+                (op !== "plan.set" || !!currentPlan) &&
+                (op !== "workOrder.delegate" || !!current?.criteriaRef) &&
+                (op !== "acceptance.request" ||
+                  (!!current?.criteriaRef && current.resultRefs.length > 0)),
             )
             .map(([o, label]) => (
               <button key={o} aria-pressed={mode === o} onClick={() => setMode(o)}>
@@ -230,13 +237,21 @@ export function WorkOrders({
               : undefined
           }
           locked={
-            orderId && mode === "plan.set"
-              ? { workOrderId: orderId, basedOnPlanVersion: currentPlan?.planVersion ?? null }
-              : orderId && (mode === "workOrder.assign" || mode === "workOrder.update")
-                ? { workOrderId: orderId }
-                : orderId && mode === "acceptance.request"
-                  ? { producerWorkOrderId: orderId }
-                  : undefined
+            orderId && mode === "workOrder.delegate" && current?.criteriaRef
+              ? { parentWorkOrderId: orderId, criteriaRef: current.criteriaRef }
+              : orderId && mode === "plan.set"
+                ? { workOrderId: orderId, basedOnPlanVersion: currentPlan?.planVersion ?? null }
+                : orderId && (mode === "workOrder.assign" || mode === "workOrder.update")
+                  ? { workOrderId: orderId }
+                  : orderId && mode === "acceptance.request"
+                    ? {
+                        producerWorkOrderId: orderId,
+                        ...(current?.criteriaRef ? { criteriaRef: current.criteriaRef } : {}),
+                        ...(current?.resultRefs.length === 1
+                          ? { artifactRef: current.resultRefs[0]! }
+                          : {}),
+                      }
+                    : undefined
           }
           onReceipt={onReceipt}
         />

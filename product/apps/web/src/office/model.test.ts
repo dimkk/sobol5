@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { ancestry, officeSearch, rooms, type Entity } from "./model";
-import { buildScene } from "./scene";
+import { buildScene, floorPoint, project } from "./scene";
 
 function entity(id: string, parentId: string | null = null): Entity {
   return {
@@ -67,4 +67,13 @@ describe("canonical Office projection", () => {
       }),
     ).toEqual({});
   });
+});
+
+it("maps floor hits back to the same office location through a rotated camera",()=>{
+  for(const angle of [0,Math.PI/4,Math.PI/2,Math.PI,Math.PI*1.7]){
+    const [x,y]=project(-3.5,0,12,angle);
+    const picked=floorPoint(x,y,angle);
+    expect(picked.x).toBeCloseTo(-3.5,8);
+    expect(picked.z).toBeCloseTo(12,8);
+  }
 });

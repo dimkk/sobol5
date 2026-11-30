@@ -15,6 +15,7 @@ export function Fork({
   snapshot,
   expected,
   ops,
+  nativeFork,
   call,
   openBranch,
   onReceipt,
@@ -23,13 +24,16 @@ export function Fork({
   snapshot: Snapshot;
   expected: Expected | null;
   ops: readonly SobolOperation[];
+  nativeFork: boolean;
   call: Call;
   openBranch: (id: string) => void;
   onReceipt: (r: Receipt) => void;
 }) {
   const [phase, move] = useState<"choose" | "create" | "fork">("choose"),
     [points, setPoints] = useState<readonly Point[]>([]),
-    [id, setId] = useState("");
+    [id, setId] = useState(""),
+    [cursor, setCursor] = useState<string | null>(null),
+    [nextCursor, setNextCursor] = useState<string | null>(null);
   const [error, setError] = useState(""),
     [epoch, refresh] = useState(0),
     [created, setCreated] = useState<Receipt | null>(null);
@@ -43,31 +47,36 @@ export function Fork({
       scope,
       readPoint: { mode: "live" },
       args: {},
-      page: { limit: 200 },
+      page: { limit: 200, cursor },
     })
       .then((out) => {
         const data = checked(out);
         if (active) {
           setPoints(data.data.items);
+          setNextCursor(data.page.nextCursor);
           setError("");
         }
       })
       .catch((e) => {
         if (active) {
           setPoints([]);
+          setNextCursor(null);
           setError(String(e));
         }
       });
     return () => {
       active = false;
     };
-  }, [scope, seq, call, canList, epoch]);
+  }, [scope, seq, call, canList, epoch, cursor]);
   const point = points.find((p) => p.id === id),
     selectedCut = { mode: "at" as const, branchId: scope.branchId, commitSeq: seq };
   const [continuation, setContinuation] = useState<"native" | "portable">("portable");
+  const modes = point?.continuations.filter((c) => c !== "native" || nativeFork) ?? [];
+  const mode = modes.includes(continuation) ? continuation : modes[0];
   function completed(r: Receipt) {
     if (r.status === "succeeded") {
       if (r.resultRef?.kind === "checkpoint") {
+        setCursor(null);
         setId(r.resultRef.id);
         move("choose");
       }
@@ -88,16 +97,34 @@ export function Fork({
           Создать точку выбранного среза
         </button>
       )}
-      {phase === "create" && expected && (
-        <Action
-          key={"cp/" + seq}
-          op="checkpoint.create"
-          call={call}
-          scope={scope}
-          expected={expected}
-          locked={{ fromReadPoint: selectedCut, closureRequired: true }}
-          onReceipt={completed}
-        />
+      {phase === "create" && expected && ops.includes("checkpoint.create") && (
+        <>
+          <label>
+            Формат контрольной точки
+            <select
+              value={continuation === "native" && !nativeFork ? "portable" : continuation}
+              onChange={(e) => setContinuation(e.target.value as typeof continuation)}
+            >
+              <option value="portable">Переносимое продолжение</option>
+              <option disabled={!nativeFork} value="native">
+                Нативное продолжение T3
+              </option>
+            </select>
+          </label>
+          <Action
+            key={["cp", seq, continuation].join("/")}
+            op="checkpoint.create"
+            call={call}
+            scope={scope}
+            expected={expected}
+            locked={{
+              fromReadPoint: selectedCut,
+              closureRequired: true,
+              continuation: continuation === "native" && !nativeFork ? "portable" : continuation,
+            }}
+            onReceipt={completed}
+          />
+        </>
       )}
       {canList && (
         <>
@@ -119,6 +146,28 @@ export function Fork({
               ))}
             </select>
           </label>
+          {cursor && (
+            <button
+              onClick={() => {
+                setCursor(null);
+                setId("");
+                move("choose");
+              }}
+            >
+              К первым точкам
+            </button>
+          )}
+          {nextCursor && (
+            <button
+              onClick={() => {
+                setCursor(nextCursor);
+                setId("");
+                move("choose");
+              }}
+            >
+              Следующие контрольные точки
+            </button>
+          )}
         </>
       )}
       {point && (
@@ -143,33 +192,27 @@ export function Fork({
           <label>
             Режим продолжения
             <select
-              value={
-                point.continuations.includes(continuation)
-                  ? continuation
-                  : (point.continuations[0] ?? "")
-              }
+              value={mode ?? ""}
               onChange={(e) => setContinuation(e.target.value as typeof continuation)}
             >
-              {point.continuations.map((c) => (
+              {modes.map((c) => (
                 <option key={c}>{c}</option>
               ))}
             </select>
           </label>
-          {expected && ops.includes("branch.fork") && point.continuations.length > 0 && (
+          {expected && ops.includes("branch.fork") && mode && (
             <button onClick={() => move("fork")}>Создать приостановленную ветвь</button>
           )}
-          {phase === "fork" && expected && (
+          {phase === "fork" && expected && ops.includes("branch.fork") && mode && (
             <Action
-              key={point.digest}
+              key={[point.digest, mode].join("/")}
               op="branch.fork"
               scope={scope}
               expected={expected}
               call={call}
               locked={{
                 checkpointRef: { id: point.id, digest: point.digest },
-                continuation: point.continuations.includes(continuation)
-                  ? continuation
-                  : point.continuations[0]!,
+                continuation: mode,
                 initialState: "paused",
               }}
               onReceipt={completed}
