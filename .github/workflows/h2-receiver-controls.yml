@@ -9,6 +9,8 @@ on:
       - 'platform/greenfield/qualification/handoff2/handoff_host.py'
       - 'platform/greenfield/qualification/handoff2/rendezvous.py'
       - 'platform/greenfield/qualification/handoff2/execution_scenario.py'
+      - 'platform/greenfield/qualification/handoff2/tally_grader.mjs'
+      - 'platform/greenfield/qualification/handoff2/tally_grading.py'
       - 'platform/greenfield/qualification/handoff2/office_browser_profile.mjs'
       - 'platform/greenfield/qualification/handoff2/host_exchange.py'
       - 'platform/greenfield/qualification/handoff2/start_cutover.sh'
@@ -74,3 +76,49 @@ jobs:
             ${{ runner.temp }}/pre-h2/control.json
             ${{ runner.temp }}/pre-h2/rejected.json
           if-no-files-found: error
+
+  independent-tally-grader-controls:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            platform/greenfield/qualification/handoff2
+            platform/greenfield/qualification/owner-ui
+            platform/greenfield/worker/fixtures
+      - name: Replay the frozen defect and repair on real independent Chromium clients
+        run: |
+          set -euo pipefail
+          verifier=platform/greenfield/qualification/handoff2
+          driver="$PWD/platform/greenfield/qualification/owner-ui"
+          source="$PWD/platform/greenfield/worker/fixtures/shared-canvas.mjs"
+          root="$RUNNER_TEMP/grader-controls"
+          mkdir -m 700 "$root"
+          npm ci --prefix "$driver" --ignore-scripts --no-audit --no-fund
+          python3 - "$source" "$root/defective.mjs" <<'PY'
+          from pathlib import Path
+          import sys
+          a,b=map(Path,sys.argv[1:]); raw=a.read_bytes()
+          before=b"hits[hit[1]] = (hits[hit[1]] ?? 0) + 1;"
+          assert raw.count(before)==1
+          b.write_bytes(raw.replace(before,before.replace(b"+ 1;",b"+ 2;")))
+          PY
+          for mode in defect clean; do
+            if [[ $mode == defect ]]; then artifact="$root/defective.mjs"; else artifact="$source"; fi
+            python3 -B "$verifier/tally_grading.py" --source-oracle "$source" --artifact "$artifact" \
+              --chromium "$(command -v google-chrome)" --node "$(command -v node)" --playwright-root "$driver" --output "$root/$mode"
+          done
+          jq -e '.decision=="repair" and .evidence.clickTotals==[2,4] and .evidence.afterRestart==[4,4]' "$root/defect/observed.json"
+          jq -e '.decision=="accepted" and .evidence.clickTotals==[1,2] and .evidence.afterRestart==[2,2]' "$root/clean/observed.json"
+      - name: Retain independent grader calibration
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: h2-shared-tally-grader-controls
+          path: |
+            ${{ runner.temp }}/grader-controls/clean/
+            ${{ runner.temp }}/grader-controls/defect/
+          if-no-files-found: warn
