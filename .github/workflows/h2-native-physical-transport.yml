@@ -3,6 +3,8 @@ on:
   pull_request:
     paths:
       - '.github/workflows/h2-native-physical-transport.yml'
+      - 'platform/greenfield/candidate.lock.json'
+      - 'platform/greenfield/qualification/handoff2/independent/native_work_plan_transport.test.mjs'
       - 'platform/greenfield/patches/opencode-native/**'
       - 'platform/greenfield/qualification/handoff2/independent/native_physical_transport.test.mjs'
 permissions:
@@ -17,10 +19,22 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
           sparse-checkout: platform/greenfield
+      - name: Identify the locked product upstream
+        id: pin
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+          src=json.loads(Path("platform/greenfield/candidate.lock.json").read_bytes())["sources"]["opencode"]
+          assert src["url"] == "https://github.com/anomalyco/opencode.git" and re.fullmatch(r"[0-9a-f]{40}",src["commit"])
+          with open(os.environ["GITHUB_OUTPUT"],"a") as out:
+              print("commit="+src["commit"],file=out)
+          PY
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: anomalyco/opencode
-          ref: 7badd5f1ff817201dc1f46e6fe59b90d72dea32b
+          ref: ${{ steps.pin.outputs.commit }}
           path: upstream
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -31,10 +45,45 @@ jobs:
           sparse-checkout: platform/greenfield/ops/recovery
       - name: Verify the unmodified upstream tree and apply the physical request boundary
         run: |
-          test "$(git -C upstream rev-parse 'HEAD^{tree}')" = 0106f6a56ceeb8774a06bf78d33b85a0592cfedd
-          git -C upstream apply --index "$GITHUB_WORKSPACE/platform/greenfield/patches/opencode-native/0001-physical-admission.patch"
-          echo "PRODUCT_TREE=$(git -C upstream write-tree)" >> "$GITHUB_ENV"
-          test "$(sha256sum upstream/bun.lock | cut -d' ' -f1)" = cab0132d3fac82815af76cdb4d627e7451cc5269cc4f81563fd5ddfb42767a6c
+          set -euo pipefail
+          python3 - <<'PY'
+          from hashlib import sha256
+          import json, os, subprocess
+          from pathlib import Path
+          package=Path("platform/greenfield").resolve()
+          upstream=Path("upstream").resolve()
+          def git(*args):
+              return subprocess.check_output(["git","-C",upstream,*args],text=True).strip()
+          src=json.loads((package/"candidate.lock.json").read_bytes())["sources"]["opencode"]
+          profile=src["productProfile"]
+          if profile["kind"] != "upstream-native-physical-admission" or not profile["patches"]:
+              raise ValueError("missing native product admission profile")
+          if git("rev-parse","HEAD") != src["commit"] or git("write-tree") != profile["tree"]:
+              raise ValueError("upstream checkout does not match the locked product base")
+          lock=src["dependencyLock"]
+          if lock["path"] != "bun.lock" or sha256((upstream/lock["path"]).read_bytes()).hexdigest() != lock["sha256"]:
+              raise ValueError("upstream dependency bytes do not match the lock")
+          paths=set()
+          for patch in profile["patches"]:
+              path=(package/patch["path"]).resolve(strict=True)
+              if (not path.is_relative_to(package/"patches/opencode-native") or patch["path"] in paths
+                      or sha256(path.read_bytes()).hexdigest() != patch["sha256"]):
+                  raise ValueError("unexpected, repeated or damaged product patch")
+              git("apply","--index","--whitespace=error-all",str(path))
+              paths.add(patch["path"])
+          tree=git("write-tree")
+          if tree != profile["patchedTree"]:
+              raise ValueError("fully applied product tree differs from the pinned tree")
+          plan="patches/opencode-native/0002-managed-work-plan.patch" in paths
+          if plan != (upstream/"packages/core/src/session/managed-plan.ts").is_file():
+              raise ValueError("applied native plan module and patch inventory disagree")
+          temp=Path(os.environ["RUNNER_TEMP"])
+          (temp/"native-profile.json").write_text(json.dumps({"upstreamCommit":src["commit"],"dependencyLock":lock,
+              "profile":profile,"actualTree":tree},sort_keys=True)+"\n")
+          with open(os.environ["GITHUB_ENV"],"a") as out:
+              print("PRODUCT_TREE="+tree,file=out)
+              print("TEST_NATIVE_PLAN="+str(int(plan)),file=out)
+          PY
           mkdir "$RUNNER_TEMP/tools"
           cp platform/greenfield/ops/demo-tools/package*.json "$RUNNER_TEMP/tools/"
           npm ci --prefix "$RUNNER_TEMP/tools" --include=optional --ignore-scripts --no-audit --no-fund
@@ -42,19 +91,28 @@ jobs:
           echo "$RUNNER_TEMP/tools/node_modules/@oven/bun-linux-x64/bin" >> "$GITHUB_PATH"
       - name: Observe physical transfers and fail-closed responses
         env:
+          SOBOL_NATIVE_PLAN_SOURCE: ${{ github.workspace }}/upstream/packages/core/src/session/managed-plan.ts
           SOBOL_TEST_PHYSICAL_MODULE: ${{ github.workspace }}/upstream/packages/core/src/session/native-physical.ts
         run: |
-          node --test --test-reporter=tap platform/greenfield/qualification/handoff2/independent/native_physical_transport.test.mjs | tee "$RUNNER_TEMP/physical.tap"
+          set -euo pipefail
+          test "$(node --version)" = "v$(jq -er .toolchain.node platform/greenfield/candidate.lock.json)"
+          test "$(bun --version)" = "$(jq -er .toolchain.bun platform/greenfield/candidate.lock.json)"
+          independent=platform/greenfield/qualification/handoff2/independent
+          tests=("$independent/native_physical_transport.test.mjs")
+          if [[ "$TEST_NATIVE_PLAN" == 1 ]]; then
+            tests+=("$independent/native_work_plan_transport.test.mjs")
+          fi
+          node --test --test-reporter=tap "${tests[@]}" | tee "$RUNNER_TEMP/physical.tap"
       - name: Install the upstream dependency lock and build the ordinary Linux ELF
         working-directory: upstream
         run: |
+          set -euo pipefail
           bun install --frozen-lockfile
           cd packages/cli
           OPENCODE_CHANNEL=sobol OPENCODE_VERSION=2.4.3 bun run script/build.ts --single --skip-install --skip-web-ui --outdir="$RUNNER_TEMP/native"
           binary="$RUNNER_TEMP/native/cli-linux-x64/bin/opencode"
           "$binary" --version
-          env -u SOBOL_NATIVE_ADMISSION_DIR -u SOBOL_NATIVE_ADMISSION_PUBLIC_KEY python3 -B "$GITHUB_WORKSPACE/platform/greenfield/ops/recovery/native_inference.py" "$binary" > "$RUNNER_TEMP/ordinary.json"
-          sha256sum "$binary" > "$RUNNER_TEMP/elf.sha256"
+          (cd "$(dirname "$binary")" && sha256sum opencode) > "$RUNNER_TEMP/elf.sha256"
           echo "$PRODUCT_TREE" > "$RUNNER_TEMP/product-tree"
       - name: Preserve the exact compiled ELF for independent cross-checking
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -65,12 +123,17 @@ jobs:
           retention-days: 14
       - name: Exercise all twelve physical admission cases through the compiled server
         run: |
-          python3 -B independent-receiver/platform/greenfield/ops/recovery/native_admission_smoke.py "$RUNNER_TEMP/native/cli-linux-x64/bin/opencode" > "$RUNNER_TEMP/physical-elf.json"
+          set -euo pipefail
+          binary="$RUNNER_TEMP/native/cli-linux-x64/bin/opencode"
+          verifier=independent-receiver/platform/greenfield/ops/recovery
+          env -u SOBOL_NATIVE_ADMISSION_DIR -u SOBOL_NATIVE_ADMISSION_PUBLIC_KEY python3 -B "$verifier/native_inference.py" "$binary" > "$RUNNER_TEMP/ordinary.json"
+          python3 -B "$verifier/native_admission_smoke.py" "$binary" > "$RUNNER_TEMP/physical-elf.json"
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: stock-physical-transport-evidence
           path: |
+            ${{ runner.temp }}/native-profile.json
             ${{ runner.temp }}/physical.tap
             ${{ runner.temp }}/ordinary.json
             ${{ runner.temp }}/physical-elf.json

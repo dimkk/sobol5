@@ -213,6 +213,7 @@ def run(args):
                 return {"schema":"sobol.h2.installed-experiment.v1","runtimeSha256":args.runtime_sha256,
                         "generation":args.generation,"verified":args.verified}
             if args.transport_in:
+                args.receiver_database = database
                 if not args.rendezvous and (not args.manifest_sha256 or not args.signer_sha256):
                     raise ValueError("recovery needs independent manifest and signer digest inputs")
                 from handoff_host import accept_export
@@ -220,7 +221,6 @@ def run(args):
                     ordinary = standard_turn()
                     args.fresh_project = ordinary["nativeProject"]
                     args.physical_witness = witness
-                    args.receiver_database = database
                     args.verified.append({"phase":"receiver-stock-native-turn",**ordinary})
                     before,physical_before = attempts(),provider_count()
                     args.receiver_initial_attempts,args.receiver_initial_requests=before,physical_before

@@ -1,0 +1,240 @@
+diff --git a/packages/core/src/plugin/internal.ts b/packages/core/src/plugin/internal.ts
+index 1a1eb7dc..51f17c16 100644
+--- a/packages/core/src/plugin/internal.ts
++++ b/packages/core/src/plugin/internal.ts
+@@ -71,6 +71,8 @@ import { Snapshot } from "../snapshot.js"
+ import { Skill } from "../skill.js"
+ import { SkillDiscovery } from "../skill/discovery.js"
+ import { Watcher } from "../filesystem/watcher.js"
++import * as ManagedPlanTool from "../tool/plugin/managed-plan.js"
++import {configured as nativeAdmission} from "../session/native-physical.js"
+ import { PatchTool } from "../tool/plugin/patch.js"
+ import { EditTool } from "../tool/plugin/edit.js"
+ import { GlobTool } from "../tool/plugin/glob.js"
+@@ -217,6 +219,7 @@ const pre = [
+   ModelsDevPlugin,
+   ...ProviderPlugins,
+   ...WebSearchPlugins,
++  ...(nativeAdmission() ? [ManagedPlanTool.Plugin] : []),
+   PatchTool.Plugin,
+   ...OptimizePlugin.Plugins,
+   VerbosityPlugin.Plugin,
+diff --git a/packages/core/src/session/managed-plan.ts b/packages/core/src/session/managed-plan.ts
+new file mode 100644
+index 00000000..f6b2d0dd
+--- /dev/null
++++ b/packages/core/src/session/managed-plan.ts
+@@ -0,0 +1,57 @@
++import {createHash} from "node:crypto"
++import {Context} from "effect"
++import type {Managed} from "./native-physical.js"
++
++type Step = {readonly text:string; readonly verify:string}
++type Plan = {readonly steps:readonly Step[]}
++export type Stamp = {context:string;revision:number;digest:string|null}
++export type Capture = Stamp & {grant:Managed;requiresPlan:boolean;steps:readonly Step[]}
++export const Current = Context.Reference<Capture | undefined>("sobol/NativeManagedPlan", {defaultValue:()=>undefined})
++const fetchNative=globalThis.fetch.bind(globalThis)
++const digest=(text:string)=>createHash("sha256").update(text).digest("hex")
++const object=(x:unknown):x is Record<string,unknown>=>x!==null&&typeof x==="object"&&!Array.isArray(x)
++function planSteps(value:unknown):readonly Step[] {
++  if(!Array.isArray(value)||value.length<1||value.length>12)throw new Error("Invalid managed plan")
++  return value.map(step=>{
++    if(!object(step)||Object.keys(step).length!==2||typeof step.text!=="string"||typeof step.verify!=="string"||
++       [step.text,step.verify].some(s=>!s.trim()||s.length>350||/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(s)))throw new Error("Invalid managed plan step")
++    return {text:step.text,verify:step.verify}
++  })
++}
++async function send(grant:Managed,request:Record<string,unknown>,signal:AbortSignal){
++  const r=await fetchNative(grant.endpoint,{method:"POST",redirect:"error",signal:AbortSignal.any([signal,AbortSignal.timeout(5000)]),
++    headers:{authorization:"Bearer "+grant.bearer,"content-type":"application/json"},
++    body:JSON.stringify({rootSession:grant.rootSession,sessionID:grant.rootSession,turnAttempt:grant.turnAttempt,model:grant.model,...request})})
++  if(r.status!==200){await r.body?.cancel();throw new Error("Native plan admission refused")}
++  const reply:unknown=await r.json()
++  if(!object(reply)||reply.allowed!==true)throw new Error("Invalid native plan acknowledgement")
++  return reply
++}
++export async function capture(grant:Managed,context:string,signal:AbortSignal):Promise<Capture|undefined>{
++  const reply=await send(grant,{kind:"office.plan.capture",context},signal)
++  if(reply.enabled===false)return undefined
++  if(reply.enabled!==true||reply.context!==context||typeof reply.requiresPlan!=="boolean"||typeof reply.revision!=="number"||
++     !Number.isSafeInteger(reply.revision)||reply.revision<0)throw new Error("Invalid native plan snapshot")
++  const steps=reply.revision>0?planSteps(reply.steps):[]
++  const sha=reply.revision>0?digest(JSON.stringify({steps})):null
++  if(reply.digest!==sha || (!reply.revision && (!Array.isArray(reply.steps)||reply.steps.length!==0)))throw new Error("Native plan snapshot digest differs")
++  return {grant,context,revision:reply.revision,digest:sha,steps,requiresPlan:reply.requiresPlan}
++}
++export function stamp(capture:Capture):Stamp{
++  return {context:capture.context,revision:capture.revision,digest:capture.digest}
++}
++export function capsule(capture:Capture){
++  return "[Sobol managed work plan] "+JSON.stringify({planRevision:capture.revision,
++    planRef:capture.digest?"sha256:"+capture.digest:null,steps:capture.steps,requiresPlan:capture.requiresPlan})
++}
++export async function record(c:Capture,callID:string,input:Plan,signal:AbortSignal){
++  const plan={steps:planSteps(input.steps)},sha=digest(JSON.stringify(plan))
++  const request={context:c.context,callID,expectedRevision:c.revision,expectedDigest:c.digest,plan}
++  async function receipt(kind:string){
++    const ack=await send(c.grant,{...request,kind},signal)
++    if(ack.enabled!==true||ack.context!==c.context||ack.callID!==callID||ack.revision!==c.revision+1||ack.digest!==sha)
++      throw new Error("Native plan receipt differs")
++    return {planRevision:c.revision+1,planRef:"sha256:"+sha}
++  }
++  try{return await receipt("office.plan.record")} catch {return receipt("office.plan.receipt")}
++}
+diff --git a/packages/core/src/session/model-request.ts b/packages/core/src/session/model-request.ts
+index fedb6b8d..5fbd9dce 100644
+--- a/packages/core/src/session/model-request.ts
++++ b/packages/core/src/session/model-request.ts
+@@ -39,6 +39,7 @@ import { Permission } from "../permission.js"
+ import { PluginHooks } from "../plugin/hooks.js"
+ import { QuestionTool } from "../tool/plugin/question.js"
+ import { Tool } from "../tool.js"
++import * as Plan from "./managed-plan.js"
+ import * as Physical from "./native-physical.js"
+ import { SessionStore } from "./store.js"
+ import { SessionAffinity } from "./affinity.js"
+@@ -81,6 +82,7 @@ export interface Prepared<Event = SessionRequest> {
+ }
+ 
+ export interface Input {
++  readonly assistantMessageID?: string
+   readonly session: SessionSchema.Info
+   readonly agent: Agent.ID
+   readonly model: SessionRunnerModel.Resolved
+@@ -319,6 +321,7 @@ export const layer = Layer.effect(
+       const entries = Object.entries(shaped.options)
+       let generation = Object.fromEntries(entries.filter(([k]) => GENERATION_KEYS.has(k))) as GenerationOptionsFields
+       const providerOptions = Object.fromEntries(entries.filter(([k]) => !GENERATION_KEYS.has(k)))
++      let snapshot: Plan.Capture | undefined
+       let managed: ReturnType<typeof Physical.physical> | undefined
+       if (Physical.configured()) {
+         let root = session
+@@ -333,13 +336,24 @@ export const layer = Layer.effect(
+         }
+         const grant = Physical.marker(root.id)
+         if (grant.mode === "managed") {
++          if(grant.managedWorkPlan && kind==="primary" && session.id===grant.rootSession) {
++            if(input.agent!=="build" || !input.assistantMessageID)throw new Error("Missing signed producer request context")
++            const context=input.assistantMessageID
++            snapshot=yield* Effect.promise(signal=>Plan.capture(grant,context,signal))
++            if(!snapshot)throw new Error("Enrolled producer lost its plan authority")
++          }
+           const maxTokens = Math.min(generation.maxTokens ?? model.limit.output, model.limit.output)
+           managed = Physical.physical(grant, session.id, model.ref.providerID + "/" + model.ref.id, kind,
+                                       model.limit.input ?? model.limit.context, maxTokens,
+-                                      Physical.takeOfficeResume(grant, session.id, kind, nativeResultIds))
++                                      Physical.takeOfficeResume(grant, session.id, kind, nativeResultIds),snapshot ? Plan.stamp(snapshot) : undefined)
+           generation = { ...generation, maxTokens }
+         }
+       }
++      for(const [alias,tool] of hooked) {
++        if(tool.name==="recordPlan" ? !snapshot || alias!=="recordPlan" : snapshot?.requiresPlan) hooked.delete(alias)
++      }
++      if(snapshot?.requiresPlan && !hooked.has("recordPlan"))throw new Error("Missing required managed plan tool")
++      const managedMessages=snapshot?[...shaped.messages,Message.user(Plan.capsule(snapshot))]:shaped.messages
+       const affinity = SessionAffinity.get(session)
+       const base = ai.request({
+         model: model.model,
+@@ -361,7 +375,7 @@ export const layer = Layer.effect(
+         // Strip the stored metadata hooks could read, so it never reaches the provider.
+         messages: boundImages(
+           unsupportedParts(
+-            shaped.messages.map((message) => {
++            managedMessages.map((message) => {
+               const { metadata, ...rest } = message
+               return metadata === undefined ? message : Message.make(rest)
+             }),
+@@ -475,7 +489,9 @@ export const layer = Layer.effect(
+         // including declines a tool rethrew and its wrapper attached to a Tool.Error, as Promise
+         // plugin tools do.
+         executeTool: (call: Parameters<Prepared["executeTool"]>[0]) =>
+-          tools.execute({ ...call, definitions: hooked }).pipe(
++          (snapshot && !hooked.has(call.call.name) ? new Tool.Error({message:"Tool outside this managed request"}) :
++           tools.execute({ ...call, definitions: hooked })).pipe(
++            Effect.provideService(Plan.Current,snapshot),
+             Effect.catchCauseFilter(
+               (cause) => {
+                 const decline = cause.reasons
+diff --git a/packages/core/src/session/native-physical.ts b/packages/core/src/session/native-physical.ts
+index aa827733..fb22b0e0 100644
+--- a/packages/core/src/session/native-physical.ts
++++ b/packages/core/src/session/native-physical.ts
+@@ -11,9 +11,9 @@ export const configured = () => directory !== undefined
+ const digest = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex")
+ const stop = (message: string): never => { throw new Error("Native model admission: " + message) }
+ 
+-type Managed = {
++export type Managed = {
+   protocol: string; mode: "managed"; rootSession: string; turnAttempt: string; workOrderId: string
+-  generation: number; model: string; endpoint: string; bearer: string; maxWallMs?: number; officeMcpServer?: string
++  generation: number; model: string; endpoint: string; bearer: string; maxWallMs?: number; managedWorkPlan?: true; officeMcpServer?: string
+ }
+ type Marker = Managed | { protocol: string; mode: "ordinary"; rootSession: string }
+ 
+@@ -108,7 +108,7 @@ async function acknowledge(scope: Managed, attempt: Attempt, kind: "reserve"|"se
+       Object.entries(expected).some(([k,v])=>ack[k]!==v)) return stop(kind+" acknowledgement differs")
+ }
+ 
+-export function physical(scope: Managed, sessionID:string, model:string, requestKind:string, input:number, output:number, completedOfficeOperations?: string[]) {
++export function physical(scope: Managed, sessionID:string, model:string, requestKind:string, input:number, output:number, completedOfficeOperations?: string[], planContext?: import("./managed-plan.js").Stamp) {
+   if (model!==scope.model || !positive(input) || !positive(output)) return stop("unbounded or different model")
+   // The process deadline covers body consumption. An ambiguous result retains its durable reservation.
+   const wall=Math.min(scope.maxWallMs ?? 600000,600000)
+@@ -131,7 +131,7 @@ export function physical(scope: Managed, sessionID:string, model:string, request
+         logicalIDs.set(bodyDigest,logicalID)
+         const attempt={rootSession:scope.rootSession,sessionID,model,turnAttempt:scope.turnAttempt,attemptID:randomUUID(),
+               logicalID,bodyDigest,endpoint:url.origin+url.pathname,requestKind,
+-              ...(completedOfficeOperations ? {completedOfficeOperations} : {}),maxInputTokens:input,maxOutputTokens:output,maxWallMs:wall}
++              ...(completedOfficeOperations ? {completedOfficeOperations} : {}),...(planContext ? {planContext} : {}),maxInputTokens:input,maxOutputTokens:output,maxWallMs:wall}
+         await acknowledge(scope,attempt,"reserve")
+         // Fetch the identical serialized bytes. Redirects never create an unreserved second POST.
+         const response=await fetchNative(request.url,{method:"POST",headers:request.headers,body:wire,redirect:"error",
+diff --git a/packages/core/src/session/runner/llm.ts b/packages/core/src/session/runner/llm.ts
+index e9f18f5c..c3b1a6dc 100644
+--- a/packages/core/src/session/runner/llm.ts
++++ b/packages/core/src/session/runner/llm.ts
+@@ -270,6 +270,7 @@ const layer = Layer.effect(
+         })
+         const prepared = yield* context.request
+           .primary({
++            assistantMessageID,
+             session: loaded.session,
+             agent: loaded.agent.id,
+             model: loaded.model,
+diff --git a/packages/core/src/tool/plugin/managed-plan.ts b/packages/core/src/tool/plugin/managed-plan.ts
+new file mode 100644
+index 00000000..224895b9
+--- /dev/null
++++ b/packages/core/src/tool/plugin/managed-plan.ts
+@@ -0,0 +1,30 @@
++import {ToolFailure} from "@opencode/ai/effect"
++import type {Context} from "@opencode/plugin/effect/plugin"
++import {Effect,Schema} from "effect"
++import {Permission} from "../../permission.js"
++import * as Plan from "../../session/managed-plan.js"
++
++const sentence=Schema.String.check(Schema.isMinLength(1),Schema.isMaxLength(350))
++const step=Schema.Struct({text:sentence,verify:sentence})
++const Input=Schema.Struct({steps:Schema.Array(step).check(Schema.isMinLength(1),Schema.isMaxLength(12))})
++export const Plugin={
++  id:"sobol.tool.managed-work-plan",
++  effect:Effect.fn("Sobol.ManagedWorkPlan")(function* (ctx:Context){
++    const permission=yield* Permission.Service
++    yield* ctx.tool.transform(editor=>editor.add({
++      name:"recordPlan",
++      description:"Commit the ordered work plan for this producer, with a verification for each step.",
++      input:Input,output:Schema.Struct({planRevision:Schema.Number,planRef:Schema.String}),options:{codemode:false},
++      execute:(value,context)=>Effect.gen(function*(){
++        const captured=yield* Plan.Current
++        if(!captured||context.sessionID!==captured.grant.rootSession||context.messageID!==captured.context||
++           context.agent!=="build"||!context.id)return yield* new ToolFailure({message:"No native producer plan context"})
++        yield* permission.assert({action:"recordPlan",resources:[captured.grant.workOrderId],save:[],
++          metadata:{revision:captured.revision},...Permission.invocation(context)})
++        const output=yield* Effect.tryPromise({try:signal=>Plan.record(captured,context.id,value,signal),
++          catch:()=>new ToolFailure({message:"Managed plan acknowledgement unavailable"})})
++        return {output,content:JSON.stringify(output)}
++      }),
++    })).pipe(Effect.orDie)
++  }),
++}

@@ -158,6 +158,10 @@ def qualify(args, evidence):
             from mcp_receiver_push import qualify_push
             qualify_push(args, evidence, origin, secret, scope, client, book, new_work, read, provider_count,
                          standard_turn, issue_client, control)
+        if args.branch_only:
+            from mcp_receiver_branches import qualify as branch_cases
+            branch_cases(evidence, owner, client, session_id, origin, token, scope, book, db, witness, restart, fixtures, standard_turn)
+            return
         if args.browser_only:
             browser_probes()
             return
@@ -459,7 +463,10 @@ def main():
     parser.add_argument("--playwright-root", type=Path, help="receiver Playwright dependency directory for MC-16/17")
     parser.add_argument("--browser-only", action="store_true",
                         help="run browser reactions and their catalog, bootstrap and grant prerequisites on this receiver")
+    parser.add_argument("--branch-only", action="store_true", help="qualify fork policy and budget reservations on a fresh receiver")
     args = parser.parse_args()
+    if args.branch_only and args.browser_only:
+        parser.error("run the branch and browser suites on separate hosts")
     if args.browser_only and not args.chromium:
         parser.error("--browser-only requires both browser options")
     if bool(args.chromium) != bool(args.playwright_root):

@@ -44,6 +44,9 @@ def build(sources, lock_path, receipt_path):
         if git("write-tree") != profile["patchedTree"]:
             raise ValueError("native product source differs from its exact reconstructed tree")
         subprocess.run(["bun","install","--frozen-lockfile"],cwd=oc,check=True)
+        wire_test = lock_path.parent / "qualification/handoff2/independent/native_work_plan_transport.test.mjs"
+        subprocess.run(["node","--test",str(wire_test.resolve())],check=True,
+                       env={**os.environ,"SOBOL_NATIVE_PLAN_SOURCE":str(oc/"packages/core/src/session/managed-plan.ts")})
         subprocess.run(["bun","run","script/build.ts","--single","--skip-install","--skip-web-ui","--outdir="+str(dest)],
                        cwd=oc/"packages/cli",check=True,env={**os.environ,"OPENCODE_CHANNEL":"sobol","OPENCODE_VERSION":"2.4.3"})
         git("diff-files","--quiet","--")

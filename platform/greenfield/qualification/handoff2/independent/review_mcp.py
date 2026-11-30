@@ -13,8 +13,10 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE.parents[2]/"ops/release"))
 from assess import H2_PROFILE, canonical, key_identity, object_record, read_pinned, require, sha, validate_h2_delivery
 from attest import sign
+from review_mcp_routes import REVIEW
 
 MANDATE = ("MC-01","MC-04","MC-05","MC-25","MC-28")
+GROUPS = {"core":MANDATE, "branches":("MC-09","MC-10"), "browser":("MC-16","MC-17")}
 
 
 def matching(rows, action, name=None):
@@ -122,6 +124,8 @@ def bootstrap(rows):
 
 def evaluate(case, rows, qualification):
     require(rows and all(r.get("ordinal")==i for i,r in enumerate(rows,1)), "missing or reordered raw MCP observations")
+    if case in REVIEW:
+        return REVIEW[case](rows)
     if case=="MC-01":
         return catalog(rows,qualification)
     if case in ("MC-04","MC-25"):
@@ -132,7 +136,8 @@ def evaluate(case, rows, qualification):
     return bootstrap(rows)
 
 
-def review(frozen, subject_sha, manifest_sha, qualification, reports, index_sha, output):
+def review(frozen, subject_sha, manifest_sha, qualification, reports, index_sha, output, group="core"):
+    mandate = GROUPS[group]
     dossier = frozen/"dossier"
     manifest = object_record(dossier/"manifest.json",manifest_sha)
     subject = object_record(dossier/"subject.json",subject_sha)
@@ -148,7 +153,7 @@ def review(frozen, subject_sha, manifest_sha, qualification, reports, index_sha,
             report["subject"]=={"runtimeSha256":runtime["tarSha256"],"generation":runtime["generation"]},"different installed receiver subject")
     require(set(report["cases"])=={f"MC-{i:02}" for i in range(1,31)},"wrong installed case inventory")
     paths = ("MCP_ACCEPTANCE.md","native_mcp.py","installed.py","office_mcp_scenario.py","resource_scenario.py","mcp_receiver_owner.mjs",
-             "mcp_receiver_office.mjs","mcp_receiver_push.py","mcp_receiver_evidence.py",
+             "mcp_receiver_office.mjs","mcp_receiver_push.py","mcp_receiver_branches.py","mcp_receiver_evidence.py",
              "installed_mcp_cases.py","contracts/mcp-tools.v1.json","contracts/mcp-tool-catalog.v1.json","contracts/fixtures/requests.valid.json")
     require(report["verifierFiles"]=={name:sha((qualification/name).read_bytes()) for name in paths},"receiver source differs from checkout")
     output.mkdir()
@@ -163,9 +168,9 @@ def review(frozen, subject_sha, manifest_sha, qualification, reports, index_sha,
         signer = key_identity(public)
         require(signer not in subject["producerKeys"],"producer cannot sign installed receiver observations")
         trust = output/"trust.json"
-        trust.write_bytes(canonical({"format":"sobol.release-trust/v1","reviewers":{signer:{"criteria":list(MANDATE),"publicKey":public.read_text()}}}))
+        trust.write_bytes(canonical({"format":"sobol.release-trust/v1","reviewers":{signer:{"criteria":list(mandate),"publicKey":public.read_text()}}}))
         trust_sha = sha(trust.read_bytes())
-        for case in MANDATE:
+        for case in mandate:
             row = report["cases"][case]
             state = row["status"]
             require(state in {"PASS","FAIL","PARTIAL","NOT_RUN"},"unknown MCP outcome")
@@ -207,5 +212,6 @@ if __name__ == "__main__":
         p.add_argument("--"+item,required=True,type=Path)
     for item in ("subject","manifest","index"):
         p.add_argument("--"+item,required=True)
+    p.add_argument("--group", choices=GROUPS, default="core")
     args=p.parse_args()
-    print(json.dumps(review(args.frozen,args.subject,args.manifest,HERE.parent,args.reports,args.index,args.output)))
+    print(json.dumps(review(args.frozen,args.subject,args.manifest,HERE.parent,args.reports,args.index,args.output,args.group)))

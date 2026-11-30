@@ -10,11 +10,18 @@ on:
       generation: {type: string, required: true}
       extractor: {type: string, required: true}
 
+    outputs:
+      review_sha256: {value: '${{ jobs.sign.outputs.review_sha256 }}'}
+      trust_sha256: {value: '${{ jobs.sign.outputs.trust_sha256 }}'}
+      review_artifact: {value: '${{ jobs.sign.outputs.review_artifact }}'}
+
 permissions:
   contents: read
 
 jobs:
   observe:
+    outputs:
+      index: ${{ steps.index.outputs.sha }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -88,6 +95,13 @@ jobs:
           for id in MC-16 MC-17; do
             jq -er --arg id "$id" '.cases[$id] | .sha256+"  "+.evidence' index.json | sha256sum --check --strict
           done
+      - name: Pin the receiver index before upload
+        id: index
+        if: ${{ !cancelled() }}
+        run: |
+          if [[ -n "$MCP_BROWSER_WORK" && -s "$MCP_BROWSER_WORK/public/observed/index.json" ]]; then
+            echo "sha=$(sha256sum "$MCP_BROWSER_WORK/public/observed/index.json" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          fi
       - if: ${{ !cancelled() && env.MCP_BROWSER_WORK != '' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -95,3 +109,15 @@ jobs:
           path: ${{ env.MCP_BROWSER_WORK }}/public/
           retention-days: 30
           if-no-files-found: error
+
+  sign:
+    needs: observe
+    if: ${{ !cancelled() && inputs.subject != '' && needs.observe.outputs.index != '' }}
+    uses: ./.github/workflows/h2-mcp-journal-sign.yml
+    with:
+      group: browser
+      source: ${{ inputs.source }}
+      subject: ${{ inputs.subject }}
+      manifest: ${{ inputs.manifest }}
+      index: ${{ needs.observe.outputs.index }}
+      artifact: installed-mcp-browser-raw

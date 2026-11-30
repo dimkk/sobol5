@@ -588,7 +588,7 @@ export interface ProviderAdapterV2EnsureThreadInput {
 
 export interface ProviderAdapterV2TurnInput {
   /** Control channel credential for the physical dispatch gate of this issued turn. */
-  readonly sobolPhysicalGrant?: { readonly bearer:string; readonly workOrderId:string; readonly generation:number; readonly maxWallMs?:number };
+  readonly sobolPhysicalGrant?: { readonly bearer:string; readonly workOrderId:string; readonly generation:number; readonly maxWallMs?:number; readonly managedWorkPlan?:true };
   readonly agentFeedback?: AgentFeedbackMode;
   readonly appThread: OrchestrationV2AppThread;
   readonly threadId: ThreadId;

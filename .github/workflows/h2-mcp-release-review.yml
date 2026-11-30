@@ -34,6 +34,24 @@ jobs:
           sparse-checkout: evidence/2026-11-30-installed-mcp-374af
       - run: python3 -B platform/greenfield/qualification/handoff2/independent/check_mcp_reviewer.py historical/evidence/2026-11-30-installed-mcp-374af
 
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 6099d61793c3cef9181be20be2f75acc27994e56
+          persist-credentials: false
+          path: retained-cut
+          sparse-checkout: evidence/2026-11-30-installed-mcp-cut-replay-10a3
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: af01dc4431838d80ebf5589280dc15a9fbcf61bc
+          persist-credentials: false
+          path: retained-office
+          sparse-checkout: evidence/2026-11-30-installed-mcp-10a3-reactivity
+      - name: Reject changed browser, native wallet and recovery observations
+        run: |
+          python3 -B platform/greenfield/qualification/handoff2/independent/check_mcp_routes.py \
+            retained-cut/evidence/2026-11-30-installed-mcp-cut-replay-10a3/qualification.zip \
+            retained-office/evidence/2026-11-30-installed-mcp-10a3-reactivity
+
   receive:
     if: ${{ inputs.subject != '' }}
     needs: reviewer-controls
@@ -131,15 +149,3 @@ jobs:
           path: ${{ runner.temp }}/public/
           retention-days: 30
           if-no-files-found: error
-
-  receive-browser:
-    if: ${{ inputs.subject != '' }}
-    needs: reviewer-controls
-    uses: ./.github/workflows/h2-installed-mcp-browser.yml
-    with:
-      source: ${{ inputs.source }}
-      subject: ${{ inputs.subject }}
-      manifest: ${{ inputs.manifest }}
-      runtime: ${{ inputs.runtime }}
-      generation: ${{ inputs.generation }}
-      extractor: ${{ inputs.extractor }}

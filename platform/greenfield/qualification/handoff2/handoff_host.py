@@ -1,9 +1,11 @@
 """Independent producer and receiver of the installed product's portable state."""
+import contextlib
 import hashlib
 import json
 from pathlib import Path
 import re
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import urllib.request
@@ -23,6 +25,25 @@ def file_sha(path):
 
 def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+def verify_inactive_branch(database, scope):
+    """Observe the entire fresh branch before its receiver issues any new grants."""
+    branch = scope["branchId"]
+    with contextlib.closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+        db.execute("BEGIN")
+        if db.execute("SELECT org FROM sobol_control_branches WHERE branch=?", (branch,)).fetchone() != (scope["organizationId"],):
+            raise AssertionError("authority census did not resolve the observed organization and branch")
+        queries = {
+            "grants": "SELECT count(*) FROM sobol_control_grants WHERE branch=?",
+            "activeWorkers": "SELECT count(*) FROM sobol_control_activations WHERE branch=? AND status IN ('preparing','ready','running')",
+            "fundingAuthorizations": "SELECT count(*) FROM sobol_control_opening WHERE branch=?",
+            "modelCharges": "SELECT count(*) FROM sobol_control_charges WHERE branch=?",
+        }
+        counts = {name: db.execute(query, (branch,)).fetchone()[0] for name, query in queries.items()}
+    if any(counts.values()):
+        raise AssertionError("fresh portable branch retained active authority: " + str(counts))
+    return counts
 
 
 def semantic_digest(entities):
@@ -412,13 +433,16 @@ def restore(args, origin, secret, session_id, mcp, state, specs, directory, reco
     actual_graph = portable_relations(restored["entities"], rendered=True)
     if actual_graph != expected_graph:
         raise AssertionError("restored organization changed a frozen origin, parent, link or object reference")
+    branch = next(x for x in owner_read("branches.list", target)["data"]["items"] if x["id"] == target["branchId"])
+    groups = owner_read("resources.get", target)["data"]["groups"]
+    if branch["executionState"] != "paused" or groups:
+        raise AssertionError("restored branch is executing or has spend authority")
+    counts = verify_inactive_branch(args.receiver_database, target)
     args.verified.append({"phase": "restored-native-semantic-graph", "scenarioId":"E2E-03", "stepId":"S15", "surface":"mcp",
-                          "coverage":"partial", "receipt":received, "entities": len(actual_graph),
+                          "coverage":"operation_and_assertions", "receipt":received, "entities": len(actual_graph),
                           "links": sum(len(row["links"]) for row in actual_graph.values()),
                           "objectReferences": sum(len(row["refs"]) for row in actual_graph.values()),
                           "graphSha256": hashlib.sha256(canonical(actual_graph)).hexdigest(),
-                          "branchRevision": restored["at"]})
-    branch = next(x for x in owner_read("branches.list", target)["data"]["items"] if x["id"] == target["branchId"])
-    if branch["executionState"] != "paused" or owner_read("resources.get", target)["data"]["groups"]:
-        raise AssertionError("restored branch is executing or has spend authority")
+                          "branchRevision": restored["at"], "authorityCounts":counts,
+                          "executionState":branch["executionState"], "resourceGroups": len(groups)})
     return target, received, entities, owner, http, owner_read, destination

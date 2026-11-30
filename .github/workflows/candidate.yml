@@ -655,6 +655,37 @@ jobs:
       generation: ${{ needs.native.outputs.generation }}
       extractor: ${{ needs.native.outputs.extractor_sha }}
 
+  handoff2-mcp-browser-review:
+    needs: [handoff2-release-subject, native]
+    uses: ./.github/workflows/h2-installed-mcp-browser.yml
+    with:
+      source: ${{ github.event.pull_request.head.sha || github.sha }}
+      subject: ${{ needs.handoff2-release-subject.outputs.subject }}
+      manifest: ${{ needs.handoff2-release-subject.outputs.manifest }}
+      runtime: ${{ needs.native.outputs.runtime_sha }}
+      generation: ${{ needs.native.outputs.generation }}
+      extractor: ${{ needs.native.outputs.extractor_sha }}
+
+  handoff2-mcp-branches-review:
+    needs: [handoff2-release-subject, native]
+    uses: ./.github/workflows/h2-installed-mcp-branches.yml
+    with:
+      source: ${{ github.event.pull_request.head.sha || github.sha }}
+      subject: ${{ needs.handoff2-release-subject.outputs.subject }}
+      manifest: ${{ needs.handoff2-release-subject.outputs.manifest }}
+      runtime: ${{ needs.native.outputs.runtime_sha }}
+      generation: ${{ needs.native.outputs.generation }}
+      extractor: ${{ needs.native.outputs.extractor_sha }}
+
+  handoff2-physical-review:
+    needs: [handoff2-release-subject, independent-offline-install]
+    if: ${{ !cancelled() && needs.handoff2-release-subject.result == 'success' && (needs.independent-offline-install.result == 'success' || needs.independent-offline-install.result == 'failure') }}
+    uses: ./.github/workflows/h2-physical-release-review.yml
+    with:
+      source: ${{ github.event.pull_request.head.sha || github.sha }}
+      subject: ${{ needs.handoff2-release-subject.outputs.subject }}
+      manifest: ${{ needs.handoff2-release-subject.outputs.manifest }}
+
   handoff2-lifecycle-review:
     needs: [handoff2-release-subject, native]
     permissions:
@@ -669,7 +700,7 @@ jobs:
       generation: ${{ needs.native.outputs.generation }}
 
   handoff2-release-assessment:
-    needs: [handoff2-release-subject, independent-offline-install, handoff2-mutation-review, handoff2-graph-review, handoff2-delivery-review, handoff2-mcp-review, handoff2-lifecycle-review, handoff2-contract-review, installed-native-cutover]
+    needs: [handoff2-release-subject, independent-offline-install, handoff2-mutation-review, handoff2-graph-review, handoff2-delivery-review, handoff2-mcp-review, handoff2-mcp-browser-review, handoff2-mcp-branches-review, handoff2-physical-review, handoff2-lifecycle-review, handoff2-contract-review, installed-native-cutover]
     if: ${{ !cancelled() && needs.handoff2-release-subject.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -724,6 +755,21 @@ jobs:
         with:
           name: ${{ needs.handoff2-mcp-review.outputs.review_artifact }}
           path: ${{ runner.temp }}/mcp-receipts
+      - if: ${{ needs.handoff2-mcp-browser-review.outputs.review_sha256 != '' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.handoff2-mcp-browser-review.outputs.review_artifact }}
+          path: ${{ runner.temp }}/mcp-browser-receipts
+      - if: ${{ needs.handoff2-physical-review.outputs.review_sha256 != '' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.handoff2-physical-review.outputs.review_artifact }}
+          path: ${{ runner.temp }}/physical-receipts
+      - if: ${{ needs.handoff2-mcp-branches-review.outputs.review_sha256 != '' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.handoff2-mcp-branches-review.outputs.review_artifact }}
+          path: ${{ runner.temp }}/mcp-branches-receipts
       - if: ${{ needs.handoff2-lifecycle-review.result == 'success' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -741,6 +787,12 @@ jobs:
           CONTRACT_TRUST: ${{ needs.handoff2-contract-review.outputs.trust_sha256 }}
           MCP_REVIEW: ${{ needs.handoff2-mcp-review.outputs.review_sha256 }}
           MCP_TRUST: ${{ needs.handoff2-mcp-review.outputs.trust_sha256 }}
+          MCP_BROWSER_REVIEW: ${{ needs.handoff2-mcp-browser-review.outputs.review_sha256 }}
+          MCP_BROWSER_TRUST: ${{ needs.handoff2-mcp-browser-review.outputs.trust_sha256 }}
+          PHYSICAL_REVIEW: ${{ needs.handoff2-physical-review.outputs.review_sha256 }}
+          PHYSICAL_TRUST: ${{ needs.handoff2-physical-review.outputs.trust_sha256 }}
+          MCP_BRANCHES_REVIEW: ${{ needs.handoff2-mcp-branches-review.outputs.review_sha256 }}
+          MCP_BRANCHES_TRUST: ${{ needs.handoff2-mcp-branches-review.outputs.trust_sha256 }}
           GRAPH: ${{ needs.handoff2-graph-review.result }}
           GRAPH_SHA: ${{ needs.handoff2-graph-review.outputs.review_sha256 }}
           GRAPH_TRUST: ${{ needs.handoff2-graph-review.outputs.trust_sha256 }}
@@ -770,6 +822,15 @@ jobs:
           fi
           if [[ -n "$MCP_REVIEW" ]]; then
             args+=(--review mcp "$RUNNER_TEMP/mcp-receipts" "$MCP_REVIEW" "$MCP_TRUST")
+          fi
+          if [[ -n "$MCP_BROWSER_REVIEW" ]]; then
+            args+=(--review mcp-browser "$RUNNER_TEMP/mcp-browser-receipts" "$MCP_BROWSER_REVIEW" "$MCP_BROWSER_TRUST")
+          fi
+          if [[ -n "$PHYSICAL_REVIEW" ]]; then
+            args+=(--review physical "$RUNNER_TEMP/physical-receipts" "$PHYSICAL_REVIEW" "$PHYSICAL_TRUST")
+          fi
+          if [[ -n "$MCP_BRANCHES_REVIEW" ]]; then
+            args+=(--review mcp-branches "$RUNNER_TEMP/mcp-branches-receipts" "$MCP_BRANCHES_REVIEW" "$MCP_BRANCHES_TRUST")
           fi
           if [[ "$GRAPH" == success ]]; then
             args+=(--review graph "$RUNNER_TEMP/graph-receipts" "$GRAPH_SHA" "$GRAPH_TRUST")
