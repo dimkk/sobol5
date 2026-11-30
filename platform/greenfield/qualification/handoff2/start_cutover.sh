@@ -133,6 +133,8 @@ ARTIFACTS
   done
   printf '%s\n' "$rc" > "$work/end.partial"
   mv -- "$work/end.partial" "$work/end"
+  trap - EXIT
+  exit "$rc"
 }
 phase=preparation
 trap finish EXIT
