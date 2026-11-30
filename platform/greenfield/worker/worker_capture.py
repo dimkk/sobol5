@@ -255,6 +255,24 @@ if __name__ == "__main__":
     try:
         store = Path(sys.argv[1])
         require(store.is_absolute() and store.is_dir(), "missing installation Git store")
-        print(json.dumps(capture(store, json.load(sys.stdin)), separators=(",", ":")))
+        req = json.load(sys.stdin)
+        fingerprint = req["binding"]
+        require(re.fullmatch("[a-f0-9]{64}", fingerprint), "invalid observation binding")
+        ref = "refs/sobol/worker-observations/" + fingerprint
+        lookup = subprocess.run(["git", "--git-dir", str(store), "show-ref", "--verify", "--hash", ref],
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10, env=MIN_ENV)
+        if lookup.returncode == 0:
+            receipt = json.loads(checked_blob(store, lookup.stdout.decode().strip(), 256 * 1024))
+            require(receipt.pop("binding") == fingerprint, "observation binding differs")
+        else:
+            require(not req.get("recover"), "no completed worker observation available")
+            try:
+                receipt = capture(store, req)
+            except (KeyError, IndexError, OSError, ValueError, RuntimeError, TypeError, subprocess.SubprocessError):
+                receipt = {"failed": True}
+            data = json.dumps(receipt | {"binding": fingerprint}, separators=(",", ":")).encode()
+            oid = git(store, ["hash-object", "-w", "--stdin", "--no-filters"], data).decode().strip()
+            git(store, ["update-ref", ref, oid, "0" * len(oid)])
+        print(json.dumps(receipt, separators=(",", ":")))
     except (KeyError, IndexError, OSError, ValueError, RuntimeError, TypeError, subprocess.SubprocessError):
         sys.exit("Worker observation failed")
