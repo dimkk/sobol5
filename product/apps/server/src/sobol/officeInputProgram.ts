@@ -1,6 +1,7 @@
+import {parseOfficeInputFiles} from "./officeInputFiles.ts";
 import {workerPreview} from "./officeWorkerPreview.ts";
 import {reviewFinalizationPath} from "./officeReviewFinalizer.ts";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { historicalOrgGraph, instanceId, officeFileKey, recordNativeOrderWorkspace } from "./orgTime.ts";
 import { authorize, contains, fail, hash, identify, keyOf, rows, type Program, type Scope } from "./officeAuthority.ts";
 import { publishNative } from "./officeNativeHistory.ts";
@@ -8,7 +9,7 @@ import { assertOfficeHostCanRun } from "./officeHostAuthority.ts";
 const record=(x:unknown):x is Record<string,unknown>=>typeof x==="object"&&x!==null&&!Array.isArray(x);
 const exact=(x:unknown,keys:string[]):x is Record<string,unknown>=>record(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
 const id=(x:unknown):x is string=>typeof x==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,191}$/.test(x);
-const sha=(b:Buffer)=>"sha256:"+createHash("sha256").update(b).digest("hex");
+
 export function parseStageInput(raw:unknown){
   if(!exact(raw,["op","requestId","scope","expected","workOrderId","files",...(record(raw)&&"declaredEffects" in raw?["declaredEffects"]:[]),...(record(raw)&&"reviewInputPath" in raw?["reviewInputPath"]:[]),...(record(raw)&&"purpose" in raw?["purpose"]:[]),...(record(raw)&&"workerPreview" in raw?["workerPreview"]:[])]) || raw.op!=="control.stageInput" ||
     typeof raw.requestId!=="string"||!/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(raw.requestId)||
@@ -16,17 +17,7 @@ export function parseStageInput(raw:unknown){
     !(raw.scope.rootId===null||id(raw.scope.rootId))||!["self","subtree"].includes(String(raw.scope.extent)) ||
     !exact(raw.expected,["branchRevision","policyRevision","activationGeneration"])||!Object.values(raw.expected).every(v=>Number.isSafeInteger(v)&&Number(v)>=0)||
     !Array.isArray(raw.files)||raw.files.length>256 || (!raw.files.length && (!Array.isArray(raw.declaredEffects)||!raw.declaredEffects.length)))fail("INVALID_ARGUMENT","Invalid scoped input import.");
-  const files=raw.files.map(item=>{
-    if(!exact(item,["path","contentBase64","executable"]) || typeof item.path!=="string" || item.path.length>1024 ||
-      item.path.split("/").some(p=>!p||p==="."||p===".."||p.toLowerCase()===".git"||/[\x00-\x1f\\]/.test(p)) ||
-      typeof item.executable!=="boolean" || typeof item.contentBase64!=="string")fail("INVALID_ARGUMENT","Invalid native input file.");
-    const bytes=Buffer.from(item.contentBase64,"base64");
-    if(bytes.toString("base64")!==item.contentBase64)fail("INVALID_ARGUMENT","Input bytes must be canonical base64.");
-    return {path:item.path,bytes,executable:item.executable,digest:sha(bytes)};
-  }).sort((a,b)=>Buffer.compare(Buffer.from(a.path),Buffer.from(b.path)));
-  const paths=new Set(files.map(f=>f.path));
-  if(paths.size!==files.length||files.some(f=>f.path.split("/").slice(0,-1).some((_,i,ps)=>paths.has(ps.slice(0,i+1).join("/")))))
-    fail("INVALID_ARGUMENT","Input paths collide.");
+  const {files,paths}=parseOfficeInputFiles(raw.files);
   const declarations=raw.declaredEffects??[];
   if(!Array.isArray(declarations)||declarations.length>256)fail("INVALID_ARGUMENT","Invalid external effect declarations.");
   const effects=declarations.map(item=>{

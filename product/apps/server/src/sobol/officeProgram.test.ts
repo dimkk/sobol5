@@ -1,3 +1,4 @@
+import {parseInstallationAssets,installationAssetOwner,retainInstallationAssets} from "./officeInstallationAssets.ts";
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
 import {createHash,randomUUID} from "node:crypto";
@@ -916,4 +917,26 @@ test("MC-28 owner bootstrap permit is for one registered writable client and one
     assert.throws(()=>invoke(),/current approval/);
     assert.deepEqual(invoke(first,owner),allowed);
   } finally {db.close();}
+});
+
+test("the installation owner imports immutable native Git bytes before the first organization",async()=>{
+  const db=install(),dir=mkdtempSync(join(tmpdir(),"sobol-pre-org-input-"));
+  try{
+    const counts=()=>["sobol_control_branches","sobol_control_commits","sobol_control_grants"].map(table=>
+      db.prepare("SELECT count(*) AS n FROM "+table).get()?.n);
+    assert.deepEqual(counts(),[0,0,0]);
+    assert.throws(()=>runOrg(db,null,installationAssetOwner("paired")),/requires the owner/);
+    runOrg(db,null,installationAssetOwner("owner"));
+    const file={path:"nested/input",contentBase64:Buffer.from("original bytes").toString("base64"),executable:false};
+    const body={op:"control.importAssets",files:[file]};
+    assert.throws(()=>parseInstallationAssets({...body,scope:{}}),/nonempty/);
+    assert.throws(()=>parseInstallationAssets({...body,files:[{...file,path:"../outside"}]}),/Invalid native input/);
+    const files=parseInstallationAssets(body);
+    execFileSync("git",["init","-q","--bare",dir]);
+    const receipt=await retainInstallationAssets(files,dir);
+    assert.equal(execFileSync("git",["--git-dir",dir,"rev-parse","refs/sobol/assets/"+receipt.tree]).toString().trim(),receipt.tree);
+    assert.deepEqual(execFileSync("git",["--git-dir",dir,"show",receipt.tree+":"+file.path]),Buffer.from("original bytes"));
+    assert.deepEqual(await retainInstallationAssets(files,dir),receipt);
+    assert.deepEqual(counts(),[0,0,0]);
+  }finally{db.close();rmSync(dir,{recursive:true,force:true});}
 });
