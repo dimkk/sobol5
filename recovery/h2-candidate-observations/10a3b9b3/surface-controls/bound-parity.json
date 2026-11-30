@@ -1,0 +1,81 @@
+{
+  "disposition": "hold",
+  "reason": "the three worlds have not completed the installed scenario",
+  "scenarioId": "E2E-02",
+  "schema": "sobol.h2.e2e02.surface-parity.v1",
+  "stepId": "S21",
+  "worlds": {
+    "api": {
+      "hostBootSha256": "f2ec531f9336d128493fb059fd9b837e5bc063f7d70f962f448a377e2156f761",
+      "installationSha256": "b6b4e70559f22d8096de12fa8ed35f9942ed197a7299f55ce8b3a95f34523c89",
+      "observedSteps": {
+        "S02": {
+          "continuation": "portable",
+          "label": "Seed 8017 research complete scope",
+          "operation": "checkpoint.create",
+          "phase": null,
+          "resultKind": "checkpoint",
+          "scopeExtent": "subtree",
+          "scopeRooted": true,
+          "status": "succeeded"
+        }
+      },
+      "pendingOwnerSteps": [
+        "S15",
+        "S17",
+        "S20"
+      ],
+      "sourceReceiptSha256": "60502d1ec334b58be758a70e067028e939b46d91a259b2f3b2b7b92fc64deb66",
+      "terminal": "incomplete",
+      "worldSha256": "618d19a830b4d99b4690c4847c37eb3b09d9e46a39b656d8c149636b318c434c"
+    },
+    "mcp": {
+      "hostBootSha256": "f2ec531f9336d128493fb059fd9b837e5bc063f7d70f962f448a377e2156f761",
+      "installationSha256": "22d774a39f76ca91e08488f9c642f7f20b31d94c959e446713a0655bb7cf7426",
+      "observedSteps": {
+        "S02": {
+          "continuation": "portable",
+          "label": "Seed 8017 research complete scope",
+          "operation": "checkpoint.create",
+          "phase": null,
+          "resultKind": "checkpoint",
+          "scopeExtent": "subtree",
+          "scopeRooted": true,
+          "status": "succeeded"
+        }
+      },
+      "pendingOwnerSteps": [
+        "S15",
+        "S17",
+        "S20"
+      ],
+      "sourceReceiptSha256": "bbe0f1a8e0daa699fcafac8d94a847818efc8865bca0a01d5d81f2c043b61b4e",
+      "terminal": "incomplete",
+      "worldSha256": "c323128a2a8acb4895ded7a314d0adb3cd03753a157efa2b6062918b919307f8"
+    },
+    "office": {
+      "hostBootSha256": "f2ec531f9336d128493fb059fd9b837e5bc063f7d70f962f448a377e2156f761",
+      "installationSha256": "b9e97a7bce78af530f46b56618cf10f0c419c0c17d624b6f2ad6da9d59bee8ca",
+      "observedSteps": {
+        "S02": {
+          "continuation": "portable",
+          "label": "Seed 8017 research complete scope",
+          "operation": "checkpoint.create",
+          "phase": null,
+          "resultKind": "checkpoint",
+          "scopeExtent": "subtree",
+          "scopeRooted": true,
+          "status": "succeeded"
+        }
+      },
+      "pendingOwnerSteps": [
+        "S15",
+        "S17",
+        "S20"
+      ],
+      "sourceReceiptSha256": "87b097f5197c83774847a299e505bea44bc8984ec669365a635e0e462e28952e",
+      "terminal": "incomplete",
+      "worldSha256": "9b042238cbcaa36024d58f726b412b44b11dbde4f743a36e80d67184f1ed077b"
+    }
+  }
+}

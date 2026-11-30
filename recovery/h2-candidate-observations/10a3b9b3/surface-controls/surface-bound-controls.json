@@ -1,0 +1,87 @@
+{
+  "baselineDisposition": "hold",
+  "controls": [
+    {
+      "control": "copied-installation",
+      "observedRefusal": "variants reuse an installation",
+      "variant": "mcp"
+    },
+    {
+      "control": "different-runtime",
+      "observedRefusal": "worlds use different installations of the product or different frozen inputs",
+      "variant": "office"
+    },
+    {
+      "control": "different-canonical-bytes",
+      "observedRefusal": "canonical input or result differs from its stated operation or digest",
+      "variant": "api"
+    },
+    {
+      "control": "resealed-input-digest",
+      "observedRefusal": "installed writer acknowledged a different command intent",
+      "variant": "mcp"
+    },
+    {
+      "control": "substituted-owner-identity",
+      "observedRefusal": "missing authorized client identity",
+      "variant": "mcp"
+    },
+    {
+      "control": "other-world-native-receipt",
+      "observedRefusal": "installed writer acknowledged a different command intent",
+      "variant": "office"
+    },
+    {
+      "control": "ui-without-visible-receipt",
+      "observedRefusal": "missing physical UI acknowledgement",
+      "variant": "office"
+    },
+    {
+      "control": "ui-with-other-request",
+      "observedRefusal": "missing physical UI acknowledgement",
+      "variant": "office"
+    },
+    {
+      "control": "duplicate-step",
+      "observedRefusal": "duplicate owner step",
+      "variant": "api"
+    },
+    {
+      "control": "substituted-result-id",
+      "observedRefusal": "response differs from the separately read durable receipt",
+      "variant": "office"
+    },
+    {
+      "control": "substituted-result-digest",
+      "observedRefusal": "response differs from the separately read durable receipt",
+      "variant": "office"
+    },
+    {
+      "control": "substituted-operation-id",
+      "observedRefusal": "response differs from the separately read durable receipt",
+      "variant": "office"
+    },
+    {
+      "control": "substituted-result-and-journal",
+      "observedRefusal": "research checkpoint points to another cut or publication",
+      "variant": "mcp"
+    },
+    {
+      "control": "substituted-visible-digest",
+      "observedRefusal": "rendered DOM bytes or hash differs",
+      "variant": "office"
+    },
+    {
+      "control": "resealed-other-rendered-receipt",
+      "observedRefusal": "rendered DOM receipt identifies another result",
+      "variant": "office"
+    }
+  ],
+  "fixtureSha256": "6457b72e566020b640bcc9c7f60c422e0b3dfeed5b8d8b1878ffed2d4b2ec9b6",
+  "schema": "sobol.h2.e2e02.surface-parity-controls.v1",
+  "sourceReceipts": {
+    "api": "60502d1ec334b58be758a70e067028e939b46d91a259b2f3b2b7b92fc64deb66",
+    "mcp": "bbe0f1a8e0daa699fcafac8d94a847818efc8865bca0a01d5d81f2c043b61b4e",
+    "office": "87b097f5197c83774847a299e505bea44bc8984ec669365a635e0e462e28952e"
+  }
+}

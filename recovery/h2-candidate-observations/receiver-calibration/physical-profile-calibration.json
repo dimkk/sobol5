@@ -1,0 +1,1 @@
+{"actualLoopbackPosts": 1, "boundedNominalCharge": 27, "controlsRejected": ["instance_id", "port", "providerId", "endpoint", "sha256"], "genuineSettlement": false, "sqliteCalibration": true, "type": "two-profile-witness-calibration"}
