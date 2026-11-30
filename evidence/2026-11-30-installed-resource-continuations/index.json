@@ -19,11 +19,17 @@
       "rawSha256": "68964d9e25d6752dd4d030d77321972931816f5f27dbdd740ed39b4f009a7d3f",
       "sha256": "99bd9624748e91bedec03afb3875aeb269e6a1dc9530df6c8faab7229220e348"
     },
+    "official-first-pages": {
+      "evidence": "official-first-pages.json.gz",
+      "rawBytes": 569024,
+      "rawSha256": "2fc219be83fd5edcdd3d0824408701ba5027b312af17171842724eecf79a18d7",
+      "sha256": "9c1d6614e7f85a5c52fac44c38c08c3e11672fc50e68bc8a88ad421f4e5e605c"
+    },
     "independent-checks": {
       "evidence": "independent-checks.json.gz",
-      "rawBytes": 833,
-      "rawSha256": "1cab2179920cb71ab4b18d928eaf96fcfab01cc102a7bc46c7733afb51db075d",
-      "sha256": "d5a75cf6d62d3fc244dc0e7763be74061ace3940141cf1af5d3001878ad9cf82"
+      "rawBytes": 1675,
+      "rawSha256": "87e8e87c1afb1cb1cca8a7517ff2af1e18f85e5175df47c164be77a2816eda40",
+      "sha256": "de7244b0a4b56ecfb67ce9502f8786774765596678e86c4f3e659ed08dab2d6b"
     },
     "regrade-source": {
       "evidence": "regrade-source.json.gz",
@@ -31,5 +37,6 @@
       "rawSha256": "fdab27ca0a9ebbeddf5ad2f787182562d0533e086865ad9843d46f1ffb55d40b",
       "sha256": "8faa726ce9f5f2c1267d81e21304022a4e835c715d394bb4c581b6aa7e4a679e"
     }
-  }
+  },
+  "capture": "Each world used its own new organisation and native owner plus separately granted external MCP session. The last run starts T3, stops it to issue the same shipped administrative CLI credential, and starts the same immutable service before creating the test organization. The resource and tool first pages, their opaque input cursors and the corresponding native responses are retained. The capture ran only on a disposable loopback installation."
 }
