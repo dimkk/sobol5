@@ -1,0 +1,73 @@
+{
+  "source": "5737e9ddd0a807805f3f10b715b422e6693dfc0d",
+  "run": 46466780985,
+  "job": 142049710204,
+  "artifact": 15410256390,
+  "zipSha256": "6367c2d0fdc3c43996b106b47882e35c11287d2bd41015a2483452992aad86c5",
+  "components": {
+    "installed-office-mcp.json": {
+      "contentSha256": "4b238b49c3837af276dd4f2f78d95e6bdb813c32ba7da82894ba42a46accfda1",
+      "phaseObservations": [
+        {
+          "phase": "installed-standard-provider"
+        },
+        {
+          "phase": "native-owner-and-external-grant"
+        },
+        {
+          "phase": "installed-office-fanout"
+        },
+        {
+          "phase": "two-client-live-control-and-history"
+        },
+        {
+          "phase": "same-install-sigkill-and-durable-retry"
+        },
+        {
+          "phase": "fixed-subtree-fork"
+        },
+        {
+          "phase": "installed-subtree-fork-and-compare"
+        },
+        {
+          "phase": "frozen-native-fixture-topology"
+        },
+        {
+          "phase": "E2E-01.S07"
+        },
+        {
+          "phase": "fundedNativeWorkOrder",
+          "reason": "the registered OpenCode model received no callable native Sobol tool",
+          "file": "provider_mcp_scenario.py",
+          "line": 32,
+          "errorType": "AssertionError"
+        },
+        {
+          "phase": "provider-mcp-configured-paused-fork"
+        },
+        {
+          "phase": "agentNativeMcp",
+          "reason": "the registered OpenCode model received no callable native Sobol tool",
+          "file": "provider_mcp_scenario.py",
+          "line": 32,
+          "errorType": "AssertionError"
+        },
+        {
+          "phase": "independentResourceFamilies",
+          "reason": "native listener acknowledged different authorized descriptors",
+          "file": "resource_scenario.py",
+          "line": 184,
+          "errorType": "AssertionError"
+        }
+      ],
+      "schema": "sobol.h2.receiver-counterexample.v1",
+      "disposition": "hold"
+    },
+    "installed-delivery-controls.json": {
+      "contentSha256": "a3256681a47ed0ef2def6bc16627b7cc6cd7454732fb32a5d49bf0af6fe7312b",
+      "phaseObservations": [],
+      "schema": "sobol.h2.installed-delivery-controls.v1",
+      "disposition": null
+    }
+  }
+}
