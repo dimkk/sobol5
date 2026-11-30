@@ -1,0 +1,107 @@
+name: Installed H2 lifecycle qualification
+on:
+  workflow_call:
+    inputs:
+      source: {type: string, required: true}
+      subject: {type: string, required: true}
+      manifest: {type: string, required: true}
+      frozen_artifact: {type: string, default: h2-release-subject}
+      runtime_artifact: {type: string, default: engineering-runtime-linux-x64}
+      runtime_sha: {type: string, required: true}
+      generation: {type: string, required: true}
+    outputs:
+      observation_sha256: {value: '${{ jobs.observe.outputs.digest }}'}
+      review_sha256: {value: '${{ jobs.sign.outputs.review }}'}
+      trust_sha256: {value: '${{ jobs.sign.outputs.trust }}'}
+      review_artifact: {value: '${{ jobs.sign.outputs.artifact }}'}
+      observation_artifact: {value: '${{ jobs.observe.outputs.artifact }}'}
+permissions: {contents: read, actions: read}
+jobs:
+  observe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      digest: ${{ steps.observe.outputs.digest }}
+      artifact: ${{ steps.observe.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: platform/greenfield
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ inputs.runtime_artifact }}
+          path: ${{ runner.temp }}/runtime
+      - name: Receive the fixed, previously delivered older application
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: |
+          gh api -H 'Accept: application/octet-stream' repos/dimkk/sobol5/releases/assets/812678367 > "$RUNNER_TEMP/prior.tar.gz"
+      - id: observe
+        name: Run on two real kits and one private loopback namespace
+        env:
+          SOURCE_SHA: ${{ inputs.source }}
+          SUBJECT_SHA: ${{ inputs.subject }}
+          RUNTIME_SHA: ${{ inputs.runtime_sha }}
+          GENERATION_SHA: ${{ inputs.generation }}
+        run: |
+          mkdir "$RUNNER_TEMP/observations"
+          probe=$(realpath platform/greenfield/qualification/handoff2/independent/installed_lifecycle.py)
+          sudo unshare --net -- bash -eu -c '
+            ip link set lo up
+            exec setpriv --reuid="$1" --regid="$2" --init-groups env -i HOME="$3" LANG=C.UTF-8 PATH=/usr/bin:/bin \
+              python3 -B "$4" "$3/runtime/sobol-engineering-linux-x64.tar.gz" "$3/prior.tar.gz" "$3/drill" "$3/observations/observed.json" \
+              --source "$5" --subject "$6" --candidate "$7" --generation "$8"
+          ' _ "$(id -u)" "$(id -g)" "$RUNNER_TEMP" "$probe" "$SOURCE_SHA" "$SUBJECT_SHA" "$RUNTIME_SHA" "$GENERATION_SHA"
+          sha=$(sha256sum "$RUNNER_TEMP/observations/observed.json" | cut -d' ' -f1)
+          echo "digest=$sha" >> "$GITHUB_OUTPUT"
+          echo "artifact=h2-installed-lifecycle-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ steps.observe.outputs.artifact }}
+          path: ${{ runner.temp }}/observations
+          if-no-files-found: error
+          retention-days: 30
+
+  sign:
+    needs: observe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      review: ${{ steps.result.outputs.review }}
+      trust: ${{ steps.result.outputs.trust }}
+      artifact: ${{ steps.result.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: platform/greenfield
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ inputs.frozen_artifact }}
+          path: ${{ runner.temp }}/frozen-tar
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.observe.outputs.artifact }}
+          path: ${{ runner.temp }}/observation
+      - id: result
+        name: Independently check observations and sign criterion-specific outcomes
+        env:
+          SUBJECT: ${{ inputs.subject }}
+          MANIFEST: ${{ inputs.manifest }}
+          WITNESS: ${{ needs.observe.outputs.digest }}
+        run: |
+          cd "$RUNNER_TEMP"
+          mkdir frozen
+          python3 -m tarfile --filter data -e frozen-tar/h2-release-subject.tar frozen
+          python3 -B "$GITHUB_WORKSPACE/platform/greenfield/qualification/handoff2/independent/review_lifecycle.py" \
+            --frozen frozen --subject "$SUBJECT" --manifest "$MANIFEST" --observation observation/observed.json \
+            --observation-sha "$WITNESS" --output review > anchors.json
+          jq -er '"review=" + .reviewSha256, "trust=" + .trustSha256' anchors.json >> "$GITHUB_OUTPUT"
+          echo "artifact=h2-lifecycle-receipts-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          cat anchors.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ steps.result.outputs.artifact }}
+          path: ${{ runner.temp }}/review
+          if-no-files-found: error
+          retention-days: 30
