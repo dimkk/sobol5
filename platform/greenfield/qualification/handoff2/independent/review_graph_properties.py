@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Qualify the generated graph evidence for PROP-01, PROP-02 and PROP-03 at the exact checked-out source."""
+"""Qualify the generated graph evidence for PROP-01 through PROP-04 at the exact checked-out source."""
 import argparse
 import copy
 import hashlib
@@ -16,10 +16,11 @@ sys.path.insert(0, str(HERE.parents[2] / "ops/recovery"))
 from assess import H2_PROFILE, canonical, key_identity, object_record, read_pinned, require, sha, validate_h2_delivery
 from attest import sign
 from recovery import digest, publish
+from provenance_observations import validate_provenance
 from authority_observations import validate_authority, reject_incomplete_authority
 
 GRAPH_CRITERIA = ("PROP-01", "PROP-02")
-CRITERIA = (*GRAPH_CRITERIA,"PROP-03")
+CRITERIA = (*GRAPH_CRITERIA,"PROP-03","PROP-04")
 HEX = re.compile("[a-f0-9]{64}")
 CHECKPOINT_ROOTS = ("alpha", "bravo", "nested", None)
 
@@ -92,9 +93,11 @@ def observe(repo, reports, node):
     source=git(repo,"HEAD")
     counts.update(validate_authority(repo,source,authority))
     reject_incomplete_authority(repo,source,authority)
+    provenance_raw=(reports/"provenance.json").read_bytes()
+    counts.update(validate_provenance(repo,source,json.loads(provenance_raw)))
     metadata = {"format":"sobol.native-graph-observation.v1","source":git(repo,"HEAD"),"productTree":git(repo,"HEAD:product"),
                 "nodeVersion":subprocess.check_output([node,"--version"],text=True).strip(),"nodeSha256":digest(node),
-                "graphSha256":sha(raw),"authoritySha256":sha(authority_raw),"counts":counts}
+                "graphSha256":sha(raw),"authoritySha256":sha(authority_raw),"provenanceSha256":sha(provenance_raw),"counts":counts}
     (reports/"observation.json").write_bytes(canonical(metadata))
     return {"observation":digest(reports/"observation.json"),**counts}
 
@@ -119,7 +122,9 @@ def review(repo, frozen, observed, marker, subject_sha, manifest_sha, output):
             metadata["nodeVersion"]=="v"+closure["node"], "different qualified Node")
     raw = read_pinned(observed/"graph-properties.json",metadata["graphSha256"])
     authority_raw=read_pinned(observed/"authority.json",metadata["authoritySha256"])
+    provenance_raw=read_pinned(observed/"provenance.json",metadata["provenanceSha256"])
     counts = validate(repo,json.loads(raw))
+    counts.update(validate_provenance(repo,source,json.loads(provenance_raw)))
     counts.update(validate_authority(repo,source,json.loads(authority_raw)))
     require(counts==metadata["counts"], "observed campaign counts differ")
     require(not output.exists(), "fresh output required")
@@ -129,6 +134,7 @@ def review(repo, frozen, observed, marker, subject_sha, manifest_sha, output):
         public.mkdir()
         (public/"graph-properties.json").write_bytes(raw)
         (public/"authority.json").write_bytes(authority_raw)
+        (public/"provenance.json").write_bytes(provenance_raw)
         (public/"observation.json").write_bytes(read_pinned(observed/"observation.json",marker))
         private=work/"key"
         key=public/"reviewer.pub"
@@ -140,12 +146,15 @@ def review(repo, frozen, observed, marker, subject_sha, manifest_sha, output):
         trust.write_bytes(canonical({"format":"sobol.release-trust/v1","reviewers":{signer:{"publicKey":key.read_text(),
                                                                                        "criteria":list(CRITERIA)}}}))
         trust_sha=digest(trust)
-        evidence={"graph-properties.json":sha(raw),"authority.json":sha(authority_raw),"observation.json":marker}
+        evidence={"graph-properties.json":sha(raw),"authority.json":sha(authority_raw),"provenance.json":sha(provenance_raw),"observation.json":marker}
         receipts={}
-        for criterion, count in zip(CRITERIA,(counts["cuts"],counts["forks"],counts["authorityAssertions"])):
-            authority=criterion=="PROP-03"
-            refs=[marker,evidence["authority.json" if authority else "graph-properties.json"]]
-            schedules=counts["authoritySchedules" if authority else "schedules"]
+        runs=(("PROP-01","graph-properties.json",counts["schedules"],counts["cuts"]),
+              ("PROP-02","graph-properties.json",counts["schedules"],counts["forks"]),
+              ("PROP-03","authority.json",counts["authoritySchedules"],counts["authorityAssertions"]),
+              ("PROP-04","provenance.json",counts["provenanceSchedules"],
+               counts["signedVerdicts"]+counts["fixedPages"]+counts["idempotentRetries"]))
+        for criterion, file, schedules, count in runs:
+            refs=[marker,evidence[file]]
             index=public/(criterion+".index.json")
             index.write_bytes(canonical({"format":"sobol.h2-execution.v1","subject":subject_sha,"criterion":criterion,
                 "runtimeSha256":runtime["tarSha256"],"workerSha256":worker["archiveSha256"],"installed":False,
