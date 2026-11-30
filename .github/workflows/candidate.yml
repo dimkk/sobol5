@@ -629,6 +629,14 @@ jobs:
       positive_review_sha: ${{ needs.handoff2-mutation-review.outputs.review_sha256 }}
       positive_trust_sha: ${{ needs.handoff2-mutation-review.outputs.trust_sha256 }}
 
+  handoff2-contract-review:
+    needs: handoff2-release-subject
+    uses: ./.github/workflows/h2-native-contract-review.yml
+    with:
+      source: ${{ github.event.pull_request.head.sha || github.sha }}
+      subject: ${{ needs.handoff2-release-subject.outputs.subject }}
+      manifest: ${{ needs.handoff2-release-subject.outputs.manifest }}
+
   handoff2-mcp-review:
     needs: [handoff2-release-subject, native]
     uses: ./.github/workflows/h2-mcp-release-review.yml
@@ -654,7 +662,7 @@ jobs:
       generation: ${{ needs.native.outputs.generation }}
 
   handoff2-release-assessment:
-    needs: [handoff2-release-subject, independent-offline-install, handoff2-mutation-review, handoff2-graph-review, handoff2-delivery-review, handoff2-mcp-review, handoff2-lifecycle-review]
+    needs: [handoff2-release-subject, independent-offline-install, handoff2-mutation-review, handoff2-graph-review, handoff2-delivery-review, handoff2-mcp-review, handoff2-lifecycle-review, handoff2-contract-review]
     if: ${{ !cancelled() && needs.handoff2-release-subject.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -694,6 +702,11 @@ jobs:
         with:
           name: ${{ needs.handoff2-delivery-review.outputs.review_artifact }}
           path: ${{ runner.temp }}/delivery-receipts
+      - if: ${{ needs.handoff2-contract-review.outputs.review_sha256 != '' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.handoff2-contract-review.outputs.review_artifact }}
+          path: ${{ runner.temp }}/contract-receipts
       - if: ${{ needs.handoff2-mcp-review.outputs.review_sha256 != '' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -712,6 +725,8 @@ jobs:
           LIFECYCLE: ${{ needs.handoff2-lifecycle-review.result }}
           LIFECYCLE_REVIEW: ${{ needs.handoff2-lifecycle-review.outputs.review_sha256 }}
           LIFECYCLE_TRUST: ${{ needs.handoff2-lifecycle-review.outputs.trust_sha256 }}
+          CONTRACT_REVIEW: ${{ needs.handoff2-contract-review.outputs.review_sha256 }}
+          CONTRACT_TRUST: ${{ needs.handoff2-contract-review.outputs.trust_sha256 }}
           MCP_REVIEW: ${{ needs.handoff2-mcp-review.outputs.review_sha256 }}
           MCP_TRUST: ${{ needs.handoff2-mcp-review.outputs.trust_sha256 }}
           GRAPH: ${{ needs.handoff2-graph-review.result }}
@@ -737,6 +752,9 @@ jobs:
           fi
           if [[ "$LIFECYCLE" == success ]]; then
             args+=(--review lifecycle "$RUNNER_TEMP/lifecycle-receipts" "$LIFECYCLE_REVIEW" "$LIFECYCLE_TRUST")
+          fi
+          if [[ -n "$CONTRACT_REVIEW" ]]; then
+            args+=(--review contract "$RUNNER_TEMP/contract-receipts" "$CONTRACT_REVIEW" "$CONTRACT_TRUST")
           fi
           if [[ -n "$MCP_REVIEW" ]]; then
             args+=(--review mcp "$RUNNER_TEMP/mcp-receipts" "$MCP_REVIEW" "$MCP_TRUST")
