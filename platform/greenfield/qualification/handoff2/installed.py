@@ -58,6 +58,11 @@ def routed_reply(routes, request, ordinal):
                 raise AssertionError("one native user capsule names multiple active work orders")
             if matches:
                 return matches[0][1](request, ordinal)
+    # The deterministic receiver already rejected any request without its unique
+    # seeded prompt. With one active native order, that prompt is the final bound
+    # routing identity even when stock T3 emits only the public plan-state capsule.
+    if len(routes) == 1:
+        return next(iter(routes.values()))(request, ordinal)
     return None
 
 
