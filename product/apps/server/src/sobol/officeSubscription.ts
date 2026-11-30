@@ -79,14 +79,26 @@ function listen<A,E,R>(context:NativeContext,original:NativeListen<A,E,R>,input:
   }).pipe(Effect.scoped);
 }
 
-const stock=McpProtocol.v2026_07_28;
-export const officeProtocol:typeof stock={
-  ...stock,
-  installHandlers:(core,lifecycle,target)=>stock.installHandlers(core,lifecycle,{
-    ...target,install:<A,E,R>(protocol:unknown,rpcs:unknown,handlers:Record<string,NativeListen<A,E,R>>)=>{
+type InstallationTarget = {
+  context: NativeContext;
+  install: <A,E,R>(protocol:unknown, rpcs:unknown, handlers:Record<string,NativeListen<A,E,R>>) => unknown;
+};
+
+// The SDK erases the installer's requirements at its public protocol boundary.
+// Preserve its complete result type; only the registration target is decorated.
+function directNotifications<Core,Lifecycle,Result>(
+  install:(core:Core,lifecycle:Lifecycle,target:InstallationTarget)=>Result,
+): typeof install {
+  return (core,lifecycle,target)=>install(core,lifecycle,{
+    ...target,
+    install:<A,E,R>(protocol:unknown,rpcs:unknown,handlers:Record<string,NativeListen<A,E,R>>)=>{
       const native=handlers["subscriptions/listen"];
-      return target.install(protocol,rpcs,!native?handlers:{...handlers,
+      if(!native)return target.install(protocol,rpcs,handlers);
+      return target.install(protocol,rpcs,{...handlers,
         "subscriptions/listen":(input:unknown,invocation:Invocation)=>listen(target.context,native,input,invocation)});
     },
-  }),
-};
+  });
+}
+
+const stock=McpProtocol.v2026_07_28;
+export const officeProtocol:typeof stock={...stock,installHandlers:directNotifications(stock.installHandlers)};
