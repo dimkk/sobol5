@@ -1,7 +1,7 @@
 {
   "scope": "T3 A1 admission module only",
   "t3SourceCommit": "c16ad0ce179d46c0ae335e6547e81d1cc3522fda",
-  "patchSha256": "8e24d491f0b24b44034cf742f025db2dd4a719f613237ed53be05787ba169eae",
+  "patchSha256": "fe0d4d437e07312694cf80ece012ba0dd12c9eeaf0f1b76b1dd554b595295c44",
   "executor": {
     "node": "24.22.3",
     "effect": "4.1.6",
@@ -21,7 +21,8 @@
         "owner-only regular intent file; reject shared permission bits and symlink",
         "reopen file database and reconcile spent reservation",
         "T3 Effect Node HTTP listener and actual JSON request/response on loopback",
-        "separate one-shot shell and browser grants; reject wrong observation target and browser Origin"
+        "separate one-shot shell and browser grants; reject wrong observation target and browser Origin",
+        "a switched active provider thread fences the old mapping while its provider row still exists"
       ]
     },
     {

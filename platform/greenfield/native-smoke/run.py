@@ -17,6 +17,9 @@ import tempfile
 import threading
 import time
 import uuid
+import urllib.parse
+import urllib.request
+import urllib.error
 
 from fixture import BUILD_CMD, COMMAND, MARKER, LocalModel
 import worker_probe
@@ -179,10 +182,17 @@ def check(args):
                                  check=True, timeout=30).stdout.strip()
         require(version in ("2.4.3", "opencode v2.4.3"), "OpenCode package version mismatch")
         threading.Thread(target=model.serve_forever, daemon=True).start()
+        # Supply one private bootstrap credential to the native server; only the server writes the auth DB.
+        bootstrap_secret = secrets.token_hex(32)
+        bootstrap = cleanup.enter_context(tempfile.TemporaryFile())
+        bootstrap.write((json.dumps({"mode": "desktop", "host": "127.0.0.1", "port": port,
+            "t3Home": str(base), "noBrowser": True, "tailscaleServeEnabled": False, "tailscaleServePort": 443,
+            "shellEnvironmentPrepared": True, "desktopBootstrapToken": bootstrap_secret}) + "\n").encode())
+        bootstrap.seek(0)
         with (control / "server.log").open("wb") as log:
             server = subprocess.Popen([*t3_cli, "serve", "--host", "127.0.0.1", "--port", str(port),
-                                       "--base-dir", str(base), "--no-browser", "--log-level", "warn", str(workspace)],
-                                      cwd=t3, env=env, stdout=log, stderr=log, start_new_session=True)
+                                       "--bootstrap-fd", str(bootstrap.fileno()), "--base-dir", str(base), "--no-browser", "--log-level", "warn", str(workspace)],
+                                      cwd=t3, env=env, stdout=log, stderr=log, start_new_session=True, pass_fds=(bootstrap.fileno(),))
             try:
                 for _ in range(180):
                     require(server.poll() is None, "T3 exited during startup")
@@ -193,9 +203,15 @@ def check(args):
                         time.sleep(0.5)
                 else:
                     raise TimeoutError("T3 did not listen on loopback")
-                auth = subprocess.run([*t3_cli, "auth", "session", "issue", "--base-dir", str(base),
-                                       "--token-only"], cwd=t3, env=env, capture_output=True, check=True, timeout=40)
-                bearer = auth.stdout.strip().splitlines()[-1]
+                form = urllib.parse.urlencode({
+                    "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
+                    "subject_token_type": "urn:t3:params:oauth:token-type:environment-bootstrap",
+                    "requested_token_type": "urn:ietf:params:oauth:token-type:access_token",
+                    "subject_token": bootstrap_secret,
+                }).encode()
+                exchange = urllib.request.Request(origin + "/oauth/token", data=form, method="POST")
+                with urllib.request.urlopen(exchange, timeout=30) as response:
+                    bearer = json.load(response)["access_token"].encode()
                 snapshot = control / "projection.json"
                 rpc = subprocess.run([node, str(control / "rpc.mjs"), origin, str(workspace), thread, str(snapshot)],
                                      cwd=t3, env=env, input=bearer, capture_output=True, timeout=170)
@@ -218,6 +234,9 @@ def check(args):
                     proof["artifact"] = worker_probe.observe(binding, MARKER)
                     proof["approvedCommand"] = BUILD_CMD
                 return proof
+            except Exception as exc:
+                print("T3 startup/runtime diagnostic:", safe_error((control / "server.log").read_bytes()), flush=True)
+                raise
             finally:
                 if server.poll() is None:
                     os.killpg(server.pid, signal.SIGTERM)
@@ -232,7 +251,7 @@ def check(args):
 def safe_error(data):
     # Whitelist known diagnostic categories: SDK errors may embed prompts, auth headers, or pairing URLs.
     text = data.decode(errors="replace")
-    return next((marker for marker in ("ERR_MODULE_NOT_FOUND", "ERR_UNKNOWN_FILE_EXTENSION",
+    return next((marker for marker in ("ERR_SQLITE_ERROR", "ERR_DLOPEN_FAILED", "ERR_UNKNOWN_BUILTIN_MODULE", "SQLITE_BUSY", "ERR_MODULE_NOT_FOUND", "ERR_UNKNOWN_FILE_EXTENSION",
                  "T3 run ended with failed", "T3 native turn timed out", "completed T3 projection lacks",
                  "HTTP 401", "HTTP 403", "HTTP 404", "HTTP 500", "ECONNREFUSED") if marker in text),
                 "see native runtime on a private runner")
