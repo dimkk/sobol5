@@ -183,7 +183,16 @@ def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart
     path = state / "manifests" / (ref["id"] + ".json")
     if path.is_symlink() or ref["digest"] != "sha256:" + sha or file_sha(path) != sha:
         raise AssertionError("owner-visible portable bytes differ from the native MCP receipt")
-    crash_and_restart()
+    before_crash = machine(origin)
+    restart = crash_and_restart()
+    after_crash = machine(origin)
+    if before_crash != after_crash:
+        raise AssertionError("recovery did not return to the same donor boot and installation")
+    crash = {"process":restart, "donorBefore":before_crash, "donorAfter":after_crash,
+             "checkpointBefore":ckpt, "exportBefore":receipt, "manifestBeforeSha256":sha}
+    if surface:
+        args.verified.append({"phase":"native-export-process-restarted", "scenarioId":"E2E-03", "stepId":"S10",
+                              "surface":surface.variant, "role":"donor", "worldSha256":surface.world_digest, **crash})
     restored = Mcp(origin, mcp.token)
     restored.initialize()
     lookup = {"scope":scope, "args":{"requestId":command["requestId"]}, "readPoint":{"mode":"live"}}
@@ -195,7 +204,7 @@ def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart
         raise AssertionError("physical donor crash lost the acknowledged source checkpoint")
     if retained["data"]["receipt"] != receipt or file_sha(path) != sha:
         raise AssertionError("physical donor crash lost acknowledged export or receipt")
-    observe_control(surface,"S10","process.crash",{"signal":"SIGKILL","checkpoint":checked,
+    observe_control(surface,"S10","process.crash",{"signal":restart["signal"],**crash,"checkpoint":checked,
             "export":retained["data"]["receipt"],"manifestSha256":sha})
     def fresh_read(op, scope):
         return restored.call(name(op), {"scope": scope, "args": {}, "readPoint": {"mode": "live"}})
@@ -267,7 +276,9 @@ def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart
         if (proof["phase"] != "receiver-authorized" or proof["sealDigest"] != native["sealDigest"]
                 or proof["authority"] != native["target"]["authority"]):
             raise AssertionError("receiving operator did not attest the source's single authorized seal")
-        crash_and_restart()
+        retired_restart = crash_and_restart()
+        if machine(origin) != before_crash:
+            raise AssertionError("the retired donor restarted under a different native installation or boot")
         restored = Mcp(origin, mcp.token)
         restored.initialize()
         owner = administrative_token(origin, bootstrap, http)
@@ -290,7 +301,7 @@ def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart
             raise AssertionError("cold replay, reconciliation or resume physically repeated the external delivery")
         recovered = acknowledged["resumedWork"]
         if surface:
-            observe_control(surface,"S19","host.activation_cutover",{"installationContext":"disposable-qualification",
+            observe_control(surface,"S19","host.activation_cutover",{"installationContext":"disposable-qualification","retiredDonorRestart":retired_restart,
                     "sourceFence":native["sealDigest"],"sourceAuthority":current["authority"],"sourceGeneration":current["generation"],
                     "receivingActivation":proof,"sourceSessionFingerprints":recovered["sourceSessionFingerprints"],
                     "receiverSessionFingerprints":recovered["receiverSessionFingerprints"],"refusedSecondTarget":competing})
@@ -303,7 +314,8 @@ def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart
                     "sealDigest":native["sealDigest"],"businessId":effect["physical"]["operationId"],
                     "observation":delayed,
                     "observationSha256":hashlib.sha256(canonical(delayed)).hexdigest()})
-        pins.update({"retiredAfterSecondRestart": True, "resumeRefused": True, "secondTargetRefused": True,
+        pins.update({"retiredAfterSecondRestart": True, "retiredDonorRestart":retired_restart,
+                     "resumeRefused": True, "secondTargetRefused": True,
                      "witnessAfterReceiverResume":after})
     return pins
 
