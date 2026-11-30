@@ -161,7 +161,11 @@ test("native managed submission requires terminal producer + reviewer T3 project
       yield* sql.unsafe("INSERT INTO sobol_control_restores VALUES(?,?,?,?,?)",[branch,"main",String(snapshot.sourceId),checkpoint,manifestDigest]);
       const cmd={...submitted,op:"review.reattest",branch,expected:g.at,request:"b-review",checkpoint,sourceReceiptOid:submitted.receiptOid,receiptOid:signAtReceiver(attestation)};
       assert.ok(yield* Effect.isFailure(execute(sql,readDecision(g,scope,marker))),"donor attestation is not receiver approval");
-      assert.ok(yield* Effect.isFailure(submitReattestation(sql,{...cmd,receiptOid:signAtReceiver(attestation,keys)},receiverGit,receiverPem)));
+      const reused=signAtReceiver(attestation,keys);
+      assert.ok(yield* Effect.isFailure(submitReattestation(sql,{...cmd,receiptOid:reused},receiverGit,receiverPem)));
+      const combined=join(dir,"two-trusted.pem");
+      writeFileSync(combined,String(receiver.publicKey.export({type:"spki",format:"pem"}))+String(keys.publicKey.export({type:"spki",format:"pem"})));
+      assert.ok(yield* Effect.isFailure(submitReattestation(sql,{...cmd,receiptOid:reused},receiverGit,combined)),"accepting both public keys still requires a distinct signer");
       for(const wrong of [{receiverBranch:"other"},{sourceReceiptDigest:"sha256:"+"0".repeat(64)},{manifestDigest:"sha256:"+"1".repeat(64)},{sourceDecisionOrigin:"unrelated"}]){
         assert.ok(yield* Effect.isFailure(submitReattestation(sql,{...cmd,receiptOid:signAtReceiver({...attestation,...wrong})},receiverGit,receiverPem)),"inconsistent receiver binding");
       }
@@ -177,6 +181,11 @@ test("native managed submission requires terminal producer + reviewer T3 project
         {artifactRef:projection.data.artifactRef,criteriaRef:projection.data.criteriaRef,acceptanceRef:{id:projection.data.id,digest:"sha256:"+shaBytes(canonical(marker))}}));
       assert.equal(validated.decisionKey,submitted.key);
       assert.ok(yield* Effect.isFailure(execute(sql,readDecision(g,{...scope,extent:"self",rootId:projection.data.id},marker))),"receiver approval still requires scope");
+      // Delete just the delivered loose result after reattestation. Metadata remains readable but a transfer can no longer be authorized.
+      rmSync(join(receiverGit,"objects",submitted.artifactOid.slice(0,2),submitted.artifactOid.slice(2)));
+      const lost=yield* execute(sql,readDecision(g,scope,marker));assert.equal(lost.data.validForReadPoint,false);
+      assert.ok(yield* Effect.isFailure(execute(sql,resolveAcceptedResult({owner:true,write:true,principal:"installation-owner",epoch:0},scope,g,
+        {artifactRef:projection.data.artifactRef,criteriaRef:projection.data.criteriaRef,acceptanceRef:{id:projection.data.id,digest:"sha256:"+shaBytes(canonical(marker))}}))));
       assert.equal((yield* sql`SELECT 1 FROM sobol_office_review_records`).length,0);
       assert.equal((yield* sql`SELECT 1 FROM sobol_bindings`).length,0);
     }).pipe(Effect.scoped,Effect.provide(NodeSqlite.layer({filename:join(dir,"receiver.sqlite")}))));

@@ -1,7 +1,8 @@
 import type {SobolOutput} from "@t3tools/contracts/sobol-office";
 import {acceptedBinding,canonical as graphJson,instanceId,type Graph} from "./orgTime.ts";
-import {contains,fail,hash,keyOf,rows,type Program,type Scope} from "./officeAuthority.ts";
+import {contains,fail,hash,keyOf,OfficeFault,rows,type Program,type Scope} from "./officeAuthority.ts";
 import type {ReattestationEnvelope} from "./reviewReattest.ts";
+import {reviewObject} from "./officeReviewObjects.ts";
 import {fact,signed} from "./reviewProof.ts";
 import {isRecord} from "./intent.ts";
 
@@ -97,13 +98,19 @@ export function* importedDecision(g:Graph,s:Scope,marker:Entity){
     g.namespace,g.imported.checkpoint,hash(decision));
   check(ack,"No receiver-local independent reattestation exists for these bytes.");
   const event=JSON.parse(String(ack.reply));
-  const {proof}=fact(event.envelope.record);
+  const {cmd,proof}=fact(event.envelope.record);
   check(event.result==="verified"&&event.proof===proof.proof&&event.principal===proof.principal&&proof.decision==="accepted","Invalid receiver-local proof.");
   yield* acceptedBinding(g,item.key,decision.key);
   const id=(e:Entity)=>instanceId(g.namespace,e.key);
   const data:Decision={id:id(marker),producerWorkOrderId:id(producer),reviewWorkOrderId:id(reviewer),artifactRef:{id:id(item),digest:"sha256:"+proof.artifact},
     criteriaRef:{id:id(criteria),revision:Number(m.criteriaRevision),digest:"sha256:"+proof.criteria},evidenceRef:{id:String(m.eventId),digest:"sha256:"+binding.verifiedReceipt},
     decision:"accepted",mode:"independent",independence:"verified",reviewerIdentityRef:String(m.reviewerIdentity),recordedAt:String(m.recordedAt),validForReadPoint:true};
+  try{
+    for(const [oid,limit,sha] of [[cmd.artifactOid,12*1024*1024,proof.artifact],[cmd.criteriaOid,65536,proof.criteria],[cmd.inputOid,262144,proof.input],
+      [String(event.envelope.sourceReceiptOid),65536,String(binding.verifiedReceipt)],[cmd.receiptOid,65536,proof.proof]] as const){
+      if(reviewObject(oid,limit,true).digest!=="sha256:"+sha)data.validForReadPoint=false;
+    }
+  }catch(e){if(!(e instanceof OfficeFault))throw e;data.validForReadPoint=false;}
   return {data,active:{item,criteria,decision}};
 }
 
