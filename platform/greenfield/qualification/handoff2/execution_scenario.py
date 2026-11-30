@@ -119,12 +119,17 @@ def seed_topology(fixture, scope, mcp, protocol, read):
                  "nativeMutations":len(receipts), "fixtureDigest":hashlib.sha256(canonical(fixture)).hexdigest()}
 
 
-def producer_script():
+def producer_script(plan):
     trace = []
     def reply(request, ordinal):
         functions = {t["function"]["name"]: t["function"] for t in request["tools"]}
         replies = [m for m in request["messages"] if m.get("role") == "tool"]
         if not trace:
+            physical_messages = json.dumps(request.get("messages",[]),ensure_ascii=False)
+            expected_digest = "sha256:" + hashlib.sha256(canonical({"steps":plan["steps"]})).hexdigest()
+            if plan["planRef"]["digest"] not in physical_messages or expected_digest not in physical_messages:
+                trace.append({"fault":"issued provider capsule omitted committed plan identity/content"})
+                return "Frozen application plan was unavailable."
             selected = next((n for n in ("bash", "shell") if n in functions), None)
             if not selected:
                 trace.append({"fault":"bounded shell unavailable","offered":sorted(functions)[:80]})
@@ -225,7 +230,7 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
         raise AssertionError("installed T3 registry did not expose the selected stock deterministic model")
     allowed = sorted({by_op[k]["neededPermission"] for k in ("resources.get", "branches.list", "organization.get",
             "entity.get", "workOrder.create", "operation.get", "scope.resume", "capabilities.get",
-            "structure.change", "dependency.change", "dependencies.list", "artifact.get")})
+            "structure.change", "dependency.change", "dependencies.list", "artifact.get", "plan.set", "plan.get")})
     change_grant(origin, owner, http, session_id, scope, owner_cap["policyRevision"], "control.grant", [*allowed, "sobol:model:select:" + model_id])
     if model_id not in read("capabilities.get", scope)["data"]["allowedModelIds"]:
         raise AssertionError("scoped native MCP did not receive its separately authorized registered selection")
@@ -241,9 +246,16 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
     if work["status"] != "succeeded":
         raise AssertionError("external scoped draft was not committed")
     order = work["resultRef"]["id"]
+    steps = [{"id":"appearance","text":"Adjust the tally appearance",
+              "verify":"Capture both rendered clients; independent grading checks pointer behavior."}]
+    plan_write = mcp.call(here("plan.set"), {"scope":scope,"requestId":request_id(),"expected":branch_expected(read,scope),
+                     "args":{"workOrderId":order,"basedOnPlanVersion":None,"steps":steps}})
+    plan = read("plan.get",scope,arguments={"workOrderId":order})["data"]
+    if plan_write["status"]!="succeeded" or plan["steps"]!=steps or plan["planVersion"]!=1:
+        raise AssertionError("native plan marker is not the committed first version")
     files = frozen_seed(args)
     control = {"op":"control.stageInput","requestId":request_id(),"scope":scope,
-               "expected":branch_expected(read,scope),"workOrderId":order,
+               "expected":branch_expected(read,scope),"workOrderId":order,"reviewInputPath":"app.mjs",
                "files":[{"path":path,"contentBase64":base64.b64encode(body).decode(),"executable":False}
                         for path,body in files.items()]}
     staged = owner_command(origin,owner,http,control)
@@ -252,7 +264,7 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
         raise AssertionError("native installation did not seal the exact frozen input idempotently")
     args.verified.append({"phase":"immutable-native-work-input","tree":staged["tree"],
                           "blobDigests":{x["path"]:x["digest"] for x in staged["inputs"]}})
-    handler, script = producer_script()
+    handler, script = producer_script(plan)
     witness.routes[order] = handler
     opening = owner_command(origin, owner, http, {"op": "control.fund", "requestId": request_id(), "scope": scope,
              "expected": branch_expected(read, scope), "authorizationRef": {"id": "deterministic-4387", "digest": definition["digest"]},

@@ -295,13 +295,10 @@ def qualify(args, origin, bootstrap, session_id, mcp, catalog, specs, crash_and_
         revoke = change_grant(origin, owner, http, session_id, scope, final_policy, "control.revoke", permissions)
         assert_denied(mcp, name("organization.get"), {"scope": scope, "args": {}, "readPoint": cut}, "FORBIDDEN")
         if args.transport_out:
-            from handoff_host import create_export
             change_grant(origin, owner, http, session_id, scope, revoke["policyRevision"], "control.grant", permissions)
-            exported = create_export(args, origin, mcp, state, scope, name, read, crash_and_restart, bootstrap)
-            args.verified.append(exported)
     return {"scope": "installed-office-mcp-draft-and-history", "testedScope": scope, "elapsedNs": time.monotonic_ns() - started,
             "catalog": sorted(required), "created": created, "grantCommitSeq": grant["commitSeq"],
             "work": {k: draft[k] for k in ("requestId", "operationId", "intentDigest", "commitSeq", "branchRevision")},
             "historicalCut": observed["fixedCut"], "sigkillReceiptRecovered": True, "fork": fork, "paused": paused, "revokedAt": revoke["commitSeq"],
             "forcedWebGlLossReachedTable": initial["forcedWebGlLossReachedTable"],
-            "installedOfficeFanout": observed["fanout"], "hostExport": exported if args.transport_out else None}
+            "installedOfficeFanout": observed["fanout"], "hostExport": None}

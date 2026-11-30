@@ -1,5 +1,6 @@
 """Allowlisted, same-run GitHub artifact transport outside offline qualification namespaces."""
 import argparse
+import base64
 import hashlib
 import json
 import os
@@ -88,16 +89,59 @@ def receive_artifact(work, label):
                 os.replace(tmp, out)
 
 
+def canonical(value):
+    return json.dumps(value,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()
+
+
+def attest_effect(work):
+    wait_local(work,"evidence-request")
+    record=json.loads((work/"handoff/manifest.json").read_bytes())
+    pins=json.loads((work/"exchange/in/source.json").read_bytes())
+    raw_manifest=(work/"handoff/manifest.json").read_bytes()
+    key=(work/"handoff/signer.pem").read_bytes()
+    if hashlib.sha256(raw_manifest).hexdigest()!=pins["manifestSha256"] or hashlib.sha256(key).hexdigest()!=pins["signerSha256"]:
+        raise ValueError("independent donor channel changed before witness signing")
+    subprocess.run(["openssl","pkeyutl","-verify","-pubin","-inkey",work/"handoff/signer.pem","-rawin",
+                    "-in",work/"handoff/manifest.json","-sigfile",work/"handoff/signature.bin"],check=True,stdout=subprocess.DEVNULL)
+    body=json.loads((work/"exchange/out/evidence-request.json").read_bytes())
+    target=json.loads((work/"exchange/out/target.json").read_bytes())["target"]
+    source=record["externalEffect"]
+    effect=source["physical"]
+    exact={"schemaVersion":"sobol.external-effect.receipt.v1","receiverAuthority":target["authority"],
+           "manifestDigest":"sha256:"+record["bundleSha256"],"effectOrigin":source["effectOrigin"],
+           "effectDigest":body.get("effectDigest"),"operationId":effect["operationId"],"actionDigest":effect["actionDigest"],
+           "outcome":"applied","physicalCalls":1,"uniqueEffects":1,"ledgerDigest":"sha256:"+effect["ledgerSha256"]}
+    entry=effect["entry"]
+    if (body!=exact or target!=record["nativeCutover"]["target"] or not re.fullmatch(r"sha256:[0-9a-f]{64}",str(body["effectDigest"]))
+            or pins["sealDigest"]!=record["nativeCutover"]["sealDigest"] or effect["deliveries"]!=1
+            or entry["operationId"]!=body["operationId"] or entry["method"]!="POST"
+            or entry["path"]!="/effects/"+body["operationId"] or effect["decision"]!="already_applied_do_not_repeat"
+            or hashlib.sha256(canonical(entry)+b"\n").hexdigest()!=effect["ledgerSha256"]):
+        raise ValueError("receiving signer cannot reproduce the donor's single witnessed external effect")
+    raw=work/"reviewer/effect-body.json"
+    raw.write_bytes(canonical(body))
+    signature=subprocess.check_output(["openssl","pkeyutl","-sign","-inkey",work/"reviewer/key.pem","-rawin","-in",raw])
+    answer={"body":body,"signature":base64.b64encode(signature).decode()}
+    inbox=work/"exchange/in"
+    tmp=inbox/"effect-attestation.partial"
+    with tmp.open("xb") as fp:
+        fp.write(canonical(answer))
+    tmp.chmod(0o444)
+    os.replace(tmp,inbox/"effect-attestation.json")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("op", choices=["wait", "pack", "receive"])
-    parser.add_argument("phase", choices=[*FILES, "end"])
+    parser.add_argument("op", choices=["wait", "pack", "receive", "attest"])
+    parser.add_argument("phase", choices=[*FILES, "end", "effect"])
     args = parser.parse_args()
     work = Path(os.environ["CUTOVER_WORK"])
     if args.op == "wait":
         wait_local(work, args.phase)
     elif args.op == "pack" and args.phase == "portable":
         publish_donor(work)
+    elif args.op == "attest" and args.phase == "effect":
+        attest_effect(work)
     elif args.op == "receive" and args.phase in FILES:
         receive_artifact(work, args.phase)
     else:

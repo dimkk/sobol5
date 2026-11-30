@@ -66,6 +66,9 @@ def launch(kit, generation, exercise_provider):
             settings["providerInstances"]["opencode"]["environment"] = [
                 {"name": key, "value": value} for key, value in controls.items()]
             settings_file.write_text(json.dumps(settings))
+        trusted = Path(__file__).with_name("receiver-public.pem")
+        if trusted.is_file():
+            env["SOBOL_VERIFIER_PUBLIC_KEY"] = str(trusted.resolve(strict=True))
         port = runner.port()
         origin = f"http://127.0.0.1:{port}"
         secret = secrets.token_hex(32)
@@ -139,7 +142,7 @@ def run(args):
     if digest(args.archive) != args.runtime_sha256:
         raise ValueError("runtime tar differs from the producing job's digest")
     service = launch(args.kit.resolve(strict=True), args.generation,
-                     bool(args.playwright_root and args.catalog and not args.historical_control and not args.transport_in))
+                     bool(args.playwright_root and args.catalog and not args.historical_control and (not args.transport_in or args.rendezvous)))
     with service as (origin, secret, session_id, mcp, database, crash_and_restart, standard_turn, provider_count, witness):
         def attempts():
             with contextlib.closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
@@ -171,6 +174,14 @@ def run(args):
                 if not args.rendezvous and (not args.manifest_sha256 or not args.signer_sha256):
                     raise ValueError("recovery needs independent manifest and signer digest inputs")
                 from handoff_host import accept_export
+                if args.rendezvous:
+                    ordinary = standard_turn()
+                    args.fresh_project = ordinary["nativeProject"]
+                    args.physical_witness = witness
+                    args.receiver_database = database
+                    args.verified.append({"phase":"receiver-stock-native-turn",**ordinary})
+                    before,physical_before = attempts(),provider_count()
+                    args.receiver_initial_attempts,args.receiver_initial_requests=before,physical_before
                 observation = accept_export(args, origin, secret, session_id, mcp, state, specs)
             else:
                 standard = standard_turn()
@@ -180,11 +191,37 @@ def run(args):
                 observation = qualify(args, origin, secret, session_id, mcp, catalog, specs, crash_and_restart, state)
                 observation["ordinaryNativeTurn"] = standard
         after = attempts()
-        if before != after or physical_before != provider_count():
+        authorized_recovery = observation.get("resumedWork")
+        if authorized_recovery:
+            if provider_count() != physical_before + 1:
+                raise AssertionError("restore, replay or reconciliation dispatched unauthorized inference")
+            observation["restoredPhysicalInferenceRequests"] = 1
+        elif before != after or physical_before != provider_count():
             raise AssertionError("Control-plane observations issued unexpected inference")
-        observation["controlPlaneModelAttempts"] = after - before
-        observation["controlPlaneProviderRequests"] = provider_count() - physical_before
-        if witness:
+        observation["controlPlaneModelAttempts"] = 0 if not authorized_recovery else observation["checkedIdleModelAttempts"]
+        observation["controlPlaneProviderRequests"] = 0
+        if args.transport_out:
+            from handoff_host import create_export
+            source_mcp = Mcp(origin,mcp.token)
+            source_mcp.initialize()
+            names = {row["operation"]: row["mcpName"] for row in specs}
+            def read_source(op,scope,point=None):
+                return source_mcp.call(names[op],{"scope":scope,"args":{},"readPoint":point or {"mode":"live"}})
+            with contextlib.ExitStack() as source_lifetime:
+                export_scope = observation["testedScope"]
+                if args.rendezvous:
+                    from effect_scenario import lost_ack_witness, source_order
+                    external = source_lifetime.enter_context(lost_ack_witness())
+                    export_scope,args.external_effect = source_order(args,origin,secret,session_id,source_mcp,state,specs,
+                                               standard,witness,external,export_scope)
+                    args.verified.append({"phase":"actual-external-effect-with-lost-reply",**args.external_effect})
+                exported = create_export(args,origin,source_mcp,state,export_scope,names.__getitem__,read_source,
+                                         crash_and_restart,secret)
+                if args.rendezvous and external["attest"]()!=args.external_effect["physical"]:
+                    raise AssertionError("another external delivery reached the original witness during recovery")
+                args.verified.append(exported)
+                observation["hostExport"]=exported
+        if witness and not args.transport_in:
             from execution_scenario import exercise
             from provider_mcp_scenario import exercise_bound_provider
             active_mcp = Mcp(origin, mcp.token)

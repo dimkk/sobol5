@@ -92,6 +92,17 @@ def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart
     native = None
     http = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     if args.rendezvous:
+        effect=args.external_effect
+        frozen=json.loads(path.read_bytes())["snapshot"]["entities"]
+        native_item=next(row for row in frozen if row["kind"]=="effect" and row["origin"]==effect["effectOrigin"])
+        body=json.loads(native_item["text"])
+        expected={"format":"sobol.native-tool-effect.v1","workOrderId":effect["workOrderId"],
+                  "operationId":effect["physical"]["operationId"],"actionDigest":effect["physical"]["actionDigest"],
+                  "threadId":effect["thread"],"runId":effect["run"],"attemptId":effect["attempt"]}
+        if (native_item["state"]!="unknown" or any(body.get(k)!=v for k,v in expected.items())
+                or not body.get("turnItemId") or not body.get("providerThreadId")):
+            raise AssertionError("portable native effect differs from its actual execution and independent ledger")
+        effect["retainedNativeEvent"]=body
         owner = administrative_token(origin, bootstrap, http)
         native = rendezvous.retire(origin, owner, http, scope, branch_expected(fresh_read, scope), sha, args.rendezvous)
         args.verified.append({"phase": "durably-retired-source", "sealDigest": native["sealDigest"]})
@@ -103,6 +114,7 @@ def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart
                 "exportOperation": receipt["operationId"], "exportCommitSeq": receipt["commitSeq"]}
     if native:
         manifest["nativeCutover"] = native
+        manifest["externalEffect"] = args.external_effect
     output = destination / "manifest.json"
     output.write_bytes(canonical(manifest))
     with tempfile.TemporaryDirectory() as private:
@@ -178,12 +190,33 @@ def accept_export(args, origin, secret, session_id, mcp, state, specs):
         args.manifest_sha256, args.signer_sha256 = pins["manifestSha256"], pins["signerSha256"]
     record, here = verify_transport(directory, args.manifest_sha256, args.signer_sha256, args, origin)
     args.verified.append({"phase": "separate-machine-trust", **here, "digest": record["bundleSha256"]})
-    target, received, entities, owner, http, read = restore(args, origin, secret, session_id, mcp, state, specs, directory, record)
+    target, received, entities, owner, http, read, bootstrap_scope = restore(args, origin, secret, session_id, mcp, state, specs, directory, record)
+    replay = {"scope": target, "commitSeq": received["commitSeq"],
+              "entities": [{"id": e["id"], "title": e["title"]} for e in entities]}
+    replay_results = []
+    for _ in range(2 if args.rendezvous else 1):
+        with owner_browser(args, origin, secret, restored=replay) as viewer:
+            rendered = receive(viewer)
+            if viewer.wait(timeout=30) or rendered["readPoint"] != received["commitSeq"]:
+                raise AssertionError("restored UI could not retain the authenticated read point")
+            replay_results.append(rendered)
+    if any(item != replay_results[0] for item in replay_results):
+        raise AssertionError("repeated cold replay displayed different rows at the same cut")
     transfer = {}
     if args.rendezvous:
+        import sqlite3
+        import contextlib
+        def model_attempts():
+            with contextlib.closing(sqlite3.connect(args.receiver_database.as_uri()+"?mode=ro",uri=True)) as db:
+                return db.execute("SELECT COUNT(*) FROM sobol_model_attempts").fetchone()[0]
+        before_model=args.receiver_initial_attempts
+        before_physical=args.receiver_initial_requests
         native = record["nativeCutover"]
         if target_handle != native["target"]:
             raise AssertionError("native donor seal was addressed to a different reservation")
+        from effect_scenario import reconcile_receiver
+        reconciled = reconcile_receiver(args,origin,secret,owner,http,target,read,record)
+        args.verified.append(reconciled)
         activated = rendezvous.activate(origin, owner, http, target, branch_expected(read, target), native, pins["sealDigest"])
         args.verified.append({"phase": "receiver-authorized-paused", "sealDigest": activated["sealDigest"]})
         rows = {row["operation"]: row for row in specs}
@@ -199,7 +232,7 @@ def accept_export(args, origin, secret, session_id, mcp, state, specs):
         from installed import launch
         with launch(args.kit, args.generation, False) as (other_origin, other_secret, other_id, other_mcp, db, *unused):
             other_mcp.initialize()
-            other_target, _, _, other_owner, other_http, other_read = restore(args, other_origin, other_secret,
+            other_target, _, _, other_owner, other_http, other_read, _ = restore(args, other_origin, other_secret,
                     other_id, other_mcp, db.parents[2], specs, directory, record)
             competing = rendezvous.reserve(other_origin, other_owner, other_http)
             before_other = rendezvous.status(other_origin, other_owner, other_http, other_target)
@@ -210,15 +243,16 @@ def accept_export(args, origin, secret, session_id, mcp, state, specs):
                   "expectedSealDigest": pins["sealDigest"]}, "FORBIDDEN")
             if before_other != rendezvous.status(other_origin, other_owner, other_http, other_target):
                 raise AssertionError("denied competing handover changed receiver authority")
-        transfer = {"activated": activated, "competingTarget": competing, "otherReceiverRefused": True}
+        transfer = {"activated": activated, "competingTarget": competing, "otherReceiverRefused": True, "effectReconciled":reconciled}
+        if model_attempts()!=before_model or len(args.physical_witness.request_digests)!=before_physical:
+            raise AssertionError("receiver replay, reconciliation or activation triggered an unexpected model call")
+        transfer["checkedIdleModelAttempts"]=0
+        from effect_scenario import resume_receiver
+        transfer["resumedWork"]=resume_receiver(args,origin,secret,owner,http,mcp,session_id,target,bootstrap_scope,read,
+                                                record,specs,entities)
+        args.verified.append(transfer["resumedWork"])
         rendezvous.signal(args.rendezvous, "activated.json", transfer)
-    replay = {"scope": target, "commitSeq": received["commitSeq"],
-              "entities": [{"id": e["id"], "title": e["title"]} for e in entities]}
-    with owner_browser(args, origin, secret, restored=replay) as viewer:
-        rendered = receive(viewer)
-        if viewer.wait(timeout=30) or rendered["readPoint"] != received["commitSeq"]:
-            raise AssertionError("restored UI could not retain the authenticated read point")
-    return {"scope": "installed-distinct-host-paused-restore", "officeReplay": rendered, "seed": 9001, "producer": record["producer"],
+    return {"scope": "installed-distinct-host-paused-restore", "officeReplay": replay_results, "seed": 9001, "producer": record["producer"],
             "receiver": here, "restoreCommitSeq": received["commitSeq"], "bundleSha256": record["bundleSha256"],
             "entityCount": len(entities), "semanticSha256": record["semanticSha256"],
             "tamperRefused": True, "restoredPaused": True, "freshGrantsRequired": True, **transfer}
@@ -276,4 +310,4 @@ def restore(args, origin, secret, session_id, mcp, state, specs, directory, reco
     branch = next(x for x in owner_read("branches.list", target)["data"]["items"] if x["id"] == target["branchId"])
     if branch["executionState"] != "paused" or owner_read("resources.get", target)["data"]["groups"]:
         raise AssertionError("restored branch is executing or has spend authority")
-    return target, received, entities, owner, http, owner_read
+    return target, received, entities, owner, http, owner_read, destination

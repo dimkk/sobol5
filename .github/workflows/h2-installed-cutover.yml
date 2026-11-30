@@ -76,6 +76,7 @@ jobs:
         run: |
           python3 "$VERIFIER/host_exchange.py" receive portable
           python3 "$VERIFIER/host_exchange.py" receive source
+          python3 "$VERIFIER/host_exchange.py" attest effect
           python3 "$VERIFIER/host_exchange.py" wait activated
       - name: Publish witnessed recipient activation and competing-target refusal
         if: matrix.role == 'receiver'
