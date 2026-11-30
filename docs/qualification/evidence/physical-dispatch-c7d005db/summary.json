@@ -1,0 +1,51 @@
+{
+  "schema": "sobol.h2.native-physical-dispatch-source-test.v1",
+  "source": "c7d005db87597ca1dd8f5c0524280fb102878e1d",
+  "parent": "2116f50a2e0cd0fd66afb133bd2fecd301498c6e",
+  "productTree": "403453d892ffba082cd38bfa670e3060b66b8558",
+  "scope": "two full existing source-level Vitest suites; per-suite native Node TypeScript import to avoid workspace transform memory peaks",
+  "actualCommand": "taskset -c 0,1 /dev/shm/current84/kit/generation/bin/node /tmp/h2-vp-lite/node_modules/vitest/vitest.mjs run --config ../../vite.config.ts --maxWorkers=1 --no-file-parallelism --pool=forks src/orchestration-v2/ProviderTurnStartService.native.test.mjs src/orchestration-v2/RunExecutionService.native.test.mjs --reporter=json --outputFile=/tmp/h2-vp-lite/native.json",
+  "node": "26.13.1",
+  "vitest": "5.1.1",
+  "effect": "4.1.6",
+  "exitCode": 0,
+  "passed": 196,
+  "failed": 0,
+  "skipped": 0,
+  "suites": {
+    "ProviderTurnStartService.native.test.mjs": 111,
+    "RunExecutionService.native.test.mjs": 85
+  },
+  "required": {
+    "passes an issued physical grant into a fresh root run without a context handoff": "passed",
+    "refuses missing and foreign physical grants before provider send (handoff=false)": "passed",
+    "refuses missing and foreign physical grants before provider send (handoff=true)": "passed"
+  },
+  "rawSha256": "b832cc7449238fba2bd2198de2fee415452ba1bfee5361d2feadeba403037012",
+  "gitBlobs": {
+    "apps/server/src/orchestration-v2/ProviderTurnStartService.ts": "97022b796c8075c93c5bc7a2595e632b58702f6d",
+    "apps/server/src/orchestration-v2/ProviderTurnStartService.test.ts": "e7f119a9ee32d13458f44ceb0364dfbb1460025e",
+    "apps/server/src/orchestration-v2/IssuedProviderTurn.ts": "118621ddb657de0aa36a1635e432e0721b1abcf8",
+    "apps/server/src/orchestration-v2/RunExecutionService.ts": "79291305d1e45ac617c9b9d0546bac702fb9c36b",
+    "apps/server/src/orchestration-v2/RunExecutionService.test.ts": "4143d74afc899897c53b9e625641946f03faeec7",
+    "apps/server/src/orchestration-v2/ProviderSessionManager.ts": "5fadcb1807dd355c2675c7f7458d5964684b7f71",
+    "apps/server/src/sobol/nativeModelSelection.ts": "e2a2eb20dafbcac0f96abce6421972d80d1d8e7d",
+    "apps/server/src/sobol/intent.ts": "99bde80642884c8070f01e52e201a251ac4da1d3",
+    "vite.config.ts": "c8f6ca58b1194e2bf04783d4a36858764ad14541"
+  },
+  "limitations": "local source test. Hosted Linux candidate and installed release criteria remain independently required.",
+  "cwd": "/tmp/h2-vp-lite/src/apps/server",
+  "environment": {
+    "HOME": "/tmp/h2-vp-lite",
+    "PATH": "/dev/shm/current84/kit/generation/bin:/usr/bin:/bin",
+    "TMPDIR": "/tmp",
+    "LANG": "C.UTF-8",
+    "NODE_OPTIONS": "--max-old-space-size=320",
+    "RAYON_NUM_THREADS": "1",
+    "TOKIO_WORKER_THREADS": "1",
+    "UV_THREADPOOL_SIZE": "2",
+    "GOMAXPROCS": "2"
+  },
+  "dependencyManifestSha256": "c993ba41948704c991269d3bccbbf0fe2b8312f74ae2826d12446c74ac63b86a",
+  "trackedFilesRehashed": 3608
+}
