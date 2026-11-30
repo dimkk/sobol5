@@ -22,7 +22,7 @@ import { chargeOfficeAttempt, openOfficeBudget } from "./officeBudget.ts";
 import { officeProgram } from "./officeProgram.ts";
 import { historicalOrgGraph, instanceId, parseInstanceId, orgProgram, orgAdmissionProgram, runOrg } from "./orgTime.ts";
 import { releasePreparedActivation } from "./officeActivation.ts";
-import { admitOfficeNativeTurn, nativeOfficeActor, settleOfficeNativeUsage, attachNativeWorkspace } from "./officeNativeAdmission.ts";
+import { admitOfficeNativeTurn, nativeOfficeActor, nativeOfficePhysicalActor, nativeOwnerProvisioningActor, settleOfficeNativeUsage, attachNativeWorkspace } from "./officeNativeAdmission.ts";
 import { nativeSelectionId } from "./nativeModelSelection.ts";
 import type { Program, Scope } from "./officeAuthority.ts";
 import type { SobolTurn } from "./intent.ts";
@@ -261,7 +261,7 @@ test("owner-scoped input import binds the exact paused order and preserves a ret
   }finally{f.db.close();}
 });
 
-for(const stop of ["regular","completed","pause-work","pause-organization","legacy-pause","retired"] as const)test(
+for(const stop of ["regular","completed","pause-work","pause-organization","legacy-pause","unpublished-cycle","retired"] as const)test(
   stop==="regular" ? "a regular native order cannot receive an advisor grant over a neighboring module" :
   "live canonical advisor keeps its exact grant after disjoint owner work, until "+stop,()=>{
   const assigned=stop!=="regular",f=fixture(assigned);
@@ -369,6 +369,20 @@ for(const stop of ["regular","completed","pause-work","pause-organization","lega
     const endedCut=command("organization.get",live(child)).readPoint;
     const readChild=()=>command("organization.get",{scope:child,readPoint:{mode:"at",branchId:child.branchId,commitSeq:endedCut.commitSeq},args:{}});
     assert.ok(readChild().data);
+    if(stop==="unpublished-cycle"){
+      const pendingBefore=expected(ownScope).activationGeneration;
+      const key=parseInstanceId(ownScope.rootId)!.key;
+      for(const op of ["pause","resume"] as const){
+        const now=f.tx(historicalOrgGraph(f.scope.branchId));
+        f.tx(orgProgram({op,branch:now.branch,request:randomUUID(),expected:now.at,root:key,scope:"self"}));
+      }
+      assert.equal(expected(ownScope).activationGeneration,pendingBefore);
+      assert.equal(f.tx(orgAdmissionProgram(ownScope.rootId)).allowed,true);
+      assert.throws(readChild,(e:unknown)=>(e as {code?:string}).code==="BINDING_STALE");
+      assert.equal(f.tx(nativeOfficePhysicalActor(turn.threadId,turn.providerInstanceId,turn.mcpCredentialId!)),undefined);
+      assert.equal(f.tx(nativeOwnerProvisioningActor(turn.threadId,turn.providerInstanceId,turn.t3ProviderSessionId!)),undefined);
+      return;
+    }
     release(advance("scope.resume",independentScope));
     assert.equal(f.tx(orgAdmissionProgram(independentScope.rootId)).allowed,true);
     assert.equal(f.tx(orgAdmissionProgram(ownScope.rootId)).allowed,true);

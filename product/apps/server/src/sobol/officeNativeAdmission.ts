@@ -1,4 +1,4 @@
-import {advisorAfterSiblingChanges} from "./officeAdvisorGrant.ts";
+import {advisorAfterSiblingChanges,unchangedNativeFences} from "./officeAdvisorGrant.ts";
 import {officeRepairEvidence} from "./officeRepairEvidence.ts";
 import {authorizeResume} from "./officeKeeperRepair.ts";
 import {delegatedKeeperChild} from "./officeKeeperReview.ts";
@@ -77,7 +77,7 @@ export function* nativeOfficeActor(thread:string,instance:string,credential:stri
           AND k.root=repair.order_key AND repair.repair_marker IS NOT NULL AND repair.previous_thread IS NOT NULL
           AND k.status IN ('ready','running') AND k.principal='native:'||j.thread
           AND json_extract(k.caller,'$.registryCredentialId')=j.credential_id)) AS keeper_continuation,
-    b.generation AS current_generation,a.id AS activation,a.generation,a.branch,a.org,a.root,a.extent,a.caller,a.principal FROM sobol_control_native_orders j
+    b.generation AS current_generation,a.id AS activation,a.generation,a.revision,a.branch,a.org,a.root,a.extent,a.caller,a.principal FROM sobol_control_native_orders j
     JOIN sobol_control_activations a ON a.id=j.activation AND a.status IN ('ready','running')
     JOIN sobol_control_branches b ON b.branch=a.branch AND b.generation>=a.generation+1
     JOIN sobol_control_authority k ON k.singleton=1 AND (?=1 OR k.policy=j.mcp_policy)
@@ -97,6 +97,7 @@ export function* nativeOfficeActor(thread:string,instance:string,credential:stri
   if (!(yield* checkDelegatedOrder(String(bound.branch),String(bound.order_key),String(bound.order_id))))return undefined;
   yield* assertOfficeHostCanRun(String(bound.branch));
   const actor:Actor={owner:false,write:true,principal:"native:"+String(bound.thread),epoch:Number(bound.generation)+1,workOrder:String(bound.order_id)};
+  if(Number(bound.current_generation)===actor.epoch && !(yield* unchangedNativeFences(String(bound.branch),Number(bound.revision))))return undefined;
   if(Number(bound.current_generation)!==actor.epoch && !bound.keeper_continuation){
     if(!(yield* advisorAfterSiblingChanges(actor)))return undefined;
   }else if(bound.keeper_continuation){

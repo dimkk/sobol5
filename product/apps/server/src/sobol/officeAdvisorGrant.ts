@@ -24,6 +24,13 @@ const experimentLineage = `SELECT l.branch,l.parent_branch,pt.root
   WHERE pub.operation='branch.fork' AND pub.event_type='branch.created' AND pub.principal=?
     AND pt.extent='subtree' AND l.continuation='portable'`;
 
+// Offline native commands may append fences before the Office stamp is published.
+export function* unchangedNativeFences(branch:string,issuingRevision:number):Program<boolean>{
+  const [later]=yield* rows("SELECT 1 FROM sobol_org_events WHERE branch=? AND rev>? AND kind IN ('pause','resume') LIMIT 1",
+    branch,issuingRevision+1);
+  return !later;
+}
+
 function* canonicalAdvisor(actor: Actor): Program<{source:OrgRow;graph:Graph}|undefined> {
   if (!actor.workOrder || !actor.principal.startsWith("native:")) return undefined;
   const [source] = yield* rows(`SELECT a.branch,a.org,a.revision,a.generation+1 AS issued,b.generation AS current,j.order_key,b.advisor,b.creator FROM sobol_control_native_orders j
@@ -85,8 +92,11 @@ export function* advisorAfterSiblingChanges(actor:Actor):Program<boolean>{
 
 export function* advisorGrant(actor: Actor, target: Graph, root: string | null, permission: string): Program<boolean> {
   const advisor=yield* canonicalAdvisor(actor);
-  if(!advisor || (advisor.source.current!==advisor.source.issued && !(yield* disjointOwnerFences(advisor.source,advisor.graph))))return false;
+  if(!advisor)return false;
   const {source,graph}=advisor;
+  const valid=source.current===source.issued ? yield* unchangedNativeFences(graph.branch,Number(source.revision))
+    : yield* disjointOwnerFences(source,graph);
+  if(!valid)return false;
   if (target.branch === source.branch) return activeModule(graph,root) && sourceRights.has(permission);
   if (root !== null || (!experimentRights.has(permission) && !/^sobol:model:select:t3\.[a-f0-9]{64}$/.test(permission))) return false;
   const [lineage] = yield* rows(experimentLineage+" AND l.branch=? AND l.parent_branch=?",actor.principal,target.branch,source.branch);
