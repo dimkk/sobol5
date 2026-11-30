@@ -266,3 +266,23 @@ test("stream survives a native write between snapshot and catch-up, resumes once
     assert.throws(()=>runOrg(db,null,readOfficeFrame(owner,resume,resume.afterCommitSeq,undefined)),/expired or revoked/);
   }finally{db.close();}
 });
+
+test("reassigning a draft changes its actual native home, preserves its logical parent and retains every pause fence",()=>{
+  const db=install();
+  try{
+    const c=call(db,owner,"organization.create",create()),scope=c.resultRef.scope;
+    const cas=()=>{const r=call(db,owner,"branches.list",live(scope));return {branchRevision:r.readPoint.branchRevision,policyRevision:1,activationGeneration:r.data.items[0].activationGeneration};};
+    const edit=(op:SobolOperation,args:unknown)=>call(db,owner,op,{requestId:randomUUID(),scope,expected:cas(),args});
+    const before=call(db,owner,"organization.get",live(scope)).data;
+    const advisor=before.advisorId,org=before.entities.find((e:{kind:string})=>e.kind==="organization").id;
+    const worker=edit("structure.change",{action:"create_matryoshka",parentId:org,name:"Reviewer",definitionRef:{id:"reviewer",digest:"sha256:"+"b".repeat(64)}}).resultRef.id;
+    const parent=edit("workOrder.create",draft(scope,3).args).resultRef.id;
+    const child=edit("workOrder.create",{...draft(scope,3).args,parentWorkOrderId:parent}).resultRef.id;
+    assert.equal(edit("workOrder.assign",{workOrderId:child,assigneeId:worker}).status,"succeeded");
+    const home=call(db,owner,"entity.get",live(scope,{entityId:child})).data;
+    assert.equal(home.entity.parentId,worker);assert.equal(home.workOrder.parentWorkOrderId,parent);assert.equal(home.workOrder.assigneeId,worker);
+    assert.equal(call(db,owner,"scope.pause",{requestId:randomUUID(),scope:{...scope,rootId:worker},expected:cas(),args:{reason:"Hold this team"}}).status,"succeeded");
+    const denied=edit("workOrder.assign",{workOrderId:child,assigneeId:advisor});
+    assert.equal(denied.error.code,"PAUSED");assert.equal(call(db,owner,"entity.get",live(scope,{entityId:child})).data.entity.parentId,worker);
+  }finally{db.close();}
+});

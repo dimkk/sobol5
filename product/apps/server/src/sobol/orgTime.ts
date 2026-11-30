@@ -759,7 +759,7 @@ function* append(
     value,
   );
 }
-function possible(g: Graph, e: Entity, revoking = false) {
+function possible(g: Graph, e: Entity, revoking = false, definitionMove = false) {
   const old = g.nodes.get(e.key);
   if (old && old.kind !== e.kind) fail("origin kind is immutable");
   if (
@@ -769,8 +769,19 @@ function possible(g: Graph, e: Entity, revoking = false) {
     fail("scope paused");
   if (old && old.parent !== e.parent) {
     const subtree = select(g.nodes, e.key, "subtree");
-    for (const f of g.fences.values())
-      if (f.root === null || subtree.has(f.root)) fail("nested scope paused");
+    if(definitionMove) {
+      const moved=new Map(g.nodes).set(e.key,e);
+      // Check the original hierarchy for cycles before traversing the update.
+      if(e.parent!==null&&subtree.has(e.parent))fail("cyclic hierarchy");
+      for(const fence of g.fences.values()){
+        if(fence.root===null)continue;
+        const before=select(g.nodes,fence.root,fence.scope),after=select(moved,fence.root,fence.scope);
+        for(const key of subtree.keys())if(before.has(key)!==after.has(key))fail("nested scope paused");
+      }
+    } else {
+      for (const f of g.fences.values())
+        if (f.root === null || subtree.has(f.root)) fail("nested scope paused");
+    }
   }
   if (e.parent !== null && !g.nodes.has(e.parent)) fail("missing parent");
   let parent = e.parent;
@@ -921,6 +932,7 @@ function* save(
   input: Entity,
   externalOrigin = false,
   revoking = false,
+  definitionMove = false,
 ) {
   const known = g.nodes.get(input.key);
   const origin =
@@ -931,7 +943,7 @@ function* save(
   const e = { ...input, origin };
   if (known?.kind === "message" && canonical(e) !== canonical(known))
     fail("append a message correction with its own origin");
-  possible(g, e, revoking);
+  possible(g, e, revoking, definitionMove);
   yield* preserveBoundModel(g, e);
   const hash = digest(e);
   yield* unique("versions", hash, canonical(e));
@@ -964,7 +976,7 @@ export function* writeOfficeDefinition(g:Graph, entity:Entity) {
     || entity.model!==old?.model || entity.state!==old?.state
     || canonical(entity.refs)!==canonical(old?.refs??[]) || entity.origin!==old?.origin)
     fail("unsupported office definition");
-  return yield* save(g,parseEntity(entity),false,true);
+  return yield* save(g,parseEntity(entity),false,true,true);
 }
 export function* recordOfficeBudget(g:Graph,key:string,parent:string|null,body:string) {
   const known=g.nodes.get(key);

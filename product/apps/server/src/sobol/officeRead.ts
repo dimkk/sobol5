@@ -43,7 +43,7 @@ function entitySummary(g:Graph,e:Entity,visible:Set<string>){
   const paused=[...g.fences.values()].some(s=>s.scope==="self"?s.root===e.key:contains(g,s.root,e.key));
   return {id:instanceId(g.namespace,e.key),originId:e.origin,kind:e.kind,
     parentId:e.parent&&visible.has(e.parent)?instanceId(g.namespace,e.parent):null,role:f?.role??null,
-    title:f?.title??Array.from(e.text||e.key).slice(0,160).join(""),executionState:f?.inactive?"idle":paused?"paused":"unknown",
+    title:f?.title??e.kind,executionState:f?.inactive?"idle":paused?"paused":"unknown",
     stateEvidenceRef:null,modelId:e.model??null,runtimeId:null,nativeSessionId:null,activeWorkOrderId:null};
 }
 function orderSummary(g:Graph,e:Entity,visible:Set<string>){
