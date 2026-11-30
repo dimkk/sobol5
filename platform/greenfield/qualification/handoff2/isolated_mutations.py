@@ -36,7 +36,10 @@ def main():
     cases = json.loads(manifest.read_bytes())
     required = {case["id"] for case in json.loads(registry.read_bytes())["testCases"] if case["id"].startswith("MUT-")}
     ids = [case["id"] for case in cases]
-    if len(ids) != len(set(ids)) or required != {name.split("/")[0] for name in ids}:
+    # MUT-05 explicitly requires both a split transaction and a CAS fault.
+    # Supplemental receipt-only checks do not satisfy another family's primary mutation.
+    variants = (required - {"MUT-05"}) | {"MUT-05/transaction", "MUT-05/revision"}
+    if len(ids) != len(set(ids)) or not variants <= set(ids) or required != {name.split("/")[0] for name in ids}:
         raise ValueError("Source mutation manifest does not cover the frozen registry")
     baselines = {}
     results = []

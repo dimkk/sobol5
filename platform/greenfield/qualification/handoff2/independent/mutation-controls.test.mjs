@@ -116,3 +116,75 @@ test("a signed reviewer cannot accept work from its producing ancestor", t => {
   put("checker","matryoshka","builder");
   assert.throws(verify,{code:"LINEAGE_ACCEPTANCE_FORBIDDEN"},"signed reviewer from producing lineage accepted");
 });
+
+test("a forked write changes only the child journal and projection", t => {
+  const {db,branch,command} = organization(t);
+  const { checkpoint } = command("checkpoint",{request:"fork-cut"});
+  const child = "experiment";
+  command("fork",{branch:child,request:"new-fork",checkpoint});
+  const journal = branchId => db.prepare("SELECT rev,kind,subject,value FROM sobol_org_events WHERE branch=? ORDER BY rev").all(branchId);
+  const originalJournal = journal(branch);
+  const original = command("view");
+  const fromChild = () => command("view",{branch:child});
+  assert.deepEqual(journal(child),[]);
+  const changed = fromChild().entities.find(entity => entity.key==="work");
+  assert.equal(changed.origin,original.entities.find(entity => entity.key==="work").origin);
+  command("put",{branch:child,request:"only-child",expected:0,entity:{
+    key:"work",kind:"order",parent:"builder",text:"A new obligation in the experiment only",
+  }});
+  assert.deepEqual(journal(branch),originalJournal,"child write changed the source journal");
+  assert.deepEqual(command("view"),original);
+  assert.equal(journal(child).length,1);
+  assert.equal(fromChild().entities.find(entity => entity.key==="work").text,"A new obligation in the experiment only");
+});
+
+test("Office publishes the same committed group available through the native facade", async t => {
+  const { officeProgram } = await import(source("officeProgram.ts"));
+  const { observeOfficeFrames, readOfficeFrame } = await import(source("officeStream.ts"));
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  const schemas = [
+    ["officeBranchSchema.ts","officeBranchSchema"], ["officeNativeHistory.ts","nativeHistorySchema"],
+    ["officeBudgetSchema.ts","officeBudgetSchema"], ["officeUsageSchema.ts","officeUsageSchema"],
+  ];
+  for (const statement of [...orgSchema,...officeSchema]) db.exec(statement);
+  for (const [module,name] of schemas) {
+    for (const statement of (await import(source(module)))[name]) db.exec(statement);
+  }
+  db.exec("CREATE TABLE auth_sessions(session_id TEXT,subject TEXT,scopes TEXT,expires_at TEXT,revoked_at TEXT)");
+  db.prepare("INSERT INTO auth_sessions VALUES(?,?,?,?,NULL)").run("owner","desktop-bootstrap",'["access:write"]',"2100-01-01");
+  const owner = {channel:"office",sessionId:"owner"};
+  const mcp = {channel:"mcp",sessionId:"owner"};
+  const read = (actor,op,input) => runOrg(db,null,officeProgram(actor,op,input));
+  const write = (actor,op,input) => {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const receipt = read(actor,op,input);
+      assert.equal(receipt.status,"succeeded");
+      db.exec("COMMIT");
+      return receipt;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  };
+  const base = write(owner,"organization.create",{requestId:"00000000-0000-4000-8000-000000000001",
+    expected:{policyRevision:1},args:{name:"Parity",initialState:"paused",advisorDefinitionRef:{id:"advisor",digest:"sha256:"+"a".repeat(64)}}});
+  const scope=base.resultRef.scope;
+  const work = write(mcp,"workOrder.create",{scope,requestId:"00000000-0000-4000-8000-000000000002",
+    expected:{policyRevision:1,branchRevision:base.branchRevision,activationGeneration:0},
+    args:{title:"Owned",description:"Check parity",criteria:{kind:"draft",draft:{items:[{id:"bytes",description:"Read exact bytes",
+      verification:{kind:"test",instruction:"Verify the digest"},required:true}]}},assigneeId:null,priority:"normal",parentWorkOrderId:null}});
+  const input = {scope,afterCommitSeq:base.commitSeq};
+  const committed = read(mcp,"events.read",{scope,readPoint:{mode:"live"},args:{afterCommitSeq:base.commitSeq}});
+  assert.deepEqual(committed.data.events.map(event => event.commitSeq),[work.commitSeq]);
+  const stream = observeOfficeFrames(input,async (selection,start,cursor) => runOrg(db,null,readOfficeFrame(owner,selection,start,cursor)));
+  try {
+    const {value} = await stream.next();
+    assert.equal(value.kind,"events");
+    assert.equal(value.deliveredThroughCommitSeq,work.commitSeq);
+    assert.deepEqual(value.events,committed.data.events,"Office cursor passed a missing canonical commit");
+  } finally {
+    await stream.return();
+  }
+});
