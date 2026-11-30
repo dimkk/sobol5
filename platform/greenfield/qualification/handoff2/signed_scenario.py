@@ -78,12 +78,12 @@ def finalize_signed_review(args, origin, bootstrap, owner, http, database, witne
 
 def review_frozen_result(args, origin, bootstrap, owner, http, database, witness, scope, order,
                          slot, reviewer_id, input_bytes, criteria_draft, stage, producer,
-                         physical, issued_plan, expected, read, send, run_order):
+                         physical, issued_plan, expected, read, send, run_order, request_review=None):
     """Bind a native reviewer to the independent host's grade of one sealed Git result."""
     store=database.parents[2]/"artifacts.git"
     criteria=read("entity.get",scope,arguments={"entityId":order})["data"]["workOrder"]["criteriaRef"]
     request={"producerWorkOrderId":order,"artifactRef":physical["ref"],"criteriaRef":criteria}
-    planned=send("acceptance.request",scope,request)
+    planned=request_review(request) if request_review else send("acceptance.request",scope,request)
     review_order=planned["resultRef"]["id"]
     send("workOrder.assign",scope,{"workOrderId":review_order,"assigneeId":reviewer_id})
     send("workOrder.update",scope,{"workOrderId":review_order,
@@ -148,10 +148,44 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
             if command and not approvals:
                 approve_bounded_command(args,origin,secret,row,command,approvals)
         return observe_settlement(database,subject,issued["operationId"],time.monotonic()+150,answer)
+    def request_review(slot, request):
+        from advisor_scenario import native_office_actor
+        parent = read("entity.get", scope, arguments={"entityId": order})["data"]["workOrder"]["parentWorkOrderId"]
+        keeper = ids["keeper_product"]
+        def write(op, target, arguments):
+            receipt = owner_rpc(args, origin, secret, "Command", op, {"scope": target, "requestId": request_id(),
+                "expected": branch_expected(read, target), "args": arguments})
+            if receipt["status"] not in {"succeeded", "running", "accepted"}:
+                raise AssertionError(op + " refused keeper preparation: " + str(receipt.get("error")))
+            return receipt
+        controller = write("workOrder.create", scope, {"title": "Request an independent review for the delegated result",
+            "description": witness.prompt + " Request an independent review for the builder's sealed result.",
+            "priority": "normal", "assigneeId": keeper, "parentWorkOrderId": parent,
+            "criteria": {"kind": "ref", "ref": request["criteriaRef"]}})["resultRef"]["id"]
+        local = {**scope, "rootId": controller, "extent": "subtree"}
+        write("scope.pause", local, {"reason": "Bind the product keeper's bounded review request"})
+        owner_command(origin, owner, http, {"op": "delegation.fund", "branch": scope["branchId"], "request": request_id(),
+            "expected": branch_expected(read, scope)["branchRevision"], "order": instance_key(controller), "units": 4, "actions": []})
+        assignment = {"scope": scope, "workOrderId": controller, "start": lambda: write("scope.resume", local,
+            {"reason": "Ask for an independent review through the funded guardian"})}
+        with native_office_actor(args, origin, secret, database, witness, scope, "keeper", assignment=assignment) as actor:
+            actor.grant(local, ["sobol:acceptance:request"])
+            payload = {"scope": local, "expected": branch_expected(read, local), "requestId": request_id(), "args": request}
+            result = actor.call("acceptance.request", payload)
+            if result["status"] != "succeeded" or result["audit"]["actorRef"] != "native:" + actor.binding["threadId"]:
+                raise AssertionError("the physically bound keeper could not request review for its direct child: " + str(result.get("error")))
+            if actor.call("acceptance.request", payload) != result:
+                raise AssertionError("replaying the keeper's request changed the committed review order")
+            actor.revoke(local, ["sobol:acceptance:request"])
+        args.verified.append({"phase": "E2E-01.S12" if slot=="a" else "E2E-01.S17", "keeperId": keeper,
+            "issuerWorkOrderId": parent, "keeperWorkOrderId": controller, "producerWorkOrderId": order, "request": request,
+            "receipt": result, "binding": actor.binding, "settlement": actor.settlement, "calls": actor.calls, "grants": actor.grants})
+        return result
+
     def review(slot,producer,physical,issued_plan,expected):
         return review_frozen_result(args,origin,secret,owner,http,database,witness,scope,order,slot,ids["reviewer_"+slot],
             inputs["app.mjs"],draft["args"]["criteria"]["draft"],stage,producer,physical,issued_plan,expected,
-            read,send,run_order)
+            read,send,run_order,request_review=lambda request:request_review(slot,request))
     first=review("a",prior,product,plan,"repair")
     args.verified.append({"phase":"E2E-01.S14",**{k:first["nativeFinalization"][k] for k in ("reviewerId","signedEvidenceRef","tupleDigest","receipt","binding","calls")}})
     args.verified.append({"phase":"actual-independent-first-review","receipt":first["receipt"]["operationId"],
