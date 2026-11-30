@@ -1,0 +1,86 @@
+{
+  "source": "f5182f848ec1694cd3aece2c4f65eff8bce45a61",
+  "run": 46452998799,
+  "artifacts": [
+    {
+      "id": 15397480466,
+      "run": 46452998799,
+      "sha": "f5182f848ec1694cd3aece2c4f65eff8bce45a61",
+      "name": "candidate-receipts",
+      "bytes": 524437,
+      "zip": "4539d7a9a9362fe19c111b77fc218d6d71e2daaffcf5727fb16ee88ae7457aef"
+    },
+    {
+      "id": 15397320636,
+      "run": 46452998799,
+      "sha": "f5182f848ec1694cd3aece2c4f65eff8bce45a61",
+      "name": "frozen-tally-trial",
+      "bytes": 7558,
+      "zip": "a66419d6b27accf956bea050aa69f42019c5869658423c967d774078f4176355"
+    },
+    {
+      "id": 15397245268,
+      "run": 46452998799,
+      "sha": "f5182f848ec1694cd3aece2c4f65eff8bce45a61",
+      "name": "native-child-checkpoint",
+      "bytes": 5413,
+      "zip": "83760d51a5fc42e3c6c3247c4a3bf0ddee63f6d68a5012fe85010c50940d3a4e"
+    },
+    {
+      "id": 15396607530,
+      "run": 46452998799,
+      "sha": "f5182f848ec1694cd3aece2c4f65eff8bce45a61",
+      "name": "physical-delegated-siblings",
+      "bytes": 7514,
+      "zip": "0d8582a2c9f3f831f6ea243591b23731851a0c0f8da0b6fdb030e570a405f382"
+    },
+    {
+      "id": 15396416854,
+      "run": 46452998799,
+      "sha": "f5182f848ec1694cd3aece2c4f65eff8bce45a61",
+      "name": "native-audit-products",
+      "bytes": 7171,
+      "zip": "9cf5b28f596314dda7c3802e17888528612a5062ebd220ec11561c9e90242f01"
+    },
+    {
+      "id": 15395054950,
+      "run": 46452998799,
+      "sha": "f5182f848ec1694cd3aece2c4f65eff8bce45a61",
+      "name": "engineering-runtime-linux-x64",
+      "bytes": 530881972,
+      "zip": "a1b32c692f64e0ad17e844ebf5d08e433d8686c4faf8906f3f4596eca064d2fe",
+      "payload": [
+        "sobol-engineering-linux-x64.tar.gz",
+        "bc9ff4b1e67ef8338d664f71241b378430fc9ca433b875c9b3dffb441ccd9a73"
+      ]
+    },
+    {
+      "id": 15394639864,
+      "run": 46452998799,
+      "sha": "f5182f848ec1694cd3aece2c4f65eff8bce45a61",
+      "name": "engineering-worker-oci-linux-x64",
+      "bytes": 462953153,
+      "zip": "9deb31531a980311ce078c4ced91ed512b3d670cf28b662cf4b2434efbc5ac52",
+      "payload": [
+        "worker.oci.tar",
+        "89a80da9f92debd2831db30ebbab02cd220078843e552ab21d104c693598e305"
+      ]
+    },
+    {
+      "id": 15394504959,
+      "run": 46452998799,
+      "sha": "f5182f848ec1694cd3aece2c4f65eff8bce45a61",
+      "name": "offline-worker-image",
+      "bytes": 443,
+      "zip": "56b214c27e8c216efdf80f6888b8e633052dd814fd069b498530f16f7fd5138d"
+    },
+    {
+      "id": 15394168215,
+      "run": 46452998799,
+      "sha": "f5182f848ec1694cd3aece2c4f65eff8bce45a61",
+      "name": "business-source-mutations",
+      "bytes": 7313,
+      "zip": "48f60869f7518c5dfdad2fc5360574708a18f04e6ce57a0907018b29b70313db"
+    }
+  ]
+}
