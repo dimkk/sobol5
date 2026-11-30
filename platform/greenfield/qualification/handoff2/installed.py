@@ -92,7 +92,7 @@ def launch(kit, generation, exercise_provider):
         if session["subject"] != "mcp-client" or not session["token"] or not session["sessionId"]:
             raise RuntimeError("native CLI did not issue an identified MCP client credential")
         yield (origin, secret, session["sessionId"], Mcp(origin, session["token"]),
-               home / "userdata/statev2.sqlite", crash_and_restart, test_standard_turn)
+               home / "userdata/statev2.sqlite", crash_and_restart, test_standard_turn, lambda: len(witness.request_digests) if witness else 0)
 
 
 
@@ -120,11 +120,12 @@ def run(args):
         raise ValueError("runtime tar differs from the producing job's digest")
     service = launch(args.kit.resolve(strict=True), args.generation,
                      bool(args.playwright_root and args.catalog and not args.historical_control))
-    with service as (origin, secret, session_id, mcp, database, crash_and_restart, standard_turn):
+    with service as (origin, secret, session_id, mcp, database, crash_and_restart, standard_turn, provider_count):
         def attempts():
             with contextlib.closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
                 return db.execute("SELECT COUNT(*) FROM sobol_model_attempts").fetchone()[0]
         before = attempts()
+        physical_before = provider_count()
         mcp.initialize()
         catalog = mcp.catalog()
         if "t3_thread_list" not in catalog:
@@ -145,14 +146,17 @@ def run(args):
             from office_mcp_scenario import qualify
             specs = json.loads(args.catalog.read_bytes())
             standard = standard_turn()
+            before = attempts()
+            physical_before = provider_count()
             args.verified.append({"phase": "installed-standard-provider", **standard})
             observation = qualify(args, origin, secret, session_id, mcp, catalog,
                                   specs if isinstance(specs, list) else specs["operations"], crash_and_restart)
             observation["ordinaryNativeTurn"] = standard
         after = attempts()
-        if not before == after == 0:
+        if before != after or physical_before != provider_count():
             raise AssertionError("Control-plane observations issued unexpected inference")
-        observation["physicalModelAttempts"] = after
+        observation["controlPlaneModelAttempts"] = after - before
+        observation["controlPlaneProviderRequests"] = provider_count() - physical_before
     return {"schema": "sobol.h2.installed-probe.v1", "runtimeSha256": args.runtime_sha256,
             "generation": args.generation, "nativeToolCount": len(catalog), **observation}
 
