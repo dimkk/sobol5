@@ -236,9 +236,9 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
         assigned=write("structure.change",child,{"action":"create_matryoshka","parentId":root,"name":"reviewer_b",
             "definitionRef":{"id":"qualification-reviewer_b","digest":"sha256:"+hashlib.sha256(canonical(definition)).hexdigest()}})
         branch_reviewer=assigned["resultRef"]["id"]
-        accepted_main=grade_result(args,origin,owner,http,database,witness,scope,primary,ids["reviewer_a"],"a",
+        accepted_main=grade_result(args,origin,secret,owner,http,database,witness,scope,primary,ids["reviewer_a"],"a",
             source_bytes,criteria,staged,source_plan,main_job,main_artifact,read,write)
-        accepted_child=grade_result(args,origin,owner,http,database,witness,child,follow,branch_reviewer,"b",
+        accepted_child=grade_result(args,origin,secret,owner,http,database,witness,child,follow,branch_reviewer,"b",
             source_bytes,criteria,child_good,child_plan,next_job,child_artifact,read,write)
         accepted=compare_and_transfer(args,origin,secret,actor,mcp,by_op,study,child,accepted_main,accepted_child,read,write)
         args.verified.append({"phase":"independent-accepted-branch-results",**accepted})

@@ -31,7 +31,52 @@ def blob(git_dir,bytes_,expected=None):
     return subprocess.check_output(["git","--git-dir",git_dir,"hash-object","-w","--stdin"],input=bytes_).decode().strip()
 
 
-def review_frozen_result(args, origin, owner, http, database, witness, scope, order,
+def finalize_signed_review(args, origin, bootstrap, owner, http, database, witness, scope, reviewer_id, record_args, read):
+    from advisor_scenario import native_office_actor
+    from rendezvous import owner_rpc
+    def command(operation, target, arguments):
+        result = owner_rpc(args, origin, bootstrap, "Command", operation, {"scope": target,
+            "requestId": request_id(), "expected": branch_expected(read, target), "args": arguments})
+        if result["status"] not in {"succeeded", "running", "accepted"}:
+            raise AssertionError(operation + " rejected finalizer preparation: " + str(result.get("error")))
+        return result
+
+    finalizer = command("workOrder.create", scope, {"title": "Publish the signed independent verdict",
+        "description": witness.prompt + " Publish the single immutable, independently signed review.",
+        "parentWorkOrderId": record_args["reviewWorkOrderId"], "assigneeId": reviewer_id, "priority": "normal",
+        "criteria": {"kind": "ref", "ref": record_args["criteriaRef"]}})["resultRef"]["id"]
+    local = {**scope, "rootId": finalizer, "extent": "subtree"}
+    command("scope.pause", local, {"reason": "Pin the already signed finalization tuple before dispatch"})
+    name = "sobol-review-finalization.json"
+    document = canonical({"format": "sobol.review-finalization.v1", "args": record_args})
+    stage = {"op": "control.stageInput", "scope": local, "expected": branch_expected(read, local), "requestId": request_id(),
+             "workOrderId": finalizer, "reviewInputPath": name,
+             "files": [{"path": name, "contentBase64": base64.b64encode(document).decode(), "executable": False}]}
+    pin = owner_command(origin, owner, http, stage)
+    if pin["inputs"][0]["digest"] != "sha256:" + hashlib.sha256(document).hexdigest() or owner_command(origin, owner, http, stage) != pin:
+        raise AssertionError("installed reviewer finalizer did not pin the exact decision")
+    owner_command(origin, owner, http, {"op":"delegation.fund", "branch": scope["branchId"], "request": request_id(),
+                  "expected": branch_expected(read, scope)["branchRevision"], "order": instance_key(finalizer), "units": 4, "actions": []})
+    assignment = {"scope": scope, "workOrderId": finalizer,
+                  "start": lambda: command("scope.resume", local, {"reason": "Publish this signed review with the existing reviewer budget"})}
+    with native_office_actor(args, origin, bootstrap, database, witness, scope, "review-finalizer", assignment=assignment) as actor:
+        actor.grant(local, ["sobol:acceptance:record"])
+        payload = {"scope": local, "expected": branch_expected(read, local), "requestId": request_id(), "args": record_args}
+        recorded = actor.call("acceptance.record", payload)
+        if recorded["status"] != "succeeded" or recorded["audit"]["actorRef"] != "native:" + actor.binding["threadId"]:
+            raise AssertionError("the signed event was not finalized by the real native reviewer: " + str(recorded.get("error")))
+        if actor.call("acceptance.record", payload) != recorded:
+            raise AssertionError("the reviewer replay changed its canonical signed receipt")
+        actor.revoke(local, ["sobol:acceptance:record"])
+    evidence = {"phase": "native-signed-review-finalization", "decision": record_args["verdict"],
+                "reviewerWorkOrderId": record_args["reviewWorkOrderId"], "reviewerId": reviewer_id, "workOrderId": finalizer,
+                "signedEvidenceRef": record_args["signedEvidenceRef"], "tupleDigest": pin["inputs"][0]["digest"],
+                "receipt": recorded,"binding": actor.binding, "settlement": actor.settlement, "calls": actor.calls, "grants": actor.grants}
+    args.verified.append(evidence)
+    return recorded, evidence
+
+
+def review_frozen_result(args, origin, bootstrap, owner, http, database, witness, scope, order,
                          slot, reviewer_id, input_bytes, criteria_draft, stage, producer,
                          physical, issued_plan, expected, read, send, run_order):
     """Bind a native reviewer to the independent host's grade of one sealed Git result."""
@@ -75,14 +120,14 @@ def review_frozen_result(args, origin, owner, http, database, witness, scope, or
     ref={"id":native["eventId"],"digest":"sha256:"+hashlib.sha256(canonical(report)).hexdigest()}
     if native["receiptRef"]!=ref["digest"] or native["decision"]!=expected:
         raise AssertionError("native review writer changed the independently signed proof")
-    decision=send("acceptance.record",scope,{**request,"reviewWorkOrderId":review_order,"signedEvidenceRef":ref,
-                  "verdict":"accepted" if expected=="accepted" else "rejected"})
+    decision,finalization=finalize_signed_review(args,origin,bootstrap,owner,http,database,witness,scope,reviewer_id,
+        {**request,"reviewWorkOrderId":review_order,"signedEvidenceRef":ref,"verdict":"accepted" if expected=="accepted" else "rejected"},read)
     resolved=read("acceptance.get",scope,arguments={"acceptanceId":decision["resultRef"]["id"]})["data"]["decision"]
     if resolved["mode"]!="independent" or resolved["independence"]!="verified":
         raise AssertionError("Office could not recover the independent signed decision")
     witness.routes.pop(review_order,None)
     return {"producer":disclosed["producer"],"reviewer":disclosed["reviewer"],"evidenceRef":ref,
-            "artifactRef":physical["ref"],"criteriaRef":criteria,"receipt":decision,"reviewed":resolved,
+            "artifactRef":physical["ref"],"criteriaRef":criteria,"receipt":decision,"nativeFinalization":finalization,"reviewed":resolved,
             "pngSha256":evidence["viewportSha256"],"verifierSha256":external["reviewerKeySha256"],
             "nativeCommand":command,"binding":disclosed["binding"]}
 
@@ -104,10 +149,11 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
                 approve_bounded_command(args,origin,secret,row,command,approvals)
         return observe_settlement(database,subject,issued["operationId"],time.monotonic()+150,answer)
     def review(slot,producer,physical,issued_plan,expected):
-        return review_frozen_result(args,origin,owner,http,database,witness,scope,order,slot,ids["reviewer_"+slot],
+        return review_frozen_result(args,origin,secret,owner,http,database,witness,scope,order,slot,ids["reviewer_"+slot],
             inputs["app.mjs"],draft["args"]["criteria"]["draft"],stage,producer,physical,issued_plan,expected,
             read,send,run_order)
     first=review("a",prior,product,plan,"repair")
+    args.verified.append({"phase":"E2E-01.S14",**{k:first["nativeFinalization"][k] for k in ("reviewerId","signedEvidenceRef","tupleDigest","receipt","binding","calls")}})
     args.verified.append({"phase":"actual-independent-first-review","receipt":first["receipt"]["operationId"],
                           "record":first["evidenceRef"],"png":first["pngSha256"]})
     changes=[{"id":"fix-increment","text":"Restore one hit per canvas click",
@@ -154,6 +200,7 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
     good=Path(__file__).with_name("shared-canvas.mjs").read_bytes()
     after=output_artifact(args,database,order,scope,fixed["thread"],read,good,repair=True)
     final=review("b",fixed,after,second_plan,"accepted")
+    args.verified.append({"phase":"E2E-01.S19",**{k:final["nativeFinalization"][k] for k in ("reviewerId","signedEvidenceRef","tupleDigest","receipt","binding","calls")}})
     if (final["verifierSha256"]==first["verifierSha256"] or final["artifactRef"]==first["artifactRef"] or
             final["reviewer"]["nativeSessionId"]==first["reviewer"]["nativeSessionId"]):
         raise AssertionError("independent terminal review reused prior signer, product or native reviewer session")
