@@ -1,0 +1,42 @@
+name: Import verified T3 product tree
+on:
+  push:
+    branches: [work/h2-import-exact-tree]
+permissions:
+  contents: write
+jobs:
+  materialize:
+    if: github.repository == 'dimkk/sobol5'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ab5d60cee517b9e29cf68277822cb6e9b00649e6
+      - name: Reconstruct the locked index and publish the matching Git subtree
+        shell: bash
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/t3"
+          git init -q "$src"
+          git -C "$src" fetch -q --no-tags --depth=1 https://github.com/pingdotgg/t3code.git c16ad0ce179d46c0ae335e6547e81d1cc3522fda
+          git -C "$src" read-tree FETCH_HEAD
+          python3 - "$src" <<'PY'
+          import hashlib, json, pathlib, subprocess, sys
+          package = pathlib.Path("platform/greenfield").resolve()
+          spec = json.loads((package / "candidate.lock.json").read_bytes())["sources"]["t3"]
+          for entry in spec["patches"]:
+              path = package / entry["path"]
+              assert hashlib.sha256(path.read_bytes()).hexdigest() == entry["sha256"]
+              subprocess.run(["git","-C",sys.argv[1],"apply","--cached","--whitespace=nowarn",str(path)],check=True)
+          PY
+          tree=$(git -C "$src" write-tree)
+          test "$tree" = 3e1266f90040b3ec28e4eece1689b79dc21161bf
+          git -C "$src" -c user.name=Sobol -c user.email=ci@users.noreply.github.com commit-tree "$tree" -m "Validated import objects" > "$RUNNER_TEMP/oid"
+          git -C "$src" update-ref refs/heads/materialized "$(cat "$RUNNER_TEMP/oid")"
+          git fetch --no-tags "$src" refs/heads/materialized
+          git read-tree --prefix=product/ "$tree"
+          root=$(git write-tree)
+          test "$(git rev-parse "$root:product")" = "$tree"
+          new=$(git -c user.name=Sobol -c user.email=ci@users.noreply.github.com commit-tree "$root" -p HEAD -m "Import the verified T3 workspace without changing its tree")
+          git push origin "$new:refs/heads/work/h2-product-integration"
