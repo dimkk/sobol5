@@ -21,7 +21,7 @@ import {
   type OrgRow,
 } from "./orgTime.ts";
 import { execute } from "./orgRuntime.ts";
-import { pinReview, prepareReview, readReviewBlob } from "./reviewGit.ts";
+import { pinReview, prepareReview, readReviewBlob, invalidReview } from "./reviewGit.ts";
 import {
   canonical as signedCanonical,
   fact,
@@ -241,7 +241,7 @@ export function submitReattestation(
   dir = process.env.SOBOL_ORG_GIT_DIR,
   trust = process.env.SOBOL_VERIFIER_PUBLIC_KEY,
 ) {
-  return Effect.tryPromise({try:() => prepare(raw, dir, trust),catch:cause=>cause instanceof Error?cause:new Error("invalid_reattest",{cause})}).pipe(
+  return Effect.tryPromise({try:() => prepare(raw, dir, trust),catch:invalidReview}).pipe(
     Effect.flatMap((e) => sql.withTransaction(execute(sql, attest(e)))),
   );
 }

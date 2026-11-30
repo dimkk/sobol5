@@ -12,6 +12,12 @@ import { readFile } from "node:fs/promises";
 // @effect-diagnostics-next-line nodeBuiltinImport:off
 import { isAbsolute } from "node:path";
 import { promisify } from "node:util";
+import * as Data from "effect/Data";
+
+export class SignedReviewError extends Data.TaggedError("SignedReviewError")<{cause:unknown}>{
+  override get message(){return this.cause instanceof Error?this.cause.message:"invalid_signed_review";}
+}
+export const invalidReview=(cause:unknown)=>new SignedReviewError({cause});
 import { canonical, command, shaBytes, signed } from "./reviewProof.ts";
 
 const git = promisify(execFile);
