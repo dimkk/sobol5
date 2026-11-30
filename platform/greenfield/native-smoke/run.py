@@ -5,6 +5,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import shlex
@@ -57,14 +58,25 @@ def free_port():
         return listener.getsockname()[1]
 
 
-def source_identity(path, entry):
+def source_identity(path, entry, prepared):
     def git(*args):
         return subprocess.check_output(["git", "-C", str(path), *args], text=True).strip()
     require(git("rev-parse", "HEAD") == entry["commit"], "unexpected upstream HEAD")
     git("diff-files", "--quiet", "--")
     require(not git("ls-files", "--others", "--exclude-standard"), "unexpected untracked source")
     tree = git("write-tree")
-    require(tree == entry["patchedTree"], "effective tree differs from the candidate lock")
+    with tempfile.TemporaryDirectory(prefix="sobol-check-index-") as temp:
+        index_env = {**os.environ, "GIT_INDEX_FILE": str(Path(temp) / "index")}
+        def index_git(*args):
+            return subprocess.check_output(["git", "-C", str(path), *args], env=index_env, text=True).strip()
+        index_git("read-tree", entry["commit"])
+        for pin in entry["patches"]:
+            patch = (HERE.parent / pin["path"]).resolve(strict=True)
+            require(patch.is_relative_to((HERE.parent / "patches").resolve())
+                    and file_hash(patch) == pin["sha256"], "patch digest mismatch")
+            index_git("apply", "--cached", "--whitespace=nowarn", str(patch))
+        require(tree == index_git("write-tree") == prepared["patchedTree"],
+                "effective tree differs from the locked patches or sealed receipt")
     dep = entry["dependencyLock"]
     require(file_hash(path / dep["path"]) == dep["sha256"], "dependency lock changed")
     return {"commit": entry["commit"], "patchedTree": tree, "dependencyLockSHA256": dep["sha256"]}
@@ -119,9 +131,12 @@ def check(args):
     sources = json.loads(lock.read_text())["sources"]
     require(sources["t3"]["commit"] == T3_PIN and sources["opencode"]["commit"] == OC_PIN,
             "fixture source pins differ from the candidate lock")
+    require(t3.parent == oc.parent, "pinned checkouts and their source receipt must share a directory")
+    sealed = json.loads((t3.parent / "source-receipt.json").read_text())
+    require(sealed["candidateLockSha256"] == file_hash(lock), "source receipt lock hash mismatch")
     provenance = {"candidateLockSHA256": file_hash(lock),
-                  "t3": source_identity(t3, sources["t3"]),
-                  "opencode": source_identity(oc, sources["opencode"])}
+                  "t3": source_identity(t3, sources["t3"], sealed["sources"]["t3"]),
+                  "opencode": source_identity(oc, sources["opencode"], sealed["sources"]["opencode"])}
     node, bun = shutil.which("node"), shutil.which("bun")
     require(node and bun, "node or bun missing")
     for binpath, version in ((node, "v26.13.1"), (bun, "1.4.4")):
@@ -279,12 +294,22 @@ def check(args):
 
 
 def safe_error(data):
-    # Whitelist known diagnostic categories: SDK errors may embed prompts, auth headers, or pairing URLs.
     text = data.decode(errors="replace")
-    return next((marker for marker in ("EEXIST", "ENOENT", "EACCES", "Cannot find module", "Module not found", "ERR_SQLITE_ERROR", "ERR_DLOPEN_FAILED", "ERR_UNKNOWN_BUILTIN_MODULE", "SQLITE_BUSY", "ERR_MODULE_NOT_FOUND", "ERR_UNKNOWN_FILE_EXTENSION",
-                 "T3 run ended with failed", "T3 native turn timed out", "completed T3 projection lacks",
-                 "HTTP 401", "HTTP 403", "HTTP 404", "HTTP 500", "ECONNREFUSED") if marker in text),
-                "see native runtime on a private runner")
+    # Native errors may carry auth URLs. Keep only a short relevant error line; strip encoded data and credentials.
+    for line in text.splitlines():
+        for term in ("Cannot find", "Module not found", "Error:", "TypeError:", "ReferenceError:",
+                     "ERR_MODULE_NOT_FOUND", "ERR_SQLITE", "SQLITE_BUSY", "EACCES", "ENOENT"):
+            if term not in line or len(line) > 1500 or " at " in line:
+                continue
+            message = line[line.index(term):]
+            message = re.sub(r"https?://[^\s)]+", "<url>", message)
+            message = re.sub(r"(?i)(bearer |(?:token|secret|password|key)[\w _\-]*[=:]\s*)[^\s,}]+",
+                             r"\1<redacted>", message)
+            message = re.sub(r"[a-zA-Z0-9_+/=-]{24,}", "<redacted>", message)
+            return message[:320]
+    return next((m for m in ("T3 run ended with failed", "T3 native turn timed out", "HTTP 401", "HTTP 403",
+                            "HTTP 404", "HTTP 500", "ECONNREFUSED", "ERR_DLOPEN_FAILED") if m in text),
+                "no classified native error")
 
 
 def main():

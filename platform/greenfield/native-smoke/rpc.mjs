@@ -66,7 +66,16 @@ await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
         return;
       }
       if (["failed", "cancelled", "interrupted"].includes(run.status)) {
-        throw new Error("T3 run ended with " + run.status);
+        const items = JSON.parse(JSON.stringify(projection));
+        function failure(node) {
+          if (!node || typeof node !== "object") return undefined;
+          if (node.failure?.message) return node.failure.message;
+          for (const value of Object.values(node)) {
+            const result = failure(value);
+            if (result) return result;
+          }
+        }
+        throw new Error("T3 run ended with " + run.status + ": " + (failure(items) ?? "no provider error"));
       }
     }
     yield* Effect.sleep("500 millis");

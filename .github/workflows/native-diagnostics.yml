@@ -1,0 +1,45 @@
+name: Native smoke diagnosis
+on:
+  push:
+    branches: ['work/native-diagnostics']
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
+        with:
+          node-version: '26.13.1'
+          package-manager-cache: false
+      - name: Prepare isolated source trees
+        run: python3 platform/greenfield/ops/candidate.py prepare "$RUNNER_TEMP/source"
+      - name: Install exact toolchains
+        run: |
+          npm install --prefix "$RUNNER_TEMP/tools" --ignore-scripts pnpm@12.14.0 @oven/bun-linux-x64@1.4.4
+          echo "$RUNNER_TEMP/tools/node_modules/.bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/tools/node_modules/@oven/bun-linux-x64/bin" >> "$GITHUB_PATH"
+      - name: Install T3 server dependencies
+        run: |
+          cd "$RUNNER_TEMP/source/t3"
+          test "$(node --version)" = "v26.13.1"
+          test "$(pnpm --version)" = "12.14.0"
+          pnpm --filter 't3...' install --frozen-lockfile --reporter=append-only
+      - name: Native T3 SQLite binding and reservation tests
+        run: |
+          cd "$RUNNER_TEMP/source/t3"
+          node --test apps/server/src/sobol/admission.test.ts
+          pnpm --filter t3 exec vp test run --config ../../vite.config.ts src/sobol/modelAdmission.test.ts
+      - name: Install OpenCode dependencies
+        run: |
+          cd "$RUNNER_TEMP/source/opencode"
+          bun install --frozen-lockfile
+      - name: Exercise the denied action through the source runtimes
+        id: negative
+        run: |
+          python3 platform/greenfield/native-smoke/run.py --negative-only --t3 "$RUNNER_TEMP/source/t3" \
+            --opencode "$RUNNER_TEMP/source/opencode" --receipt "$RUNNER_TEMP/negative-a1.json"
