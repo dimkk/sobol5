@@ -26,7 +26,7 @@ import {canonicalPlan} from "./planFormat.ts";
 import {handlePlan} from "./plan.ts";
 import type {SobolOperation} from "@t3tools/contracts/sobol-office";
 
-test("H2 acceptance binds a separate native reviewer and exact Git bytes across current and historical Office reads",async()=>{
+for (const verdict of ["accepted","rejected"] as const) test("H2 "+verdict+" verdict binds a separate native reviewer and exact Git bytes across current and historical Office reads",async()=>{
   const dir=mkdtempSync(join(tmpdir(),"sobol-office-review-")),git=join(dir,"objects.git"),pem=join(dir,"key.pem");
   const keys=generateKeyPairSync("ed25519");
   execFileSync("git",["init","-q","--bare",git]);
@@ -86,7 +86,7 @@ test("H2 acceptance binds a separate native reviewer and exact Git bytes across 
       yield* sql.withTransaction(handlePlan(sql,nativeScope,{kind:"plan.capture",contextKey:"first"}));
       yield* sql.withTransaction(handlePlan(sql,nativeScope,{kind:"plan.record",contextKey:"first",invocationId:"plan",expectedRevision:0,plan:workflow,digest:plan}));
       const attest=(key:string,witness:Record<string,unknown>)=>Effect.gen(function*(){
-        const body={format:"sobol.verdict.v1",decision:"accepted",binding:{workOrderId:producerId,generation:1,input:shaBytes(input),criteria:shaBytes(criterion),plan,artifact:shaBytes(artifact)},
+        const body={format:"sobol.verdict.v1",decision:verdict==="accepted"?"accepted":"repair",binding:{workOrderId:producerId,generation:1,input:shaBytes(input),criteria:shaBytes(criterion),plan,artifact:shaBytes(artifact)},
           evidence:{reviewer:witness,producer:{workOrderId:producerId,generation:1,threadId:"thread",runId:"run",attemptId:"attempt",nativeSessionId:"native"},observation:"Pinned bytes match the declared criterion "+key}};
         const receipt={body,signature:sign(null,Buffer.from(canonical(body)),keys.privateKey).toString("base64")};
         const cmd={op:"review.submit",branch,request:key,expected:yield* at(),order:"producer",result:"result",criteria:"criteria",key,generation:1,expectedPlanRevision:1,artifactOid,criteriaOid,inputOid,receiptOid:blob(canonical(receipt))};
@@ -96,12 +96,14 @@ test("H2 acceptance binds a separate native reviewer and exact Git bytes across 
       });
       const witness={workOrderId:reviewerId,generation:1,runId:"runR",attemptId:"attemptR",threadId:"threadR",nativeSessionId:"nativeR"};
       const self=yield* attest("self",{...witness,workOrderId:producerId});
-      const record=(signedEvidenceRef:unknown)=>call("acceptance.record",{...subject,reviewWorkOrderId:reviewerId,signedEvidenceRef,verdict:"accepted"},true);
+      const record=(signedEvidenceRef:unknown)=>call("acceptance.record",{...subject,reviewWorkOrderId:reviewerId,signedEvidenceRef,verdict},true);
       assert.equal((yield* record(self)).error.code,"SELF_ACCEPTANCE_FORBIDDEN");
       yield* put("reviewer-agent","matryoshka","producer-agent");
       const descendant=yield* attest("descendant",witness);
       yield* put("reviewer-agent","matryoshka","org");
       assert.equal((yield* record(descendant)).error.code,"LINEAGE_ACCEPTANCE_FORBIDDEN");
+      const wrongRun=yield* attest("wrongrun",{...witness,runId:"unrelated"});
+      assert.equal((yield* record(wrongRun)).error.code,"EVIDENCE_INVALID");
       const real=yield* attest("signed",witness);
       assert.equal((yield* record({...real,digest:"sha256:"+"0".repeat(64)})).error.code,"EVIDENCE_INVALID");
       const decision=yield* record(real);
@@ -114,12 +116,16 @@ test("H2 acceptance binds a separate native reviewer and exact Git bytes across 
       const metadata=yield* call("artifact.get",{artifactRef});
       assert.equal(metadata.data.artifact.sizeBytes,Buffer.byteLength(artifact));assert.deepEqual(metadata.data.artifact.acceptanceIds,[decision.resultRef.id]);
       const list=yield* call("workOrders.list",{});const work=list.data.items.find((o:{id:string})=>o.id===producerId);
-      assert.deepEqual(work.resultRefs,[artifactRef]);assert.equal(work.acceptanceState,"independently_accepted");
+      assert.deepEqual(work.resultRefs,[artifactRef]);assert.equal(work.acceptanceState,verdict==="accepted"?"independently_accepted":"rejected");
       const actor={principal:"installation-owner",owner:true,epoch:0,write:true};
       const graph=yield* execute(sql,historicalOrgGraph(branch));
       const frozen={artifactRef,criteriaRef,acceptanceRef:{id:decision.resultRef.id,digest:decision.resultRef.digest}};
-      const resolved=yield* execute(sql,resolveAcceptedResult(actor,scope,graph,frozen));
-      assert.equal(resolved.itemKey,"result");assert.equal(resolved.decisionKey,"signed");assert.equal(resolved.artifactDigest,artifactRef.digest);
+      if(verdict==="accepted"){
+        const resolved=yield* execute(sql,resolveAcceptedResult(actor,scope,graph,frozen));
+        assert.equal(resolved.itemKey,"result");assert.equal(resolved.decisionKey,"signed");assert.equal(resolved.artifactDigest,artifactRef.digest);
+      }else{
+        assert.ok(yield* Effect.isFailure(execute(sql,resolveAcceptedResult(actor,scope,graph,frozen))));
+      }
       yield* put("result","artifact","producer",{refs:[{kind:"artifact",oid:blob("amended result")}]});
       assert.equal((yield* call("acceptance.get",args)).data.decision.validForReadPoint,false);
       assert.equal((yield* call("acceptance.get",args,false,{mode:"at",branchId:branch,commitSeq:decision.commitSeq})).data.decision.validForReadPoint,true);

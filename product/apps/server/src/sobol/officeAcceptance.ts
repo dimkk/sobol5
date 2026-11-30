@@ -2,7 +2,7 @@ import {createPublicKey,randomUUID} from "node:crypto";
 import {readFileSync} from "node:fs";
 import {isAbsolute} from "node:path";
 import type {SobolInput,SobolOutput} from "@t3tools/contracts/sobol-office";
-import {acceptedBinding, authorOfficeDraft, canonical, historicalOrgGraph, instanceId, orgProgram, type Graph, type OrgRow} from "./orgTime.ts";
+import {acceptedBinding, authorOfficeDraft, canonical, historicalOrgGraph, instanceId, parseInstanceId, orgProgram, type Graph, type OrgRow} from "./orgTime.ts";
 import {authorize,contains,fail,hash,keyOf,OfficeFault,rows,type Actor,type Program,type Scope} from "./officeAuthority.ts";
 import {fact,reviewCommandId,shaBytes,canonical as reviewCanonical,type ReviewFact} from "./reviewProof.ts";
 import {isRecord} from "./intent.ts";
@@ -233,10 +233,23 @@ function* markers(g:Graph,visible:Set<string>,origin:string) {
   return [...g.nodes.values()].filter(e=>visible.has(e.key)&&origins.has(e.origin));
 }
 export function* artifactView(g:Graph,s:Scope,args:Args<"artifact.get">,visible:Set<string>) {
-  const e=selected(g,s,args.artifactRef.id,"artifact"),producer=owningOrder(g,e);
-  if(!seen(g,s,producer.key))return fail("FORBIDDEN","Producer identity is outside the selected scope.");
+  const e=selected(g,s,args.artifactRef.id,"artifact");
   const info=reviewObject(oid(e,"artifact"),12*1024*1024,true);
   if(info.digest!==args.artifactRef.digest)return fail("ARTIFACT_CHANGED","Pinned artifact bytes differ.");
+  if(/^p\.[a-f0-9]{38}$/.test(e.key)&&e.state==="published"){
+    let body:unknown;
+    try{body=JSON.parse(e.text??"");}catch{return fail("EVIDENCE_INVALID","Publication provenance is malformed.");}
+    if(!isRecord(body)||body.format!=="sobol.office.publication.v1"||typeof body.sourceProducerWorkOrderId!=="string"||
+      typeof body.sourceNamespace!=="string"||!/^[a-f0-9]{32}$/.test(body.sourceNamespace)||
+      typeof body.sourceOrigin!=="string"||parseInstanceId(body.sourceProducerWorkOrderId)?.namespace!==body.sourceNamespace||
+      body.artifactDigest!==info.digest||e.key!=="p."+hash([body.sourceNamespace,body.sourceOrigin,e.parent]).slice(0,38)||
+      !["published-from","source-acceptance","source-criteria"].every(rel=>e.links.some(l=>l.rel===rel&&l.external===body.sourceNamespace)))
+      return fail("EVIDENCE_INVALID","The immutable publication does not bind these bytes to a source order.");
+    return {artifact:{id:id(g,e),...info,name:e.key,mediaType:"application/octet-stream",producerWorkOrderId:body.sourceProducerWorkOrderId,
+      createdAt:null,acceptanceIds:[],availability:"available",linkRef:null}};
+  }
+  const producer=owningOrder(g,e);
+  if(!seen(g,s,producer.key))return fail("FORBIDDEN","Producer identity is outside the selected scope.");
   const decisions=yield* markers(g,visible,e.origin!);
   if(decisions.length>50)return fail("PAYLOAD_TOO_LARGE","Artifact has more review bindings than this contract version can return.");
   return {artifact:{id:id(g,e),...info,name:String(meta(e).title??e.key).slice(0,160),mediaType:"application/octet-stream",
