@@ -152,7 +152,12 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
                               "surface":"api","coverage":"operation_and_assertions","readPoint":point,"receipt":checkpoint})
         source_data=members(study,point)
         before_neighbor=read("entity.get",product_scope,point,{"entityId":product_work})["data"]
-        keeper.grant(keeper_scope,[by_op["workOrder.update"]["neededPermission"]])
+        keeper_grant=keeper.grant(keeper_scope,[by_op["workOrder.update"]["neededPermission"]])
+        args.verified.append({"phase":"keeper-neighbor-grant-committed","scenarioId":"E2E-02","stepId":"S03",
+                              "surface":"api","coverage":"partial","keeperWorkOrder":keeper_order,
+                              "pendingWorkOrder":product_work,"targetScope":keeper_scope,
+                              "requestId":keeper_grant["requestId"],"policyRevision":keeper_grant["policyRevision"],
+                              "commitSeq":keeper_grant["commitSeq"]})
         new_title="Product obligation advanced after the frozen research cut"
         updated=keeper.call("workOrder.update",envelope(keeper_scope,{"workOrderId":product_work,"title":new_title}))
         if updated["status"]!="succeeded" or updated["commitSeq"]<=point["commitSeq"]:
