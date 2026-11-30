@@ -4695,7 +4695,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
               officeMcpRegistration(
                 mcpSession!.endpoint,
                 wanted.credential,
-                turnInput.sobolPhysicalGrant !== undefined,
+                turnInput.sobolPhysicalGrant,
                 managedOfficeCodeMode,
               ),
             ),

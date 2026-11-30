@@ -33,15 +33,19 @@ test("owned process signs the exact funding class and requires the managed nativ
 test("stock Code Mode changes only the presentation of an issued worker MCP registration", () => {
   const endpoint = "http://127.0.0.1:4400/mcp";
   const credential = "test-only";
+  const grant = { bearer: "synthetic", workOrderId: "synthetic-order", generation: 1 };
   const ordinary = { type: "remote", url: endpoint, headers: { Authorization: credential }, oauth: false };
   for (const requested of [false, true]) {
-    assert.deepEqual(officeMcpRegistration(endpoint, credential, false, requested), ordinary);
+    assert.deepEqual(officeMcpRegistration(endpoint, credential, undefined, requested), ordinary);
+    for (const producer of [{ ...grant, managedWorkPlan: true as const }, { ...grant, workerCapture: true as const }]) {
+      assert.deepEqual(officeMcpRegistration(endpoint, credential, producer, requested), { ...ordinary, codemode: false });
+    }
     const selected = Schema.decodeSync(OpenCodeSettings)({ managedOfficeCodeMode: requested });
-    assert.deepEqual(officeMcpRegistration(endpoint, credential, true, selected.managedOfficeCodeMode === true), {
+    assert.deepEqual(officeMcpRegistration(endpoint, credential, grant, selected.managedOfficeCodeMode === true), {
       ...ordinary, codemode: requested,
     });
   }
   const legacy = Schema.decodeSync(OpenCodeSettings)({});
-  assert.equal(officeMcpRegistration(endpoint, credential, true, legacy.managedOfficeCodeMode === true).codemode, false);
+  assert.equal(officeMcpRegistration(endpoint, credential, grant, legacy.managedOfficeCodeMode === true).codemode, false);
   assert.throws(() => Schema.decodeUnknownSync(OpenCodeSettings)({ managedOfficeCodeMode: "true" }));
 });
