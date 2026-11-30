@@ -99,11 +99,11 @@
       "productProfile": {
         "kind": "upstream-native-physical-admission",
         "tree": "0106f6a56ceeb8774a06bf78d33b85a0592cfedd",
-        "patchedTree": "37e2f17681f13e5971dd38ef827abb28dbf776f5",
+        "patchedTree": "45e7b2e8cc00cc0ecdc7a73d983e4c2473a03a71",
         "patches": [
           {
             "path": "patches/opencode-native/0001-physical-admission.patch",
-            "sha256": "4baf4c08f4c68f0fc8ae2d76edc3d211a85f51595477007e49fb28d964678764"
+            "sha256": "80487c128ed07fbd6f05c863fadefa3156ea800cc1ff84ae997ab5221ba5b7db"
           }
         ]
       }
