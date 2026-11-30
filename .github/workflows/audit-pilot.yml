@@ -1,0 +1,57 @@
+name: Synthetic audit transfer preflight
+on:
+  pull_request:
+    paths:
+      - 'platform/greenfield/acceptance/audit-pilot/**'
+      - 'platform/greenfield/acceptance/freeze.py'
+      - '.github/workflows/audit-pilot.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'platform/greenfield/acceptance/audit-pilot/**'
+      - 'platform/greenfield/acceptance/freeze.py'
+      - '.github/workflows/audit-pilot.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    outputs:
+      artifact: ${{ steps.snapshot.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - id: snapshot
+        run: |
+          ref=$(python3 platform/greenfield/acceptance/freeze.py closed-directory platform/greenfield/acceptance/audit-pilot/example "$RUNNER_TEMP/store")
+          echo "artifact=$ref" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: synthetic-audit-documents
+          path: ${{ runner.temp }}/store
+          if-no-files-found: error
+  grade:
+    needs: freeze
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: synthetic-audit-documents
+          path: ${{ runner.temp }}/store
+      - run: python3 -m unittest discover -s platform/greenfield/acceptance/audit-pilot -v
+      - name: Recompute case, citations and summary from pinned sources
+        env:
+          ARTIFACT: ${{ needs.freeze.outputs.artifact }}
+        run: |
+          set -o pipefail
+          python3 platform/greenfield/acceptance/audit-pilot/grade.py "$RUNNER_TEMP/store" "$ARTIFACT" | tee "$RUNNER_TEMP/receipt.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: audit-pilot-fixture-verdict
+          path: ${{ runner.temp }}/receipt.json
+          if-no-files-found: error
