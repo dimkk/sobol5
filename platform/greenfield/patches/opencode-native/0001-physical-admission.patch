@@ -85,24 +85,6 @@ index e4966fbf..e373dcf9 100644
          return unsupportedCompaction(request.model, options?.mechanism)
        })
      }
-diff --git a/packages/cli/src/server-process.ts b/packages/cli/src/server-process.ts
-index 131b23fd..9d495b95 100644
---- a/packages/cli/src/server-process.ts
-+++ b/packages/cli/src/server-process.ts
-@@ -1,4 +1,5 @@
- export * as ServerProcess from "./server-process"
-+import { ready as readyNativeAdmission } from "@opencode/core/session/native-physical"
- 
- import { NodeServices } from "@effect/platform-node"
- import { Service } from "@opencode/client/effect/service"
-@@ -31,6 +32,7 @@ export type Options = {
- 
- // The process effect lives until server shutdown; tracing it would parent every request to one process-lifetime trace.
- export const run = Effect.fnUntraced(function* (options: Options) {
-+  readyNativeAdmission()
-   return yield* processEffect(options).pipe(
-     Effect.provide(
-       LayerNode.compile(LayerNode.group([Global.node, AppProcess.node]), {
 diff --git a/packages/core/src/session/compaction.ts b/packages/core/src/session/compaction.ts
 index eac94152..e6c94f2a 100644
 --- a/packages/core/src/session/compaction.ts
@@ -339,3 +321,23 @@ index 00000000..a8977b58
 +    },
 +  }
 +}
+diff --git a/packages/server/src/process.ts b/packages/server/src/process.ts
+index 43b5197f..73668f53 100644
+--- a/packages/server/src/process.ts
++++ b/packages/server/src/process.ts
+@@ -3,6 +3,7 @@ export * as ServerProcess from "./process"
+ import { NodeHttpServer } from "@effect/platform-node"
+ import { BrowserTunnelGateway } from "@opencode/core/experimental/browser-tunnel"
+ import { Bus } from "@opencode/core/bus"
++import { ready as readyNativeAdmission } from "@opencode/core/session/native-physical"
+ import { SessionRestart } from "@opencode/core/session/execution/restart"
+ import { Automation } from "@opencode/core/automation"
+ import { SessionSearchBuild } from "@opencode/core/session/search-build"
+@@ -64,6 +65,7 @@ export const start = Effect.fn("ServerProcess.start")(function* <E, R>(
+   const port = Option.fromNullishOr(options.port)
+   const shutdown = yield* Latch.make()
+   const status = yield* Status.make()
++  yield* Effect.sync(readyNativeAdmission)
+   const bound = yield* listen({ hostname, port })
+   const localURLs = () => {
+     const address = bound.server.address()
