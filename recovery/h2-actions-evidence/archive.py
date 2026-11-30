@@ -20,9 +20,9 @@ def api(*args):
     return json.loads(subprocess.check_output(["gh", "api", *args]))
 
 
-def download(endpoint, path):
+def download(endpoint, path, accept="application/vnd.github+json"):
     with path.open("wb") as stream:
-        subprocess.run(["gh", "api", "-H", "Accept: application/octet-stream", endpoint], stdout=stream, check=True)
+        subprocess.run(["gh", "api", "-H", "Accept: " + accept, endpoint], stdout=stream, check=True)
 
 
 def digest(path):
@@ -65,7 +65,7 @@ def save_asset(release_id, path, expected):
     if asset.get("digest"):
         require(asset["digest"] == "sha256:" + expected, f"release digest {path.name}")
     returned = path.with_suffix(".readback")
-    download(f"{API}/releases/assets/{asset['id']}", returned)
+    download(f"{API}/releases/assets/{asset['id']}", returned, "application/octet-stream")
     require(returned.stat().st_size == path.stat().st_size and digest(returned) == expected, f"readback {path.name}")
     returned.unlink()
     print(f"readback_verified {path.name} {asset['id']} sha256:{expected}", flush=True)
