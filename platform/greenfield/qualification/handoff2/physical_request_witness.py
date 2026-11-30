@@ -28,7 +28,7 @@ class PhysicalRequestWitness:
                 if db.execute("SELECT 1 FROM sqlite_schema WHERE name='sobol_control_native_prices'").fetchone():
                     rows = db.execute("""
                         SELECT p.attempt,p.logical_id,p.session_id,p.model,p.endpoint,p.generation,
-                               p.body_digest,p.work_order_id,p.turn_attempt,j.run AS run_id,j.instance AS instance_id,
+                               p.body_digest,p.work_order_id,p.turn_attempt,j.run AS run_id,j.instance AS instance_id,j.thread AS thread_id,
                                p.max_input,p.max_output,h.branch,h.rev,h.amount,c.settlement,
                                price.model_id,price.input_rate,price.output_rate
                         FROM sobol_control_native_physical p

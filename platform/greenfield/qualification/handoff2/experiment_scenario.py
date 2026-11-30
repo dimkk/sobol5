@@ -199,7 +199,7 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
         args.verified.append({"phase":"research-portable-checkpoint","scenarioId":"E2E-02","stepId":"S02",
                               "surface":surface.variant,"coverage":"operation_and_assertions","readPoint":point,"receipt":checkpoint})
         source_data=members(study,point)
-        before_neighbor=read("entity.get",product_scope,point,{"entityId":product_work})["data"]
+        before_neighbor=read("entity.get",product_scope,point,{"entityId":product_work})
         keeper_grant=keeper.grant(keeper_scope,[by_op[k]["neededPermission"] for k in ("capabilities.get","workOrder.update")])
         args.verified.append({"phase":"keeper-neighbor-grant-committed","scenarioId":"E2E-02","stepId":"S03",
                               "surface":"api","coverage":"partial","keeperWorkOrder":keeper_order,
@@ -214,12 +214,19 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
         if updated["status"]!="succeeded" or updated["commitSeq"]<=point["commitSeq"]:
             code=(updated.get("error") or {}).get("code") or "NO_NEWER_COMMIT"
             raise AssertionError(f"native guardian workOrder.update did not advance the neighboring module ({code})")
-    if (read("entity.get",product_scope,point,{"entityId":product_work})["data"]!=before_neighbor or
-            read("entity.get",product_scope,arguments={"entityId":product_work})["data"]["entity"]["title"]!=new_title):
+    fixed_neighbor=read("entity.get",product_scope,point,{"entityId":product_work})
+    live_neighbor=read("entity.get",product_scope,arguments={"entityId":product_work})
+    if (fixed_neighbor["data"]!=before_neighbor["data"] or fixed_neighbor["readPoint"]!=before_neighbor["readPoint"] or
+            before_neighbor["data"]["entity"]["title"]==new_title or
+            live_neighbor["data"]["entity"]["title"]!=new_title):
         raise AssertionError("the neighboring module did not diverge from its immutable historical projection")
     physical=keeper_wire.verify(fixture,request_count=2,expected_model=witness.selection,
                                 expected_instance=witness.instance_id)
     with keeper_wire.reader() as db:
+        durable=db.execute("SELECT receipt FROM sobol_control_commits WHERE request=? AND operation='workOrder.update'",
+                           (update["requestId"],)).fetchall()
+        if len(durable)!=1 or json.loads(durable[0]["receipt"])!=updated:
+            raise AssertionError("the keeper's delivered tool receipt differs from its sole native publication")
         actual_rows=db.execute("SELECT attempt FROM sobol_control_native_physical WHERE turn_attempt=? AND work_order_id=?",
                                (keeper.binding["attemptId"],keeper_order)).fetchall()
     paid={event["committedReserves"][0]["attempt"] for event in physical}
@@ -228,7 +235,8 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
     args.verified.append({"phase":"neighbor-advanced-after-research-cut","scenarioId":"E2E-02","stepId":"S03",
                           "surface":"mcp_native","coverage":"operation_and_assertions","keeper":keeper.settlement,
                           "issuedNativeActor":"native:"+keeper.binding["threadId"],"request":update,"receipt":updated,
-                          "physicalRequests":physical})
+                          "durableReceipt":json.loads(durable[0]["receipt"]),"fixedBefore":before_neighbor,
+                          "fixedAfter":fixed_neighbor,"liveAfter":live_neighbor,"physicalRequests":physical})
     history={"scope":study,"studyMember":ids["researcher_a"],"at":point["commitSeq"],"expectedNodes":source_data}
     def exposed_routes():
         # Includes rejected physical traffic, which does not enter request_digests.

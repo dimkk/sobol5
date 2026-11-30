@@ -90,6 +90,92 @@ def validate_operation(row, world, step):
     return {"operation":step["operation"], "status":result["status"], "phase":result.get("phase"), "resultKind":ref.get("kind"), **facts}
 
 
+def model_receipts(value):
+    """Decode actual role=tool content, including structured MCP wrappers."""
+    if isinstance(value, str):
+        try:
+            return model_receipts(json.loads(value))
+        except ValueError:
+            return []
+    if isinstance(value, dict):
+        if value.get("schemaVersion")=="sobol.office-mcp.v1" and "operationId" in value and "audit" in value:
+            return [value]
+        children=value.values()
+    elif isinstance(value,list):
+        children=value
+    else:
+        return []
+    return [receipt for child in children for receipt in model_receipts(child)]
+
+
+def normalized_keeper(rows, checkpoint):
+    complete=one(rows,"phase","neighbor-advanced-after-research-cut")
+    granted=one(rows,"phase","keeper-neighbor-grant-committed")
+    issued=one(rows,"phase","keeper-neighbor-native-mutation")
+    profile=one(rows,"phase","registered-experiment-routes")["primary"]
+    command,receipt,call=issued["request"],issued["response"],issued["nativeCall"]
+    ref,audit,scope=receipt["resultRef"],receipt["audit"],command["scope"]
+    keeper=complete["keeper"]
+    require(complete["surface"]=="mcp_native" and issued["surface"]=="mcp" and
+            command==complete["request"] and receipt==complete["receipt"]==complete["durableReceipt"] and
+            audit["channel"]=="mcp" and audit["operation"]==call["operation"]=="workOrder.update" and
+            audit["actorRef"]==complete["issuedNativeActor"] and audit["actorRef"].startswith("native:"),
+            "keeper command differs from the paid native actor or durable receipt")
+    require(audit["causationRequestId"]==receipt["requestId"]==command["requestId"] and
+            granted["targetScope"]==scope==ref["scope"] and ref["id"]==granted["pendingWorkOrder"]==command["args"]["workOrderId"] and
+            granted["keeperWorkOrder"]!=granted["pendingWorkOrder"] and
+            audit["expected"]==audit["actual"]==command["expected"] and
+            granted["policyRevision"]==audit["expected"]["policyRevision"] and granted["commitSeq"]<receipt["commitSeq"] and
+            ref["commitSeq"]==receipt["commitSeq"] and ref["branchRevision"]==receipt["branchRevision"] and
+            receipt["status"]=="succeeded" and receipt["error"] is None, "keeper receipt identifies another task or cut")
+    require(receipt["intentDigest"]=="sha256:"+digest({"schemaVersion":"sobol.office-mcp.v1","operation":"workOrder.update",**command})
+            and call["inputSha256"]==digest(command) and call["resultSha256"]==digest(receipt) and
+            bool(call["toolCallId"]) and call["discardedAtModel"] is False and
+            {digest(r) for r in model_receipts(call["modelRoleToolContent"])}=={digest(receipt)},
+            "retained native tool result or application digest differs")
+    before,fixed,live=complete["fixedBefore"],complete["fixedAfter"],complete["liveAfter"]
+    point=checkpoint["request"]["args"]["fromReadPoint"]
+    old_coverage=before["coverage"]
+    old_tip=old_coverage["history"]["lastCommitSeq"]
+    later_tip=fixed["coverage"]["history"]["lastCommitSeq"]
+    # The tip describes the live archive; the requested historical position and its domain data are immutable.
+    fixed_expected={**before,"coverage":{**old_coverage,"history":{**old_coverage["history"],"lastCommitSeq":later_tip}}}
+    require(fixed==fixed_expected and point["commitSeq"]<=old_tip<=later_tip and
+            fixed["readPoint"]["branchId"]==scope["branchId"]==point["branchId"] and
+            fixed["readPoint"]["commitSeq"]==point["commitSeq"]<receipt["commitSeq"]<=live["readPoint"]["commitSeq"] and
+            live["readPoint"]["branchId"]==scope["branchId"] and
+            before["data"]["entity"]["id"]==live["data"]["entity"]["id"]==ref["id"] and
+            before["data"]["entity"]["title"]!=live["data"]["entity"]["title"]==command["args"]["title"],
+            "neighbor did not advance exclusively in the live projection")
+    physical=complete["physicalRequests"]
+    require(len(physical)==2 and call["physicalRequestSha256"]==physical[-1]["bodySha256"] and
+            physical[0]["ordinal"]<physical[1]["ordinal"], "keeper mutation was not acknowledged by the next real model request")
+    attempts=set()
+    reserve={"money":{"currency":"XTS","minorUnits":512},"tokens":320,"wallTimeMs":None}
+    settled={"money":{"currency":"XTS","minorUnits":37},"tokens":22,"wallTimeMs":None}
+    for event in physical:
+        require(len(event["committedReserves"])==1,"keeper physical POST lacks its unique committed reserve")
+        hold,wire=event["committedReserves"][0],event["wireEndpoint"]
+        require(hold["body_digest"]==event["bodySha256"]==wire["sha256"] and re.fullmatch("[0-9a-f]{64}",wire["sha256"]) and
+                hold["run_id"]==keeper["runId"] and hold["turn_attempt"]==keeper["attemptId"] and
+                hold["session_id"]==keeper["nativeSessionId"] and "native:"+hold["thread_id"]==audit["actorRef"] and
+                hold["branch"]==scope["branchId"] and hold["work_order_id"]==granted["keeperWorkOrder"] and
+                hold["attempt"] not in attempts and hold["settlement"] is None,
+                "paid POST belongs to a different thread, run, session, attempt, order or branch")
+        attempts.add(hold["attempt"])
+        require(hold["instance_id"]==profile["instanceId"] and hold["model"]==profile["selection"] and
+                hold["model_id"]=="t3."+digest([profile["instanceId"],profile["selection"]]) and
+                hold["endpoint"]==profile["baseUrl"]+"/chat/completions" and wire["port"]==profile["port"] and
+                wire["providerId"]==profile["providerId"] and wire["acceptedOrdinal"]==event["ordinal"] and
+                [hold["input_rate"],hold["output_rate"],hold["max_input"],hold["max_output"]]==[1,4,256,64] and
+                json.loads(hold["amount"])==reserve and event["outcome"]=="settled" and event["settledUsage"]==[17,5] and
+                event["settledAmount"]==settled and hold["rev"]<event["settledRevision"],
+                "keeper used a different registered model, price, wire destination or settled amount")
+    return {"operation":audit["operation"], "channel":audit["channel"], "status":receipt["status"],
+            "physicalRequests":len(physical), "liveTitle":live["data"]["entity"]["title"],
+            "totalChargedMinorUnits":sum(event["settledAmount"]["money"]["minorUnits"] for event in physical)}
+
+
 def normalized_terminal(rows, operations):
     final = one(rows, "phase", "physical-scoped-advisor-experiment")
     accepted = final["acceptedBranchResults"]
@@ -216,10 +302,15 @@ def compare(inputs, fixture, *, runtime_sha256=None, generation=None):
             witnessed = one(rows,"phase","research-portable-checkpoint")
             require(witnessed["receipt"] == ops["S02"]["response"] and witnessed["readPoint"] ==
                     ops["S02"]["request"]["args"]["fromReadPoint"], "research checkpoint points to another cut or publication")
+        native_steps=item["observedNativeSteps"]={}
+        guardian=[r for r in rows if r.get("phase")=="neighbor-advanced-after-research-cut"]
+        if guardian and "S02" in ops and "durableReceipt" in guardian[0]:
+            native_steps["S03"]=normalized_keeper(rows,ops["S02"])
         item["pendingOwnerSteps"] = sorted(required.keys()-ops.keys())
         if "S02" in ops:
             scope_ids[variant] = digest(ops["S02"]["request"]["scope"])
-        if data.get("schema") == "sobol.h2.installed-experiment.v1" and not item["pendingOwnerSteps"]:
+        if (data.get("schema") == "sobol.h2.installed-experiment.v1" and not item["pendingOwnerSteps"]
+                and "S03" in native_steps):
             normalized[variant] = normalized_terminal(rows,ops)
         else:
             item["terminal"] = "incomplete"
@@ -230,6 +321,9 @@ def compare(inputs, fixture, *, runtime_sha256=None, generation=None):
     for step_id in required:
         present=[world["observedSteps"][step_id] for world in report["worlds"].values() if step_id in world["observedSteps"]]
         require(not present or all(out==present[0] for out in present),"owner operation outcomes diverge at "+step_id)
+    observed_keepers=[w["observedNativeSteps"]["S03"] for w in report["worlds"].values() if "S03" in w["observedNativeSteps"]]
+    require(not observed_keepers or all(value==observed_keepers[0] for value in observed_keepers),
+            "the paid keeper action differs across experiment worlds")
     if len(normalized) != len(VARIANTS):
         report["reason"]="the three worlds have not completed the installed scenario"
         return report

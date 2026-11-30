@@ -87,6 +87,7 @@ class NativeOfficeActor:
         self.serial = threading.Lock()
         self.inflight = None
         self.failure = None
+        self.retain_paid_tool_result = False
         self.calls = []
         self.grants = []
         self.binding = {}
@@ -180,6 +181,8 @@ class NativeOfficeActor:
                             if current.guard is not None:
                                 evidence["guardScope"] = current.guard
                                 evidence["expected"] = current.actual_request["expected"]
+                        if self.retain_paid_tool_result and current.guard is not None:
+                            evidence["modelRoleToolContent"] = content
                         current.value = value
                         evidence["resultSha256"] = hashlib.sha256(canonical(value)).hexdigest()
                 self.calls.append(evidence)
@@ -264,6 +267,7 @@ def native_office_actor(args, origin, bootstrap, database, witness, current_scop
     if physical_witness is not None and (physical_witness.work_order != order or physical_witness.provider is not witness
                                          or physical_witness.database != database):
         raise ValueError("physical receiver belongs to a different work order or installation")
+    actor.retain_paid_tool_result = physical_witness is not None
     witness.routes[order] = physical_witness.receive(actor.answer) if physical_witness is not None else actor.answer
     try:
         activation = start()
