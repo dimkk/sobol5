@@ -82,12 +82,14 @@ def save_asset(release_id, path, expected):
 
 
 def main():
-    items = json.loads(Path(__file__).with_name("inventory.json").read_text())
+    inventory_path = Path(__file__).with_name("inventory.json")
+    request_id = digest(inventory_path)[:16]
+    items = json.loads(inventory_path.read_text())
     release_id = draft_id()
     print(f"unpublished_draft_id {release_id}", flush=True)
     with tempfile.TemporaryDirectory() as t:
         root = Path(t)
-        receipts = root / "raw-action-receipts.zip"
+        receipts = root / f"raw-action-receipts-{request_id}.zip"
         with zipfile.ZipFile(receipts, "w", compression=zipfile.ZIP_STORED) as packed:
             for item in items:
                 meta = api(f"{API}/actions/artifacts/{item['id']}")
@@ -110,7 +112,7 @@ def main():
                         packed.writestr(zipfile.ZipInfo(path.name, date_time=(2026, 11, 30, 0, 0, 0)), f.read())
                     item["memberInReceiptPack"] = path.name
                 path.unlink()
-        manifest = root / "verified-inventory.json"
+        manifest = root / f"verified-inventory-{request_id}.json"
         manifest.write_text(json.dumps({"status": "HOLD", "archiveDraftId": release_id,
                             "receiptPackAssetId": save_asset(release_id, receipts, digest(receipts)),
                             "receiptPackSha256": digest(receipts), "artifacts": items}, indent=2) + "\n")
