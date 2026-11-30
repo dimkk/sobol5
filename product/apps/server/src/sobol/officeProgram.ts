@@ -1,3 +1,4 @@
+import {requestAcceptance,recordAcceptance} from "./officeAcceptance.ts";
 import {editOffice,editOperations} from "./officeEdits.ts";
 import {publishNative} from "./officeNativeHistory.ts";
 import {createHash,randomUUID} from "node:crypto";
@@ -31,7 +32,9 @@ function* bootstrap(actor:Actor,intent:Intent):Program<Change>{
   return {scope:{organizationId:org,branchId:branch,rootId:null,extent:"subtree"},rev:Number(pause.at),
     kind:"organization",id:org,key:org,digest:null,event:"entity.changed",phase:"paused"};
 }
-function* mutate(op:SobolOperation,intent:Intent,g:Graph,scope:Scope):Program<Change>{
+function* mutate(op:SobolOperation,intent:Intent,g:Graph,scope:Scope,actor:Actor):Program<Change>{
+  if(op==="acceptance.request")return yield* requestAcceptance(g,scope,intent.args as SobolInput<"acceptance.request">["args"]);
+  if(op==="acceptance.record")return yield* recordAcceptance(actor,g,scope,intent.args as SobolInput<"acceptance.record">["args"]);
   if(editOperations.has(op))return yield* editOffice(op,intent.args,g,scope);
   const root=keyOf(g,scope.rootId);
   if(op==="scope.pause"){
@@ -118,7 +121,7 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
     if(current && intent.expected.branchRevision!==current.branchRevision)fail("STALE_REVISION","Branch revision changed.");
     if(current && intent.expected.activationGeneration!==current.activationGeneration)fail("GENERATION_CHANGED","Activation generation changed.");
     if(!available.has(op))fail("UNSUPPORTED_CAPABILITY","No qualified handler for this operation.");
-    result=op==="organization.create"?yield* bootstrap(actor,intent):yield* mutate(op,intent,g!,scope!);
+    result=op==="organization.create"?yield* bootstrap(actor,intent):yield* mutate(op,intent,g!,scope!,actor);
   }catch(e){
     if(!(e instanceof OfficeFault))throw e;
     yield* rows("ROLLBACK TO office_transition");fault=e;

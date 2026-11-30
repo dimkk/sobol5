@@ -1,10 +1,12 @@
+import {acceptanceView,artifactView,orderEvidence,criteriaVersion} from "./officeAcceptance.ts";
+import type {SobolInput} from "@t3tools/contracts/sobol-office";
 import {editOperations,metadata} from "./officeEdits.ts";
 import {createHmac,randomBytes,randomUUID,timingSafeEqual} from "node:crypto";
 import {sobolOperations,sobolOperation,type SobolOperation} from "@t3tools/contracts/sobol-office";
 import {historicalOrgGraph,instanceId,type Graph,type OrgRow} from "./orgTime.ts";
 import {authorize,contains,fail,hash,keyOf,OfficeFault,rows,type Actor,type Program,type Scope} from "./officeAuthority.ts";
 
-export const available=new Set<SobolOperation>([...editOperations,"plan.get","dependencies.list","organization.create","workOrder.create","scope.pause",
+export const available=new Set<SobolOperation>(["acceptance.request","acceptance.record","acceptance.get","artifact.get",...editOperations,"plan.get","dependencies.list","organization.create","workOrder.create","scope.pause",
   "organization.get","entity.get","operation.get","workOrders.list","branches.list","capabilities.get","events.read"]);
 const epoch=randomUUID(), secret=randomBytes(32);
 type Point={mode:"live"}|{mode:"at";branchId:string;commitSeq:number}|{mode:"time";branchId:string;recordedAt:string};
@@ -44,19 +46,22 @@ function entitySummary(g:Graph,e:Entity,visible:Set<string>){
     title:f?.title??Array.from(e.text||e.key).slice(0,160).join(""),executionState:f?.inactive?"idle":paused?"paused":"unknown",
     stateEvidenceRef:null,modelId:e.model??null,runtimeId:null,nativeSessionId:null,activeWorkOrderId:null};
 }
-function orderSummary(g:Graph,e:Entity,visible:Set<string>){
-  const f=authored(e);
-  if(!f?.criteriaRef) return null;
+function* orderSummary(g:Graph,e:Entity,visible:Set<string>,scope:Scope){
+  const f=authored(e)??{};
   const item=entitySummary(g,e,visible);
   const assigned=e.links.find(l=>l.rel==="assigned"&&!l.external&&visible.has(l.to));
   const parent=e.parent&&visible.has(e.parent)?g.nodes.get(e.parent):null;
-  const criterion=[...g.nodes.values()].find(c=>c.kind==="criteria" && authored(c)?.criteriaRef?.id===f.criteriaRef.id
+  const criterion=[...g.nodes.values()].find(c=>c.kind==="criteria" && f.criteriaRef && authored(c)?.criteriaRef?.id===f.criteriaRef.id
     && authored(c)?.criteriaRef?.digest===f.criteriaRef.digest && authored(c)?.criteriaRef?.revision===f.criteriaRef.revision);
-  const criteriaRef=criterion?{...f.criteriaRef,id:instanceId(g.namespace,criterion.key)}:f.criteriaRef;
+  const pinned=[...g.nodes.values()].filter(c=>c.kind==="criteria"&&c.parent===e.key&&visible.has(c.key)&&c.refs.some(r=>r.kind==="criteria"));
+  const criteriaRef=criterion&&visible.has(criterion.key)?{...f.criteriaRef,id:instanceId(g.namespace,criterion.key)}:
+    f.criteriaRef ?? (pinned.length===1?yield* criteriaVersion(g,pinned[0]!):null);
+  if(!criteriaRef) return fail("HISTORY_UNAVAILABLE","Retained criteria version is unavailable.");
+  const evidence=yield* orderEvidence(g,scope,e,visible);
   const plan=[...g.nodes.values()].find(n=>n.parent===e.key && n.kind==="plan" && visible.has(n.key) && authored(n)?.version);
   return {id:item.id,originId:item.originId,title:item.title,assigneeId:assigned?instanceId(g.namespace,assigned.to):null,
-    parentWorkOrderId:parent?.kind==="order"?instanceId(g.namespace,parent.key):null,status:item.executionState,priority:f.priority,criteriaRef,
-    planRef:plan?{id:instanceId(g.namespace,plan.key),digest:"sha256:"+hash(plan)}:null,resultRefs:[],acceptanceState:"none"};
+    parentWorkOrderId:parent?.kind==="order"?instanceId(g.namespace,parent.key):null,status:item.executionState,priority:f.priority??"normal",criteriaRef,
+    planRef:plan?{id:instanceId(g.namespace,plan.key),digest:"sha256:"+hash(plan)}:null,...evidence};
 }
 export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:OrgRow,live:Graph,policy:number):Program<unknown>{
   const {scope,readPoint,args}=req;
@@ -89,6 +94,8 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
     reason:"Runtime metrics are unavailable at this cut.",sinceCommitSeq:null,untilCommitSeq:null},...(nativeGap?[{layer:"timestamps",reason:"Native writes retain revisions but have no original transaction timestamps; the position names a later coherent observation.",sinceCommitSeq:null,untilCommitSeq:Number(unmapped!.last)}]:[])]};
   const paginate=<T>(all:T[])=>makePage(all,cursor?.index??0,req.page?.limit??50,ctx,cut);
   const reply=(data:unknown)=>({readPoint:pos,coverage,data});
+  if(op==="acceptance.get")return reply(yield* acceptanceView(g,scope,args as SobolInput<"acceptance.get">["args"]));
+  if(op==="artifact.get")return reply(yield* artifactView(g,scope,args as SobolInput<"artifact.get">["args"],visible));
   if(op==="organization.get"){
     const entities=selected.filter(e=>args.includeInactive!==false||!authored(e)?.inactive).map(e=>entitySummary(g,e,visible));
     const page=paginate(entities), advisor=branch.advisor?String(branch.advisor):null;
@@ -99,7 +106,7 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
   if(op==="entity.get"){
     const e=selected.find(n=>instanceId(g.namespace,n.key)===args.entityId);
     if(!e)fail("NOT_FOUND","Entity is unavailable.");
-    return reply({entity:entitySummary(g,e,visible),workOrder:e.kind==="order"?orderSummary(g,e,visible):null,
+    return reply({entity:entitySummary(g,e,visible),workOrder:e.kind==="order"?yield* orderSummary(g,e,visible,scope):null,
       metrics:{spent:null,reserved:null,tokens:null,elapsedMs:null,coverage:"unavailable",measuredThroughCommitSeq:cut},
       links:[],checkpointRefs:[]});
   }
@@ -126,8 +133,8 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
     return {...reply({items:p.items}),page:p.page};
   }
   if(op==="workOrders.list"){
-    const orders=selected.filter(e=>e.kind==="order").map(e=>orderSummary(g,e,visible));
-    if(orders.some(o=>o===null))fail("HISTORY_UNAVAILABLE","An order has no retained versioned criteria.");
+    const orders=[];
+    for(const e of selected)if(e.kind==="order")orders.push(yield* orderSummary(g,e,visible,scope));
     const p=paginate(orders.filter(o=>o&&(args.assigneeId===undefined||o.assigneeId===args.assigneeId)
       &&(args.parentWorkOrderId===undefined||o.parentWorkOrderId===args.parentWorkOrderId)
       &&(!Array.isArray(args.statuses)||args.statuses.includes(o.status))));
