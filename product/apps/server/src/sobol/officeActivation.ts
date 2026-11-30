@@ -1,7 +1,7 @@
 import { assertOfficeHostCanRun } from "./officeHostAuthority.ts";
 import { randomUUID } from "node:crypto";
 import { sobolOperation } from "@t3tools/contracts/sobol-office";
-import { historicalOrgGraph, instanceId, officeConfiguration, officeEntityModel, orgProgram, type Graph, type OrgRow } from "./orgTime.ts";
+import { historicalOrgGraph, instanceId, officeConfiguration, officeEntityModel, orgAdmissionProgram, orgProgram, type Graph, type OrgRow } from "./orgTime.ts";
 import { authorize, contains, fail, hash, identify, keyOf, rows, type Actor, type OfficeCaller, type Program, type Scope } from "./officeAuthority.ts";
 import { nativeSelectionId } from "./nativeModelSelection.ts";
 import { permittedModelIds, type ModelCatalog } from "./officeModels.ts";
@@ -50,11 +50,19 @@ export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{request
       fail("CRITERIA_CHANGED","This work order has no retained draft and acceptance criteria.");
     const needsWorkspace = [...g.nodes.values()].some(child => child.kind === "workspace" && contains(g,e.key,child.key));
     if (needsWorkspace) fail("ASSET_CLOSURE_INCOMPLETE","The isolated workspace for this order has not been materialized.");
-    const prompt = JSON.stringify({workOrderId:physical,title:fields.title,description:fields.description,criteria:fields.criteriaRef,
+    const criterion = [...g.nodes.values()].find(item => {
+      if(item.kind!=="criteria" || !item.text?.startsWith('{"officeV1":'))return false;
+      const content=JSON.parse(item.text).officeV1;
+      return content.criteriaRef?.id===fields.criteriaRef.id && content.criteriaRef.digest===fields.criteriaRef.digest
+        && content.criteriaRef.revision===fields.criteriaRef.revision && content.draft && "sha256:"+hash(content.draft)===fields.criteriaRef.digest;
+    });
+    if(!criterion)fail("CRITERIA_CHANGED","No matching retained acceptance criteria are available.");
+    const prompt = JSON.stringify({workOrderId:physical,title:fields.title,description:fields.description,
+      criteria:{...fields.criteriaRef,id:instanceId(g.namespace,criterion.key),draft:JSON.parse(criterion.text!).officeV1.draft},
       ...(strategy?{strategy}:{})});
-    yield* rows(`INSERT INTO sobol_control_native_orders(thread,activation,order_id,order_key,project,model_id,instance,model,title,prompt,create_id,dispatch_id,message)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,randomUUID(),operationId,physical,e.key,String(project.project_id),modelId,
-      selection.instanceId,selection.model,String(fields.title),prompt,randomUUID(),randomUUID(),randomUUID());
+    yield* rows(`INSERT INTO sobol_control_native_orders(thread,activation,order_id,order_key,project,model_id,instance,model,title,prompt,create_id,dispatch_id,message,stop_id)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,randomUUID(),operationId,physical,e.key,String(project.project_id),modelId,
+      selection.instanceId,selection.model,String(fields.title),prompt,randomUUID(),randomUUID(),randomUUID(),randomUUID());
   }
   return {scope,rev:g.at,kind:"scope",id:scope.rootId??g.branch,key:root,digest:null,event:"operation.changed",phase:"preparing" as const,status:"accepted" as const};
 }
@@ -63,6 +71,8 @@ export function* assertActivationAuthority(a:OrgRow,g:Graph) {
   yield* assertOfficeHostCanRun(g.branch);
   const scope=activationScope(a,g);
   const [branch]=yield* rows("SELECT * FROM sobol_control_branches WHERE branch=?",g.branch);
+  const [authority]=yield* rows("SELECT policy FROM sobol_control_authority WHERE singleton=1");
+  if (!authority || authority.policy!==a.policy) fail("POLICY_CHANGED","The launch policy changed.");
   const actor=yield* identify(JSON.parse(String(a.caller)));
   if (!branch || actor.principal!==a.principal || !actor.write) fail("BINDING_STALE","The issuing authority expired.");
   yield* authorize(actor,branch,scope,sobolOperation("scope.resume")!.neededPermission,g);
@@ -72,11 +82,26 @@ export function* assertActivationAuthority(a:OrgRow,g:Graph) {
 
 export function* cancelOfficeActivations(g:Graph, scope:Scope) {
   const root=keyOf(g,scope.rootId);
+  if (!(yield* rows("SELECT 1 FROM sqlite_schema WHERE name='sobol_control_activations'")).length) return;
   const active=yield* rows("SELECT * FROM sobol_control_activations WHERE branch=? AND status IN ('preparing','ready','running')",g.branch);
   for (const a of active) {
     const old = a.root === null ? null : String(a.root);
-    if (contains(g,root,old) || contains(g,old,root)) yield* recordActivation(a,"cancelled","PAUSED");
+    if (contains(g,root,old) || contains(g,old,root)) {
+      if(a.status==="running")yield* rows("UPDATE sobol_control_activations SET status='cancelled',reason='PAUSED' WHERE id=?",String(a.id));
+      else yield* recordActivation(a,"cancelled","PAUSED");
+    }
   }
+}
+
+export function* failPendingActivation(a:OrgRow,reason:string){
+  if(a.status!=="preparing" && a.status!=="ready")return;
+  if(a.status==="ready"){
+    const g=yield* historicalOrgGraph(String(a.branch));
+    yield* orgProgram({op:"pause",branch:g.branch,root:a.root,scope:a.extent,request:"stop."+String(a.id),expected:g.at});
+    yield* rows("UPDATE sobol_control_branches SET generation=generation+1 WHERE branch=?",g.branch);
+    yield* rows("DELETE FROM sobol_control_pending WHERE branch=?",g.branch);
+  }
+  yield* recordActivation(a,"failed",reason);
 }
 
 export function* recordActivation(a:OrgRow,status:"ready"|"running"|"failed"|"cancelled",reason?:string) {
@@ -92,8 +117,10 @@ export function* recordActivation(a:OrgRow,status:"ready"|"running"|"failed"|"ca
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?) RETURNING seq`,g.branch,g.at,Number(branch!.generation),Number(base.policy),stamp,String(a.principal),
     event,event,String(base.digest),"scope.resume",a.root===null?null:String(a.root),status==="running"?"scope.resumed":"operation.changed");
   const seq=Number(ins!.seq), failed=status==="failed"||status==="cancelled";
-  const receipt={...initial,commitSeq:seq,branchRevision:g.at,status:failed?"failed":status==="running"?"succeeded":"running",
-    phase:failed?null:status,error:failed?{code:reason??"TEMPORARILY_UNAVAILABLE",detail:"Native activation did not complete.",retryable:false,current:null,evidenceRef:null}:null,
+  const affected=failed && (yield* rows("SELECT 1 FROM sobol_control_native_orders WHERE activation=? AND attempt IS NOT NULL LIMIT 1",String(a.id))).length>0;
+  const receipt={...initial,commitSeq:seq,branchRevision:g.at,status:affected?"unknown":failed?"failed":status==="running"?"succeeded":"running",
+    nextAction:affected?{kind:"reconcile",detail:"A native attempt already crossed admission. Reconcile its observed final outcome.",operationId:String(a.id),retryAfterMs:null}:null,
+    phase:affected?"reconciling":failed?null:status,error:failed?{code:affected?"EXTERNAL_EFFECT_UNRESOLVED":reason??"TEMPORARILY_UNAVAILABLE",detail:"Native activation did not complete.",retryable:false,current:null,evidenceRef:null}:null,
     resultRef:failed?null:{kind:"scope",id:scope.rootId??g.branch,scope,commitSeq:seq,branchRevision:g.at,digest:null}};
   yield* rows("UPDATE sobol_control_commits SET receipt=? WHERE seq=?",JSON.stringify(receipt),seq);
   yield* rows("INSERT INTO sobol_control_activation_receipts VALUES(?,?,?)",String(a.id),seq,JSON.stringify(receipt));
@@ -104,4 +131,34 @@ export function* activationReceipt(original:string,cut=Number.MAX_SAFE_INTEGER) 
   if (r.audit?.operation!=="scope.resume") return r;
   const [latest]=yield* rows("SELECT receipt FROM sobol_control_activation_receipts WHERE operation=? AND seq<=? ORDER BY seq DESC LIMIT 1",r.operationId,cut);
   return latest ? JSON.parse(String(latest.receipt)) : r;
+}
+
+export function* readActivation(id:string, catalog:ModelCatalog):Program<{a:OrgRow;jobs:OrgRow[]}|null> {
+  const [a]=yield* rows("SELECT * FROM sobol_control_activations WHERE id=?",id);
+  if (!a || !["preparing","ready"].includes(String(a.status))) return null;
+  if(a.status==="ready" && (yield* rows("SELECT 1 FROM sobol_control_native_orders WHERE activation=? AND settled=0 AND (submitted=1 OR attempt IS NOT NULL) LIMIT 1",id)).length)return null;
+  const g=yield* historicalOrgGraph(String(a.branch));
+  const {actor,branch,scope}=yield* assertActivationAuthority(a,g);
+  if(a.status==="preparing" && (a.generation!==branch.generation || a.revision!==g.at)) fail("GENERATION_CHANGED","Preparation was superseded.");
+  const allowed=yield* permittedModelIds(actor,branch,scope,g,catalog);
+  const jobs=yield* rows("SELECT * FROM sobol_control_native_orders WHERE activation=? ORDER BY thread",id);
+  for (const j of jobs) {
+    const model=catalog.get(String(j.model_id));
+    if (!allowed.includes(String(j.model_id)) || model?.instanceId!==j.instance || model.model!==j.model)
+      fail("MODEL_NOT_ALLOWED","The native instance or selected model is unavailable.");
+  }
+  return {a,jobs};
+}
+
+export function* releasePreparedActivation(id:string,catalog:ModelCatalog):Program<void>{
+  const batch=yield* readActivation(id,catalog);
+  if(!batch || batch.a.status!=="preparing")return;
+  if(batch.jobs.some(j=>!j.prepared))fail("TEMPORARILY_UNAVAILABLE","Native threads are still being prepared.");
+  const a=batch.a,branch=String(a.branch);
+  yield* orgProgram({op:"resume",branch,root:a.root,scope:a.extent,request:"h2."+id,expected:a.revision,fenceAt:a.revision});
+  for(const j of batch.jobs)if(!(yield* orgAdmissionProgram(String(j.order_id))).allowed)
+    fail("PAUSED","A native order remains fenced.");
+  yield* rows("UPDATE sobol_control_branches SET generation=generation+1 WHERE branch=?",branch);
+  yield* rows("DELETE FROM sobol_control_pending WHERE branch=?",branch);
+  yield* recordActivation(a,"ready");
 }

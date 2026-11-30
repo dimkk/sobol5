@@ -478,7 +478,11 @@ const layerBase: Layer.Layer<
         const changedRuns = new Set(storedEvents.flatMap(({event}) =>
           event.type === "run.updated" || event.type === "provider-turn.updated" ? [event.threadId] : [],
         ));
-        for (const thread of changedRuns) yield* execute(sql, settleOfficeNativeUsage(thread));
+        for (const thread of changedRuns) {
+          const next=yield* execute(sql, settleOfficeNativeUsage(thread));
+          if (next) yield* effectOutbox.enqueue([{id:"sobol.activate.after."+thread,threadId:ThreadId.make(next.thread),
+            commandId:CommandId.make(next.operation),request:{type:"sobol.scope.activate",operationId:next.operation}}]);
+        }
         const sequence = storedEvents.at(-1)?.sequence;
         if (sequence !== undefined) {
           const batch = yield* CurrentProviderBatch;

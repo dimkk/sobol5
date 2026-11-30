@@ -165,9 +165,10 @@ export const layerExecutor: Layer.Layer<
       execute: Effect.fn("OrchestrationEffectExecutorV2.execute")(function (effect, options) {
         const willRetry = options?.willRetry ?? false;
         switch (effect.request.type) {
+          case "sobol.scope.stop":
           case "sobol.scope.activate": {
             const job = effect.request;
-            const activation = Option.isSome(office) ? office.value.run(job.operationId, willRetry)
+            const activation = Option.isSome(office) ? (job.type==="sobol.scope.activate" ? office.value.run(job.operationId, willRetry) : office.value.stop(effect.threadId,job.run,effect.commandId))
               : Effect.fail(new Error("Missing native Office activation runtime"));
             return activation.pipe(Effect.mapError(cause => new OrchestrationEffectExecutionError({
               effectId:effect.id,effectType:job.type,cause,

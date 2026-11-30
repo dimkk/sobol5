@@ -1,6 +1,6 @@
 import { assertOfficeHostCanRun } from "./officeHostAuthority.ts";
 import { historicalOrgGraph, orgAdmissionProgram } from "./orgTime.ts";
-import { assertActivationAuthority, recordActivation } from "./officeActivation.ts";
+import { assertActivationAuthority, failPendingActivation, recordActivation } from "./officeActivation.ts";
 import { fail, rows, type Actor, type Program } from "./officeAuthority.ts";
 import { chargeOfficeAttempt } from "./officeBudget.ts";
 import { nativeSelectionId } from "./nativeModelSelection.ts";
@@ -78,10 +78,17 @@ export function* nativeOwnerProvisioningActor(thread:string,instance:string,prov
   return job ? yield* nativeOfficeActor(thread,instance,String(job.credential_id)) : undefined;
 }
 
-export function* settleOfficeNativeUsage(thread:string):Program<void>{
+export function* settleOfficeNativeUsage(thread:string):Program<{operation:string;thread:string}|undefined>{
   if(!(yield* tableInstalled()))return;
-  const [owned]=yield* rows("SELECT 1 FROM sobol_control_native_orders WHERE thread=? AND settled=0 AND attempt IS NOT NULL",thread);
+  const [owned]=yield* rows("SELECT activation,message,attempt FROM sobol_control_native_orders WHERE thread=? AND settled=0",thread);
   if(!owned)return;
+  if(!owned.attempt){
+    const [failure]=yield* rows(`SELECT r.status FROM orchestration_v2_projection_runs r WHERE r.thread_id=?
+      AND json_extract(r.payload_json,'$.userMessageId')=? AND r.status IN ('failed','cancelled','interrupted','rolled_back') LIMIT 1`,thread,String(owned.message));
+    const [a]=failure ? yield* rows("SELECT * FROM sobol_control_activations WHERE id=?",String(owned.activation)) : [];
+    if(a)yield* failPendingActivation(a,"TEMPORARILY_UNAVAILABLE");
+    return;
+  }
   const [job]=yield* rows(`SELECT j.order_id,j.attempt,j.thread FROM sobol_control_native_orders j
     JOIN orchestration_v2_projection_runs r ON r.run_id=j.run AND r.thread_id=j.thread AND r.status IN ('completed','failed','interrupted','cancelled')
     WHERE j.thread=? AND j.attempt IS NOT NULL AND j.settled=0`,thread);
@@ -94,4 +101,6 @@ export function* settleOfficeNativeUsage(thread:string):Program<void>{
   const input=turns.reduce((total,t)=>total+Number(t.input),0), output=turns.reduce((total,t)=>total+Number(t.output),0);
   yield* chargeOfficeAttempt(String(job.order_id),String(job.attempt),"settle",input,output);
   yield* rows("UPDATE sobol_control_native_orders SET settled=1 WHERE thread=? AND settled=0",thread);
+  const [next]=yield* rows(`SELECT j.thread FROM sobol_control_native_orders j JOIN sobol_control_activations a ON a.id=j.activation AND a.status=\'ready\' WHERE j.activation=? AND j.settled=0 AND j.attempt IS NULL ORDER BY j.thread LIMIT 1`,String(owned.activation));
+  return next ? {operation:String(owned.activation),thread:String(next.thread)} : undefined;
 }

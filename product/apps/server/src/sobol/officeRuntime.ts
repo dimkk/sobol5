@@ -39,8 +39,19 @@ export function officeRequest(sql:SqlClient.SqlClient, caller:OfficeCaller, oper
         if(job)yield* outbox.enqueue([{id:"sobol.activate."+result.operationId,commandId:CommandId.make(result.operationId),
           threadId:ThreadId.make(job.thread),request:{type:"sobol.scope.activate",operationId:result.operationId}}]);
       }
+      if(operation==="scope.pause" && result && typeof result==="object" && "status" in result && result.status==="succeeded"){
+        const branch=(result as {resultRef:{scope:{branchId:string}}}).resultRef.scope.branchId;
+        const jobs=yield* sql<{thread:string,run:string,stop_id:string}>`SELECT j.thread,j.run,j.stop_id FROM sobol_control_native_orders j
+          JOIN sobol_control_activations a ON a.id=j.activation AND a.status='cancelled'
+          JOIN orchestration_v2_projection_runs r ON r.thread_id=j.thread AND r.run_id=j.run
+            AND r.status IN ('preparing','queued','starting','waiting','running')
+          WHERE a.branch=${branch} AND j.stop_id IS NOT NULL AND j.attempt IS NOT NULL`;
+        if(jobs.length && !outbox)return yield* Effect.fail("TEMPORARILY_UNAVAILABLE");
+        if(outbox)yield* outbox.enqueue(jobs.map(job=>({id:"sobol.stop."+job.stop_id,commandId:CommandId.make(job.stop_id),
+          threadId:ThreadId.make(job.thread),request:{type:"sobol.scope.stop" as const,run:job.run}})));
+      }
       return result;
-    })).pipe(Effect.tap(()=>operation==="scope.resume" && outbox ? outbox.notifyAvailable() : Effect.void));
+    })).pipe(Effect.tap(()=>(operation==="scope.resume"||operation==="scope.pause") && outbox ? outbox.notifyAvailable() : Effect.void));
   });
   return sobolOperation(operation)?.kind === 'mutation' ? response.pipe(Effect.tap(() => Effect.sync(notifyOfficeCommit))) : response;
 }
