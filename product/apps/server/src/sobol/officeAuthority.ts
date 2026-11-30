@@ -1,0 +1,64 @@
+import {createHash} from "node:crypto";
+import {canonical,instanceId,type OrgQuery,type OrgRow,type Graph} from "./orgTime.ts";
+
+export type OfficeCaller = {channel:"office"|"mcp";sessionId:string}
+  | {channel:"mcp";threadId:string;providerInstanceId:string;providerSessionId:string};
+export type Program<T> = Generator<OrgQuery,T,OrgRow[]>;
+export type Scope = {organizationId:string;branchId:string;rootId:string|null;extent:"self"|"subtree"};
+export type Actor = {principal:string;owner:boolean;epoch:number};
+export class OfficeFault extends Error {
+  readonly code:string;
+  constructor(code:string,detail:string){super(detail);this.code=code;}
+}
+export function fail(code:string,detail:string):never{throw new OfficeFault(code,detail);}
+export const hash=(value:unknown)=>createHash("sha256").update(canonical(value)).digest("hex");
+export function* rows(sql:string,...params:(string|number|null)[]):Program<OrgRow[]>{return yield {sql,params};}
+export function* identify(caller:OfficeCaller):Program<Actor>{
+  if ("sessionId" in caller) {
+    const [row]=yield* rows(`SELECT subject,scopes FROM auth_sessions WHERE session_id=?
+      AND revoked_at IS NULL AND julianday(expires_at)>julianday('now')`,caller.sessionId);
+    if(!row) fail("UNAUTHENTICATED","Native session expired or revoked.");
+    const owner=["desktop-bootstrap","administrative-bootstrap"].includes(String(row.subject))
+      && JSON.parse(String(row.scopes)).includes("access:write");
+    return {owner,epoch:0,principal:owner?"installation-owner":"session:"+hash(caller.sessionId)};
+  }
+  const [b]=yield* rows(`SELECT b.command_digest,b.generation FROM sobol_bindings b
+    JOIN orchestration_v2_projection_threads t ON t.thread_id=b.thread_id AND t.archived_at IS NULL
+      AND t.deleted_at IS NULL AND t.active_provider_thread_id=b.provider_thread_id
+    JOIN orchestration_v2_projection_runs r ON r.run_id=b.run_id AND r.thread_id=b.thread_id AND r.status='running'
+    JOIN orchestration_v2_projection_run_attempts a ON a.run_id=r.run_id AND a.attempt_id=b.attempt_id
+      AND a.attempt_id=json_extract(r.payload_json,'$.activeAttemptId') AND a.thread_id=b.thread_id
+      AND a.provider_thread_id=b.provider_thread_id AND a.status='running'
+    JOIN orchestration_v2_projection_provider_threads p ON p.provider_thread_id=b.provider_thread_id
+      AND p.thread_id=b.thread_id AND p.status='active' AND p.owner_node_id IS NULL
+      AND json_extract(p.payload_json,'$.providerInstanceId')=b.provider_instance_id
+      AND json_extract(p.payload_json,'$.nativeThreadRef.strength')='strong'
+      AND json_extract(p.payload_json,'$.nativeThreadRef.nativeId')=b.native_session_id
+    WHERE b.thread_id=? AND b.native_session_id=? AND b.provider_instance_id=?`,
+    caller.threadId,caller.providerSessionId,caller.providerInstanceId);
+  if(!b) fail("BINDING_STALE","No current native provider binding.");
+  return {owner:false,epoch:Number(b.generation),principal:"binding:"+String(b.command_digest)};
+}
+export function keyOf(graph:Graph,id:string|null):string|null{
+  if(id===null)return null;
+  for(const key of graph.nodes.keys())if(instanceId(graph.namespace,key)===id)return key;
+  return fail("NOT_FOUND","Entity is unavailable.");
+}
+export function contains(graph:Graph,root:string|null,subject:string|null){
+  if(root===null)return true;
+  let cursor=subject;
+  while(cursor!==null){
+    if(root===cursor)return true;
+    cursor=graph.nodes.get(cursor)?.parent??null;
+  }
+  return false;
+}
+export function* authorize(actor:Actor,branch:OrgRow,scope:Scope,permission:string,g:Graph):Program<void>{
+  if(scope.organizationId!==branch.org)fail("FORBIDDEN","Scope is unavailable.");
+  if(actor.owner && actor.principal===branch.creator){keyOf(g,scope.rootId);return;}
+  const grants=yield* rows("SELECT root FROM sobol_control_grants WHERE principal=? AND branch=? AND epoch=? AND permission=?",
+    actor.principal,scope.branchId,actor.epoch,permission);
+  if(!grants.length)fail("FORBIDDEN","Permission is unavailable.");
+  const key=keyOf(g,scope.rootId);
+  if(!grants.some(grant=>contains(g,grant.root===""?null:String(grant.root),key)))fail("FORBIDDEN","Permission is unavailable.");
+}

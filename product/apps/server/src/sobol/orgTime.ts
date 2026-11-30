@@ -944,6 +944,16 @@ function* save(
     digest: hash,
   };
 }
+// A paused organization can receive new drafts without admitting runtime effects.
+// Existing entities, model selection, budgets, leases and fences cannot be edited here.
+export function* authorOfficeDraft(graph: Graph, entity: Entity) {
+  if ((entity.kind !== "order" && entity.kind !== "criteria") || graph.nodes.has(entity.key)
+      || !entity.parent || entity.model || entity.state || entity.refs.length || entity.origin
+      || entity.links.some(link => link.rel !== "assigned" || link.external
+        || graph.nodes.get(link.to)?.kind !== "matryoshka"))
+    fail("invalid new office draft");
+  return yield* save(graph, parseEntity(entity), false, true);
+}
 function* snapshotFor(checkpoint: string): Program<Snapshot> {
   const p = yield* point(checkpoint);
   const g = yield* graph(p.branch, p.at),
