@@ -88,6 +88,11 @@ jobs:
       extractor_sha: ${{ steps.offline-test.outputs.extractor_sha }}
       org_manifest: ${{ steps.org-checkpoint.outputs.manifest }}
       product_ready: ${{ steps.product-upload.outcome }}
+      audit_ready: ${{ steps.audit-upload.outcome }}
+      audit_order: ${{ steps.audit.outputs.order }}
+      audit_plan: ${{ steps.audit.outputs.plan }}
+      audit_input: ${{ steps.audit.outputs.input }}
+      audit_reviewer: ${{ steps.audit.outputs.reviewer }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -171,6 +176,37 @@ jobs:
           python3 platform/greenfield/native-smoke/run.py --t3 "$output/source/t3" --opencode "$output/source/opencode" \
             --t3-bundle --opencode-bin "$output/source/opencode/packages/cli/dist/cli-linux-x64/bin/opencode" \
             --graph-product --repair-output "$RUNNER_TEMP/tally" --receipt "$output/native-a2-repair.json"
+      - name: Produce and repair the synthetic audit documents using the existing compiled candidate
+        id: audit
+        if: ${{ !cancelled() && steps.prerequisites.outputs.qualified_build == 'true' }}
+        run: |
+          output="$RUNNER_TEMP/sobol-a1"
+          tools="$output/tools/node_modules"
+          export PATH="$tools/node-linux-x64/bin:$tools/@pnpm/exe.linux-x64:$tools/@oven/bun-linux-x64/bin:$tools/.bin:$PATH"
+          python3 -B -m unittest discover -s platform/greenfield/acceptance/audit-pilot/native -v
+          python3 platform/greenfield/native-smoke/run.py --t3 "$output/source/t3" --opencode "$output/source/opencode" \
+            --t3-bundle --opencode-bin "$output/source/opencode/packages/cli/dist/cli-linux-x64/bin/opencode" \
+            --audit-output "$RUNNER_TEMP/audit-products" --receipt "$RUNNER_TEMP/audit-products/native.json"
+          python3 - <<'PY_AUDIT'
+          import json, os
+          from pathlib import Path
+          proof=json.loads((Path(os.environ["RUNNER_TEMP"])/"audit-products/native.json").read_bytes())
+          audit=proof["audit"]
+          assert proof["status"]=="PASS" and proof["scope"]=="native-synthetic-audit-turn"
+          assert audit["inputSha256"]==proof["binding"]["artifact_digest"] and audit["planSha256"]==proof["plan"]["digest"]
+          assert audit["criteriaSha256"]==proof["binding"]["criteria_digest"]
+          with open(os.environ["GITHUB_OUTPUT"],"a") as output:
+            for name,field in (("order","workOrderId"),("plan","planSha256"),("input","inputSha256"),("reviewer","reviewerPublicSha256")):
+              print(f"{name}={audit[field]}",file=output)
+          PY_AUDIT
+      - name: Retain exact worker output and signed source-level observations
+        id: audit-upload
+        if: ${{ !cancelled() && steps.audit.outcome != 'skipped' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-audit-products
+          path: ${{ runner.temp }}/audit-products
+          if-no-files-found: error
       - name: Preserve the frozen products for independent replay
         id: product-upload
         if: ${{ !cancelled() && steps.repair.outcome == 'success' }}
@@ -288,4 +324,34 @@ jobs:
         with:
           name: engineering-second-linux-host-verdict
           path: ${{ runner.temp }}/offline-receiver.json
+          if-no-files-found: error
+
+  independently-review-audit:
+    needs: native
+    if: ${{ !cancelled() && needs.native.outputs.audit_ready == 'success' && needs.native.outputs.audit_reviewer != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: native-audit-products
+          path: ${{ runner.temp }}/audit-products
+      - name: Recompute both versions and inspect the documents in a fresh browser
+        env:
+          ORDER: ${{ needs.native.outputs.audit_order }}
+          PLAN: ${{ needs.native.outputs.audit_plan }}
+          INPUT: ${{ needs.native.outputs.audit_input }}
+          REVIEWER: ${{ needs.native.outputs.audit_reviewer }}
+        run: |
+          python3 -B platform/greenfield/acceptance/audit-pilot/verify_native.py "$RUNNER_TEMP/audit-products" \
+            --work-order "$ORDER" --plan "$PLAN" --input "$INPUT" --reviewer "$REVIEWER" \
+            --chromium "$(command -v google-chrome)" > "$RUNNER_TEMP/audit-domain-receipt.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: independently-read-native-audit
+          path: ${{ runner.temp }}/audit-domain-receipt.json
           if-no-files-found: error

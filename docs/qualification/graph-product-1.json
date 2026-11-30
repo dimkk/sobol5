@@ -1,0 +1,106 @@
+{
+  "schema": "sobol.graph-product-qualification.v1",
+  "date": "2026-11-30",
+  "sourceCommit": "5dab203c2a4aa2e65cfdc78d2cafc831322ae629",
+  "run": "https://github.com/dimkk/sobol5/actions/runs/46413210692",
+  "nativeJob": 141829192828,
+  "independentJob": 141833952873,
+  "scope": "Native graph-owned production unit using the deterministic engineering model and one pre-authorized edit. Actual Chromium, worker, T3 and compiled OpenCode execution.",
+  "nativeStatus": "PASS",
+  "modelAuthoredRepairProven": false,
+  "planRevision": 1,
+  "signedResults": {
+    "repair": {
+      "decision": "repair",
+      "receiptRef": "sha256:4cc36c6a84343f18fd2c148770706ca7c2e721aedefae45a618e1099fe672d24",
+      "request": "review-repair"
+    },
+    "accepted": {
+      "decision": "accepted",
+      "receiptRef": "sha256:74a4746dca3594d43eb7a47e68dd7ea93240aef5ff53c47991c7b2cefed55438",
+      "request": "review-accepted"
+    }
+  },
+  "earlyCheckpoint": "1d74bfb9493aad9a8442711e939f71c819e658a4925976a988c640813b4cb9dd",
+  "acceptedCheckpoint": "3376b60b07a7acb4ceab8b1c611fb1e65459c2739c7550a44cf1dde5f5e22ea2",
+  "distinctBranchOrder": true,
+  "retainedOrigin": true,
+  "gcVerified": true,
+  "isolatedRestoredWorker": true,
+  "sourceAt": 32,
+  "selectiveTransfer": {
+    "from": "producer",
+    "to": "alternate",
+    "mode": "verified",
+    "decisionDigest": "0d19012713e2aa3c23532597b15a889ebc327250fabc9150578fb12120c7a59d"
+  },
+  "independentReview": {
+    "binding": {
+      "artifact": "2929abb456c4e4e7991f19b12d6f5510b379ab92",
+      "checkpoint": "3376b60b07a7acb4ceab8b1c611fb1e65459c2739c7550a44cf1dde5f5e22ea2",
+      "decisionMode": "verified",
+      "format": "sobol.independent.graph-product.v1",
+      "frozenArtifact": "dc07f086e30d7bd978b891119bf8928f6ce56d0185e53ee334aff031666b97f6",
+      "nativeReceipt": "7718b465fbdb29f675f3112edb27482a84f26a7e60a7ee7215d1c742bcead02b",
+      "organizationReceipt": "029bf02eba39d8f0f9d2ed1364c87b0fe504d6df8af6ad7e8cffab0bcdcb589f",
+      "planDigest": "b67c4509e1b3e4a08adfae438caab5a412a6e5985a791513879bd53d0cb841d6"
+    },
+    "before": {
+      "decision": "repair",
+      "evidence": {
+        "afterRestart": [
+          4,
+          4
+        ],
+        "beforeRestart": [
+          4,
+          4
+        ],
+        "clickTotals": [
+          2,
+          4
+        ],
+        "identitiesDistinct": true,
+        "identitiesStable": true,
+        "viewportChanged": true
+      }
+    },
+    "after": {
+      "decision": "accepted",
+      "evidence": {
+        "afterRestart": [
+          2,
+          2
+        ],
+        "beforeRestart": [
+          2,
+          2
+        ],
+        "clickTotals": [
+          1,
+          2
+        ],
+        "identitiesDistinct": true,
+        "identitiesStable": true,
+        "viewportChanged": true
+      }
+    }
+  },
+  "artifacts": [
+    {
+      "name": "candidate-receipts",
+      "id": 15374349834,
+      "sha256": "9abd2c5f6d3ad9fea4c63d08c48d7324240ae61a303312599939ce730fa1a4d0"
+    },
+    {
+      "name": "frozen-tally-trial",
+      "id": 15374944352,
+      "sha256": "dcbfb5dbaf6f8419bd86d31b9426271b553dcc4e52586d546bc13a8e96ee26a3"
+    },
+    {
+      "name": "independent-product-verdicts",
+      "id": 15375498473,
+      "sha256": "ce3733dc4d0ea1747f1eb42610b70cf42c66ad7fda74504d9ff0f2b0e228a084"
+    }
+  ]
+}

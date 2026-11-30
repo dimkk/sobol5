@@ -196,10 +196,10 @@
         },
         {
           "path": "patches/opencode/0014a-scoped-generation-limit.patch",
-          "sha256": "8f8359e632ea146553f97ad0b817d693f7dbf1ee980a8284b5d5ae65c37e6183"
+          "sha256": "5009b72a66e94e7969a6e853d0b02546cbaa29824255332b1a92d8d5c61373cf"
         }
       ],
-      "patchedTree": "b414082b25ac4243d5b4f21c875ddadcc369592d"
+      "patchedTree": "00559a363928397a42149796a7b71223ebab31ce"
     }
   }
 }

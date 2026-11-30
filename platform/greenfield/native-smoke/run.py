@@ -161,7 +161,11 @@ def check(args):
         require(subprocess.check_output([binpath, "--version"], text=True).strip() == version,
                 "toolchain version mismatch: " + version)
     repair = None
-    if args.repair_output:
+    if args.audit_output:
+        sys.path.insert(0, str(HERE.parent/"acceptance"/"audit-pilot"/"native"))
+        import audit_trial as repair
+        local_model = repair.AuditModel(args.audit_output)
+    elif args.repair_output:
         sys.path.insert(0, str(HERE.parent / "production-repair"))
         import trial as repair
         if args.local_model_dir:
@@ -197,7 +201,7 @@ def check(args):
         worker_id = binding[0] if binding else secrets.token_hex(32)
         intent = {"commandId": str(uuid.uuid4()), "workOrderId": work, "threadId": thread,
                   "providerInstanceId": "opencode", "generation": 1, "workerId": worker_id,
-                  "credentialDigest": sha(token), "criteriaDigest": repair.freeze.sha(repair.freeze.canonical(repair.CRITERIA)) if repair else sha("zero effect when denied"),
+                  "credentialDigest": sha(token), "criteriaDigest": file_hash(repair.PILOT/"criteria.json") if args.audit_output else repair.freeze.sha(repair.freeze.canonical(repair.CRITERIA)) if repair else sha("zero effect when denied"),
                   "artifactDigest": sha("pending graph bootstrap") if graph else model.before if repair else sha(worker_probe.APP) if model.build else sha("local negative-control fixture"), "fixtureUrl": model.url,
                   "maxModelAttempts": model.expected_attempts, "allowedCommands": model.commands if repair else [BUILD_CMD] if model.build else []}
         if args.record_plan:
@@ -429,7 +433,9 @@ def check(args):
                     require(model.image and native_images == [model.image["sha256"]],
                             "physical model PNG differs from the worker MCP result")
                     proof["browserImageAtModelBoundary"] = model.image
-                if repair:
+                if args.audit_output:
+                    proof["audit"] = model.evidence()
+                elif repair:
                     require(model.report_seen, "original rejection missing from native turn")
                     worker_probe.cli("exec", *binding, "--", "test", "!", "-e", MARKER)
                     model.proof = proof["repair"] = {"workOrderId": work, "generation": intent["generation"],
@@ -519,6 +525,7 @@ def main():
     parser.add_argument("--organization-fork", action="store_true", help="fork an order, materialize its exact workspace in a new worker and run the alternate loopback model")
     parser.add_argument("--organization-cpu-model-dir", type=Path, help="qualify a real locally pinned model in a separate fork")
     parser.add_argument("--organization-parallel", action="store_true", help="exercise concurrent original and child native turns under a single T3 writer")
+    parser.add_argument("--audit-output", type=Path, help="produce and repair the synthetic X1 audit pair in a new output directory")
     args = parser.parse_args()
     if args.scoped_line_edit and not args.local_model_dir:
         parser.error("--scoped-line-edit requires --local-model-dir")
@@ -534,13 +541,17 @@ def main():
         args.organization_fork = True
     if args.organization_fork and (args.negative_only or args.observe or args.record_plan or args.repair_output):
         parser.error("--organization-fork requires a retained worker and its dedicated continuation fixture")
+    if args.audit_output:
+        if args.negative_only or args.observe or args.repair_output or args.organization_fork or args.local_model_dir or not args.t3_bundle or not args.opencode_bin:
+            parser.error("audit qualification requires one fresh native worker and both compiled runtimes")
+        args.record_plan = True
     if args.repair_output:
         if not args.t3_bundle or not args.opencode_bin or args.negative_only:
             parser.error("--repair-output requires both compiled runtimes and a retained worker")
         args.observe = args.record_plan = True
     if args.observe and args.negative_only:
         parser.error("--observe requires the retained worker")
-    result = {"schema": 1, "scope": "native-open-weight-tally" if args.local_model_dir else "native-organization-parallel" if args.organization_parallel else "native-organization-fork-turn" if args.organization_fork else "native-a2-repair-turn" if args.repair_output else "native-a2-plan-turn" if args.record_plan else "native-a1-negative-control" if args.negative_only else "native-a1-retained-worker", "pins": {"t3": T3_PIN, "opencode": OC_PIN}}
+    result = {"schema": 1, "scope": "native-synthetic-audit-turn" if args.audit_output else "native-open-weight-tally" if args.local_model_dir else "native-organization-parallel" if args.organization_parallel else "native-organization-fork-turn" if args.organization_fork else "native-a2-repair-turn" if args.repair_output else "native-a2-plan-turn" if args.record_plan else "native-a1-negative-control" if args.negative_only else "native-a1-retained-worker", "pins": {"t3": T3_PIN, "opencode": OC_PIN}}
     try:
         result.update(check(args))
         result["status"] = "PASS"

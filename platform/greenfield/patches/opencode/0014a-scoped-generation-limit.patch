@@ -1,17 +1,19 @@
 diff --git a/packages/core/src/session/sobol-model-attempt.ts b/packages/core/src/session/sobol-model-attempt.ts
-index aa51eb27b6..0eb9b6e58f 100644
+index aa51eb27b6..d92474feb4 100644
 --- a/packages/core/src/session/sobol-model-attempt.ts
 +++ b/packages/core/src/session/sobol-model-attempt.ts
-@@ -131,6 +131,17 @@ export async function sendFixtureAttempt(scope: Scope, url: string, bytes: Uint8
+@@ -131,6 +131,19 @@ export async function sendFixtureAttempt(scope: Scope, url: string, bytes: Uint8
      wire.tools?.some((tool: { type?: string }) => tool?.type !== "function")
    )
      return denied()
-+  if (wire.model === localModel && process.env.SOBOL_SCOPED_LINE_EDIT === "1") {
++  const scopedEditor = process.env.SOBOL_SCOPED_LINE_EDIT === "1"
++  if (wire.model === localModel && (scopedEditor || process.env.SOBOL_LOCAL_MODEL_WITNESS)) {
++    const ceiling = scopedEditor ? 1536 : 512
 +    // llama-server accepts a per-request override of its --n-predict default.
 +    const limits = [wire.max_tokens, wire.max_completion_tokens].filter((value) => value !== undefined)
 +    if (
 +      limits.length > 1 ||
-+      limits.some((value) => !Number.isSafeInteger(value) || value < 1 || value > 1536) ||
++      limits.some((value) => !Number.isSafeInteger(value) || value < 1 || value > ceiling) ||
 +      wire.n_predict !== undefined ||
 +      (wire.n !== undefined && wire.n !== 1)
 +    )
@@ -21,7 +23,7 @@ index aa51eb27b6..0eb9b6e58f 100644
      ...scope,
      workOrderId,
 diff --git a/packages/core/test/sobol-model-attempt.test.ts b/packages/core/test/sobol-model-attempt.test.ts
-index 7a0896f1d7..ec9571606e 100644
+index 7a0896f1d7..5246c12cf6 100644
 --- a/packages/core/test/sobol-model-attempt.test.ts
 +++ b/packages/core/test/sobol-model-attempt.test.ts
 @@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net"
@@ -38,11 +40,11 @@ index 7a0896f1d7..ec9571606e 100644
      SOBOL_GENERATION: "1",
    }
 -  const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]))
-+  const previous = Object.fromEntries([...Object.keys(env), "SOBOL_SCOPED_LINE_EDIT"].map((key) => [key, process.env[key]]))
++  const previous = Object.fromEntries([...Object.keys(env), "SOBOL_SCOPED_LINE_EDIT", "SOBOL_LOCAL_MODEL_WITNESS"].map((key) => [key, process.env[key]]))
    const payload = (url: string, model: string) =>
      HttpClientRequest.post(url).pipe(
        HttpClientRequest.setHeader("authorization", "Bearer must-not-reach-fixture"),
-@@ -114,6 +114,24 @@ test("terminal sender reserves each physical send, strips headers, rejects redir
+@@ -114,6 +114,31 @@ test("terminal sender reserves each physical send, strips headers, rejects redir
        inputTokens: 13,
        outputTokens: 7,
      })
@@ -64,6 +66,13 @@ index 7a0896f1d7..ec9571606e 100644
 +    await scoped({ max_tokens: 64 })
 +    await scoped()
 +    expect(fixtureHeaders).toHaveLength(6)
++    delete process.env.SOBOL_SCOPED_LINE_EDIT
++    process.env.SOBOL_LOCAL_MODEL_WITNESS = "/dev/null"
++    const beforeLegacy = events.length
++    await expect(scoped({ max_tokens: 513 })).rejects.toThrow()
++    expect(events).toHaveLength(beforeLegacy)
++    await scoped({ max_tokens: 512 })
++    expect(fixtureHeaders).toHaveLength(7)
    } finally {
      for (const [key, value] of Object.entries(previous)) {
        if (value === undefined) delete process.env[key]
