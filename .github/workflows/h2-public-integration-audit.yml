@@ -48,7 +48,7 @@ jobs:
               echo "Project passes all TypeScript diagnostics"
             else
               status=1
-              rg '(error TS|error effect|ERR_PNPM|Command .*not found)' "$log" | cut -c 1-450 || tail -40 "$log"
+              grep -E '(error TS|error effect|ERR_PNPM|Command .*not found)' "$log" | cut -c 1-450 || tail -40 "$log"
             fi
             echo "::endgroup::"
           done
