@@ -1,0 +1,16 @@
+{
+  "restore": {
+    "architecture": "amd64",
+    "archiveSha256": "e476aaef5e4b8b02b6c661e8d2010d0d1502422f7e2456a5fd393066612b1bc3",
+    "containersStarted": 0,
+    "expandedBytes": 1173111296,
+    "imageId": "sha256:4249270e0127b590470ae9e1e954319fec9171504f955ad97eb36eb31331662a",
+    "layers": 7,
+    "scope": "dedicated-rootless-store"
+  },
+  "runtime": {
+    "chromiumDom": true,
+    "node": "v26.13.1"
+  },
+  "verdict": "pass"
+}
