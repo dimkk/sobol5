@@ -27,11 +27,17 @@ class InstallUpdate(unittest.TestCase):
             generation = fixture.root / ("generation-" + name)
             generation.mkdir(mode=0o700)
             if name == "c":
-                for source in ("native-a1.json", "source-receipt.json"):
-                    doc = json.loads(fixture.files[source].read_text())
-                    doc["sources"]["opencode"]["patchedTree"] = "c" * 40
-                    fixture.files[source].write_bytes(canonical(doc))
-                fixture.anchor = components.subject(components.read_evidence(fixture.files))
+                # A different application generation carries its own lock, and both
+                # receipts must attest the tree selected by that lock.
+                pkg = fixture.root / "incompatible-inputs"
+                (pkg / "worker").mkdir(parents=True)
+                lock = json.loads(fixture.files["candidate.lock.json"].read_bytes())
+                lock["sources"]["opencode"]["patchedTree"] = "c" * 40
+                (pkg / "candidate.lock.json").write_bytes(canonical(lock))
+                (pkg / "worker/image.lock.json").write_bytes(fixture.files["worker-image.lock.json"].read_bytes())
+                fixture.pkg = pkg
+                fixture.files = components.source_evidence(fixture.demo, pkg)
+                fixture.populate()
             components.stage(fixture.demo, fixture.pkg, generation / "components", fixture.anchor)
             (generation / "bin").mkdir()
             (generation / "bin/opencode").symlink_to("../components/" + components.OC)
