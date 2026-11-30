@@ -1,0 +1,22 @@
+{
+  "schema": "sobol.h2.receiver-loopback-effect-control.v1",
+  "scope": "Calibration of the actual delivery witnesses. Two independent network namespaces on one kernel, identical declared loopback host/path/port. A real, disposable curl POST submitted solely as an observation challenge. No installed-product or distinct-host E2E verdict.",
+  "requiredHostedE2E03": "HOLD",
+  "cases": {
+    "source": {
+      "evidence": "source.json.gz",
+      "sha256": "394b243ddce306c9c33ddf0436d87b72023b909e5d5dbff88e3bb401529fde79",
+      "rawSha256": "a2f25df25a01ac506785ca3665c981efbe11416e3f3484ddf70484d52853ec5c"
+    },
+    "ledger-after": {
+      "evidence": "ledger-after.json.gz",
+      "sha256": "73c6fd3690d3879a9367b1efdab5eebc39c4d380327790cddbbbf00df94fccda",
+      "rawSha256": "ed54f97f25b40ee8092827d79d9450f2605bd881355720e3b0e6b69f5a3eb098"
+    },
+    "receiver": {
+      "evidence": "receiver.json.gz",
+      "sha256": "f9b086d83b6a742d71a93c469e783cc4906826431eb561f65f25047b473bed64",
+      "rawSha256": "2b906091e6aabf6bd5d7f69d7635ff1ccae352a6b34cc61d5a34a879fea326cc"
+    }
+  }
+}
