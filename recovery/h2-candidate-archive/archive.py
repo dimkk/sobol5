@@ -62,6 +62,8 @@ def draft_id():
             and release["name"] == TITLE, "unexpected evidence draft")
     capture = release["target_commitish"]
     require(len(capture) == 40 and all(c in "0123456789abcdef" for c in capture), "expected immutable capture commit")
+    if capture == SOURCE:
+        return release["id"]
     request = json.loads(subprocess.check_output(["gh", "api", "-H", "Accept: application/vnd.github.raw+json",
                          f"{API}/contents/recovery/h2-candidate-archive/candidate-request.json?ref={capture}"]))
     require(request["source"] == SOURCE and request["run"] == RUN, "capture commit points at another product run")
@@ -115,6 +117,14 @@ def main():
                         member, checksum = item["payload"]
                         with zipfile.ZipFile(path) as archive, archive.open(member) as stream:
                             require(hashlib.file_digest(stream, "sha256").hexdigest() == checksum, f"payload {member}")
+                        if "delivery" in item:
+                            with zipfile.ZipFile(path) as archive:
+                                delivery = json.loads(archive.read("delivery.json"))
+                                require(delivery["tarSha256"] == checksum and delivery["generation"] == item["delivery"]["generation"]
+                                        and delivery["tarBytes"] == archive.getinfo(member).file_size
+                                        and delivery["extractorSha256"] == item["delivery"]["extractor"]
+                                        and hashlib.sha256(archive.read("extract_kit.py")).hexdigest() == delivery["extractorSha256"],
+                                        "installed delivery differs from externally pinned runtime, generation or extractor")
                     item["releaseAssetId"] = save_asset(release_id, path, item["zip"])
                 else:
                     with zipfile.ZipFile(path) as archive:
