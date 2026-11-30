@@ -110,3 +110,10 @@ jobs:
             ${{ env.CUTOVER_WORK }}/receipt.json
             ${{ env.CUTOVER_WORK }}/public/
           if-no-files-found: warn
+  experiment-parity:
+    if: always() && inputs.scenario_variant == ''
+    needs: physical-installation
+    uses: ./.github/workflows/h2-experiment-parity.yml
+    with:
+      runtime_sha256: ${{ inputs.runtime_sha256 }}
+      generation: ${{ inputs.generation }}

@@ -127,14 +127,18 @@ def public_snapshot(read, scope, point):
 
 def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart, bootstrap):
     from native_mcp import Mcp
-    from transfer_surface import product_command, receipt_query
+    from transfer_surface import observe_control, product_command, receipt_query
     surface = getattr(args, "transfer_surface", None)
     destination = args.transport_out
     destination.mkdir(mode=0o700, parents=True, exist_ok=False)
+    # A new owner grant advances the native head. Acquire it before freezing a
+    # managed workspace, whose portable checkpoint must refer to its current cut.
+    if surface:
+        surface.prepare("S08","checkpoint.create",scope)
     cut = read("organization.get", scope)["readPoint"]
     at = {"mode": "at", "branchId": scope["branchId"], "commitSeq": cut["commitSeq"]}
     entities = public_snapshot(read, scope, at)
-    ckpt, _ = product_command(surface, "S08", "checkpoint.create", scope,
+    ckpt, checkpoint_input = product_command(surface, "S08", "checkpoint.create", scope,
             {"fromReadPoint":at, "continuation":"portable", "closureRequired":True, "label":"Physical host handover 9001"},
             lambda: branch_expected(read,scope), lambda payload: mcp.call(name("checkpoint.create"), payload))
     point = {k: ckpt["resultRef"][k] for k in ("id", "digest")}
@@ -153,8 +157,15 @@ def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart
     restored.initialize()
     lookup = {"scope":scope, "args":{"requestId":command["requestId"]}, "readPoint":{"mode":"live"}}
     retained = receipt_query(surface,lookup,reconnected=restored) if surface else restored.call(name("operation.get"),lookup)
+    checkpoint_query = {**lookup,"args":{"requestId":checkpoint_input["requestId"]}}
+    checked = (receipt_query(surface,checkpoint_query,reconnected=restored) if surface
+               else restored.call(name("operation.get"),checkpoint_query))["data"]["receipt"]
+    if checked != ckpt:
+        raise AssertionError("physical donor crash lost the acknowledged source checkpoint")
     if retained["data"]["receipt"] != receipt or file_sha(path) != sha:
         raise AssertionError("physical donor crash lost acknowledged export or receipt")
+    observe_control(surface,"S10","process.crash",{"signal":"SIGKILL","checkpoint":checked,
+            "export":retained["data"]["receipt"],"manifestSha256":sha})
     def fresh_read(op, scope):
         return restored.call(name(op), {"scope": scope, "args": {}, "readPoint": {"mode": "live"}})
     native = None
@@ -241,7 +252,18 @@ def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart
         rendezvous.reject_owner(origin, owner, http, {"op": "cutover.retire", "scope": scope, "expected": expected,
                "manifestDigest": "sha256:" + sha, "target": competing}, "BINDING_STALE")
         rendezvous.assert_retired(origin, owner, http, scope, native)
-        pins.update({"retiredAfterSecondRestart": True, "resumeRefused": True, "secondTargetRefused": True})
+        after = args.external_effect_witness()
+        if after != effect["physical"]:
+            raise AssertionError("cold replay, reconciliation or resume physically repeated the external delivery")
+        recovered = acknowledged["resumedWork"]
+        observe_control(surface,"S19","host.activation_cutover",{"installationContext":"disposable-qualification",
+                "sourceFence":native["sealDigest"],"sourceAuthority":current["authority"],"sourceGeneration":current["generation"],
+                "receivingActivation":proof,"sourceSessionFingerprints":recovered["sourceSessionFingerprints"],
+                "receiverSessionFingerprints":recovered["receiverSessionFingerprints"],"refusedSecondTarget":competing})
+        observe_control(surface,"S21","runtime.await",{"sourceStoredDescriptor":effect["pending"],"receiverFreshWorkspace":recovered,
+                "externalLedgerAfterTransfer":after,"lateOldGenerationResponse":"unmeasured"})
+        pins.update({"retiredAfterSecondRestart": True, "resumeRefused": True, "secondTargetRefused": True,
+                     "witnessAfterReceiverResume":after})
     return pins
 
 
@@ -278,23 +300,35 @@ def accept_export(args, origin, secret, session_id, mcp, state, specs):
         pins = rendezvous.await_signal(args.rendezvous, "source.json")
         args.manifest_sha256, args.signer_sha256 = pins["manifestSha256"], pins["signerSha256"]
     record, here = verify_transport(directory, args.manifest_sha256, args.signer_sha256, args, origin)
-    from transfer_surface import connect
+    from transfer_surface import connect, observe_control
     surface = connect(args, origin, secret, state, mcp, session_id, specs, role="receiver")
     if record.get("scenarioVariant") != (surface.variant if surface else None):
         raise AssertionError("donor and receiver did not use the same frozen surface")
     args.transfer_surface = surface
+    if surface:
+        marker = json.loads((state/"clean-first-launch.json").read_bytes())
+        if (marker.get("schema")!="sobol.h2.clean-first-launch.v1" or marker.get("generation")!=args.generation
+                or marker.get("databaseExistedBeforeLaunch") is not False or marker.get("databaseCreatedByLaunch") is not True
+                or type(marker.get("firstNativePid")) is not int or marker["firstNativePid"]<1):
+            raise AssertionError("receiving product has no verified clean initial database")
+        observe_control(surface,"S13","install.clean",{"firstNativeLaunch":marker,"runtimeSha256":args.runtime_sha256,
+                        "receiver":here})
+    observe_control(surface,"S11","host.transfer_bundle",{"authenticatedFiles":{f.name:file_sha(f) for f in directory.iterdir()},
+            "separatelyPinnedManifest":args.manifest_sha256,"separatelyPinnedSigner":args.signer_sha256})
+    observe_control(surface,"S12","host.assert_distinct",{"donor":record["producer"],"receiver":here})
     args.verified.append({"phase": "separate-machine-trust", **here, "digest": record["bundleSha256"]})
     target, received, entities, owner, http, read, bootstrap_scope = restore(args, origin, secret, session_id, mcp, state, specs, directory, record, surface=surface)
     replay = {"scope": target, "commitSeq": received["commitSeq"],
               "entities": [{"id": e["id"], "title": e["title"]} for e in entities]}
     replay_results = []
-    for _ in range(2 if args.rendezvous else 1):
-        with owner_browser(args, origin, secret, restored=replay) as viewer:
+    for repeat in range(1,3 if args.rendezvous else 2):
+        with owner_browser(args, origin, secret, restored={**replay,"repeat":repeat}) as viewer:
             rendered = receive(viewer)
             if viewer.wait(timeout=30) or rendered["readPoint"] != received["commitSeq"]:
                 raise AssertionError("restored UI could not retain the authenticated read point")
             replay_results.append(rendered)
-    if any(item != replay_results[0] for item in replay_results):
+    if any(any(item[k]!=replay_results[0][k] for k in ("readPoint","renderedRows","tableRowsSha256","realWebGl"))
+           for item in replay_results):
         raise AssertionError("repeated cold replay displayed different rows at the same cut")
     transfer = {}
     if args.rendezvous:
@@ -305,6 +339,10 @@ def accept_export(args, origin, secret, session_id, mcp, state, specs):
                 return db.execute("SELECT COUNT(*) FROM sobol_model_attempts").fetchone()[0]
         before_model=args.receiver_initial_attempts
         before_physical=args.receiver_initial_requests
+        if len(args.physical_witness.request_digests)!=before_physical or model_attempts()!=before_model:
+            raise AssertionError("cold receiver replay created a physical or native model attempt")
+        observe_control(surface,"S16","ui.replay",{"verifiedSourceGraphSha256":record["semanticSha256"],
+                 "views":replay_results,"nativeAttemptDelta":0,"physicalRequestDelta":0})
         native = record["nativeCutover"]
         if target_handle != native["target"]:
             raise AssertionError("native donor seal was addressed to a different reservation")
@@ -312,6 +350,7 @@ def accept_export(args, origin, secret, session_id, mcp, state, specs):
         from signed_scenario import reattest_receiver
         rechecked=reattest_receiver(args,origin,secret,owner,http,target,state,read,record)
         args.verified.append(rechecked)
+        observe_control(surface,"S17","grader.run",rechecked)
         reconciled = reconcile_receiver(args,origin,secret,owner,http,target,read,record,entities)
         args.verified.append(reconciled)
         activated = rendezvous.activate(origin, owner, http, target, branch_expected(read, target), native, pins["sealDigest"])

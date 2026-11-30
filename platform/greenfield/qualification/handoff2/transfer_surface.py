@@ -123,3 +123,10 @@ def stopped_effect_workspace(state, order, thread):
     if observed != sealed:
         raise AssertionError("Git tree at the stopped worker differs from its native seal")
     return {"workspaceKey":key,"nativeSeal":sealed,"observedTree":observed,"objectFormat":form}
+
+
+def observe_control(surface, step, operation, evidence):
+    if surface:
+        surface.args.verified.append({"phase":"frozen-harness-step","scenarioId":"E2E-03","stepId":step,
+                "operation":operation,"surface":surface.variant,"worldSha256":surface.world_digest,"role":surface.world["role"],
+                "evidenceSha256":hashlib.sha256(canonical(evidence)).hexdigest(),"evidence":evidence})

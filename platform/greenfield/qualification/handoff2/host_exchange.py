@@ -176,6 +176,8 @@ def attest_effect(work):
     entry=effect["entry"]
     if (body!=exact or target!=record["nativeCutover"]["target"] or not re.fullmatch(r"sha256:[0-9a-f]{64}",str(body["effectDigest"]))
             or pins["sealDigest"]!=record["nativeCutover"]["sealDigest"] or effect["deliveries"]!=1
+            or effect["uniqueEffects"]!=1 or not entry["applied"] or effect["entries"]!=[entry]
+            or effect["businessReceipts"]!=[{"businessId":body["operationId"],"actionDigest":body["actionDigest"],"applied":True}]
             or entry["operationId"]!=body["operationId"] or entry["method"]!="POST"
             or entry["path"]!="/effects/"+body["operationId"] or effect["decision"]!="already_applied_do_not_repeat"
             or hashlib.sha256(canonical(entry)+b"\n").hexdigest()!=effect["ledgerSha256"]):
