@@ -385,7 +385,9 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: installed-office-mcp-verdict
-          path: ${{ runner.temp }}/installed-office-mcp.json
+          path: |
+            ${{ runner.temp }}/installed-office-mcp.json
+            ${{ runner.temp }}/installed-delivery-controls.json
           if-no-files-found: warn
       - name: Transfer the public signed organizational export
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
