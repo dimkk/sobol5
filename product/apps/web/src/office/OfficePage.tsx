@@ -5,6 +5,11 @@ import {officeClient} from "./native";
 import {Action,ReceiptView} from "./Action";
 import {Facts,QueryPanel} from "./QueryPanel";
 import {ancestry,checked,validId,type Call,type Entity,type Location,type Scope,type Receipt} from "./model";
+import {Fork} from './Fork';
+import {Compare} from './Compare';
+import {WorkOrders} from './WorkOrders';
+import {LiveAttention} from './LiveAttention';
+import {organizationLevel,visibleMembers} from './organization';
 import {loadPage,type Page} from "./read";
 import "./office.css";
 
@@ -43,7 +48,7 @@ function Detail({entity,scope,seq,call,ops}:{entity:Entity;scope:Scope;seq:numbe
     {result?.error&&<p role="alert">{result.error}</p>}{result?.detail!=null&&<details><summary>Поручение, ресурсы и доказательства</summary><Facts value={result.detail}/></details>}
     <h3>Lot Map</h3>{result?.events.length?<ol>{result.events.map(e=><li key={e.id}>{e.type} · {e.commitSeq}{e.recordedAt&&" · "+e.recordedAt}</li>)}</ol>:<p>Нет подтверждённой активности в выборке</p>}</aside>;
 }
-const tabs=["Обзор","История","Ветви","Управление","Запросы"] as const;
+const tabs=["Обзор","Поручения","История","Ветви","Управление","Запросы"] as const;
 function Board({call,organization,branch,location,open}:{call:Call;organization:string;branch:string;location:Location;open:Open}){
   const scope=useMemo<Scope>(()=>({organizationId:organization,branchId:branch,rootId:location.root??null,extent:"subtree"}),[organization,branch,location.root]);
   const coordinate = JSON.stringify([scope,location.cut??"live"]);
@@ -54,7 +59,7 @@ function Board({call,organization,branch,location,open}:{call:Call;organization:
   const [query,chooseQuery]=useState<SobolOperation>("resources.get"),[manualCut,setCut]=useState("");
   const [lost,setLost]=useState(false),[receipt,setReceipt]=useState<Receipt|null>(null);
   const fallback=useCallback(()=>setLost(true),[]);
-  const [events,setEvents]=useState<readonly EventRow[]>([]),[eventError,setEventError]=useState("");
+  const [eventPage,setEvents]=useState<{coordinate:string;seq:number;events:readonly EventRow[]}|null>(null),[eventError,setEventError]=useState("");
   const [speed,setSpeed]=useState(1),[playing,setPlaying]=useState(false),playList=useRef<number[]>([]);
   useEffect(()=>{
     let active=true,timer:ReturnType<typeof setTimeout>|undefined,prev:Page|null=null;
@@ -74,10 +79,11 @@ function Board({call,organization,branch,location,open}:{call:Call;organization:
     if(tab!=="История"||!hasEvents||seq===undefined)return;
     const readPoint={mode:"at" as const,branchId:branch,commitSeq:seq};
     void call("events.read",{scope,readPoint,args:{afterCommitSeq:Math.max(0,seq-200)},page:{limit:200}}).then(v=>{
-      const output=checked(v);if(active){setEvents(output.data.events);setEventError("");}
-    }).catch(e=>{if(active){setEvents([]);setEventError(String(e));}});
+      const output=checked(v);if(active){setEvents({coordinate,seq,events:output.data.events});setEventError("");}
+    }).catch(e=>{if(active){setEvents(null);setEventError(String(e));}});
     return()=>{active=false;};
-  },[call,branch,scope,seq,tab,hasEvents]);
+  },[call,branch,scope,seq,tab,hasEvents,coordinate]);
+  const events=eventPage?.coordinate===coordinate&&eventPage.seq===seq?eventPage.events:[];
   const cut=location.cut;
   const available=page?.capabilities.availableOperations??[];
   const points=[...new Set(events.map(e=>e.commitSeq))].sort((a,b)=>a-b);
@@ -91,11 +97,11 @@ function Board({call,organization,branch,location,open}:{call:Call;organization:
   const view=lost?"table":location.view??"space";
   const all=snapshot?.data.entities??[],byId=new Map(all.map(e=>[e.id,e]));
   const selected=location.selected?byId.get(location.selected):undefined;
-  const people=all.filter(e=>e.kind==="matryoshka"||e.kind==="organization");
-  const list=(view==="space"?people:all).filter(e=>(e.title+" "+e.id).toLowerCase().includes(filter.toLowerCase()));
+  const level=organizationLevel(all,scope.rootId),people=visibleMembers(all,scope.rootId,snapshot?.data.advisorId??null);
+  const list=people.filter(e=>(e.title+" "+e.id).toLowerCase().includes(filter.toLowerCase()));
   const setSelected=(id:string)=>open(organization,{...location,selected:id});
-  const target=page?.branches.find(b=>b.id===branch);
-  const expected=target&&snapshot?{branchRevision:snapshot.readPoint.branchRevision,policyRevision:target.policyRevision,activationGeneration:target.activationGeneration}:null;
+  const expected=page?.liveExpected??null;
+  function record(r:Receipt){setReceipt(r);refresh(v=>v+1);}
   const commands=available.filter(a=>a!=="organization.create" && sobolOperation(a)?.kind==="mutation");
   const queries=available.filter(a=>sobolOperation(a)?.kind==="query");
   const operation=commands.includes(op)?op:commands[0],read=queries.includes(query)?query:queries[0];
@@ -105,8 +111,10 @@ function Board({call,organization,branch,location,open}:{call:Call;organization:
     {failure&&<p role="alert">{failure}</p>}{!snapshot&&!failure&&<p role="status">Чтение состояния…</p>}
     {page&&snapshot&&<>
       {snapshot.coverage.gaps.length>0&&<details><summary>Пробелы в данных · {snapshot.coverage.gaps.length}</summary><ul>{snapshot.coverage.gaps.map((g,i)=><li key={i}>{g.layer} · {g.reason}</li>)}</ul></details>}
-      {tab==="Обзор"&&<><nav className="so-toolbar" aria-label="Область"><button onClick={()=>{const {root,selected,...rest}=location;open(organization,rest);}}>Организация</button>
+      {tab==="Обзор"&&<><h2>{level===1?"L1 · Организация":level===2?"L2 · Модуль":"L3 · Рабочее место"}</h2><nav className="so-toolbar" aria-label="Область"><button onClick={()=>{const {root,selected,...rest}=location;open(organization,rest);}}>Организация</button>
         {location.root&&<span> / {byId.get(location.root)?.title??location.root}</span>}{selected&&<span> / {selected.title}</span>}</nav>
+        <details><summary>Организационное дерево</summary><ul>{all.filter(e=>e.kind==="matryoshka"||e.kind==="organization").map(e=><li key={e.id}>
+          <button onClick={()=>open(organization,{...location,root:e.id,selected:e.id})}>{ancestry(all,e.id).map(p=>p.title).join(" / ")}</button> · {e.executionState}</li>)}</ul></details>
         <div className="so-toolbar"><label>Найти<input type="search" value={filter} onChange={e=>search(e.target.value)}/></label>
         {(["space","graph","table"] as const).map((v,i)=><button key={v} aria-pressed={view===v} onClick={()=>{setLost(false);open(organization,{...location,view:v});}}>{["Пространство","Граф","Таблица"][i]}</button>)}</div>
         {lost&&<p role="status">WebGL недоступен. Открыта таблица.</p>}
@@ -116,14 +124,21 @@ function Board({call,organization,branch,location,open}:{call:Call;organization:
         <table><thead><tr><th>Сущность</th><th>Роль</th><th>Состояние</th></tr></thead><tbody>{list.map(e=><tr key={e.id} aria-selected={location.selected===e.id}>
           <td><button onClick={()=>setSelected(e.id)}>{e.title}</button><small>{e.id}</small></td><td>{e.role??e.kind}</td><td>{e.executionState}</td></tr>)}</tbody></table>}
         {list.length===0&&<p>В этой выборке нет сущностей.</p>}{page.more&&<button onClick={()=>setLimit(n=>n+200)}>Показать ещё</button>}</div>
-        {selected&&<div>{(selected.role==="guardian"||selected.role==="advisor")&&<button onClick={()=>open(organization,{...location,root:selected.id,selected:selected.id})}>Открыть поддерево</button>}
-          <Detail key={[selected.id,seq,page.capabilities.grantEpoch].join("/")} call={call} entity={selected} scope={scope} seq={snapshot.readPoint.commitSeq} ops={available}/></div>}</div></>}
+        {selected&&<div>{selected.kind==="matryoshka"&&<button onClick={()=>open(organization,{...location,root:selected.id,selected:selected.id})}>{selected.role==="worker"?"Открыть рабочее место":"Открыть поддерево"}</button>}
+          <Detail key={[selected.id,seq,page.capabilities.grantEpoch].join("/")} call={call} entity={selected} scope={scope} seq={snapshot.readPoint.commitSeq} ops={available}/></div>}</div>
+        {available.includes("attention.list")&&<LiveAttention key={page.capabilities.grantEpoch} scope={scope} call={call} select={id=>{const {cut,...live}=location;open(organization,{...live,selected:id});}}/>}
+        {level===3&&<WorkOrders key={[scope.rootId,page.capabilities.grantEpoch].join("/")} scope={scope} snapshot={snapshot} available={available} expected={cut===undefined?expected:null} selected={scope.rootId??undefined} call={call} onReceipt={record}/>}</>}
+      {tab==="Поручения"&&<WorkOrders key={[cut??"live",page.capabilities.grantEpoch].join("/")} scope={scope} snapshot={snapshot} available={available} expected={cut===undefined?expected:null} selected={location.selected} call={call} onReceipt={record}/>}
+      
       {tab==="История"&&<section><h2>История и воспроизведение</h2><form onSubmit={e=>{e.preventDefault();const n=Number(manualCut);if(Number.isSafeInteger(n)&&n>=0){setPlaying(false);open(organization,{...location,cut:n});}}}><label>Номер фиксации<input type="number" required min="0" value={manualCut} onChange={e=>setCut(e.target.value)}/></label><button>Открыть срез</button></form>
         <div className="so-toolbar"><button onClick={()=>{setPlaying(false);const {cut,...rest}=location;open(organization,rest);}}>Вернуться в Live</button>
           <button disabled={!playing&&points.length<2} onClick={()=>{if(playing){setPlaying(false);return;}playList.current=points;open(organization,{...location,cut:points[0]!});setPlaying(true);}}>{playing?"Остановить воспроизведение":"Воспроизвести выборку"}</button>
           <label>Скорость<select value={speed} onChange={e=>setSpeed(Number(e.target.value))}>{[.5,1,2,4].map(v=><option key={v}>{v}</option>)}</select></label></div>
-        {eventError&&<p role="alert">{eventError}</p>}<ol>{events.map(e=><li key={e.id}><button onClick={()=>{setPlaying(false);open(organization,{...location,cut:e.commitSeq});}}>{e.commitSeq}</button> {e.type} · {e.subjectId} · {e.recordedAt??"Время неизвестно"}</li>)}</ol></section>}
-      {tab==="Ветви"&&<section><h2>Ветви организации</h2><table><thead><tr><th>Ветвь</th><th>Состояние</th><th>Источник</th></tr></thead><tbody>{page.branches.map(b=><tr key={b.id}><td><button onClick={()=>open(organization,{branch:b.id})}>{b.name}</button><small>{b.id}</small></td><td>{b.executionState}</td><td>{b.parentBranchId??"—"}</td></tr>)}</tbody></table></section>}
+        {eventError&&<p role="alert">{eventError}</p>}<ol>{events.map(e=><li key={e.id}><button onClick={()=>{setPlaying(false);open(organization,{...location,cut:e.commitSeq});}}>{e.commitSeq}</button> {e.type} · {e.subjectId} · {e.recordedAt??"Время неизвестно"}</li>)}</ol>
+        <Fork call={call} scope={scope} snapshot={snapshot} expected={expected} ops={available} onReceipt={record} openBranch={id=>open(organization,{branch:id})}/></section>}
+      {tab==="Ветви"&&<section><h2>Ветви организации</h2><table><thead><tr><th>Ветвь</th><th>Состояние</th><th>Источник</th></tr></thead><tbody>{page.branches.map(b=><tr key={b.id}><td><button onClick={()=>open(organization,{branch:b.id})}>{b.name}</button><small>{b.id}</small></td><td>{b.executionState}</td><td>{b.parentBranchId??"—"}{b.sourceCheckpoint&&<small>{b.sourceCheckpoint.id} · {b.sourceCheckpoint.digest}</small>}{b.sourceReadPoint&&<small>Фиксация {b.sourceReadPoint.commitSeq}</small>}</td></tr>)}</tbody></table>
+        <Fork call={call} scope={scope} snapshot={snapshot} expected={expected} ops={available} onReceipt={record} openBranch={id=>open(organization,{branch:id})}/>
+        {available.includes("compare")&&<Compare call={call} scope={scope} snapshot={snapshot} branches={page.branches} expected={cut===undefined?expected:null} available={available} onReceipt={record}/>}</section>}
       {tab==="Управление"&&<section><h2>Управление</h2>{operation&&expected&&cut===undefined?<><label>Операция<select value={operation} onChange={e=>choose(e.target.value as SobolOperation)}>{commands.map(c=><option key={c}>{c}</option>)}</select></label>
         <Action key={operation} op={operation} scope={scope} expected={expected} call={call} defaults={operation==="checkpoint.create"?{fromReadPoint:{mode:"at",branchId:branch,commitSeq:snapshot.readPoint.commitSeq}}:undefined}
           onReceipt={r=>{setReceipt(r);refresh(v=>v+1);}}/></>:<p>{cut===undefined?"Нет доступной команды или подтверждённых ревизий.":"Управление доступно в Live. Для исторической точки укажите её срез в checkpoint.create."}</p>}</section>}

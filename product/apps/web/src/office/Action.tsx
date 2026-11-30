@@ -7,16 +7,17 @@ export function ReceiptView({receipt:r}:{receipt:Receipt}){
     <dt>Запрос</dt><dd>{r.requestId}</dd><dt>Фиксация</dt><dd>{r.commitSeq}</dd><dt>Отпечаток</dt><dd>{r.intentDigest}</dd>
     {r.resultRef&&<><dt>Результат</dt><dd>{r.resultRef.id}</dd></>}</dl>{r.error&&<p>{r.error.code} · {r.error.detail}</p>}{r.nextAction&&<p>{r.nextAction.detail}</p>}</section>;
 }
-export function Action({op,scope,expected,call,defaults,onReceipt}:{op:SobolOperation;scope:Scope|null;expected:Expected|{policyRevision:number};call:Call;defaults?:Record<string,Value>|undefined;onReceipt:(r:Receipt)=>void}){
+export function Action({op,scope,expected,call,defaults,locked,onReceipt}:{op:SobolOperation;scope:Scope|null;expected:Expected|{policyRevision:number};call:Call;defaults?:Record<string,Value>|undefined;locked?:Record<string,Value>|undefined;onReceipt:(r:Receipt)=>void}){
   const {schema,defs}=useMemo(()=>argsSchema(op),[op]);
   const [value,setValue]=useState<Value>(()=>({...initial(schema,defs) as Record<string,Value>,...defaults}));
   const [pending,setPending]=useState<Extract<SobolInput<SobolOperation>,{requestId:string}>|null>(null);
   const [working,setWorking]=useState(false),[error,setError]=useState(""),[receipt,setReceipt]=useState<Receipt|null>(null);
   const sending=useRef(false);
+  const editSchema=useMemo(()=>({...schema,properties:Object.fromEntries(Object.entries(schema.properties??{}).filter(([k])=>!Object.hasOwn(locked??{},k))),required:schema.required?.filter(k=>!Object.hasOwn(locked??{},k))??[]}),[schema,locked]);
   function prepare(){
     setError("");setReceipt(null);
     try{
-      const parsed=parseSobolInput(op,{...(scope&&{scope}),args:value,expected,requestId:crypto.randomUUID()});
+      const parsed=parseSobolInput(op,{...(scope&&{scope}),args:{...value as Record<string,Value>,...locked},expected,requestId:crypto.randomUUID()});
       if(!("requestId" in parsed))throw Error("Требуется операция записи");
       setPending(parsed);
     }catch(e){setError(String(e));}
@@ -30,7 +31,7 @@ export function Action({op,scope,expected,call,defaults,onReceipt}:{op:SobolOper
     }catch(e){setError(String(e));}finally{sending.current=false;setWorking(false);}
   }
   return <section><form onSubmit={e=>{e.preventDefault();prepare();}}><fieldset disabled={!!pending}>
-    <Fields name="args" schema={schema} defs={defs} value={value} change={setValue}/><button type="submit">Проверить команду</button></fieldset></form>
+    {locked&&<dl>{Object.entries(locked).map(([name,v])=><div key={name}><dt>{name}</dt><dd>{typeof v==="object"?JSON.stringify(v):String(v)}</dd></div>)}</dl>}<Fields name="args" schema={editSchema} defs={defs} value={value} change={setValue}/><button type="submit">Проверить команду</button></fieldset></form>
     {pending&&<section className="so-confirm"><h3>{op}</h3><p>{scope?[scope.organizationId,scope.branchId,scope.rootId??"Вся организация",scope.extent].join(" / "):"Новая организация"}</p>
       <p>Ожидаемое состояние · {JSON.stringify(pending.expected)}</p><code>{pending.requestId}</code><details><summary>Параметры</summary><pre>{JSON.stringify(pending.args,null,2)}</pre></details>
       <button disabled={working} onClick={submit}>{working?"Передача…":error?"Повторить этот запрос":"Подтвердить"}</button>
