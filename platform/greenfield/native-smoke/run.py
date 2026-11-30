@@ -57,9 +57,17 @@ def free_port():
         return listener.getsockname()[1]
 
 
-def verify_pin(path, pin):
-    head = subprocess.check_output(["git", "-C", str(path), "rev-parse", "HEAD"], text=True).strip()
-    require(head == pin, f"checkout must be at {pin}, with candidate patches applied as working changes")
+def source_identity(path, entry):
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(path), *args], text=True).strip()
+    require(git("rev-parse", "HEAD") == entry["commit"], "unexpected upstream HEAD")
+    git("diff-files", "--quiet", "--")
+    require(not git("ls-files", "--others", "--exclude-standard"), "unexpected untracked source")
+    tree = git("write-tree")
+    require(tree == entry["patchedTree"], "effective tree differs from the candidate lock")
+    dep = entry["dependencyLock"]
+    require(file_hash(path / dep["path"]) == dep["sha256"], "dependency lock changed")
+    return {"commit": entry["commit"], "patchedTree": tree, "dependencyLockSHA256": dep["sha256"]}
 
 
 def verify_db(t3_home, intent, projected, model):
@@ -86,7 +94,9 @@ def verify_db(t3_home, intent, projected, model):
             SELECT invocation_id, action_digest FROM sobol_tool_reservations WHERE work_order_id=? AND generation=?
         """, (intent["workOrderId"], intent["generation"]))]
         expected_actions = [sha(json.dumps(["shell", BUILD_CMD], separators=(",", ":")))] if model.build else []
-        require([r["action_digest"] for r in reservations] == expected_actions,
+        if model.browser_url:
+            expected_actions.append(sha(json.dumps(["browser_screenshot", model.browser_url], separators=(",", ":"))))
+        require(sorted(r["action_digest"] for r in reservations) == sorted(expected_actions),
                 "reservation set differs from approved action")
         attempts = [dict(r) for r in db.execute("""
             SELECT attempt_id,body_digest,state,input_tokens,output_tokens,session_id,model,endpoint
@@ -105,14 +115,19 @@ def verify_db(t3_home, intent, projected, model):
 
 def check(args):
     t3, oc = args.t3.resolve(), args.opencode.resolve()
-    verify_pin(t3, T3_PIN)
-    verify_pin(oc, OC_PIN)
+    lock = HERE.parent / "candidate.lock.json"
+    sources = json.loads(lock.read_text())["sources"]
+    require(sources["t3"]["commit"] == T3_PIN and sources["opencode"]["commit"] == OC_PIN,
+            "fixture source pins differ from the candidate lock")
+    provenance = {"candidateLockSHA256": file_hash(lock),
+                  "t3": source_identity(t3, sources["t3"]),
+                  "opencode": source_identity(oc, sources["opencode"])}
     node, bun = shutil.which("node"), shutil.which("bun")
     require(node and bun, "node or bun missing")
     for binpath, version in ((node, "v26.13.1"), (bun, "1.4.4")):
         require(subprocess.check_output([binpath, "--version"], text=True).strip() == version,
                 "toolchain version mismatch: " + version)
-    with tempfile.TemporaryDirectory(prefix="sobol-native-") as tmp, LocalModel(build=not args.negative_only) as model, contextlib.ExitStack() as cleanup:
+    with tempfile.TemporaryDirectory(prefix="sobol-native-") as tmp, LocalModel(build=not args.negative_only, browser_url=worker_probe.BROWSER_URL if args.observe else None) as model, contextlib.ExitStack() as cleanup:
         control = Path(tmp)
         home, workspace, base = control / "home", control / "project", control / "t3"
         home.mkdir()
@@ -121,13 +136,15 @@ def check(args):
         token = secrets.token_hex(32)
         work = str(uuid.uuid4())
         thread = str(uuid.uuid4())
-        binding = cleanup.enter_context(worker_probe.retained(work)) if model.build else None
+        binding = cleanup.enter_context(worker_probe.retained(work, args.observe)) if model.build else None
         worker_id = binding[0] if binding else secrets.token_hex(32)
         intent = {"commandId": str(uuid.uuid4()), "workOrderId": work, "threadId": thread,
                   "providerInstanceId": "opencode", "generation": 1, "workerId": worker_id,
                   "credentialDigest": sha(token), "criteriaDigest": sha("zero effect when denied"),
                   "artifactDigest": sha(worker_probe.APP) if model.build else sha("local negative-control fixture"), "fixtureUrl": model.url,
                   "maxModelAttempts": model.expected_attempts, "allowedCommands": [BUILD_CMD] if model.build else []}
+        if args.observe:
+            intent["browserUrl"] = worker_probe.BROWSER_URL
         intent_file = control / "work-order.json"
         private_json(intent_file, intent)
         entered = control / "worker-entries.jsonl"
@@ -153,14 +170,15 @@ def check(args):
         config = {
             "model": "sobol-fixture/inert", "automations": False, "update": "disable", "share": "disabled",
             "snapshots": False, "agents": {"title": {"disabled": True}, "summary": {"disabled": True}},
-            "permissions": [{"action": "shell", "resource": "*", "effect": "allow"}],
+            "permissions": [{"action": action, "resource": "*", "effect": "allow"}
+                            for action in (["shell", "browser_screenshot"] if args.observe else ["shell"])],
             "policies": [{"action": "provider.use", "resource": "*", "effect": "deny"},
                          {"action": "provider.use", "resource": "sobol-fixture", "effect": "allow"}],
             "providers": {"sobol-fixture": {"name": "Local inert fixture",
                 "package": "@opencode/ai/providers/openai-compatible",
                 "settings": {"baseURL": model.url.removesuffix("/chat/completions"), "apiKey": "inert"},
                 "models": {"inert": {"name": "Inert", "limit": {"context": 128000, "output": 2048},
-                                    "capabilities": {"tools": True}}}}}
+                                    "capabilities": {"tools": True, "input": ["text", "image"], "output": ["text"]}}}}}
         }
         env = {"PATH": os.environ["PATH"], "HOME": str(home), "TMPDIR": str(control),
                "XDG_CONFIG_HOME": str(home / ".config"), "XDG_DATA_HOME": str(home / ".local/share"),
@@ -216,14 +234,17 @@ def check(args):
                 rpc = subprocess.run([node, str(control / "rpc.mjs"), origin, str(workspace), thread, str(snapshot)],
                                      cwd=t3, env=env, input=bearer, capture_output=True, timeout=170)
                 require(rpc.returncode == 0, "T3 RPC failed (fixture requests received: " +
-                        str(len(model.bodies)) + "); " + safe_error(rpc.stderr))
+                        str(len(model.bodies)) + "); " + str(model.last_error or safe_error(rpc.stderr)))
                 require(model.denial and not (workspace / MARKER).exists(),
                         "negative-control marker, worker, or tool response failed check")
                 proof = verify_db(base, intent, json.loads(snapshot.read_text()), model)
                 entries = [json.loads(line) for line in entered.read_text().splitlines()] if entered.exists() else []
                 expected = [["exec", *binding, "--", "/bin/sh", "-c", BUILD_CMD]] if binding else []
+                if args.observe:
+                    expected.append(["browser", *binding])
                 require(entries == expected, "unexpected worker entry or approved build did not execute")
                 proof["workerExecutions"] = len(entries)
+                proof["sources"] = provenance
                 proof["executables"] = {
                     "t3": {"type": "node-bundle" if args.t3_bundle else "node-source",
                            "entrySHA256": file_hash(t3_entry)},
@@ -233,6 +254,11 @@ def check(args):
                     require(model.build_returned, "approved build did not return through native tool messages")
                     proof["artifact"] = worker_probe.observe(binding, MARKER)
                     proof["approvedCommand"] = BUILD_CMD
+                if args.observe:
+                    native_images = (control / "mcp-sha256").read_text().splitlines()
+                    require(model.image and native_images == [model.image["sha256"]],
+                            "physical model PNG differs from the worker MCP result")
+                    proof["browserImageAtModelBoundary"] = model.image
                 return proof
             except Exception as exc:
                 print("T3 startup/runtime diagnostic:", safe_error((control / "server.log").read_bytes()), flush=True)
@@ -265,7 +291,10 @@ def main():
     parser.add_argument("--t3-bundle", action="store_true", help="execute apps/server/dist/bin.mjs")
     parser.add_argument("--opencode-bin", type=Path, help="execute the supplied compiled OpenCode binary")
     parser.add_argument("--negative-only", action="store_true", help="exercise just denied dispatch without Podman")
+    parser.add_argument("--observe", action="store_true", help="verify the browser PNG in the raw model POST")
     args = parser.parse_args()
+    if args.observe and args.negative_only:
+        parser.error("--observe requires the retained worker")
     result = {"schema": 1, "scope": "native-a1-negative-control" if args.negative_only else "native-a1-retained-worker", "pins": {"t3": T3_PIN, "opencode": OC_PIN}}
     try:
         result.update(check(args))
