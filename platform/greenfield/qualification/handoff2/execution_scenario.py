@@ -48,6 +48,11 @@ def observe_settlement(database, order, activation, until, approval=None):
       WHERE j.order_id=? AND j.activation=?"""
     with contextlib.closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
         db.row_factory = sqlite3.Row
+        if db.execute("SELECT 1 FROM sqlite_schema WHERE name='sobol_control_native_physical'").fetchone():
+            query = query.replace("c.settlement,", """COALESCE(c.settlement, (
+              SELECT json_array(SUM(json_extract(w.settlement,'$[0]')),SUM(json_extract(w.settlement,'$[1]')))
+              FROM sobol_control_native_physical p JOIN sobol_control_charges w ON w.attempt=p.attempt
+              WHERE p.turn_attempt=j.attempt HAVING COUNT(*)>0 AND COUNT(*)=COUNT(w.settlement))) AS settlement,""")
         next_approval_check = 0
         while time.monotonic() < until:
             rows = db.execute(query, (order, activation)).fetchall()
@@ -273,7 +278,7 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
     opening = owner_command(origin, owner, http, {"op": "control.fund", "requestId": request_id(), "scope": scope,
              "expected": branch_expected(read, scope), "authorizationRef": {"id": "deterministic-4387", "digest": definition["digest"]},
              "amount": {"money": {"currency": "XTS", "minorUnits": 100000}, "tokens": 100000, "wallTimeMs": None},
-             "tariff": {"inputTokenMinorUnits": 1, "outputTokenMinorUnits": 4}})
+             "tariff": {"inputTokenMinorUnits": 1, "outputTokenMinorUnits": 4, "maxWallMs": 10000}})
     before = len(witness.request_digests)
     command = {"scope": scope, "requestId": request_id(), "expected": branch_expected(read, scope),
                "args": {"reason": "Start the explicitly funded deterministic native work order"}}

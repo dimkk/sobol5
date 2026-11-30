@@ -22,7 +22,7 @@ export function* admitOfficeNativeTurn(turn:SobolTurn,repairEvidence?:Activation
   const [a]=yield* rows("SELECT * FROM sobol_control_activations WHERE id=?",String(job.activation));
   if (!a || !/^[a-f0-9]{64}$/.test(turn.mcpFingerprint??"") || a.status!=="ready" || !job.prepared || job.attempt!==null || job.thread!==turn.threadId ||
       job.instance!==turn.providerInstanceId || job.model!==turn.model || job.message!==turn.nativeMessageId ||
-      !turn.sessionID || !turn.mcpCredentialId || !turn.t3ProviderSessionId || !turn.catalogSelectionAvailable ||
+      !turn.sessionID || !turn.mcpCredentialId || !turn.t3ProviderSessionId || !turn.catalogSelectionAvailable || !turn.physicalAdmissionSupported ||
       nativeSelectionId({instanceId:turn.providerInstanceId,model:turn.model!})!==job.model_id)
     fail("BINDING_STALE","This native turn has no current issued work-order grant.");
   const g=yield* historicalOrgGraph(String(a.branch));
@@ -42,7 +42,6 @@ export function* admitOfficeNativeTurn(turn:SobolTurn,repairEvidence?:Activation
     while(key!==null && !roots.has(key))key=g.nodes.get(key)?.parent??null;
     if(key===null&&!roots.has(""))fail("MODEL_NOT_ALLOWED","The model grant has expired.");
   }
-  yield* chargeOfficeAttempt(String(job.order_id),turn.attemptId,"reserve");
   const bound=yield* rows(`UPDATE sobol_control_native_orders SET run=?,attempt=?,provider_thread=?,provider_session=?,native_session=?,credential_id=?,credential_digest=?,mcp_policy=?
     WHERE thread=? AND attempt IS NULL RETURNING thread`, turn.runId,turn.attemptId,turn.providerThreadId,turn.t3ProviderSessionId,
     turn.sessionID,turn.mcpCredentialId,turn.mcpFingerprint!,Number(a.policy),turn.threadId);
@@ -139,7 +138,19 @@ export function* settleOfficeNativeUsage(thread:string):Program<{operation:strin
   if(!turns.length){yield* observeNativeOrder(thread,state);return;}
   yield* rows("SAVEPOINT sobol_native_usage");
   try {
-    yield* chargeOfficeAttempt(String(job.order_id),String(job.attempt),"settle",input,output);
+    const [hasGrants]=yield* rows("SELECT 1 FROM sqlite_schema WHERE name='sobol_control_native_grants'");
+    const [physical]=hasGrants ? yield* rows("SELECT 1 FROM sobol_control_native_grants WHERE turn_attempt=?", String(job.attempt)) : [];
+    if (physical) {
+      const [totals]=yield* rows(`SELECT COUNT(*) AS attempts, COUNT(c.settlement) AS settled,
+        SUM(json_extract(c.settlement,'$[0]')) AS input, SUM(json_extract(c.settlement,'$[1]')) AS output
+        FROM sobol_control_native_physical p JOIN sobol_control_charges c ON c.attempt=p.attempt
+        WHERE p.turn_attempt=?`,String(job.attempt));
+      if (!totals || !totals.attempts || totals.settled!==totals.attempts ||
+          totals.input!==input || totals.output!==output)
+        fail("OUTCOME_UNKNOWN","Native usage does not reconcile with the physical wallet rows.");
+    } else {
+      yield* chargeOfficeAttempt(String(job.order_id),String(job.attempt),"settle",input,output);
+    }
   }catch(error){
     if(!(error instanceof OfficeFault))throw error;
     yield* rows("ROLLBACK TO sobol_native_usage");

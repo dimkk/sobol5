@@ -4,6 +4,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import { admit } from "./admission.ts";
+import { admitNativePhysical } from "./officePhysicalAdmission.ts";
 import { isRecord } from "./intent.ts";
 
 const denied = () =>
@@ -33,7 +34,9 @@ export const layer = HttpRouter.add(
       Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(64 * 1024)),
       Effect.flatMap((body) =>
         isRecord(body)
-          ? admit(sql, request.headers.authorization, body)
+          ? body.kind === "office.model.reserve" || body.kind === "office.model.settle"
+            ? admitNativePhysical(sql, request.headers.authorization!, body)
+            : admit(sql, request.headers.authorization, body)
           : Effect.fail("invalid_sobol_admission"),
       ),
       Effect.map((reply) =>
