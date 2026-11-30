@@ -1,6 +1,6 @@
-import {randomUUID} from "node:crypto";
+import { newOfficeId } from "./officePlatform.ts";
 import {historicalOrgGraph} from "./orgTime.ts";
-import {rows,hash,type Program} from "./officeAuthority.ts";
+import {officeRecordedAt, rows,hash,type Program} from "./officeAuthority.ts";
 
 // Even the offline CLI uses the same SQLite database. Dirty rows are written
 // in the native transaction, disappear on rollback, and coalesce until the
@@ -46,7 +46,7 @@ export function* publishNative(branch:string):Program<void>{
   }
   if(Number(pending.fences)>0)yield* rows("UPDATE sobol_control_branches SET generation=generation+? WHERE branch=?",Number(pending.fences),branch);
   const [meta]=yield* rows("SELECT generation,(SELECT policy FROM sobol_control_authority) AS policy FROM sobol_control_branches WHERE branch=?",branch);
-  const id=randomUUID(),recordedAt=new Date().toISOString();
+  const id=newOfficeId(),recordedAt=(yield* officeRecordedAt());
   const operation=pending.legacy?"legacy.observe":"native.observe";
   yield* rows(`INSERT INTO sobol_control_commits
     (branch,rev,generation,policy,recorded,principal,request,operation_id,digest,operation,subject,event_type)

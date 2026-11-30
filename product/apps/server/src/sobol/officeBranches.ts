@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { newOfficeId } from "./officePlatform.ts";
 import { parseSobolInput } from "@t3tools/contracts/sobol-office";
 import { checkRestoreObjects } from "./orgRestoreObjects.ts";
 import type { SobolInput, SobolOutput } from "@t3tools/contracts/sobol-office";
@@ -140,7 +140,7 @@ export function* createOfficePoint(actor:Actor, request:PointInput, branch:OrgRo
     fail("CHECKPOINT_INCOMPLETE","This historical cut has no witnessed quiet runtime and workspace boundary.");
   }
   requirePortable(entities,verified);
-  const id = randomUUID();
+  const id = newOfficeId();
   const closure:Descriptor["closure"] = {domain:"complete",context:"complete",workspace:"complete",
     assets:"complete",runtime:point.nativeCoverage==="observed"?"partial":"unavailable",externalEffects:"reconciled"};
   const digest = "sha256:"+hash({nativeDigest,scope,positioned,closure,label:args.label,continuation:args.continuation});
@@ -172,7 +172,7 @@ export function* forkOfficePoint(actor:Actor, request:ForkInput, branch:OrgRow, 
   }
   const snapshot = yield* orgProgram({op:"export",checkpoint:String(entry.native_digest)});
   requirePortable(snapshot.entities as FrozenEntity[],verified);
-  const childId = randomUUID();
+  const childId = newOfficeId();
   yield* orgProgram({op:"fork",branch:childId,checkpoint:String(entry.native_digest),request:"office.fork."+operationId});
   const pause = yield* orgProgram({op:"pause",branch:childId,root:null,scope:"subtree",expected:0,
     request:"office.fence."+operationId});

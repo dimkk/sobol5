@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import {createHash} from "node:crypto";
+import {shaBytes} from "./reviewProof.ts";
+// Read the exact frozen campaign bytes in the standalone Node test runner.
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import {readFileSync} from "node:fs";
 import {DatabaseSync} from "node:sqlite";
 import {test} from "node:test";
@@ -31,7 +33,7 @@ function campaign(seed:number,sequence:number) {
   const count:Record<string,number>={};
   let step=0, serial=0;
   const requestId=()=>{
-    const buf=createHash("sha256").update([seed,sequence,serial++].join(".")).digest().subarray(0,16);
+    const buf=Buffer.from(shaBytes([seed,sequence,serial++].join(".")),"hex").subarray(0,16);
     buf[6]=(buf[6]!&15)|64;buf[8]=(buf[8]!&63)|128;
     return buf.toString("hex").replace(/^(........)(....)(....)(....)(............)$/,"$1-$2-$3-$4-$5");
   };

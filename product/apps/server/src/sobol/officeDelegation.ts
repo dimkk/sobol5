@@ -1,4 +1,4 @@
-import {randomUUID} from "node:crypto";
+import { newOfficeId } from "./officePlatform.ts";
 import type {SobolInput} from "@t3tools/contracts/sobol-office";
 import {authorOfficeDraft,historicalOrgGraph,instanceId,type Graph} from "./orgTime.ts";
 import {delegationProgram} from "./delegation.ts";
@@ -53,11 +53,11 @@ export function* delegateOffice(actor:Actor,g:Graph,scope:Scope,a:SobolInput<"wo
   const actions=[...new Set(a.bounds.allowedActionClasses.flatMap(c=>configured[c]!))];
   const source=officeAccounts(g).find(account=>account.subject===parent);
   if(!source)fail("INSUFFICIENT_BUDGET","Parent requires an explicitly allocated resource account.");
-  const key=randomUUID(),childId=instanceId(g.namespace,key);
+  const key=newOfficeId(),childId=instanceId(g.namespace,key);
   const child=yield* authorOfficeDraft(g,{kind:"order",key,parent:assignee,links:[{rel:"assigned",to:assignee},{rel:"parent-order",to:parent}],
     refs:[],text:JSON.stringify({officeV1:{title:a.title,description:a.description,priority:"normal",assigneeId:a.assigneeId,
     parentWorkOrderId:a.parentWorkOrderId,criteriaRef:ref}})});
-  const native=yield* delegationProgram({op:"delegation.allocate",request:"control."+randomUUID(),branch:g.branch,
+  const native=yield* delegationProgram({op:"delegation.allocate",request:"control."+newOfficeId(),branch:g.branch,
     expected:child.at,parent,order:key,units:Number(p.attempts),actions});
   const next=yield* historicalOrgGraph(g.branch,Number(native.at)),childScope={...scope,rootId:childId,extent:"subtree" as const};
   const [branch]=yield* rows("SELECT generation FROM sobol_control_branches WHERE branch=?",g.branch);

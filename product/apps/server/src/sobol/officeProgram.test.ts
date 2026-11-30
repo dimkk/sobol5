@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
+// The expected native plan digest is computed independently from the production digest helper.
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import {createHash,randomUUID} from "node:crypto";
+// This integration suite deliberately reopens a real on-disk SQLite fixture.
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import {mkdtempSync,readFileSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
+// Native SQLite opens a platform path under the private temporary directory.
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import {join} from "node:path";
 import {DatabaseSync} from "node:sqlite";
 import {test} from "node:test";
@@ -328,7 +334,7 @@ test("stream survives a native write between snapshot and catch-up, resumes once
         notifyOfficeCommit();
       }
       return frame;
-    });
+    }, () => Promise.reject(new Error("An already signalled commit should be drained without waiting.")));
     const initial=(await frames.next()).value;
     assert.equal(initial?.kind,"events");if(initial?.kind!=="events")throw Error("Missing initial events");
     assert.deepEqual(initial.events,[]);

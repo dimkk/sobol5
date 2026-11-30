@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { newOfficeId } from "./officePlatform.ts";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { parseSobolOutput, type SobolOperation } from "@t3tools/contracts/sobol-office";
@@ -30,14 +30,14 @@ test("a fixed cut forks into a paused unfunded branch, and a lost acknowledgemen
         return result;
       } catch (error) { db.exec("ROLLBACK"); throw error; }
     };
-    const org = call("organization.create",{requestId:randomUUID(),expected:{policyRevision:1},
+    const org = call("organization.create",{requestId:newOfficeId(),expected:{policyRevision:1},
       args:{name:"Research",advisorDefinitionRef:{id:"advisor",digest:"sha256:"+"a".repeat(64)},initialState:"paused"}});
     assert.equal(org.status,"succeeded");
     assert.ok(org.resultRef);
     const scope = org.resultRef.scope;
     const expected = {branchRevision:org.branchRevision,policyRevision:1,activationGeneration:0};
     const sourceCut = {mode:"at",branchId:scope.branchId,commitSeq:org.commitSeq};
-    const command = {requestId:randomUUID(),scope,expected,args:{
+    const command = {requestId:newOfficeId(),scope,expected,args:{
       fromReadPoint:sourceCut,continuation:"portable",label:"Before drafting",closureRequired:true}};
     const point = call("checkpoint.create",command);
     assert.equal(point.status,"succeeded");
@@ -50,12 +50,12 @@ test("a fixed cut forks into a paused unfunded branch, and a lost acknowledgemen
     assert.ok("data" in before);
     assert.equal(before.data.items.length,0);
 
-    const late = call("workOrder.create",{scope,expected,requestId:randomUUID(),args:{title:"Added later",
+    const late = call("workOrder.create",{scope,expected,requestId:newOfficeId(),args:{title:"Added later",
       description:"Check for historical leakage",criteria:{kind:"draft",draft:{items:[{
         id:"frozen",description:"Absent in the fork",verification:{kind:"test",instruction:"Read the child branch and verify that this order is absent"},required:true}]}},
       assigneeId:null,priority:"normal",parentWorkOrderId:null}});
     assert.equal(late.status,"succeeded");
-    const fork = {scope,expected:{...expected,branchRevision:late.branchRevision},requestId:randomUUID(),
+    const fork = {scope,expected:{...expected,branchRevision:late.branchRevision},requestId:newOfficeId(),
       args:{name:"Historical branch",checkpointRef:{id:point.resultRef.id,digest:point.resultRef.digest},
         initialState:"paused",continuation:"portable"}};
     const child = call("branch.fork",fork);
@@ -92,7 +92,7 @@ test("a fixed cut forks into a paused unfunded branch, and a lost acknowledgemen
     assert.ok("error" in crossed);
     assert.equal(crossed.error.code,"FORBIDDEN");
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sobol_control_grants WHERE branch=?").get(childScope.branchId)?.n,0);
-    const stale = call("branch.fork",{...fork,requestId:randomUUID(),args:{...fork.args,
+    const stale = call("branch.fork",{...fork,requestId:newOfficeId(),args:{...fork.args,
       checkpointRef:{...fork.args.checkpointRef,digest:"sha256:"+"b".repeat(64)}}});
     assert.equal(stale.status,"rejected");
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sobol_control_lineage").get()?.n,1);
@@ -126,7 +126,7 @@ test("two fixed cuts charge only their own post-fork usage and keep current reso
       catch(error){db.exec("ROLLBACK");throw error;}
     };
     const call=(op:SobolOperation,input:unknown,actor=owner as OfficeCaller)=>JSON.parse(JSON.stringify(tx(officeProgram(actor,op,input))));
-    const org=call("organization.create",{requestId:randomUUID(),expected:{policyRevision:1},
+    const org=call("organization.create",{requestId:newOfficeId(),expected:{policyRevision:1},
       args:{name:"Laboratory",advisorDefinitionRef:{id:"advisor",digest:"sha256:"+"a".repeat(64)},initialState:"paused"}});
     const scope:Scope=org.resultRef.scope;
     const live=(s:Scope)=>({scope:s,readPoint:{mode:"live"},args:{}});
@@ -136,14 +136,14 @@ test("two fixed cuts charge only their own post-fork usage and keep current reso
       return {policyRevision:v.policyRevision,branchRevision:b.readPoint.branchRevision,activationGeneration:v.activationGeneration};
     };
     const command=(op:SobolOperation,s:Scope,args:unknown)=>{
-      const out=call(op,{requestId:randomUUID(),scope:s,expected:cas(s),args});
+      const out=call(op,{requestId:newOfficeId(),scope:s,expected:cas(s),args});
       assert.equal(out.status,"succeeded",JSON.stringify(out.error));return out;
     };
     const draft={title:"Same workload",description:"Retain the original inputs.",criteria:{kind:"draft",draft:{items:[{
       id:"text",description:"Matches source",verification:{kind:"test",instruction:"Compare exact bytes"},required:true}]}},
       assigneeId:null,parentWorkOrderId:null,priority:"normal"};
     const order=command("workOrder.create",scope,draft);
-    const fund=JSON.parse(JSON.stringify(tx(openOfficeBudget("owner",{op:"control.fund",scope,expected:cas(scope),requestId:randomUUID(),
+    const fund=JSON.parse(JSON.stringify(tx(openOfficeBudget("owner",{op:"control.fund",scope,expected:cas(scope),requestId:newOfficeId(),
       authorizationRef:{id:"original-envelope",digest:"sha256:"+"1".repeat(64)},amount:{money:{currency:"XTS",minorUnits:100},tokens:200,wallTimeMs:null},
       tariff:{inputTokenMinorUnits:1,outputTokenMinorUnits:2}}))));
     const charge=(orderId:string,attempt:string,input:number,output:number)=>{
@@ -176,7 +176,7 @@ test("two fixed cuts charge only their own post-fork usage and keep current reso
     assert.equal(compare(from,firstChild).rightMetrics.spent.minorUnits,7);
     let policy=1;
     const grant=(op:string,s:Scope,permissions:string[])=>{
-      const result=tx(provisionProgram("owner",{op,requestId:randomUUID(),scope:s,expected:{policyRevision:policy},target:{sessionId:"reader"},permissions}));
+      const result=tx(provisionProgram("owner",{op,requestId:newOfficeId(),scope:s,expected:{policyRevision:policy},target:{sessionId:"reader"},permissions}));
       policy=JSON.parse(JSON.stringify(result)).policyRevision;
     };
     grant("control.grant",scope,["sobol:history:read","sobol:resources:read"]);
@@ -195,7 +195,7 @@ test("two fixed cuts charge only their own post-fork usage and keep current reso
     assert.equal(pending.leftMetrics.spent.minorUnits,18);
     const advisor=call("organization.get",live(scope)).data.advisorId;
     const sub={...scope,rootId:advisor};
-    tx(openOfficeBudget("owner",{op:"control.fund",scope:sub,expected:cas(scope),requestId:randomUUID(),
+    tx(openOfficeBudget("owner",{op:"control.fund",scope:sub,expected:cas(scope),requestId:newOfficeId(),
       authorizationRef:{id:"second-currency",digest:"sha256:"+"2".repeat(64)},amount:{money:{currency:"USD",minorUnits:50},tokens:50,wallTimeMs:null},
       tariff:{inputTokenMinorUnits:1,outputTokenMinorUnits:2}}));
     const mixed=compare(cut(scope),r);

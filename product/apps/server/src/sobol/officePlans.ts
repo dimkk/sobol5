@@ -1,4 +1,4 @@
-import {createHash} from "node:crypto";
+import { officeDigestHex } from "./officePlatform.ts";
 import type {SobolOutput} from "@t3tools/contracts/sobol-office";
 import {fail,hash} from "./officeAuthority.ts";
 import {canonicalPlan} from "./planFormat.ts";
@@ -24,7 +24,7 @@ export function officePlanAt(graph:Graph,order:Entity):Plan {
        !Number.isSafeInteger(raw.revision)||raw.revision<1||!/^[a-f0-9]{64}$/.test(raw.sha256))fail("HISTORY_UNAVAILABLE","Native plan provenance is incomplete.");
     let canonical;
     try{canonical=canonicalPlan(raw.plan);}catch{fail("HISTORY_UNAVAILABLE","Retained native plan content is invalid.");}
-    if(createHash("sha256").update(canonical).digest("hex")!==raw.sha256)fail("HISTORY_UNAVAILABLE","Native plan bytes do not match their immutable digest.");
+    if(officeDigestHex(canonical)!==raw.sha256)fail("HISTORY_UNAVAILABLE","Native plan bytes do not match their immutable digest.");
     const origin=node.origin;
     const steps=(JSON.parse(canonical).steps as {text:string;verify:string}[]).map((step,i)=>({
       id:"step."+hash([origin,raw.sha256,i]),...step}));

@@ -1,7 +1,7 @@
-import {randomUUID} from "node:crypto";
+import { newOfficeId } from "./officePlatform.ts";
 import type {SobolInput} from "@t3tools/contracts/sobol-office";
 import {canonical,historicalOrgGraph,instanceId,recordOfficeBudget,type Graph} from "./orgTime.ts";
-import {authorize,contains,fail,hash,identify,keyOf,rows,type Actor,type Program,type Scope} from "./officeAuthority.ts";
+import {officeRecordedAt, officeWallMillis, authorize,contains,fail,hash,identify,keyOf,rows,type Actor,type Program,type Scope} from "./officeAuthority.ts";
 import {publishNative} from "./officeNativeHistory.ts";
 import type {Change} from "./officeProgram.ts";
 
@@ -114,7 +114,7 @@ export function* transferBudget(actor:Actor,g:Graph,scope:Scope,args:SobolInput<
     if(officeAccounts(dest).some(a=>a.subject===subject))fail("INVALID_ARGUMENT","Target already has an active account; adjust its existing allocation.");
     if(!positive(args.amount))fail("INVALID_ARGUMENT","Allocation is empty.");
     calc(free(src),args.amount,-1);src.limit=calc(src.limit,args.amount,-1);
-    dst={...src,key:randomUUID(),subject,source:args.sourceBudgetId,revision:1,branch:dest.branch,limit:args.amount,
+    dst={...src,key:newOfficeId(),subject,source:args.sourceBudgetId,revision:1,branch:dest.branch,limit:args.amount,
       spent:none(args.amount),reserved:none(args.amount)};
   }
   src.revision++;
@@ -173,11 +173,11 @@ export function* openOfficeBudget(sessionId:string,cmd:unknown):Program<unknown>
   const subject=keyOf(g,scope.rootId)??[...g.nodes.values()].find(e=>e.parent===null)?.key;
   if(!subject)fail("NOT_FOUND","Missing canonical scope root.");
   if(officeAccounts(g).some(a=>a.subject===subject))fail("INVALID_ARGUMENT","An opening account already exists for this subject.");
-  const a:Account={key:randomUUID(),subject,source:null,revision:1,currency:cmd.amount.money?.currency??null,
+  const a:Account={key:newOfficeId(),subject,source:null,revision:1,currency:cmd.amount.money?.currency??null,
     limit:cmd.amount,reserved:none(cmd.amount),spent:none(cmd.amount),inputRate:cmd.tariff.inputTokenMinorUnits,
     outputRate:cmd.tariff.outputTokenMinorUnits,branch:g.branch};
   const balance=yield* put(g,a);
-  const operationId=randomUUID(),recordedAt=new Date().toISOString();
+  const operationId=newOfficeId(),recordedAt=(yield* officeRecordedAt());
   const [pos]=yield* rows(`INSERT INTO sobol_control_commits
     (branch,rev,generation,policy,recorded,principal,request,operation_id,digest,operation,subject,event_type)
     VALUES(?,?,?,?,?,?,?,?,?,'control.fund',?,'budget.changed') RETURNING seq`,g.branch,balance.at,Number(b.generation),Number(b.policy),recordedAt,
@@ -225,7 +225,7 @@ export function* chargeOfficeAttempt(workOrderId:string,attempt:string,action:"r
     observed=hold;
     if(dimensions.some(k=>numbers(hold)[k]===0))fail("INSUFFICIENT_BUDGET","A resource dimension is exhausted.");
     a.reserved=calc(a.reserved,hold,1);
-    yield* rows("INSERT INTO sobol_control_charges(attempt,branch,account,hold,started) VALUES(?,?,?,?,?)",attempt,g.branch,a.key,JSON.stringify(hold),Date.now());
+    yield* rows("INSERT INTO sobol_control_charges(attempt,branch,account,hold,started) VALUES(?,?,?,?,?)",attempt,g.branch,a.key,JSON.stringify(hold),(yield* officeWallMillis()));
   }else{
     if(!charge||charge.branch!==g.branch)fail("OUTCOME_UNKNOWN","No matching budget reservation.");
     const usage=canonical([inputTokens,outputTokens]);
@@ -233,7 +233,7 @@ export function* chargeOfficeAttempt(workOrderId:string,attempt:string,action:"r
     a=wallets.find(w=>w.key===charge.account);
     if(!a)fail("OUTCOME_UNKNOWN","Reservation account is unavailable.");
     const hold=JSON.parse(String(charge.hold)) as Amount;
-    const wall=Date.now()-Number(charge.started),usedTokens=inputTokens+outputTokens;
+    const wall=(yield* officeWallMillis())-Number(charge.started),usedTokens=inputTokens+outputTokens;
     const cost=inputTokens*a.inputRate+outputTokens*a.outputRate;
     if(!unit(inputTokens)||!unit(outputTokens)||!unit(usedTokens)||!unit(cost)||!unit(wall))fail("OUTCOME_UNKNOWN","Observed usage is ambiguous.");
     const used:Amount={money:hold.money?{currency:hold.money.currency,minorUnits:cost}:null,

@@ -40,7 +40,7 @@ export function* readOfficeFrame(caller:OfficeCaller,input:OfficeObserveInput,ra
 }
 
 type Reader=(input:OfficeObserveInput,start:number,cursor?:string)=>Promise<ReturnType<typeof readOfficeFrame> extends Program<infer R>?R:never>;
-export async function* observeOfficeFrames(input:OfficeObserveInput,read:Reader):AsyncGenerator<StreamMessage>{
+export async function* observeOfficeFrames(input:OfficeObserveInput,read:Reader,waitForPoll:(signal:AbortSignal)=>Promise<void>):AsyncGenerator<StreamMessage>{
   let pending=false,wake:(()=>void)|undefined;
   const unregister=registerOfficeListener(()=>{pending=true;wake?.();});
   let after=input.afterCommitSeq,rangeStart=after,pageCursor:string|undefined,first=true,lastHeartbeat=0;
@@ -60,19 +60,19 @@ export async function* observeOfficeFrames(input:OfficeObserveInput,read:Reader)
       if(first||page.data.events.length||next>after){
         yield parseSobolStreamMessage({...common,kind:"events",bindingEpoch,grantEpoch,scope:input.scope,readPoint:page.readPoint,
           events:page.data.events,deliveredThroughCommitSeq:next,cursor:state.cursor});
-        lastHeartbeat=Date.now();
-      }else if(Date.now()-lastHeartbeat>=15000){
-        lastHeartbeat=Date.now();
+        lastHeartbeat=performance.now();
+      }else if(performance.now()-lastHeartbeat>=15000){
+        lastHeartbeat=performance.now();
         yield parseSobolStreamMessage({...common,kind:"heartbeat",bindingEpoch,grantEpoch,headCommitSeq:page.data.headCommitSeq});
       }
       first=false;after=next;pageCursor=page.page.nextCursor??undefined;
       if(pageCursor)continue;
       rangeStart=after;
-      if(!pending)await new Promise<void>(resolve=>{
-        const timer=setTimeout(signal,250);
-        function signal(){clearTimeout(timer);wake=undefined;resolve();}
-        wake=signal;if(pending)signal();
-      });
+      if(!pending){
+        const controller=new AbortController();
+        wake=()=>controller.abort();
+        try{await waitForPoll(controller.signal);}finally{wake=undefined;}
+      }
     }
   }finally{unregister();wake?.();}
 }

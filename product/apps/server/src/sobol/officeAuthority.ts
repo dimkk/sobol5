@@ -1,5 +1,5 @@
 import { nativeOfficeActor, nativeOwnerProvisioningActor } from "./officeNativeAdmission.ts";
-import {createHash} from "node:crypto";
+import { officeDigestHex } from "./officePlatform.ts";
 import {hostFenceReason} from "./officeHostGuard.ts";
 import {canonical,instanceId,parseInstanceId,type OrgQuery,type OrgRow,type Graph} from "./orgTime.ts";
 
@@ -9,13 +9,25 @@ export type OfficeCaller = {channel:"office"|"mcp";sessionId:string}
 export type Program<T> = Generator<OrgQuery,T,OrgRow[]>;
 export type Scope = {organizationId:string;branchId:string;rootId:string|null;extent:"self"|"subtree"};
 export type Actor = {principal:string;owner:boolean;epoch:number;write:boolean;workOrder?:string};
+// The standalone SQLite executor throws the same typed fault before an Effect runtime exists.
+// @effect-diagnostics-next-line extendsNativeError:off
 export class OfficeFault extends Error {
+  readonly _tag = "OfficeFault";
   readonly code:string;
   constructor(code:string,detail:string){super(detail);this.code=code;}
 }
 export function fail(code:string,detail:string):never{throw new OfficeFault(code,detail);}
-export const hash=(value:unknown)=>createHash("sha256").update(canonical(value)).digest("hex");
+export const hash=(value:unknown)=>officeDigestHex(canonical(value));
 export function* rows(sql:string,...params:(string|number|null)[]):Program<OrgRow[]>{return yield {sql,params};}
+// Durable receipt and charge times come from the connection holding the transaction.
+export function* officeRecordedAt(): Program<string> {
+  const [time] = yield* rows("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now') AS value");
+  return String(time!.value);
+}
+export function* officeWallMillis(): Program<number> {
+  const [time] = yield* rows("SELECT CAST(round(unixepoch('subsec') * 1000) AS INTEGER) AS value");
+  return Number(time!.value);
+}
 export function* identify(caller:OfficeCaller, forOwnerProvisioning=false):Program<Actor>{
   if ("sessionId" in caller) {
     const [row]=yield* rows(`SELECT subject,scopes FROM auth_sessions WHERE session_id=?

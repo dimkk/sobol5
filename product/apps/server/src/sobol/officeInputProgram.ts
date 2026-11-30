@@ -1,12 +1,12 @@
-import { createHash, randomUUID } from "node:crypto";
+import { newOfficeId, officeDigestHex } from "./officePlatform.ts";
 import { historicalOrgGraph, instanceId, officeFileKey, recordNativeOrderWorkspace } from "./orgTime.ts";
-import { authorize, contains, fail, hash, identify, keyOf, rows, type Program, type Scope } from "./officeAuthority.ts";
+import {officeRecordedAt, authorize, contains, fail, hash, identify, keyOf, rows, type Program, type Scope } from "./officeAuthority.ts";
 import { publishNative } from "./officeNativeHistory.ts";
 import { assertOfficeHostCanRun } from "./officeHostAuthority.ts";
 const record=(x:unknown):x is Record<string,unknown>=>typeof x==="object"&&x!==null&&!Array.isArray(x);
 const exact=(x:unknown,keys:string[]):x is Record<string,unknown>=>record(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
 const id=(x:unknown):x is string=>typeof x==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,191}$/.test(x);
-const sha=(b:Buffer)=>"sha256:"+createHash("sha256").update(b).digest("hex");
+const sha=(b:Buffer)=>"sha256:"+officeDigestHex(b);
 export function parseStageInput(raw:unknown){
   if(!exact(raw,["op","requestId","scope","expected","workOrderId","files",...(record(raw)&&"declaredEffects" in raw?["declaredEffects"]:[]),...(record(raw)&&"reviewInputPath" in raw?["reviewInputPath"]:[])]) || raw.op!=="control.stageInput" ||
     typeof raw.requestId!=="string"||!/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(raw.requestId)||
@@ -71,10 +71,10 @@ export function* commitStageInput(session:string,cmd:Cmd,snapshot:{tree:string;r
   const {g,order,branch,actor,prior}=yield* inputPermission(session,cmd);
   if(prior)return prior;
   const files=snapshot.results.map((item,i)=>({...item,digest:cmd.files[i]!.digest,reviewInput:item.name===cmd.reviewInputPath}));
-  const workspace=randomUUID(), rev=yield* recordNativeOrderWorkspace(g,order,workspace,snapshot.tree,files,true);
-  const operation=randomUUID();
+  const workspace=newOfficeId(), rev=yield* recordNativeOrderWorkspace(g,order,workspace,snapshot.tree,files,true);
+  const operation=newOfficeId();
   const [entry]=yield* rows(`INSERT INTO sobol_control_commits(branch,rev,generation,policy,recorded,principal,request,operation_id,digest,operation,subject,event_type)
-    VALUES(?,?,?,?,?,?,?,?,?,'control.stageInput',?,'workOrder.changed') RETURNING seq`,g.branch,rev,Number(branch.generation),Number(branch.policy),new Date().toISOString(),actor.principal,cmd.request,operation,cmd.digest,order);
+    VALUES(?,?,?,?,?,?,?,?,?,'control.stageInput',?,'workOrder.changed') RETURNING seq`,g.branch,rev,Number(branch.generation),Number(branch.policy),(yield* officeRecordedAt()),actor.principal,cmd.request,operation,cmd.digest,order);
   for(const effect of cmd.effects)yield* rows("INSERT INTO sobol_control_declared_effects VALUES(?,?,?,?)",cmd.orderId,effect.operationId,effect.actionDigest,Number(entry!.seq));
   const result={requestId:cmd.request,declaredEffects:cmd.effects,reviewInputPath:cmd.reviewInputPath,workOrderId:cmd.orderId,scope:cmd.scope,branchRevision:rev,activationGeneration:Number(branch.generation),
     policyRevision:Number(branch.policy),commitSeq:Number(entry!.seq),workspaceId:instanceId(g.namespace,workspace),tree:snapshot.tree,

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { newOfficeId } from "./officePlatform.ts";
 import type { SobolInput, SobolOutput } from "@t3tools/contracts/sobol-office";
 import { contains, fail, hash, keyOf, type Program, type Scope } from "./officeAuthority.ts";
 import { instanceId, retainOfficeDecision, type Graph } from "./orgTime.ts";
@@ -74,7 +74,7 @@ export function* recordOfficeDecision(graph: Graph, scope: Scope, args: Args): P
     }
     return entity;
   });
-  const key = "d." + hash(randomUUID()).slice(0,38);
+  const key = "d." + hash(newOfficeId()).slice(0,38);
   const body = {format:"sobol.office.decision.v1",request:item.id,decision:args.decision,rationale:args.rationale,
     deferUntil:args.deferUntil,evidenceRefs:args.evidenceRefs,at:graph.at+1};
   const native = yield* retainOfficeDecision(graph,subject.key,key,body,evidence.map(e=>e.key));

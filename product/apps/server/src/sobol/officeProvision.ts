@@ -1,9 +1,9 @@
 import {assertOfficeHostCanRun} from "./officeHostAuthority.ts";
 import { refreshNativeMcpPolicy } from "./officeNativeAdmission.ts";
 import {publishNative} from "./officeNativeHistory.ts";
-import {randomUUID} from "node:crypto";
+import { newOfficeId } from "./officePlatform.ts";
 import {sobolOperations} from "@t3tools/contracts/sobol-office";
-import {authorize,boundPermission,contains,fail,hash,identify,keyOf,rows,type Program,type Scope,type OfficeCaller} from "./officeAuthority.ts";
+import {officeRecordedAt, authorize,boundPermission,contains,fail,hash,identify,keyOf,rows,type Program,type Scope,type OfficeCaller} from "./officeAuthority.ts";
 import {historicalOrgGraph} from "./orgTime.ts";
 import {isRecord} from "./intent.ts";
 
@@ -71,7 +71,7 @@ export function* provisionProgram(sessionId:string,cmd:unknown,registeredModels:
     else yield* rows("DELETE FROM sobol_control_grants WHERE principal=? AND branch=? AND root=? AND permission=? AND epoch=?",...args);
   }
   const [after]=yield* rows("SELECT policy FROM sobol_control_authority WHERE singleton=1");
-  const policyRevision=Number(after!.policy),operationId=randomUUID(),recordedAt=new Date().toISOString();
+  const policyRevision=Number(after!.policy),operationId=newOfficeId(),recordedAt=(yield* officeRecordedAt());
   if("providerSessionId" in target)yield* refreshNativeMcpPolicy(target.threadId,target.providerInstanceId,target.providerSessionId,recipient,policyRevision);
   const actual={branchRevision:g.at,policyRevision,activationGeneration:Number(branch.generation)};
   const [c]=yield* rows(`INSERT INTO sobol_control_commits
