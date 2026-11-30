@@ -126,3 +126,11 @@ and the independently authorized trust digest. The tar contains
 mandates in `engineering-trust.json`. This path accepts every criterion in
 the pinned H2 registry. The independent trust anchor must come from the
 review authority. A submitted tar cannot authorize its own keys.
+
+### Квитанции E2E-01/02/03 установленной поставки
+
+Для положительного результата reviewer передаёт в `sobol.h2-execution.v1` поле `scenario` с SHA-256 исходного frozen JSON и `variants` с SHA-256 трёх отдельных записей для api, mcp и office. Исходник сценария, записи прогона и все указанные ими исходные наблюдения включаются в `objects/` досье.
+
+Запись `sobol.h2-scenario-run.v1` содержит subject, scenario, seed, variant, installation (digest свидетельства отдельной чистой установки) и ordered steps. На каждом шаге сохраняются id, фактическая operation, surface, SHA-256 результата и checks. Для вызова mcp_native обязателен digest фактической привязки нативной сессии. Каждый check содержит SHA-256 канонического исходного assertion, фактический результат passed и digest подтверждающих байтов. Независимый reviewer проверяет содержание исходных наблюдений до подписания. Assessor также проверяет полный порядок, соответствие исходному определению и доступность всех указанных байтов.
+
+В кандидатах с частичным прохождением `installed-steps/step-inventory.json` указывает исходный receiver report и JSON Pointer на каждый явно размеченный результат. Пустой список у шага означает отсутствие такой записи. Инвентаризация сохраняет исходный отчёт целиком и сама не выпускает квитанцию PASS.
