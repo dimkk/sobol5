@@ -131,11 +131,11 @@ export function* ownerCutover(sessionId:string, raw:unknown):Program<unknown>{
     const [branch]=yield* rows("SELECT branch FROM sobol_control_branches WHERE branch=? AND org=? AND creator=?",raw.scope.branchId,raw.scope.organizationId,actor.principal);
     if(!branch)fail("FORBIDDEN","Scope is unavailable");
     yield* publishNative(raw.scope.branchId);
-    const [b]=yield* rows("SELECT generation FROM sobol_control_branches WHERE branch=?",raw.scope.branchId);
+    const [b]=yield* rows("SELECT generation,(SELECT policy FROM sobol_control_authority WHERE singleton=1) AS policy FROM sobol_control_branches WHERE branch=?",raw.scope.branchId);
     const reason=yield* hostFenceReason(raw.scope.branchId);
     const [retired]=yield* rows("SELECT seal_digest FROM sobol_host_retirements WHERE branch=?",raw.scope.branchId);
     const [activated]=yield* rows("SELECT seal_digest FROM sobol_host_activations WHERE branch=?",raw.scope.branchId);
-    return {authority:local,branch:raw.scope.branchId,generation:b!.generation,phase:reason==="source-retired"?"source-retired":
+    return {authority:local,branch:raw.scope.branchId,generation:b!.generation,policyRevision:b!.policy,branchRevision:(yield* historicalOrgGraph(raw.scope.branchId)).at,phase:reason==="source-retired"?"source-retired":
       reason==="restore-not-activated"?"restore-awaiting-cutover":activated?"receiver-authorized":"local",sealDigest:retired?.seal_digest??activated?.seal_digest??null};
   }
   const retiring=raw.op==="cutover.retire";

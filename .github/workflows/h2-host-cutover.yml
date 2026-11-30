@@ -1,0 +1,25 @@
+name: Native source retirement and receiver cutover
+on:
+  push:
+    branches: ['work/h2-host-cutover']
+  pull_request:
+    paths:
+      - 'product/apps/server/src/sobol/officeHost*.ts'
+      - 'product/apps/server/src/persistence/Migrations/148_SobolHostCutover.ts'
+      - '.github/workflows/h2-host-cutover.yml'
+permissions:
+  contents: read
+jobs:
+  host-fencing:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            product/apps/server/src/sobol
+      - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
+        with:
+          node-version: 26.13.1
+      - run: node --test product/apps/server/src/sobol/officeHostCutover.test.ts
