@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
+import { recordManagedPlanPost } from "./officeNativePlan.ts";
 import { checkDelegatedOrder } from "./delegation.ts";
 import { validAttemptId, validDigest, validRequestKind, validUsage } from "./fixturePolicyV1.ts";
 import { rows, type Program } from "./officeAuthority.ts";
@@ -66,6 +67,7 @@ export function* physicalAdmission(bearer: string, body: Record<string, unknown>
       logical_id,session_id,model,endpoint,kind,body_digest,max_input,max_output,max_wall)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,attemptID,turnAttempt,String(job.order_id),Number(job.generation),
       logicalID,sessionID,model,endpoint,requestKind,bodyDigest,maxInputTokens,maxOutputTokens,maxWallMs);
+    yield* recordManagedPlanPost(job,attemptID,sessionID,requestKind,body.planContext);
     if (actor.continuationID) yield* rows("INSERT INTO sobol_control_keeper_continuations(operation,attempt) VALUES(?,?)",actor.continuationID,attemptID);
     return receipt;
   }

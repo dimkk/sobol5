@@ -21,6 +21,12 @@ import {provisionProgram} from "./officeProvision.ts";
 import {officeAcceptanceSchema} from "./officeAcceptanceSchema.ts";
 import {releasePreparedActivation} from "./officeActivation.ts";
 import {admitOfficeNativeTurn,nativeOfficeActor} from "./officeNativeAdmission.ts";
+import {issuePhysicalGrant,physicalAdmission} from "./officePhysicalAdmission.ts";
+import {officePhysicalSchema} from "./officePhysicalSchema.ts";
+import {officePhysicalPriceSchema} from "./officePhysicalPriceSchema.ts";
+import {officeNativePlanSchema} from "./officeNativePlanSchema.ts";
+import {nativeWorkPlan} from "./officeNativePlan.ts";
+import {producerPlan} from "./officeManagedReview.ts";
 import type {SobolTurn} from "./intent.ts";
 import {officeActivationSchema} from "./officeActivationSchema.ts";
 import {officeSchema} from "./officeSchema.ts";
@@ -736,7 +742,7 @@ test("a bound module keeper delegates from its own order with a narrowed escrow 
     const turn:SobolTurn={mcpCredentialId:"child-credential",mcpFingerprint:"b".repeat(64),t3ProviderSessionId:"child-provider-session",
       nativeMessageId:String(job.message),threadId:String(job.thread),runId:"child-run",attemptId:"child-attempt",
       providerThreadId:"child-provider",providerInstanceId:selection.instanceId,model:selection.model,
-      driver:"opencode",sessionID:"child-native",catalogSelectionAvailable:true};
+      driver:"opencode",sessionID:"child-native",catalogSelectionAvailable:true,physicalAdmissionSupported:true};
     const guardian=(guardianId:string)=>structure({action:"set_guardian",moduleRootId:product,guardianId});
     guardian(org.advisorId);
     assert.equal(inspect(child).admissible,false);
@@ -752,6 +758,53 @@ test("a bound module keeper delegates from its own order with a narrowed escrow 
       JSON.stringify({providerInstanceId:turn.providerInstanceId,nativeThreadRef:{strength:"strong",nativeId:turn.sessionID}}));
     const boundActor=()=>tx(nativeOfficeActor(turn.threadId,turn.providerInstanceId,turn.mcpCredentialId!));
     assert.equal(boundActor()?.workOrder,child);
+    for(const statement of [...officePhysicalSchema,...officePhysicalPriceSchema,...officeNativePlanSchema])db.exec(statement);
+    const grant=tx(issuePhysicalGrant(turn.threadId,turn.attemptId));
+    const identity={rootSession:turn.sessionID,sessionID:turn.sessionID,model:turn.model,turnAttempt:turn.attemptId};
+    const capture=(context:string)=>tx(nativeWorkPlan(grant.bearer,{...identity,kind:"office.plan.capture",context}));
+    assert.deepEqual(capture("ordinary"),{allowed:true,enabled:false});
+    // Supply the same immutable staged-input record and issued prompt as the owner import.
+    const input={path:"incoming/spec.md",oid:"2".repeat(40),digest:"sha256:"+"9".repeat(64)};
+    db.prepare("INSERT INTO sobol_control_input_imports VALUES(?,?,?)").run(randomUUID(),"1".repeat(64),JSON.stringify({
+      purpose:"managed-work-plan",workOrderId:child,reviewInputPath:input.path,inputs:[input]}));
+    db.prepare("UPDATE sobol_control_native_orders SET prompt=json_set(prompt,'$.reviewInput',json(?)) WHERE thread=?")
+      .run(JSON.stringify(input),turn.threadId);
+    const first=capture("assistant-one");
+    assert.equal(first.allowed && "requiresPlan" in first && first.requiresPlan,true);
+    if(!("revision" in first))throw new Error("No native plan capture");
+    const planBody={steps:[{text:"Produce both files",verify:"Run two browser clients"}]};
+    const sha=createHash("sha256").update(JSON.stringify(planBody)).digest("hex");
+    const record={...identity,kind:"office.plan.record",context:"assistant-one",callID:"invoke-one",plan:planBody,
+      expectedRevision:first.revision,expectedDigest:first.digest};
+    const admitted=(body:Record<string,unknown>)=>tx(nativeWorkPlan(grant.bearer,body));
+    assert.deepEqual(admitted({...record,sessionID:"another-session"}),{allowed:false});
+    assert.deepEqual(admitted(record),{allowed:false});
+    const physical=(ctx:string,revision:number|null|undefined,digest:string|null|undefined)=>({...identity,kind:"office.model.reserve",
+      attemptID:randomUUID(),logicalID:randomUUID(),bodyDigest:"3".repeat(64),endpoint:"http://127.0.0.1:34111/v1/chat/completions",
+      requestKind:"primary",maxInputTokens:1,maxOutputTokens:1,maxWallMs:1000,planContext:{context:ctx,revision,digest}});
+    const post1=physical("assistant-one",Number(first.revision),first.digest);
+    assert.equal(tx(physicalAdmission(grant.bearer,post1)).allowed,true);
+    const settled=(p:typeof post1)=>tx(physicalAdmission(grant.bearer,{...p,kind:"office.model.settle",inputTokens:1,outputTokens:1}));
+    assert.equal(settled(post1).allowed,true);
+    const receipt=admitted(record);
+    assert.deepEqual(receipt,{allowed:true,enabled:true,context:record.context,callID:record.callID,revision:2,digest:sha});
+    assert.deepEqual(admitted({...record,kind:"office.plan.receipt"}),receipt);
+    assert.deepEqual(admitted(record),receipt);
+    assert.deepEqual(admitted({...record,plan:{steps:[{text:"different",verify:"no"}]}}),{allowed:false});
+    const next=capture("assistant-two");
+    assert.equal("requiresPlan" in next && next.requiresPlan,false);
+    const post2=physical("assistant-two",2,sha);
+    assert.throws(()=>tx(physicalAdmission(grant.bearer,{...post2,planContext:{...post2.planContext,digest:"0".repeat(64)}})),/captured plan/);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sobol_control_charges WHERE attempt=?").get(post2.attemptID)?.n,0);
+    assert.equal(tx(physicalAdmission(grant.bearer,post2)).allowed,true);
+    const graph=tx(historicalOrgGraph(scope.branchId));
+    const nativeJob=db.prepare("SELECT * FROM sobol_control_native_orders WHERE thread=?").get(turn.threadId)!;
+    const read=()=>tx(producerPlan(graph,graph.nodes.get(key(child))!,nativeJob,null));
+    assert.throws(read,/settled physical request/);
+    assert.equal(settled(post2).allowed,true);
+    assert.deepEqual(read(),{revision:2,steps:planBody.steps,digest:"sha256:"+sha});
+    assert.deepEqual(call(db,owner,"plan.get",live(childScope,{workOrderId:child})).data.planRef.digest,"sha256:"+sha);
+
     guardian(org.advisorId);
     assert.equal(boundActor(),undefined);
     assert.equal(tx(nativeOfficeActor(turn.threadId,turn.providerInstanceId,turn.mcpCredentialId!,true)),undefined);
