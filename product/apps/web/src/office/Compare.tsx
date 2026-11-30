@@ -14,6 +14,23 @@ import type { Branch } from "./read";
 type Comparison = Extract<SobolOutput<"compare">, { data: unknown }>;
 type Work = Extract<SobolOutput<"workOrders.list">, { data: unknown }>["data"]["items"][number];
 type Source = { scope: Scope; readPoint: { mode: "at"; branchId: string; commitSeq: number } };
+type ComparisonPage = {out:Comparison;target:Source;source:Source;orders:readonly Work[];orderCursor:string|null};
+function samePoint(actual:{branchId:string;commitSeq:number},expected:Source["readPoint"]){
+  if(actual.branchId!==expected.branchId||actual.commitSeq!==expected.commitSeq)throw Error("Сменился срез источника или назначения.");
+}
+export async function compareSlice(call:Call,target:Source,source:Source,cursor:string|null){
+  const read=checked(await call("compare",{scope:target.scope,readPoint:target.readPoint,
+    args:{left:target,right:source,dimensions:["structure","state","results","cost","performance"]},page:{limit:50,cursor}}));
+  samePoint(read.readPoint,target.readPoint);samePoint(read.data.leftReadPoint,target.readPoint);samePoint(read.data.rightReadPoint,source.readPoint);
+  if(cursor&&read.page.nextCursor===cursor)throw Error("Повтор курсора сравнения.");
+  return read;
+}
+export async function acceptedWorkSlice(call:Call,source:Source,cursor:string|null){
+  const read=checked(await call("workOrders.list",{scope:source.scope,readPoint:source.readPoint,args:{},page:{limit:200,cursor}}));
+  samePoint(read.readPoint,source.readPoint);
+  if(cursor&&read.page.nextCursor===cursor)throw Error("Повтор курсора поручений.");
+  return {orders:read.data.items.filter(o=>o.acceptanceState==="independently_accepted"&&o.resultRefs.length>0),orderCursor:read.page.nextCursor};
+}
 export function Compare({
   call,
   scope,
@@ -34,11 +51,7 @@ export function Compare({
   const others = branches.filter((b) => b.id !== scope.branchId);
   const [selected, choose] = useState(""),
     other = others.find((b) => b.id === selected) ?? others[0];
-  const [result, show] = useState<{
-      out: Comparison;
-      source: Source;
-      orders: readonly Work[];
-    } | null>(null),
+  const [result, show] = useState<ComparisonPage | null>(null),
     [error, fail] = useState(""),
     [busy, setBusy] = useState(false);
   const [orderId, selectOrder] = useState(""),
@@ -84,40 +97,27 @@ export function Compare({
           commitSeq: otherHead.readPoint.commitSeq,
         },
       };
-      const comparison = checked(
-        await call("compare", {
-          scope,
-          readPoint: left.readPoint,
-          args: {
-            left,
-            right,
-            dimensions: ["structure", "state", "results", "cost", "performance"],
-          },
-          page: { limit: 50 },
-        }),
-      );
-      const work = available.includes("workOrders.list")
-        ? checked(
-            await call("workOrders.list", {
-              scope: otherScope,
-              readPoint: right.readPoint,
-              args: {},
-              page: { limit: 200 },
-            }),
-          ).data.items
-        : [];
-      show({
-        out: comparison,
-        source: right,
-        orders: work.filter(
-          (o) => o.acceptanceState === "independently_accepted" && o.resultRefs.length > 0,
-        ),
-      });
+      const [comparison,work]=await Promise.all([
+        compareSlice(call,left,right,null),available.includes("workOrders.list")?acceptedWorkSlice(call,right,null):Promise.resolve({orders:[],orderCursor:null})]);
+      show({out:comparison,target:left,source:right,...work});
     } catch (e) {
       fail(e instanceof Error?e.message:String(e));
     } finally {
       setBusy(false);
     }
+  }
+  async function next(kind:"changes"|"orders"){
+    if(!result||busy)return;
+    setBusy(true);fail("");
+    try{
+      if(kind==="changes"&&result.out.page.nextCursor){
+        const out=await compareSlice(call,result.target,result.source,result.out.page.nextCursor);
+        show({...result,out:{...out,data:{...out.data,items:[...result.out.data.items,...out.data.items]}}});
+      }else if(kind==="orders"&&result.orderCursor){
+        const more=await acceptedWorkSlice(call,result.source,result.orderCursor);
+        show({...result,orders:[...result.orders,...more.orders],orderCursor:more.orderCursor});
+      }
+    }catch(e){fail(e instanceof Error?e.message:String(e));}finally{setBusy(false);}
   }
   return (
     <section>
@@ -196,7 +196,7 @@ export function Compare({
             <Facts value={result.out.data.comparability} />
           </details>
           {result.out.page.hasMore && (
-            <p>Показана первая страница. Остальные страницы доступны в разделе запросов.</p>
+            <button disabled={busy} onClick={()=>void next("changes")}>Ещё изменения</button>
           )}
           {available.includes("result.transfer") && expected && (
             <section>
@@ -218,6 +218,7 @@ export function Compare({
                   ))}
                 </select>
               </label>
+              {result.orderCursor && <button disabled={busy} onClick={()=>void next("orders")}>Искать в следующих поручениях</button>}
               {order && (
                 <label>
                   Артефакт

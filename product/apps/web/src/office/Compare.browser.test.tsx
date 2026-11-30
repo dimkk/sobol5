@@ -1,8 +1,8 @@
 import {expect,it,vi} from "vite-plus/test";
 import {parseSobolOutput,type SobolOperation,type SobolInput} from "@t3tools/contracts/sobol-office";
 import {render} from "../../test/render";
-import {AcceptedTransfer} from "./Compare";
-import type {Scope} from "./model";
+import {AcceptedTransfer,acceptedWorkSlice,compareSlice} from "./Compare";
+import type {Call,Scope} from "./model";
 
 // These values use the frozen signed-review, artifact and event wire shapes.
 const input={
@@ -203,4 +203,30 @@ for(const valid of [true,false]) it("resolves the frozen receipt without retypin
     source,artifactRef:version,criteriaRef:input.order.criteriaRef,acceptanceRef:{id:input.decision.id,digest:decisionDigest},targetParentId:null,
   }});
   await expect.poll(()=>receipt.mock.calls.length).toBe(1);
+});
+
+it("keeps the original source cut and declared page limit when accepted work falls on the next page",async()=>{
+  const history:SobolInput<"workOrders.list">[]=[];
+  let stale=false;
+  const call=async<Op extends SobolOperation>(op:Op,raw:SobolInput<Op>)=>{
+    expect(op).toBe("workOrders.list");
+    const req=raw as SobolInput<"workOrders.list">;history.push(req);
+    const first=req.page?.cursor===null;const items=first?[]:[input.order];
+    return parseSobolOutput(op,{coverage:input.coverage,readPoint:{...input.readPoint,commitSeq:stale?101:100},
+      page:{hasMore:first,nextCursor:first?"next-work":null,returned:items.length},data:{items}});
+  };
+  const first=await acceptedWorkSlice(call,source,null);expect(first.orders).toEqual([]);
+  const second=await acceptedWorkSlice(call,source,first.orderCursor);expect(second.orders[0]?.id).toBe(input.order.id);
+  expect(history[1]).toEqual({...history[0],page:{limit:200,cursor:"next-work"}});
+  stale=true;await expect(acceptedWorkSlice(call,source,"next-work")).rejects.toThrow("Сменился срез");
+});
+it("keeps both comparison sides and all dimensions when fetching another page",async()=>{
+  const target={scope:targetScope,readPoint:{mode:"at" as const,branchId:targetScope.branchId,commitSeq:120}};
+  const point={...target.readPoint,branchRevision:2};
+  const read=vi.fn(async()=>({readPoint:point,data:{leftReadPoint:point,rightReadPoint:{...input.readPoint,commitSeq:Number(input.readPoint.commitSeq)}},page:{hasMore:false,nextCursor:null}}));
+  await compareSlice(read as unknown as Call,target,source,"next-change");
+  expect(read).toHaveBeenCalledWith("compare",{scope:targetScope,readPoint:target.readPoint,args:{left:target,right:source,
+    dimensions:["structure","state","results","cost","performance"]},page:{limit:50,cursor:"next-change"}});
+  read.mockResolvedValueOnce({readPoint:point,data:{leftReadPoint:point,rightReadPoint:{...input.readPoint,commitSeq:101}},page:{hasMore:false,nextCursor:null}});
+  await expect(compareSlice(read as unknown as Call,target,source,"next-change")).rejects.toThrow("Сменился срез");
 });
