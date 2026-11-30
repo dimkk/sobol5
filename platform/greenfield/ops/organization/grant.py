@@ -10,6 +10,8 @@ import stat
 import tempfile
 from urllib.parse import urlsplit
 
+LOCAL_MODEL = "qwen3-vl-2b-instruct-q4km"
+
 def identity(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
@@ -20,7 +22,7 @@ def protected(path, *, directory=False):
         raise ValueError("owner-only launch directory and files required")
     return path
 
-def issue(directory, model, intent, receipt=None):
+def issue(directory, model, intent, receipt=None, *, home_delivery=None):
     directory=Path(directory)
     if not directory.is_absolute():
         raise ValueError("private launch directory must be absolute")
@@ -36,7 +38,7 @@ def issue(directory, model, intent, receipt=None):
     ids = ("providerInstanceId", "threadId", "commandId")
     if (not matches("workOrderId", r"s5\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{2,54}")
             or not all(matches(key, r"[A-Za-z0-9][A-Za-z0-9._:-]{0,255}") for key in ids)
-            or model not in ("inert", "inert-alt")):
+            or (model not in ("inert", "inert-alt") and not (model == LOCAL_MODEL and os.environ.get("SOBOL_LOCAL_MODEL") == LOCAL_MODEL))):
         raise ValueError("unsupported branch order, provider or model")
     provider = intent["providerInstanceId"]
     commands = intent["allowedCommands"]
@@ -63,7 +65,15 @@ def issue(directory, model, intent, receipt=None):
         token=secrets.token_hex(32)
         envelope={"schema":"sobol.provider-launch.v1","model":model,"intent":{**intent,"credentialDigest":identity(token)},
                   "workerToken":token,"workspaceReceipt":receipt}
-        json.dump(envelope,tmp)
+        if home_delivery is not None:
+            if ((home_delivery.get("order"), home_delivery.get("provider"), home_delivery.get("generation")) !=
+                    (intent["workOrderId"], provider, intent["generation"])):
+                raise ValueError("home delivery scope mismatch")
+            envelope["homeDelivery"] = home_delivery
+        encoded = json.dumps(envelope, ensure_ascii=False).encode("utf8")
+        if len(encoded) > 65536:
+            raise ValueError("private launch grant exceeds native size limit")
+        tmp.write(encoded.decode("utf8"))
         tmp.flush()
         os.fsync(tmp.fileno())
         try:
@@ -88,7 +98,7 @@ def issue(directory, model, intent, receipt=None):
 if __name__=="__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("directory",type=Path)
-    p.add_argument("model",choices=("inert","inert-alt"))
+    p.add_argument("model",choices=("inert","inert-alt",LOCAL_MODEL))
     p.add_argument("fresh_intent",type=Path)
     p.add_argument("--workspace-receipt",type=Path)
     a=p.parse_args()

@@ -348,7 +348,9 @@ def check(args):
                     graph.watch(model)
                     cleanup.callback(graph.stop_watching)
                 if args.organization_fork:
-                    fork = org_branch.checkpoint(origin, bearer, token, tree)
+                    from org_home import HomeCase
+                    home_case = HomeCase(control, git_dir) if args.organization_parallel else None
+                    fork = org_branch.checkpoint(origin, bearer, token, tree, home_case)
                     binding, check_original, source_binding = org_branch.workers(cleanup, control, git_dir, fork)
                     # Re-open the same T3 database under the fresh owner's private launch grant.
                     # The initial owner session is persisted; the worker has no access to it.
@@ -362,7 +364,7 @@ def check(args):
                     env["SOBOL_WORK_ORDER_ID"] = work
                     if args.organization_parallel:
                         from org_parallel import Pair
-                        pair = Pair(cleanup,control,source_binding,binding,intent,model,env,cli,base/"userdata"/"settings.json")
+                        pair = Pair(cleanup,control,source_binding,binding,intent,model,env,cli,base/"userdata"/"settings.json",home_case)
                     server = launch()
                     for _ in range(180):
                         require(server.poll() is None, "T3 exited while reopening the fork")
@@ -432,6 +434,7 @@ def check(args):
                         "modelAuthoredRepairProven": False, "operatorInterventionsDuringTurn": 0}
                 if args.organization_fork:
                     if args.organization_parallel:
+                        proof["reviewedGitHome"] = home_case.physical()
                         proof["parallelNativeTurns"] = pair.evidence(base,model,proof,verify_db)
                         proof["sealedLiveWorkspace"] = org_branch.live_seal(
                             cleanup, control, git_dir, origin, bearer, source_binding, binding)

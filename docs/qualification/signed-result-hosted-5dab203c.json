@@ -1,0 +1,39 @@
+{
+  "bundleSha256": "14c817b9f2e724120284f6e545f87ddc61d024059c168785ef2ffe5a90257a78",
+  "head": "5dab203c2a4aa2e65cfdc78d2cafc831322ae629",
+  "jobs": [
+    {
+      "conclusion": "success",
+      "id": 141829191191,
+      "name": "attest-source"
+    },
+    {
+      "conclusion": "success",
+      "id": 141829634970,
+      "name": "verify-host"
+    }
+  ],
+  "publicKeySpkiSha256": "a2a35763f89d871f635b1b1d3bffb706b0b2758d62b53db60c0e9b7eaaf6685e",
+  "receiptSha256": "53b8a974a634704596147b4ff4cb109dc37d983d3ef3d9b226cafefedd294f3d",
+  "receiver": {
+    "digest": "sha256:fd7840f1fdd14bf5555702b050867c130f2e70cc4cd2c29c6bb53c997827059b",
+    "id": 15374408704
+  },
+  "receiverReceipt": {
+    "authenticatedDecision": "verified",
+    "checkpoint": "95db2efaf10dc561181096f051841494535e4c349f4196c5fb486587c7915e76",
+    "localModelReservations": 0,
+    "receivedLiveBindings": 0,
+    "scope": "sobol.verified-result.cross-host.v1",
+    "status": "pass",
+    "verifier": "a2a35763f89d871f635b1b1d3bffb706b0b2758d62b53db60c0e9b7eaaf6685e"
+  },
+  "run": "https://github.com/dimkk/sobol5/actions/runs/46413210417",
+  "schema": "sobol.cross-host-verified-result-review.v1",
+  "scope": "Two independent GitHub-hosted jobs. The source job exported its public key and exact artifact bundle as verifier evidence. The destination promoted the verified result after local reattestation.",
+  "source": {
+    "digest": "sha256:5928931ef19870f816cd2b301170ca1e09df53f5290ba56b3c612fe58f491291",
+    "id": 15374208728
+  },
+  "sourceReceiptOid": "71dafefdf256e20c01b56b77d652edd247fe295a"
+}

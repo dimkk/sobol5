@@ -31,7 +31,7 @@ def git_source(control):
     tree = subprocess.check_output(["git","-C",str(repo),"write-tree"],text=True).strip()
     return repo/".git", tree
 
-def checkpoint(origin, bearer, worker_token, tree):
+def checkpoint(origin, bearer, worker_token, tree, home=None):
     do = lambda **cmd: request(origin,bearer,cmd)
     try:
         request(origin, worker_token.encode(), {"op":"init","branch":"forbidden"})
@@ -48,6 +48,7 @@ def checkpoint(origin, bearer, worker_token, tree):
        entity={"kind":"obligation","key":"note","parent":"work","text":MARK})
     do(op="put",branch="base",expected=3,request="archived-note",
        entity={"kind":"message","key":"archived","parent":"work","text":ARCHIVE_ONLY})
+    root = home.enroll(do, order) if home else "work"
     source = do(op="view",branch="base",root="work")
     cli = Path(__file__).resolve().parents[1] / "ops" / "organization" / "control.py"
     evidence = subprocess.run([sys.executable,str(cli),"--server",origin,"--token-fd","0",
@@ -55,10 +56,15 @@ def checkpoint(origin, bearer, worker_token, tree):
                               input=bearer,capture_output=True,check=True)
     if json.loads(evidence.stdout) != source:
         raise ValueError("owner CLI replay differs from scoped native T3 view")
-    point=do(op="checkpoint",branch="base",request="cut",root="work")
-    do(op="fork",branch="alt",request="fork",checkpoint=point["checkpoint"])
+    point=do(op="checkpoint",branch="base",request="cut",root=root)
+    if home:
+        home.restore(do,point["checkpoint"])
+    else:
+        do(op="fork",branch="alt",request="fork",checkpoint=point["checkpoint"])
     do(op="put",branch="alt",request="child-model",expected=0,entity={**order,"model":"inert-alt"})
     child=do(op="view",branch="alt",root="work")
+    if home:
+        home.views["child"] = do(op="view",branch="alt")
     src_id=next(e["id"] for e in source["entities"] if e["kind"]=="order")
     dst_id=next(e["id"] for e in child["entities"] if e["kind"]=="order")
     src_workspace=next(e["id"] for e in source["entities"] if e["kind"]=="workspace")

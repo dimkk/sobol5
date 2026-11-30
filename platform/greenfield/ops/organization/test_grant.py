@@ -3,7 +3,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from grant import identity,issue
+from unittest.mock import patch
+from grant import LOCAL_MODEL,identity,issue
 
 class GrantTest(unittest.TestCase):
     def test_repeat_preserves_secret_and_budget_and_refuses_reassignment(self):
@@ -12,6 +13,11 @@ class GrantTest(unittest.TestCase):
             intent=dict(providerInstanceId="fresh",generation=1,workOrderId="s5."+"w"*22+".d29yaw",allowedCommands=[],
                         threadId="thread",commandId="issue-1",workerId="a"*64,criteriaDigest="b"*64,artifactDigest="c"*64,
                         maxModelAttempts=2,fixtureUrl="http://127.0.0.1:4242/v1/chat/completions")
+            with patch.dict("os.environ",{"SOBOL_LOCAL_MODEL":""}):
+                with self.assertRaises(ValueError): issue(store,LOCAL_MODEL,intent)
+            with patch.dict("os.environ",{"SOBOL_LOCAL_MODEL":LOCAL_MODEL}):
+                cpu={**intent,"providerInstanceId":"new-cpu"}
+                self.assertEqual(issue(store,LOCAL_MODEL,cpu)["model"],LOCAL_MODEL)
             response=issue(store,"inert",intent)
             data=store/(identity("fresh")+".json")
             original=data.read_bytes()

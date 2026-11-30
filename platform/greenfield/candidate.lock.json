@@ -72,6 +72,10 @@
           "sha256": "416171174009372a1d9bdde8a17dcd390b0b79fb7fc0342714c8e296fecef9d2"
         },
         {
+          "path": "patches/t3/0007c-recursive-review-provenance.patch",
+          "sha256": "ffb6852ae822e0ac4c7cc516ed42496ab0694de500c36a3d55ce01b07fdb79a1"
+        },
+        {
           "path": "patches/t3/0008-scoped-delegation.patch",
           "sha256": "e3574f53298c81e07fa969d1c09537c7750548b79b68fbc5aa9be53ca051b0a2"
         },
@@ -112,11 +116,19 @@
           "sha256": "143be8253789caa17fb20395ee7289f744e7f1cb1dd8ed9e7c65bc6382e0813b"
         },
         {
+          "path": "patches/t3/0011b-scoped-cpu-model.patch",
+          "sha256": "7d1cd5b7a863d44addf3cc190e7656ca8c16557527caa752ee9b7f41970bff6a"
+        },
+        {
           "path": "patches/t3/0012-desktop-owner-history.patch",
           "sha256": "88e2ae55fe89c2fd308cff9083b6d916f33f24d4945e30663ccb417b1fd2983b"
+        },
+        {
+          "path": "patches/t3/0013-reviewed-home-delivery.patch",
+          "sha256": "777d997d6734efeeb9f2e69121b05634a3f4d818ad04bab4748c9870f37da2bc"
         }
       ],
-      "patchedTree": "abe72f6dc87cb768889f9e8be9e23de987eb9f74"
+      "patchedTree": "01196324ec3ac568e45693b0a5f5840a093a1e6e"
     },
     "opencode": {
       "url": "https://github.com/anomalyco/opencode.git",
