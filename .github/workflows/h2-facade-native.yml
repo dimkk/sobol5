@@ -14,7 +14,7 @@ jobs:
       - name: Fetch the frozen source and registry without initializing optional third-party submodules
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_SHA: 9162cd46c6d44167f07e6b2daaf425f8f8b97543
+          SOURCE_SHA: 0ad1297fdee15cfbd18b95358acdea1fe0f0dc61
         run: |
           git init -q
           git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
