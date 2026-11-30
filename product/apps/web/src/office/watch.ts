@@ -102,6 +102,7 @@ export function watchOffice<Page extends ObservedProjection>(
       while (active && dirty) {
         dirty = false;
         const requestEpoch = epoch;
+        const requiredAtStart = through;
         const current = () => active && epoch === requestEpoch;
         let page: Page;
         try {
@@ -117,12 +118,14 @@ export function watchOffice<Page extends ObservedProjection>(
             last.capabilities.bindingEpoch !== page.capabilities.bindingEpoch ||
             last.capabilities.serverEpoch !== page.capabilities.serverEpoch);
         if (changedBinding) unsubscribe();
-        if (page.observedThrough < through) {
+        if (page.observedThrough < requiredAtStart) {
           // A lagging replica cannot satisfy this invalidation. Reopen the authoritative snapshot.
           recover("Срез отстаёт от подтверждённой фиксации", true);
           return;
         }
-        if (page.observedThrough >= through) dirty = false;
+        // A commit may have arrived after the read took its snapshot. Publish the complete
+        // monotonic result and immediately fetch the newer cut on the existing subscription.
+        dirty = page.observedThrough < through;
         last = page;
         show(page);
         delay = 250;
