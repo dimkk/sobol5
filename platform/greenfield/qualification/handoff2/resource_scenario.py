@@ -60,7 +60,7 @@ def fixed_query(mcp, desc, ids, snapshot):
     fixed = {"mode": "at", "branchId": scope["branchId"], "commitSeq": snapshot["readPoint"]["commitSeq"]}
     fixed_desc = {**desc, "readPoint": fixed}
     reread = read(mcp, fixed_desc)
-    if reread["data"] != snapshot["data"] or reread["coverage"] != snapshot["coverage"]:
+    if reread != snapshot:
         raise AssertionError("a fixed resource read did not reproduce data and coverage at its returned cut")
     tool, key = FAMILIES[kind]
     query = {"scope": scope, "readPoint": fixed, "args": {} if key is None or kind == "checkpoint" else {key: ids[key]}}
@@ -128,6 +128,7 @@ def assert_hidden(mcp, desc):
             or error["code"] >= 0 or error.get("message") not in safe
             or error.get("data") not in (None, {"code": error["message"]})):
         raise AssertionError("resource denial exposed details outside its permitted error vocabulary")
+    return {"descriptor": desc, "requestId": request_id, "response": packet}
 
 
 @contextlib.contextmanager
@@ -212,16 +213,17 @@ def exercise_resources(origin, native_mcp, scope, ids, issue_grant, revoke_grant
         descs[kind] = descriptor(scope, kind, subject["id"] if kind == "artifact" else subject)
     first = {kind: read(native_mcp, d) for kind, d in descs.items()}
     fixed = {kind: fixed_query(native_mcp, d, ids, first[kind]) for kind, d in descs.items()}
-    for d in descs.values():
-        assert_hidden(native_mcp, {**d, "scope": foreign_scope})
     uris = [address(d) for d in descs.values()]
     fixed_uris = [address(d) for d in fixed.values()]
     frames = []
     evidence = {"phase":"installed-native-resource-subscription-frames", "scope":scope,
                 "runtimeProtocol":VERSION,"families":sorted(descs),"grant":granted,"frames":frames,
-                "initialSnapshots":first,"fixedDescriptors":fixed,"fixedAfter":{}}
+                "initialSnapshots":first,"fixedDescriptors":fixed,"fixedAfter":{},
+                "foreignScope":foreign_scope,"foreignReadDenials":[],"revokedReadDenials":[]}
     if primary is not None:
         primary.append(evidence)
+    for d in descs.values():
+        evidence["foreignReadDenials"].append(assert_hidden(native_mcp, {**d, "scope": foreign_scope}))
 
     def sample(stream, label, requested):
         subscription_id, consume = stream
@@ -281,8 +283,7 @@ def exercise_resources(origin, native_mcp, scope, ids, issue_grant, revoke_grant
                 raise AssertionError("the live resource omitted the independent committed stimulus")
             history = {**previous["coverage"]["history"], "lastCommitSeq":current_history_head}
             expected_coverage = {**previous["coverage"], "history":history}
-            if (visible(unchanged) != visible(previous) or unchanged["coverage"] != expected_coverage
-                    or unchanged["readPoint"] != previous["readPoint"]):
+            if unchanged != {**previous, "coverage": expected_coverage}:
                 raise AssertionError("a historical resource changed inside its resolved cut")
         def changed(message, sub_id, allowed, observed):
             params = message.get("params", {})
@@ -303,7 +304,7 @@ def exercise_resources(origin, native_mcp, scope, ids, issue_grant, revoke_grant
             # native authority revocation may disclose the URI itself.
             complete(take(), sub_id)
     for d in [*descs.values(), *fixed.values()]:
-        assert_hidden(native_mcp, d)
+        evidence["revokedReadDenials"].append(assert_hidden(native_mcp, d))
     refused(uris, "revoked-live")
     return {"phase": "installed-native-resource-families" if not missing else "installed-native-resource-subset",
             "families": sorted(descs), "missingFamilies": missing, "allSeven": not missing,
