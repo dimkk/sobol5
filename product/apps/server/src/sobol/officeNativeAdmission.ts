@@ -1,3 +1,4 @@
+import {advisorAfterSiblingChanges,unchangedNativeFences} from "./officeAdvisorGrant.ts";
 import {officeRepairEvidence} from "./officeRepairEvidence.ts";
 import {authorizeResume} from "./officeKeeperRepair.ts";
 import {delegatedKeeperChild} from "./officeKeeperReview.ts";
@@ -69,15 +70,16 @@ export function* admitOfficeNativeTurn(turn:SobolTurn,repairEvidence?:Activation
 export function* nativeOfficeActor(thread:string,instance:string,credential:string,ownerProvision=false,pendingResume?:string):Program<Actor|undefined>{
   if(!(yield* tableInstalled()))return undefined;
   const [bound]=yield* rows(`SELECT j.thread,j.order_id,j.order_key,j.model_id,
-    CASE WHEN json_valid(j.prompt) AND json_extract(j.prompt,'$.reviewInput.path')=? THEN j.prompt END AS finalizer_prompt,b.generation AS current_generation,a.id AS activation,a.generation,a.branch,a.org,a.root,a.extent,a.caller,a.principal FROM sobol_control_native_orders j
-    JOIN sobol_control_activations a ON a.id=j.activation AND a.status IN ('ready','running')
-    JOIN sobol_control_branches b ON b.branch=a.branch AND (b.generation=a.generation+1 OR
-      (b.generation=a.generation+2 AND a.root=j.order_key AND EXISTS (
+    CASE WHEN json_valid(j.prompt) AND json_extract(j.prompt,'$.reviewInput.path')=? THEN j.prompt END AS finalizer_prompt,
+    (b.generation=a.generation+2 AND a.root=j.order_key AND EXISTS (
         SELECT 1 FROM sobol_control_activations k JOIN sobol_control_native_orders repair ON repair.activation=k.id
         WHERE k.id=? AND k.branch=a.branch AND k.generation+1=b.generation AND k.extent='self'
           AND k.root=repair.order_key AND repair.repair_marker IS NOT NULL AND repair.previous_thread IS NOT NULL
           AND k.status IN ('ready','running') AND k.principal='native:'||j.thread
-          AND json_extract(k.caller,'$.registryCredentialId')=j.credential_id)))
+          AND json_extract(k.caller,'$.registryCredentialId')=j.credential_id)) AS keeper_continuation,
+    b.generation AS current_generation,a.id AS activation,a.generation,a.revision,a.branch,a.org,a.root,a.extent,a.caller,a.principal FROM sobol_control_native_orders j
+    JOIN sobol_control_activations a ON a.id=j.activation AND a.status IN ('ready','running')
+    JOIN sobol_control_branches b ON b.branch=a.branch AND b.generation>=a.generation+1
     JOIN sobol_control_authority k ON k.singleton=1 AND (?=1 OR k.policy=j.mcp_policy)
     JOIN orchestration_v2_projection_threads t ON t.thread_id=j.thread AND t.active_provider_thread_id=j.provider_thread
        AND t.deleted_at IS NULL AND t.archived_at IS NULL
@@ -95,7 +97,10 @@ export function* nativeOfficeActor(thread:string,instance:string,credential:stri
   if (!(yield* checkDelegatedOrder(String(bound.branch),String(bound.order_key),String(bound.order_id))))return undefined;
   yield* assertOfficeHostCanRun(String(bound.branch));
   const actor:Actor={owner:false,write:true,principal:"native:"+String(bound.thread),epoch:Number(bound.generation)+1,workOrder:String(bound.order_id)};
-  if(Number(bound.current_generation)!==actor.epoch){
+  if(Number(bound.current_generation)===actor.epoch && !(yield* unchangedNativeFences(String(bound.branch),Number(bound.revision))))return undefined;
+  if(Number(bound.current_generation)!==actor.epoch && !bound.keeper_continuation){
+    if(!(yield* advisorAfterSiblingChanges(actor)))return undefined;
+  }else if(bound.keeper_continuation){
     // Allow only revalidation of the already queued repair that advanced this guardian's generation.
     if(!pendingResume)return undefined;
     const [target]=yield* rows("SELECT order_id FROM sobol_control_native_orders WHERE activation=?",pendingResume);

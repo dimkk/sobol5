@@ -1,0 +1,27 @@
+✖ live canonical advisor can research only explicitly granted modules and its own separately granted fork (267.958942ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 691.166416
+
+✖ failing tests:
+
+test at sobol/officeActivation.test.ts:263:36
+✖ live canonical advisor can research only explicitly granted modules and its own separately granted fork (267.958942ms)
+  Error: No active managed work order for this T3 credential.
+      at fail (file:///tmp/h2-transfer-recovered/activation-sibling/sobol/officeAuthority.ts:18:61)
+      at identify (file:///tmp/h2-transfer-recovered/activation-sibling/sobol/officeAuthority.ts:33:21)
+      at identify.next (<anonymous>)
+      at officeProgram (file:///tmp/h2-transfer-recovered/activation-sibling/sobol/officeProgram.ts:127:54)
+      at officeProgram.next (<anonymous>)
+      at runOrg (file:///tmp/h2-transfer-recovered/activation-sibling/sobol/orgTime.ts:2069:15)
+      at Object.tx (file:///tmp/h2-transfer-recovered/activation-sibling/sobol/officeActivation.test.ts:49:22)
+      at command (file:///tmp/h2-transfer-recovered/activation-sibling/sobol/officeActivation.test.ts:310:35)
+      at readChild (file:///tmp/h2-transfer-recovered/activation-sibling/sobol/officeActivation.test.ts:347:25)
+      at TestContext.<anonymous> (file:///tmp/h2-transfer-recovered/activation-sibling/sobol/officeActivation.test.ts:356:15) {
+    code: 'BINDING_STALE'
+  }

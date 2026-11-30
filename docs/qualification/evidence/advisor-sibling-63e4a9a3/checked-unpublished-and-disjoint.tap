@@ -1,0 +1,48 @@
+✔ historical and managed physical spends share a delegated allowance; a failed reserve leaves no charge (25.304383ms)
+✔ frozen authority, escrow, concurrent siblings, duplicate retry and late settlement (139.463679ms)
+✔ expiry and closure return only unused units, including nested child cost (11.149503ms)
+✔ T3 binding, final native tool policy, physical model attempts and late accounting use escrow (94.729092ms)
+✔ drafts and a missing budget never dispatch; a revoked launch cannot survive pause/retry (41.454223ms)
+✔ parent resume prepares its eligible sibling and preserves the independent child pause (20.539864ms)
+✔ native identity, grant, physical reservation, receipt and terminal usage share a writer (101.853632ms)
+✔ incomplete and over-budget historical turn telemetry preserves the outstanding pre-migration reservation (21.272738ms)
+✔ owner-scoped input import binds the exact paused order and preserves a retry (16.295948ms)
+✔ a regular native order cannot receive an advisor grant over a neighboring module (91.35903ms)
+✔ live canonical advisor keeps its exact grant after disjoint owner work, until completed (296.392101ms)
+✔ live canonical advisor keeps its exact grant after disjoint owner work, until pause-work (289.750199ms)
+✔ live canonical advisor keeps its exact grant after disjoint owner work, until pause-organization (283.983288ms)
+✔ live canonical advisor keeps its exact grant after disjoint owner work, until legacy-pause (280.764471ms)
+✔ live canonical advisor keeps its exact grant after disjoint owner work, until unpublished-cycle (172.836204ms)
+✔ live canonical advisor keeps its exact grant after disjoint owner work, until retired (360.938394ms)
+✔ receiver-bound retirement survives restart; a second clean host and old source cannot consume it (94.859266ms)
+✔ a drained source retains its uncertain outcome while a restarted receiver awaits evidence (86.647361ms)
+✔ one bootstrap survives a lost acknowledgement, restart and a change of transport (31.880112ms)
+✔ frozen org cut, native pause guard, operation log and CAS share one writer (27.549296ms)
+✔ failure after entity writes cannot commit half a draft or acknowledgement (7.421797ms)
+✔ a native CLI transaction becomes a coherent fixed publication on the next read (12.348691ms)
+✔ owner opening, delegated balances, unknown reservations and lossless settlement (22.041846ms)
+✔ decisions consume only open scoped requests and retain historical deferrals and immutable evidence (48.712879ms)
+✔ revoking an issued scope invalidates a live and a historical grant (13.219677ms)
+✔ delegated action classes and child funding narrow the existing D1 escrow atomically (62.387633ms)
+✔ stream survives a native write between snapshot and catch-up, resumes once and detects invalid cursors (12.403585ms)
+✔ an explicitly deactivated worker stays idle at its desk on a paused branch (12.444502ms)
+✔ reassigning a draft changes its actual native home, preserves its logical parent and retains every pause fence (24.143327ms)
+✔ an organization wallet pays a specific worker and preserves its true charge on every fixed cut (16.639785ms)
+✔ owner selection grants require an exact native instance and model, survive acknowledgement loss and revoke offline (7.599289ms)
+✔ an Office self read projects the exact captured native plan, stable steps and earlier generations (15.76149ms)
+✔ every frozen Office and native MCP operation reaches its registered handler with a canonical request (83.177058ms)
+✔ a scoped MCP observer sees another principal's committed work without its private receipt or sibling details (12.724824ms)
+✔ generated fork budgets conserve holdings across allocations, retries and physical settlement (7444.187477ms)
+ℹ {"seed":4387,"schedules":8,"steps":256,"counts":{"adjusted":37,"refused":52,"reserved":88,"settled":79,"retried":168,"unfundedResume":8}}
+ℹ {"seed":8017,"schedules":8,"steps":256,"counts":{"adjusted":48,"refused":51,"reserved":82,"settled":75,"retried":174,"unfundedResume":8}}
+ℹ {"seed":9001,"schedules":8,"steps":256,"counts":{"adjusted":31,"refused":48,"reserved":93,"settled":84,"retried":163,"unfundedResume":8}}
+ℹ {"seed":42539,"schedules":8,"steps":256,"counts":{"adjusted":41,"refused":52,"reserved":87,"settled":76,"retried":169,"unfundedResume":8}}
+✔ a bound module keeper delegates from its own order with a narrowed escrow and current assignment (358.242366ms)
+ℹ tests 36
+ℹ suites 0
+ℹ pass 36
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 8822.518223
