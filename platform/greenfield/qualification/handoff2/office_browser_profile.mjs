@@ -183,6 +183,10 @@ async function seedOffice(raw,baseScope,count){
   const nested=await change({action:"create_module",parentId:module,name:"Вложенный модуль 4387",guardianId:guardian});
   const deep=await person(nested,"Архивист 4387");
   await change({action:"deactivate",entityId:deep,reason:"Сохранить постоянное рабочее место в историческом срезе."});
+  // Native pause may advance activationGeneration independently of the branch revision.
+  const afterPause=await rpcCall(raw,"branches.list",{scope,readPoint:point,args:{},page:{limit:200}});
+  const activeBranch=afterPause.data.items.find(b=>b.id===scope.branchId);assert(activeBranch);
+  expected={branchRevision:expected.branchRevision,activationGeneration:activeBranch.activationGeneration,policyRevision:activeBranch.policyRevision};
   // Count permanent identities, including the advisor, guardian and deep inactive worker.
   for(let i=3;i<count;i++)workers.push(await person(orgId,"Рабочее место "+i.toString().padStart(3,"0")));
   return {scope,orgId,module,nested,deep,guardian,workers,advisor:org.data.advisorId,last:expected,seed:4387,definitionRef,
