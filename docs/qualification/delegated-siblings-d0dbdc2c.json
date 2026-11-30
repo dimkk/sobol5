@@ -1,0 +1,65 @@
+{
+  "schema": "sobol.independent-physical-delegation-observation.v1",
+  "date": "2026-11-30",
+  "sourceCommit": "d0dbdc2c72dec7d1604a6a3f42789321815e64c4",
+  "run": "https://github.com/dimkk/sobol5/actions/runs/46418473004",
+  "nativeJob": 141847162306,
+  "independentJob": 141852281189,
+  "qualificationStep": "pass",
+  "nativeJobConclusion": "failure in the separate subsequent audit task",
+  "independentJobConclusion": "success",
+  "candidateLockSha256": "6bcd0e2faf95ae6dae5a1c2e90811dfd02dda8c9f822ce14544d672e1ec96231",
+  "producerNativeSha256": "5ef5396585b8823a7482969ee6dc52e201a5672559d8d0462086813cca91e960",
+  "producerReviewerKeySha256": "fa18ca29605c02af44917765bd179b05e956b4e70e6af4596f6e9b58e6339fcd",
+  "independentReviewerKeySha256": "5ac5c20c2542098e618a3f130f97bc403401edde78e8f6f0b4d53174394d712d",
+  "model": "inert loopback engineering fixture",
+  "providerCharge": 0,
+  "writerProcesses": 1,
+  "workerCount": 2,
+  "distinctNativeSessions": 2,
+  "firstPhysicalCallOverlapNs": 26978,
+  "parentAgreement": "80b8bf757a445afd51bb45d1d87648d6ad3b164386adbb4285b30a0d69eee4b8",
+  "parentRevision": 45,
+  "units": 10,
+  "charged": 8,
+  "returned": 2,
+  "children": [
+    {
+      "key": "left",
+      "nativePlanDigest": "e806a43634a5c99d60815655f657c1b4bc9d9f3953e6dd292fd29f020b72499d",
+      "settledModelAttempts": 4,
+      "releaseOid": "043a1a8f0ffaf655b564081249e2bedf9719ea62",
+      "immutableArtifact": "f2c8674264cf1c1e1a9feef89c83aacd61632d14c81b18dec7065473677be487",
+      "moves": "R",
+      "signedReview": "sha256:e270537520b37199d81376a6600d36f03252ae33a31bce9233ff34dfc4490ec3",
+      "units": 5,
+      "spent": 4,
+      "returned": 1
+    },
+    {
+      "key": "right",
+      "nativePlanDigest": "6fde166ec1c1b20505d87f151689f989ac2981d5eb7d5e4aa17ab5d4b607d1c5",
+      "settledModelAttempts": 4,
+      "releaseOid": "f0c5ba8c6cff22bccf60453e3bea912904ec69e3",
+      "immutableArtifact": "60af2e4a59d008d66b0a9970993c24112bfc10a56b558d270d7233e23f2dc2ed",
+      "moves": "RRR",
+      "signedReview": "sha256:6411b525f82932b9687fe4bcfef8001e8506831a3a1f231bbdcbfec638760cf1",
+      "units": 5,
+      "spent": 4,
+      "returned": 1
+    }
+  ],
+  "archiveDigests": [
+    {
+      "name": "physical-delegated-siblings",
+      "id": 15378298001,
+      "sha256": "d186399082a64eef8524e633b9c74118b8ca14b498f4c6c0236abbb3e2febad3"
+    },
+    {
+      "name": "independently-graded-siblings",
+      "id": 15376874977,
+      "sha256": "08e0ca520f360a65a606fad4805990c36b6dfa42f7712894e4202c2588338393"
+    }
+  ],
+  "independentChecks": "Recomputed the branch decision from its projected entity and verified five Ed25519 signatures under the two distinct public keys. Both frozen products were solved again under their respective native order, plan and input. All eight physical attempt identities were distinct. Both child principal bindings and the complete set of Git references matched the parent decision."
+}

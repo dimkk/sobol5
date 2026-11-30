@@ -1,0 +1,1 @@
+{"immutableSourceIncludingIndex": true, "omittedUnselectedSentinel": true, "payloadModeAndOriginalHeadPreserved": true, "preservedStagedDeletionAndReplacement": true, "refs": "22fb6524d3956be6413d90ffd57aa37febb3e967", "schema": "sobol.independent-staged-delete-replacement.v1", "verdict": "pass"}

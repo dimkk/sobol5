@@ -1,0 +1,28 @@
+{
+  "format": "sobol.open-weight-technical-gate.v1",
+  "trial": 4,
+  "decision": "GO for one standard hosted CPU preflight and, on its success, one preregistered product trial",
+  "localWeightsDownloaded": false,
+  "localInferenceRequests": 0,
+  "t3PatchSha256": "f76ea564057f928e7317632cc2a5533e95c19bd900fd3a74bd53092297071448",
+  "opencodePatchSha256": "c19fe365407a01b3e59a91ccba47a9ddd2b95ea68fb88bd81f966eb264b4b527",
+  "checks": {
+    "actualSqliteReservationsAccepted": 11,
+    "twelfthRefused": true,
+    "wrongGenerationSessionOrderEndpointOrBearerRefused": 5,
+    "preFixMixedOrganizationRegistrySelectedLegacy4B": true,
+    "fixedMixedOrganizationRegistryRefusedLegacy4B": true,
+    "opencodeNativeChecksPassed": 3,
+    "opencodeAssertions": 41,
+    "missingAssetTechnicalReceipt": {
+      "result": "failed",
+      "stage": "validate-assets",
+      "requests": 0
+    },
+    "outputTokensPerRequest": 1536,
+    "contextTokens": 16384,
+    "frozenInputSha256": "ecd37cced6344617972105d085a27100f46efe8cc5b21ac4f089c94ce8266b57",
+    "rubricSha256": "deda352e5a0d5c0050fd7c1d599c095e92cf52fef95f309eb7aef1d1e1352b2e"
+  },
+  "boundary": "Product acceptance requires the physical trial and its independent grader."
+}

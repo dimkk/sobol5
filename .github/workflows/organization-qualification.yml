@@ -52,6 +52,7 @@ jobs:
           python3 platform/greenfield/ops/migrate/qualify_native.py "$RUNNER_TEMP/source/t3/apps/server/src/sobol/orgCli.ts" \
             > "$RUNNER_TEMP/producer/e1-native-rehearsal.json"
           python3 platform/greenfield/ops/migrate/legacy/qualify.py "$RUNNER_TEMP/source/t3/apps/server/src/sobol/orgCli.ts" > "$RUNNER_TEMP/producer/e1-legacy-codec.json"
+          python3 -B platform/greenfield/ops/migrate/legacy/qualify_messages.py "$RUNNER_TEMP/source/t3/apps/server/src/sobol/orgCli.ts" > "$RUNNER_TEMP/producer/e1-broker-messages.json"
           python3 platform/greenfield/ops/migrate/qualify_cutover.py "$RUNNER_TEMP/source/t3/apps/server/src/sobol/orgCli.ts" \
             > "$RUNNER_TEMP/producer/e2-cutover-rehearsal.json"
       - name: Upload only immutable transport inputs
@@ -69,6 +70,7 @@ jobs:
             ${{ runner.temp }}/producer/receipt.json
             ${{ runner.temp }}/producer/e1-native-rehearsal.json
             ${{ runner.temp }}/producer/e1-legacy-codec.json
+            ${{ runner.temp }}/producer/e1-broker-messages.json
             ${{ runner.temp }}/producer/e2-cutover-rehearsal.json
           if-no-files-found: error
   restore:

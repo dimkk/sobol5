@@ -1,0 +1,63 @@
+{
+  "aggregate": {
+    "configValuesRead": false,
+    "excludedUntracked": 1,
+    "format": "sobol.closed-rehearsal.v1",
+    "preflight": {
+      "configReferenceKinds": {
+        "t3-settings": 1
+      },
+      "counts": {
+        "declaredDatabases": 1,
+        "detachedWorktrees": 0,
+        "localRefs": 1,
+        "nativeBindings": 0,
+        "orchestrationFacts": 1,
+        "regularConfigReferences": 1,
+        "repositories": 1,
+        "stagedPaths": 1,
+        "toolReservationRecords": 0,
+        "unclosedDelegationGrants": 0,
+        "unclosedGrantUnits": 0,
+        "unsettledModelAttempts": 0,
+        "unstagedPaths": 1,
+        "untrackedPaths": 2,
+        "verifiedT3Backups": 1,
+        "worktrees": 1
+      },
+      "coverage": "declared-offline-scope",
+      "decision": "hold",
+      "declaredApplicationConfigValuesRead": false,
+      "format": "sobol.mounted-preflight.v1",
+      "gaps": [
+        "configuration_completeness_unverified",
+        "current_remote_refs_unobserved",
+        "external_financial_commitments_unverified",
+        "live_writer_and_effect_boundary_unverified",
+        "uncommitted_local_changes"
+      ],
+      "productionActivated": false,
+      "servicesStarted": 0
+    },
+    "productionActivated": false,
+    "productionDecision": "hold",
+    "restoredQuarantinedDatabases": 1,
+    "restoredWorktrees": 1,
+    "scopedVerdict": "pass",
+    "selectedUntracked": 1,
+    "servicesStarted": 0
+  },
+  "format": "sobol.closed-mount-cli-qualification.v1",
+  "publishedSourceNamesOrAnchors": false,
+  "source": "synthetic ordinary Git checkout plus committed WAL frames on Linux",
+  "targetCreatedOnHold": false,
+  "unreviewedLock": {
+    "configValuesRead": false,
+    "format": "sobol.closed-rehearsal.v1",
+    "productionActivated": false,
+    "productionDecision": "hold",
+    "reason": "unreviewed_candidate_lock",
+    "scopedVerdict": "hold",
+    "servicesStarted": 0
+  }
+}
