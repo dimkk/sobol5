@@ -1,0 +1,34 @@
+{
+  "check": "raise AssertionError(\"canonical owner operation failed: \"+op+\" \"+str((out.get(\"error\") or {}).get(\"code\")))",
+  "completed": [
+    {
+      "nativeProject": "0b67500b-a535-4c95-a91a-70552fde7a3c",
+      "nativeRun": "run:thread:mcp%3Aac1a0db7-3c0f-426b-ba9b-30271ccdfda5:ordinal:1",
+      "nativeThread": "mcp:ac1a0db7-3c0f-426b-ba9b-30271ccdfda5",
+      "phase": "installed-standard-provider",
+      "physicalRequests": 1,
+      "providerModel": "release-witness-provider/release-witness-model",
+      "requestSha256": "f3117dc08c83e170758830059a3b5cd833c43c4e368c24be1bb6d47d10ea4678",
+      "responseSha256": "386522b780ec4c61abe8b8ae08d3d5918b24eaf44c9b4d5012fdab8ef48a67ee",
+      "scope": "ordinary-T3-thread",
+      "seed": 4387
+    },
+    {
+      "commitSeq": 25,
+      "dependencies": 3,
+      "fixtureDigest": "4201d0628c0ec46a8a8e4a3e489793e03a305d759edbc1e9c5afaaa9d684b32d",
+      "members": 16,
+      "nativeMutations": 24,
+      "phase": "research-fixture-native-owner"
+    }
+  ],
+  "disposition": "hold",
+  "errorType": "AssertionError",
+  "file": "experiment_scenario.py",
+  "generation": "9eb3ce1cdbed4725cbde268484427e62b0e320f823360169cb0d08aa4eda95b5",
+  "line": 41,
+  "phase": "run",
+  "reason": "canonical owner operation failed: scope.resume INSUFFICIENT_BUDGET",
+  "runtimeSha256": "59f7729ca8b8d253837a217fcc601dbba001f1181939d9d6ee886310740c8015",
+  "schema": "sobol.h2.receiver-counterexample.v1"
+}
