@@ -108,11 +108,12 @@ def physical_signed_return(request, signed):
                     continue
                 actual=json.loads(repair["report"])
                 digest="sha256:"+hashlib.sha256(canonical(actual)).hexdigest()
-                if (repair.get("decision")==signed["receipt"]["resultRef"]["id"] and
+                if (value.get("workOrderId")==signed["binding"]["workOrderId"] and
+                        repair.get("decision")==signed["receipt"]["resultRef"]["id"] and
                         actual["body"]["decision"]=="repair" and actual["body"]["binding"]==signed["binding"] and
                         digest==signed["evidenceRef"]["digest"] and actual.get("signature")):
                     matching.append(digest)
-    if set(matching)!={signed["evidenceRef"]["digest"]}:
+    if matching!=[signed["evidenceRef"]["digest"]]:
         raise AssertionError("the actual model POST lacks the original signed return and its precise binding")
     return matching[0]
 

@@ -197,16 +197,20 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
                               "surface":surface.variant,"coverage":"operation_and_assertions","readPoint":point,"receipt":checkpoint})
         source_data=members(study,point)
         before_neighbor=read("entity.get",product_scope,point,{"entityId":product_work})["data"]
-        keeper_grant=keeper.grant(keeper_scope,[by_op["workOrder.update"]["neededPermission"]])
+        keeper_grant=keeper.grant(keeper_scope,[by_op[k]["neededPermission"] for k in ("capabilities.get","workOrder.update")])
         args.verified.append({"phase":"keeper-neighbor-grant-committed","scenarioId":"E2E-02","stepId":"S03",
                               "surface":"api","coverage":"partial","keeperWorkOrder":keeper_order,
                               "pendingWorkOrder":product_work,"targetScope":keeper_scope,
                               "requestId":keeper_grant["requestId"],"policyRevision":keeper_grant["policyRevision"],
                               "commitSeq":keeper_grant["commitSeq"]})
         new_title="Verify the saved product tally on two independent clients after the next restart"
-        updated=keeper.call("workOrder.update",envelope(keeper_scope,{"workOrderId":product_work,"title":new_title}))
+        update,updated=keeper.call_fresh("workOrder.update",envelope(keeper_scope,{"workOrderId":product_work,"title":new_title}))
+        args.verified.append({"phase":"keeper-neighbor-native-mutation","scenarioId":"E2E-02","stepId":"S03",
+                              "surface":"mcp","coverage":"partial","operation":"workOrder.update",
+                              "request":update,"response":updated,"nativeCall":keeper.calls[-1],"researchReadPoint":point})
         if updated["status"]!="succeeded" or updated["commitSeq"]<=point["commitSeq"]:
-            raise AssertionError("the product guardian did not advance the neighboring live module")
+            code=(updated.get("error") or {}).get("code") or "NO_NEWER_COMMIT"
+            raise AssertionError(f"native guardian workOrder.update did not advance the neighboring module ({code})")
     if (read("entity.get",product_scope,point,{"entityId":product_work})["data"]!=before_neighbor or
             read("entity.get",product_scope,arguments={"entityId":product_work})["data"]["entity"]["title"]!=new_title):
         raise AssertionError("the neighboring module did not diverge from its immutable historical projection")
@@ -301,7 +305,7 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
             raise AssertionError("the advisor could not configure its fresh authorized experiment")
         args.verified.append({"phase":"advisor-configures-fresh-fork","scenarioId":"E2E-02","stepId":"S10","surface":"mcp_native",
                               "coverage":"operation_and_assertions","model":selections[1],"strategy":strategy["id"],"receipt":configured})
-        allocated=actor.call("budget.allocate",envelope(study,{"sourceScope":study,"targetScope":child,
+        allocation_request,allocated=actor.call_fresh("budget.allocate",envelope(study,{"sourceScope":study,"targetScope":child,
                   "sourceBudgetId":wallet["resultRef"]["id"],"sourceBudgetRevision":1,
                   "targetExpected":branch_expected(read,child),"amount":amount(20000)}))
         if allocated["status"]!="succeeded":
@@ -311,7 +315,8 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
         if child_limit!=pricing["experimentAllocationMinorUnits"] or total_limit(source_funds)+child_limit!=pricing["rootBudgetMinorUnits"]:
             raise AssertionError("cross-branch funding created or lost part of the original authorization")
         args.verified.append({"phase":"conserved-research-funding","scenarioId":"E2E-02","stepId":"S11","surface":"mcp_native",
-                              "coverage":"operation_and_assertions","receipt":allocated,"source":source_funds,"child":child_funds})
+                              "coverage":"operation_and_assertions","request":allocation_request,"receipt":allocated,
+                              "source":source_funds,"child":child_funds})
         args.verified.append({"phase":"native-advisor-configures-portable-fork","sourceCut":point,"child":child,
               "checkpoint":ref,"plan":authored["operationId"],"workspaceTree":staged["tree"],"calls":list(actor.calls),
               "childOpening":allocated["resultRef"],"sourceWalletXTS":20000})

@@ -103,6 +103,9 @@ def launch(kit, generation, exercise_provider, *, route_provider=True, alternate
             if settings["providerInstances"]["opencode"]["config"]["binaryPath"] != str(runtime / "bin/opencode"):
                 raise AssertionError("ordinary T3 selected a different packaged OpenCode executable")
             primary = settings["providerInstances"]["opencode"]
+            if fresh is not None:
+                primary = {**primary, "config": {**primary["config"], "managedOfficeCodeMode": True}}
+                witness.managed_office_code_mode = True
             if separate_instances:
                 witness.instance_id, witness.alternate_instance_id = "opencode", "opencode_alt"
                 selections = {witness.instance_id:witness.selection, witness.alternate_instance_id:witness.alternate_selection}

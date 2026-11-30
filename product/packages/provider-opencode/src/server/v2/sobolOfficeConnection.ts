@@ -3,6 +3,7 @@ import { renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { sobolTools } from "@t3tools/contracts/sobol-office";
 import { providerGrant } from "@t3tools/shared/sobolLaunchGrant";
+import type { ProviderAdapterV2TurnInput } from "@t3tools/provider-core/server/ProviderAdapter";
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
 
 function writePrivate(home: string, name: string, value: unknown) {
@@ -13,6 +14,23 @@ function writePrivate(home: string, name: string, value: unknown) {
   } finally {
     rmSync(tmp, { force: true });
   }
+}
+
+/** OpenCode applies this presentation to one existing, authenticated per-thread MCP registration. */
+export function officeMcpRegistration(
+  url: string,
+  credential: string,
+  grant: ProviderAdapterV2TurnInput["sobolPhysicalGrant"],
+  codeMode: boolean,
+) {
+  return {
+    type: "remote" as const,
+    url,
+    headers: { Authorization: credential },
+    // Signed producer plans filter the direct catalog as each work phase starts.
+    ...(grant ? { codemode: codeMode && !grant.managedWorkPlan && !grant.workerCapture } : {}),
+    oauth: false as const,
+  };
 }
 
 export function installOfficeCatalog(home: string) {
