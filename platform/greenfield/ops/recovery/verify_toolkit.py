@@ -23,11 +23,17 @@ def verify(root, anchor):
     exact = {"runtime_generation.py", "runtime_health.py", "component_stage.py", "recovery.py"}
     contents = {p.name for p in (root / "tools").iterdir()}
     extended = exact | {"runtime_switch.py", "runtime_upgrade_drill.py"}
-    if contents not in (exact, extended, extended | {"native_inference.py"}):
+    inference = extended | {"native_inference.py"}
+    portable = inference | {"portable.py"}
+    if contents not in (exact, extended, inference, portable):
         raise ValueError("unexpected operator toolkit contents")
+    files = manifest["closure"]["files"]
+    declared = {path[len("tools/"):] for path in files if path.startswith("tools/")}
+    if declared != contents:
+        raise ValueError("operator toolkit differs from the pinned inventory")
     for name in sorted(contents):
         data = read(root / "tools" / name)
-        if hashlib.sha256(data).hexdigest() != manifest["closure"]["files"]["tools/" + name][0]:
+        if hashlib.sha256(data).hexdigest() != files["tools/" + name][0]:
             raise ValueError("operator toolkit digest mismatch")
 
 

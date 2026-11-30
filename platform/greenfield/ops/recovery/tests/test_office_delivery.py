@@ -10,6 +10,38 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import runtime_health
+import verify_toolkit
+
+
+class InstalledOperatorToolkit(unittest.TestCase):
+    def test_historical_profiles_and_portable_generation_match_their_exact_inventory(self):
+        names = ["runtime_generation.py", "runtime_health.py", "component_stage.py", "recovery.py",
+                 "runtime_switch.py", "runtime_upgrade_drill.py", "native_inference.py", "portable.py"]
+        for size in (4, 6, 7, 8):
+            with self.subTest(size=size), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                tools = root / "tools"
+                tools.mkdir()
+                files = {}
+                for name in names[:size]:
+                    data = name.encode()
+                    (tools / name).write_bytes(data)
+                    files["tools/" + name] = [hashlib.sha256(data).hexdigest(), False]
+                manifest = json.dumps({"closure": {"files": files}}).encode()
+                (root / "runtime.json").write_bytes(manifest)
+                anchor = hashlib.sha256(manifest).hexdigest()
+                verify_toolkit.verify(root, anchor)
+                (tools / "unlisted.py").write_text("other bytes")
+                with self.assertRaisesRegex(ValueError, "unexpected operator toolkit"):
+                    verify_toolkit.verify(root, anchor)
+                (tools / "unlisted.py").unlink()
+                member = tools / names[size - 1]
+                member.write_bytes(b"changed")
+                with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                    verify_toolkit.verify(root, anchor)
+                member.unlink()
+                with self.assertRaisesRegex(ValueError, "toolkit"):
+                    verify_toolkit.verify(root, anchor)
 
 
 class ServedAssets(unittest.TestCase):
