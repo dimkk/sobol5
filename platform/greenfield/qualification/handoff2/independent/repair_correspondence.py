@@ -90,11 +90,23 @@ def register_entities(c, terminal, entities):
                 c.bind(entity[key], role + "/" + key)
 
 
-def published_states(c, scope, point, rows, graph):
+def published_states(c, scope, point, rows, graph, assignments):
     """Replay every native observation in order and resolve each terminal evidence reference."""
     seqs = [r["seq"] for r in rows]
     require(rows and seqs == sorted(set(seqs)) and 0 < seqs[0] <= seqs[-1] <= point["commitSeq"], "native observation order or cut changed")
     entities = {e["id"]:e for e in graph}
+    assigned = {}
+    for row in assignments:
+        order = row["order"]
+        body = parse(row["body"])
+        require(order in entities and entities[order]["kind"] == body["kind"] == "order" and order not in assigned
+                and 0 < row["revision"] <= point["branchRevision"] and row["sha256"] == sha(row["body"].encode())
+                and body["key"] == row["key"] and order.rsplit(".",1)[-1] == b64(row["key"]),
+                "retained order assignment does not match its original immutable bytes and identity")
+        selected = [link for link in body["links"] if link["rel"] == "assigned" and not link.get("external")]
+        require(len(selected) <= 1, "work order has multiple effective assignees")
+        assigned[order] = order.rsplit(".",1)[0]+"."+b64(selected[0]["to"]) if selected else None
+    require(set(assigned) == {e["id"] for e in graph if e["kind"] == "order"}, "original current assignment inventory is incomplete")
     last, references, ordered, subjects = {}, {}, [], {}
     for row in rows:
         body = parse(row["body"])
@@ -130,12 +142,29 @@ def published_states(c, scope, point, rows, graph):
             require(ref == actual and entity["runtimeId"] == body["thread"] and entity["nativeSessionId"] == body["nativeSession"]
                     and entity["modelId"] == body["modelId"] and last[order] == ref
                     and (entity["id"] == order or (entity["kind"] == "matryoshka" and body["state"] == "running"
-                         and entity["activeWorkOrderId"] in (None,order))), "published entity references a different observation")
+                         and assigned[order] == entity["id"] and entity["activeWorkOrderId"] in (None,order))), "published entity references a different observation")
             item["stateEvidenceRef"] = portable
         else:
             require(entity["runtimeId"] is None and entity["nativeSessionId"] is None, "terminal actor identity is not sourced")
         term.append(c.normalize(item))
-    return sorted(term, key=lambda e:e["id"]), ordered
+    return sorted(term, key=lambda e:e["id"]), ordered, sorted(
+        (c.normalize(order), c.normalize(subject)) for order,subject in assigned.items())
+
+
+def normalized_delegation_profile(c, profile, receipt, aliases, units):
+    read = [["shell","cat /state/sobol-feedback.json"], ["shell","cat app.mjs"], ["browser_screenshot","http://127.0.0.1:41073/"]]
+    produce = [["shell","mkdir -p results && cp app.mjs results/app.mjs"],
+               ["shell","sed -i 's/) + 2;/) + 1;/' app.mjs && cp app.mjs results/app.mjs"]]
+    require(set(profile) == {"op","branchId","expectedPolicyRevision","parentWorkOrderId","requestId","attemptUnits","actionClasses"}
+            and profile["op"] == "control.delegationProfile" and profile["parentWorkOrderId"] == receipt["parent"]
+            == aliases["keeperOrder"] and profile["branchId"] == aliases["branch"]
+            and profile["attemptUnits"] == units and receipt["profileDigest"] == "sha256:"+sha(canonical(profile))
+            and set(profile["actionClasses"]) == {"read","produce"} and all(sorted(profile["actionClasses"][name]) ==
+                 sorted(sha(canonical(v)) for v in values) for name,values in (("read",read),("produce",produce))),
+            "native delegation classes, attempt limits or profile digest differ from the original scoped command")
+    c.bind(profile["requestId"], "S08/control.delegationProfile/request")
+    portable = c.normalize(profile)
+    return {"command":portable, "digest":"sha256:"+sha(canonical(portable))}
 
 
 def command_projection(c, ops):
@@ -208,8 +237,8 @@ def semantic(o, terminal, phases, ops, graph, grades, modeled):
     register_entities(c, terminal, graph)
     commands = command_projection(c, ops)
     org = dict(terminal["organization"])
-    org["entities"], native_history = published_states(c, phases["S06"]["scope"], terminal["readPoint"],
-                                                       terminal["nativeOrderObservations"], graph)
+    org["entities"], native_history, assignments = published_states(c, phases["S06"]["scope"], terminal["readPoint"],
+                                                       terminal["nativeOrderObservations"], graph, terminal["nativeAssignments"])
     escrow = o["escrow"]
     require(escrow == phases["S08"] and escrow["childMoneyLimit"] == 20000 and escrow["parentEnvelope"]["units"] == 24
             and escrow["childEnvelope"]["units"] == escrow["childEnvelope"]["available"] == 12
@@ -233,19 +262,13 @@ def semantic(o, terminal, phases, ops, graph, grades, modeled):
     assets = {}
     for name, entry in o["assets"]["retained"].items():
         assets[name] = {"bytes":entry["size"],"gitOid":entry["gitOid"],"sha256":entry["sha256"]}
-    profile = escrow["delegationProfileRequest"]
-    original = escrow["delegationProfile"]
-    require(profile["op"] == "control.delegationProfile" and profile["parentWorkOrderId"] == original["parent"]
-            == o["aliases"]["keeperOrder"] and profile["branchId"] == o["aliases"]["branch"]
-            and profile["attemptUnits"] == escrow["childEnvelope"]["units"] and original["profileDigest"] == "sha256:"+sha(canonical(profile)),
-            "native profile response is not the digest of the original owner-issued delegation")
-    c.bind(profile["requestId"], "S08/control.delegationProfile/request")
-    portable = c.normalize(profile)
+    profile = normalized_delegation_profile(c, escrow["delegationProfileRequest"], escrow["delegationProfile"],
+                                            o["aliases"], escrow["childEnvelope"]["units"])
     role_relation = {k:c.normalize(v) for k,v in sorted(c.by_role.items())}
-    summary = {"roles":role_relation, "organization":c.normalize(org), "nativeOrderHistory":native_history, "commands":commands,
+    summary = {"roles":role_relation, "organization":c.normalize(org), "nativeOrderHistory":native_history, "currentAssignments":assignments, "commands":commands,
                "ownerGrant":c.normalize(capabilities),"nativeGrants":permissions,
                "routes":c.normalize(modeled),"producerEscrow":c.normalize({k:escrow[k] for k in
-                    ("childEnvelope","parentEnvelope","childMoneyLimit")}), "delegationProfile":{"command":portable,"digest":"sha256:"+sha(canonical(portable))},"assets":assets,
+                    ("childEnvelope","parentEnvelope","childMoneyLimit")}), "delegationProfile":profile,"assets":assets,
                "gradeArtifacts":{k:{"program":v["artifact"],"clientNormalizedViewport":v["normalizedPng"]}
                                  for k,v in grades.items()}, "paidMinorUnits":o["paidProviderCharge"]["minorUnits"]}
     return summary, c.by_role
