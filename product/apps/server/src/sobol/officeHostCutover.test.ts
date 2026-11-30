@@ -8,6 +8,9 @@ import test from "node:test";
 import { orgSchema } from "./orgSchema.ts";
 import { officeSchema } from "./officeSchema.ts";
 import { nativeHistorySchema, publishNative } from "./officeNativeHistory.ts";
+import { officeProgram } from "./officeProgram.ts";
+import { openOfficeBudget } from "./officeBudget.ts";
+import { officeBudgetSchema } from "./officeBudgetSchema.ts";
 import { officeBranchSchema } from "./officeBranchSchema.ts";
 import { officeRestoreSchema } from "./officeRestoreSchema.ts";
 import { officeHostSchema } from "./officeHostSchema.ts";
@@ -23,7 +26,7 @@ const call=<T>(db:DatabaseSync, program:Generator<OrgQuery,T,OrgRow[]>)=>{
 function install(path:string) {
   const db=new DatabaseSync(path);
   db.exec("PRAGMA foreign_keys=ON");
-  for(const query of [...orgSchema,...officeSchema,...officeBranchSchema,...nativeHistorySchema,...officeRestoreSchema,...officeHostSchema])db.exec(query);
+  for(const query of [...orgSchema,...officeSchema,...officeBranchSchema,...nativeHistorySchema,...officeRestoreSchema,...officeHostSchema,...officeBudgetSchema])db.exec(query);
   db.exec(`CREATE TABLE auth_sessions(session_id TEXT,subject TEXT,scopes TEXT,expires_at TEXT,revoked_at TEXT);
     INSERT INTO auth_sessions VALUES ('owner','desktop-bootstrap','["access:write"]','2100-01-01',NULL),
       ('paired','paired-client','["access:write"]','2100-01-01',NULL)`);
@@ -90,6 +93,20 @@ test("receiver-bound retirement survives restart; a second clean host and old so
     assert.throws(()=>invoke(a,retire),/settled reservations/);
     a.prepare("UPDATE sobol_model_attempts SET state='settled' WHERE work_order_id=?").run(job);
     const receipt=invoke(a,retire);assert.deepEqual(invoke(a,retire),receipt);
+    const budgetScope=whole(dest.organizationId,"receiving-base");
+    command(b,budgetScope.branchId,"init");
+    b.prepare("INSERT INTO sobol_control_branches(branch,org,name,creator) VALUES(?,?,?,'installation-owner')").run(budgetScope.branchId,dest.organizationId,"Receiving owner root");
+    command(b,budgetScope.branchId,"put",{expected:0,entity:{key:dest.organizationId,kind:"organization",parent:null}});
+    const scopeStamp=stamp(b,budgetScope);
+    const opening=call(b,openOfficeBudget("owner",{op:"control.fund",scope:budgetScope,expected:scopeStamp,
+      requestId:randomUUID(),authorizationRef:{id:"receiver-funding",digest:"sha256:"+"c".repeat(64)},amount:{money:null,tokens:100,wallTimeMs:null},
+      tariff:{inputTokenMinorUnits:0,outputTokenMinorUnits:0}})) as {budgetId:string;budgetRevision:number};
+    const allocation=()=>({scope:budgetScope,expected:stamp(b,budgetScope),requestId:randomUUID(),args:{
+      sourceScope:budgetScope,sourceBudgetId:opening.budgetId,sourceBudgetRevision:opening.budgetRevision,
+      targetScope:dest,targetExpected:stamp(b,dest),amount:{money:null,tokens:25,wallTimeMs:null}}});
+    const owner={channel:"office",sessionId:"owner"} as const;
+    const allocate=(input:ReturnType<typeof allocation>)=>JSON.parse(JSON.stringify(call(b,officeProgram(owner,"budget.allocate",input))));
+    assert.equal(allocate(allocation()).error.code,"SCOPE_MISMATCH");
     const currentB=stamp(b,dest);
     const activate={op:"cutover.activate",scope:dest,expected:currentB,seal:receipt.seal,expectedSealDigest:receipt.sealDigest};
     assert.throws(()=>invoke(b,{...activate,expectedSealDigest:"sha256:"+"f".repeat(64)}),/digest does not match/);
@@ -99,6 +116,13 @@ test("receiver-bound retirement survives restart; a second clean host and old so
     assert.deepEqual(invoke(b,activate),ok);
     assert.equal(status(b,dest).phase,"receiver-authorized");
     assert.equal(b.prepare("SELECT count(*) n FROM sobol_control_grants").get()!.n,0);
+    const transfer=allocation(),funded=allocate(transfer);
+    assert.equal(funded.status,"succeeded");assert.deepEqual(allocate(transfer),funded);
+    const remaining=(scope:typeof dest)=>{
+      const graph=runOrg(b,null,historicalOrgGraph(scope.branchId));
+      return [...graph.nodes.values()].filter(e=>e.kind==="budget" && e.state==="funded").map(e=>JSON.parse(e.text!).officeBudget.limit.tokens);
+    };
+    assert.deepEqual(remaining(budgetScope),[75]);assert.deepEqual(remaining(dest),[25]);
     const bg=runOrg(b,null,historicalOrgGraph(dest.branchId)),receiverJob=instanceId(bg.namespace,"job");
     assert.equal(runOrg(b,null,orgAdmissionProgram(receiverJob)).reason,"paused");
     command(b,dest.branchId,"resume",{expected:bg.at,scope:"subtree",root:null});
