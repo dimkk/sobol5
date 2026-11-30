@@ -2795,7 +2795,7 @@ it.effect("a privately provisioned MCP client reads the Office cut and loses acc
       requestId:randomUUID(),scope,expected:{policyRevision:grant.policyRevision,branchRevision:created.branchRevision,activationGeneration:0},
       args:{title:"A new scoped order",description:"Change the subscribed organization",priority:"normal",assigneeId:null,
         parentWorkOrderId:null,criteria:{kind:"draft",draft:{items:[{id:"change",description:"Observe the commit",
-        verification:"independent_check",required:true}]}}}}})) as {status:string};
+        verification:{kind:"test",instruction:"Check the published resource"},required:true}]}}}}})) as {status:string};
     expect(edit.status).toBe("succeeded");
     const changed=yield* message();
     expect(changed.method).toBe("notifications/resources/updated");
