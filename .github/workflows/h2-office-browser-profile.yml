@@ -1,0 +1,39 @@
+name: Installed Office Chromium profile
+on:
+  workflow_call:
+    inputs:
+      runtime_sha256: {type: string, required: true}
+      generation: {type: string, required: true}
+      extractor_sha256: {type: string, required: true}
+permissions:
+  contents: read
+jobs:
+  packaged-office:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: engineering-runtime-linux-x64
+          path: ${{ runner.temp }}/incoming-runtime
+      - name: Run the delivered native Office in Chromium for two hours
+        env:
+          RUNTIME_SHA: ${{ inputs.runtime_sha256 }}
+          GENERATION: ${{ inputs.generation }}
+          EXTRACTOR_SHA: ${{ inputs.extractor_sha256 }}
+        run: |
+          bash platform/greenfield/qualification/handoff2/qualify_office_profile.sh \
+            "$RUNNER_TEMP/incoming-runtime/sobol-engineering-linux-x64.tar.gz" "$RUNTIME_SHA" "$GENERATION" "$EXTRACTOR_SHA" \
+            "$RUNNER_TEMP/installed-office-profile"
+      - name: Retain Chromium measurements, stable screenshots and installed generation identity
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: installed-office-browser-profile
+          path: ${{ runner.temp }}/installed-office-profile/
+          if-no-files-found: error
+          retention-days: 14

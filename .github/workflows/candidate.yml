@@ -270,6 +270,15 @@ jobs:
             ${{ runner.temp }}/sobol-a1/negative-a1.json
             ${{ runner.temp }}/sobol-a1/build-inventory/
 
+  installed-office-browser-profile:
+    needs: native
+    if: ${{ !cancelled() && needs.native.outputs.runtime_sha != '' && needs.native.outputs.generation != '' && needs.native.outputs.extractor_sha != '' }}
+    uses: ./.github/workflows/h2-office-browser-profile.yml
+    with:
+      runtime_sha256: ${{ needs.native.outputs.runtime_sha }}
+      generation: ${{ needs.native.outputs.generation }}
+      extractor_sha256: ${{ needs.native.outputs.extractor_sha }}
+
   independent-product:
     needs: native
     if: ${{ !cancelled() && needs.native.outputs.product_ready == 'success' }}
