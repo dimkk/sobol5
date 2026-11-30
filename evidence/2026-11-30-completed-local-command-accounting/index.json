@@ -1,0 +1,46 @@
+{
+  "schema": "sobol.h2.completed-model-usage-observations.v1",
+  "originalSource": "aad4731a5bd1d2e9cedd13a5554b6f35e72847d9",
+  "fixedSource": "49fb8f8538e838cb5ab87c64774d728fb0b7970a",
+  "productTree": "207db5afb4cba9b94cfafb8feb0421c8095acbf3",
+  "normalizerBlob": "118716c55c26d9abe038e4133ffa0376dcf7504c",
+  "scope": "Native writer database tests. The original shipped stock Claude normalizer produced complete local-command main 0/0 plus separately observed model usage. The 25-file native Node suite excludes the separately run default review suite, its optional packaged OpenCode/Bun bridge, and the Vitest model admission suite. The hosted release and installed product remain separately gated.",
+  "cases": {
+    "baseline": {
+      "evidence": "baseline.json.gz",
+      "sha256": "1a1a324bdd5958dce3ad1ea09e976fe854aa661178a0f1e1cf983412235b54d1",
+      "rawSha256": "6d3e396c6094bf59c64270abbfe84a080947cb076b47ef10cd0b14c245fb04db",
+      "tests": 7,
+      "pass": 5,
+      "fail": 2,
+      "skipped": 0
+    },
+    "targeted-fixed": {
+      "evidence": "targeted-fixed.json.gz",
+      "sha256": "60c61fd1ba1c44e4383d9e23fdff5aa5e3aea3db84747acd16aec0dc4aebba08",
+      "rawSha256": "19eb4ad65a56d7e2948d4fcda9024ed87c7a7fd78d74f1efa399c6a2068cc646",
+      "tests": 66,
+      "pass": 66,
+      "fail": 0,
+      "skipped": 0
+    },
+    "native-core-fixed": {
+      "evidence": "native-core-fixed.json.gz",
+      "sha256": "684fa3d5f5031c6be253d75e35b8491d9fc2df14bbe80bf4fd26756a2087756e",
+      "rawSha256": "4eaa8ae2c329da05cf6855d0d93816f694720a434a335abe9a041f597174d512",
+      "tests": 115,
+      "pass": 115,
+      "fail": 0,
+      "skipped": 0
+    },
+    "review-default-fixed": {
+      "evidence": "review-default-fixed.json.gz",
+      "sha256": "9fb336f2312d09c109d187c203486f5dd31251121b0dbe208276f49a35ff3a6d",
+      "rawSha256": "745cd76bee0efc04bd92002e3af35bf8d39fc3c004fe96cd15b3c9b11e07104d",
+      "tests": 2,
+      "pass": 2,
+      "fail": 0,
+      "skipped": 0
+    }
+  }
+}
