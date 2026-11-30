@@ -6,15 +6,24 @@ import { observeNativeOrder } from "./officeOrderHistory.ts";
  * The admitted per-request ledger is authoritative only when the same worker's complete
  * set of priced requests already has a bounded settlement for every original reservation. */
 export function* interruptedPhysicalTokens(thread:string):Program<number|null> {
+  // An ordinary or historical settlement must never require optional native
+  // projections. Only an interrupted run and attempt can use this fallback.
+  const [nativeSchema]=yield* rows(`SELECT COUNT(*) AS n FROM sqlite_schema WHERE type='table' AND name IN
+    ('sobol_control_native_orders','orchestration_v2_projection_runs','orchestration_v2_projection_run_attempts')`);
+  if (nativeSchema?.n!==3) return null;
+  const [terminal]=yield* rows(`SELECT 1 FROM sobol_control_native_orders j
+    JOIN orchestration_v2_projection_runs r ON r.run_id=j.run AND r.thread_id=j.thread
+    JOIN orchestration_v2_projection_run_attempts t ON t.attempt_id=j.attempt AND t.run_id=j.run AND t.thread_id=j.thread
+    WHERE j.thread=? AND j.settled=0 AND r.status IN ('interrupted','cancelled') AND t.status IN ('interrupted','cancelled')`,thread);
+  if (!terminal) return null;
   const [schema]=yield* rows(`SELECT COUNT(*) AS n FROM sqlite_schema WHERE type='table' AND name IN
-    ('sobol_control_native_grants','sobol_control_native_physical','sobol_control_native_prices','sobol_control_charge_evidence')`);
-  if (schema?.n!==4) return null;
+    ('sobol_control_native_grants','sobol_control_native_physical','sobol_control_native_prices','sobol_control_charge_evidence',
+     'sobol_control_activations','sobol_control_charges','orchestration_v2_projection_provider_turns')`);
+  if (schema?.n!==7) return null;
   const [job]=yield* rows(`SELECT j.attempt,j.native_session,j.order_id,j.order_key,j.model,j.model_id,a.branch,a.generation+1 AS generation
     FROM sobol_control_native_orders j JOIN sobol_control_activations a ON a.id=j.activation
     JOIN sobol_control_native_grants g ON g.thread=j.thread AND g.turn_attempt=j.attempt
-    JOIN orchestration_v2_projection_runs r ON r.run_id=j.run AND r.thread_id=j.thread
-    JOIN orchestration_v2_projection_run_attempts t ON t.attempt_id=j.attempt AND t.run_id=j.run AND t.thread_id=j.thread
-    WHERE j.thread=? AND j.settled=0 AND j.usage_problem IS NULL AND r.status IN ('interrupted','cancelled') AND t.status IN ('interrupted','cancelled')
+    WHERE j.thread=? AND j.settled=0 AND j.usage_problem IS NULL
       AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_provider_turns v
         WHERE v.thread_id=j.thread AND v.run_attempt_id=j.attempt
           AND json_extract(v.payload_json,'$.turnTokenUsage') IS NOT NULL

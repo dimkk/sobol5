@@ -93,6 +93,19 @@ try {
   await Promise.all(clients.map(client => client.reload()));
   const beforeRestart = await Promise.all(clients.map(client => state(client,2)));
   const observed = await clients[0].screenshot();
+  // The frozen fixture permits session identity normalization. Change only the
+  // displayed UUID of the first physical client, after preserving its original.
+  const firstPlayer = initial[0].player;
+  const scenarioPlayer = "00000000-0000-4000-8000-000000000001";
+  const expectedStatus = `Player ${firstPlayer} | Players 2 | Hits ${beforeRestart[0].hits}`;
+  const normalizedStatus = expectedStatus.replace(firstPlayer, scenarioPlayer);
+  const status = clients[0].locator("#status");
+  assert.equal(await status.innerText(), expectedStatus);
+  await status.evaluate((node, text) => { node.textContent = text; }, normalizedStatus);
+  const normalized = await clients[0].screenshot();
+  await status.evaluate((node, text) => { node.textContent = text; }, expectedStatus);
+  assert.deepEqual(await clients[0].screenshot(), observed, "the UI changed beyond its displayed identity");
+
   await server.stop();
   server = await launchServer(workspace,port);
   await Promise.all(clients.map(client => client.reload()));
@@ -101,11 +114,13 @@ try {
     afterRestart:afterRestart.map(row=>row.hits), identitiesDistinct:initial[0].player!==initial[1].player,
     identitiesStable:initial.every((row,i)=>row.player===afterRestart[i].player),
     viewportChanged:sha(original)!==sha(observed), viewportSha256:sha(observed),
-    pristineViewportSha256:sha(original), sourceSha256:sha(contents), artifactSha256:sha(raw),
+    clientIds:initial.map(row=>row.player), normalizedViewportSha256:sha(normalized),
+    displayedStatus:expectedStatus, normalizedStatus, pristineViewportSha256:sha(original), sourceSha256:sha(contents), artifactSha256:sha(raw),
     durationNs:(process.hrtime.bigint()-started).toString()};
   const exact=(x,y)=>JSON.stringify(x)===JSON.stringify(y);
   const accepted=exact(totals,[1,2]) && exact(evidence.beforeRestart,[2,2]) && exact(evidence.afterRestart,[2,2])
     && evidence.identitiesDistinct && evidence.identitiesStable && evidence.viewportChanged;
+  await writeFile(join(outputDirectory,"tally-normalized.png"),normalized,{flag:"wx"});
   await writeFile(join(outputDirectory,"tally.png"),observed,{flag:"wx"});
   await writeFile(join(outputDirectory,"observed.json"),JSON.stringify({decision:accepted?"accepted":"repair",evidence},null,2)+"\n",{flag:"wx"});
 } finally {

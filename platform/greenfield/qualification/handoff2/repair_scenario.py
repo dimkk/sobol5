@@ -1,5 +1,8 @@
 """Material observations of a fresh, installed E2E-01 world."""
 import base64
+from copy import copy
+import time
+from collections import Counter
 from contextlib import closing, ExitStack
 import hashlib
 import json
@@ -104,7 +107,70 @@ def authenticate(args, origin, bootstrap, owner, http, mcp, session_id, specs, d
     return policy,grant
 
 
-def start_and_import(args, origin, owner, http, database, provider_start, files):
+def read_advisor_definition(args, database, fixture):
+    raw = Path(__file__).with_name("advisor-definition.signed.json").read_bytes()
+    original = Path(__file__).with_name("organization.fixture.v1.json").read_bytes()
+    expected = {
+        "schema": "sobol.advisor-definition.v1", "role": "advisor",
+        "authorityProfile": fixture["authorityProfiles"]["advisor"],
+        "node": next(n for n in fixture["organization"]["nodes"] if n["alias"] == "advisor"),
+        "source": {"fixtureId": fixture["fixtureId"], "schemaVersion": fixture["schemaVersion"],
+                   "seed": fixture["seed"]["default"], "fixtureSha256": hashlib.sha256(original).hexdigest()},
+    }
+    if json.loads(raw)["body"] != expected:
+        raise AssertionError("signed advisor differs from the frozen role, seed or authority profile")
+    signer = subprocess.check_output([args.kit/"generation/bin/node", Path(__file__).with_name("check_advisor_definition.mjs")],
+                                     input=raw).decode()
+    oid = subprocess.check_output(["git", "--git-dir", database.parents[2]/"artifacts.git", "hash-object", "--stdin"],
+                                  input=raw).decode().strip()
+    ref = {"id":"sobol.definition.git."+oid, "digest":"sha256:"+hashlib.sha256(raw).hexdigest()}
+    return raw, ref, signer
+
+
+def import_definition(args, origin, owner, http, database, definition):
+    from office_mcp_scenario import owner_command
+    raw, ref, signer = definition
+    command = {"op":"control.importAssets", "files":[{"path":"advisor-definition.json", "executable":False,
+               "contentBase64":base64.b64encode(raw).decode()}]}
+    receipt = owner_command(origin, owner, http, command)
+    [item] = receipt["inputs"]
+    store = database.parents[2]/"artifacts.git"
+    if (receipt["schemaVersion"] != "sobol.installation.assets.v1" or item["path"] != "advisor-definition.json" or
+        ref != {"id":"sobol.definition.git."+item["oid"], "digest":item["digest"]} or item["size"] != len(raw) or
+        subprocess.check_output(["git", "--git-dir", store, "show", "refs/sobol/assets/"+receipt["tree"]+":"+item["path"]]) != raw or
+        owner_command(origin, owner, http, command) != receipt):
+        raise AssertionError("installation failed to retain the signed advisor definition")
+    return {"ref":ref,"signerSha256":signer,"tree":receipt["tree"],"blob":retain_bytes(args,raw,"json",item["oid"])}
+
+
+def graph_counts(database):
+    tables = ("sobol_org_branches", "sobol_org_events", "sobol_control_branches", "sobol_control_commits",
+              "sobol_control_grants", "sobol_control_native_orders", "sobol_control_activations")
+    with closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db:
+        return {name:db.execute("SELECT count(*) FROM "+name).fetchone()[0] for name in tables}
+
+
+def check_advisor_creation(database, created, definition):
+    scope = created["resultRef"]["scope"]
+    with closing(sqlite3.connect(database.as_uri()+"?mode=ro", uri=True)) as db:
+        creator, advisor = db.execute("SELECT creator,advisor FROM sobol_control_branches WHERE branch=? AND org=?",
+                                     (scope["branchId"], scope["organizationId"])).fetchone()
+        [row] = db.execute("""SELECT v.body FROM sobol_org_events e JOIN sobol_org_versions v ON v.digest=e.value
+                WHERE e.branch=? AND e.subject=? AND e.kind='put' AND e.rev<=? ORDER BY e.rev""",
+                (scope["branchId"], advisor, created["branchRevision"])).fetchall()
+        grants = db.execute("SELECT count(*) FROM sobol_control_grants WHERE branch=?", (scope["branchId"],)).fetchone()[0]
+    value = json.loads(row[0])
+    metadata = json.loads(value["text"])["officeV1"]
+    if (created["phase"] != "paused" or creator != "installation-owner" or grants or
+        value["key"] != advisor or value["parent"] != scope["organizationId"] or metadata.get("role") != "advisor" or
+        metadata.get("definitionRef") != definition["ref"] or
+        {"kind":"advisor-definition","oid":definition["blob"]["gitOid"]} not in value["refs"]):
+        raise AssertionError("bootstrap did not retain the owner-authorized advisor in the paused organization")
+    return {"advisorKey":advisor, "actualCreator":creator, "definitionRef":metadata["definitionRef"],
+            "retainedBlob":definition["blob"], "signerSha256":definition["signerSha256"], "grantsAtBootstrap":grants}
+
+
+def start_and_import(args, origin, owner, http, database, provider_start, files, definition):
     from office_mcp_scenario import owner_command
     profiles=provider_start()
     if len(profiles)!=2 or len({p["port"] for p in profiles})!=2 or len({p["instanceId"] for p in profiles})!=2:
@@ -119,13 +185,10 @@ def start_and_import(args, origin, owner, http, database, provider_start, files)
     args.verified.append({"phase":"E2E-01.S03","profiles":profiles,"fixtureScriptVersion":"1"})
     command={"op":"control.importAssets","files":[{"path":name,"contentBase64":base64.b64encode(body).decode(),
         "executable":False} for name,body in files.items()]}
-    def counts():
-        with closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db:
-            return {k:db.execute("SELECT count(*) FROM "+k).fetchone()[0]
-                    for k in ("sobol_org_branches","sobol_org_events","sobol_control_branches","sobol_control_commits")}
-    before=counts()
+    before=graph_counts(database)
     receipt=owner_command(origin,owner,http,command)
-    after=counts()
+    advisor=import_definition(args,origin,owner,http,database,definition)
+    after=graph_counts(database)
     if any(before.values()) or after!=before or receipt["schemaVersion"]!="sobol.installation.assets.v1" or len(receipt["inputs"])!=len(files):
         raise AssertionError("pre-organization content import changed the native graph or lost an asset")
     store=database.parents[2]/"artifacts.git"
@@ -141,9 +204,62 @@ def start_and_import(args, origin, owner, http, database, provider_start, files)
                 or item["digest"]!="sha256:"+hashlib.sha256(body).hexdigest() or item["size"]!=len(body)):
             raise AssertionError("imported asset reference did not read back the actual frozen bytes")
         public_assets[item["path"]]=retain_bytes(args,body,Path(item["path"]).suffix[1:],item["oid"])
-    receipt={**receipt,"retained":public_assets}
+    receipt={**receipt,"retained":public_assets,"advisorDefinition":advisor}
     args.verified.append({"phase":"E2E-01.S04","assets":receipt,"graphBefore":before,"graphAfter":after})
     return profiles,receipt
+
+
+def activation_binding(database,order,activation,deadline):
+    with closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db:
+        db.row_factory=sqlite3.Row
+        while time.monotonic()<deadline:
+            job=db.execute("""SELECT j.thread,j.run,j.attempt,j.provider_session,j.native_session,j.provider_thread,
+                j.order_id,j.activation,a.generation+1 AS generation,j.instance,j.model,
+                r.status AS runStatus,t.status AS attemptStatus
+                FROM sobol_control_native_orders j JOIN sobol_control_activations a ON j.activation=a.id
+                JOIN sobol_control_native_grants n ON n.thread=j.thread AND n.turn_attempt=j.attempt
+                JOIN orchestration_v2_projection_runs r ON r.run_id=j.run AND r.thread_id=j.thread
+                JOIN orchestration_v2_projection_run_attempts t ON t.run_id=j.run AND t.attempt_id=j.attempt
+                WHERE j.order_id=? AND j.activation=?""",(order,activation)).fetchall()
+            if len(job)>1: raise AssertionError("one activation issued multiple native builder bindings")
+            if job and all(job[0][k] for k in ("run","attempt","provider_session","native_session","thread","provider_thread")):
+                if job[0]["runStatus"] in ("failed","cancelled") or job[0]["attemptStatus"] in ("failed","cancelled"):
+                    raise AssertionError("scoped T3 work failed before a fresh bound activation was observed")
+                return dict(job[0])
+            time.sleep(.1)
+    raise TimeoutError("the actual bound T3 producer did not appear after S10")
+
+
+def root_budget(database,scope,opening):
+    from signed_scenario import instance_key
+    key=instance_key(opening["budgetId"])
+    with closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db:
+        row=db.execute("""SELECT v.body FROM sobol_org_events e JOIN sobol_org_versions v ON e.value=v.digest
+            WHERE e.branch=? AND e.subject=? AND e.kind='put' ORDER BY e.rev DESC LIMIT 1""",(scope["branchId"],key)).fetchone()
+        count=db.execute("SELECT COUNT(*) FROM sobol_control_opening WHERE branch=?",(scope["branchId"],)).fetchone()[0]
+    if not row or count!=1: raise AssertionError("scoped setup did not retain precisely one opening")
+    wallet=json.loads(json.loads(row[0])["text"])["officeBudget"]
+    if wallet["key"]!=key or wallet["branch"]!=scope["branchId"] or wallet["source"] is not None:
+        raise AssertionError("seed did not return the installation's original root wallet")
+    return {"id":opening["budgetId"],"availableRevision":wallet["revision"],"opening":opening,"current":wallet}
+
+
+def seed_organization_through_s10(args,origin,bootstrap,session_id,mcp,specs,database,standard,witness,*,installation,providers,seed=8017):
+    """Real E2E-02 setup in its own fresh world. It retains the active scoped producer."""
+    from execution_scenario import exercise
+    from repair_worker_witness import forbidden_marker
+    nested=copy(args)
+    nested.verified=[]
+    nested.scenario_id="E2E-01"
+    try:
+        initial(nested,installation)
+        with ExitStack() as stack:
+            fresh={"providers":providers,"arm":lambda:stack.enter_context(forbidden_marker(args.output)),
+                   "seed":seed,"throughS10":True}
+            result=exercise(nested,origin,bootstrap,session_id,mcp,specs,database,standard,witness,None,fresh=fresh)
+    finally:
+        args.verified.append({"phase":"experiment-nested-organization-seed","recipe":"E2E-01-through-S10","seed":seed,"steps":nested.verified})
+    return {**result,"steps":nested.verified}
 
 
 def exercise_fresh(args,origin,bootstrap,session_id,mcp,specs,database,standard,witness,*,installation,providers):
@@ -168,16 +284,45 @@ def exercise_fresh(args,origin,bootstrap,session_id,mcp,specs,database,standard,
     with closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db:
         db.row_factory=sqlite3.Row
         attempts=[dict(v) for v in db.execute("""SELECT p.attempt,p.turn_attempt,p.work_order_id,p.session_id,p.generation,
-            p.model,p.endpoint,p.kind,p.body_digest,w.account,w.hold,w.settlement FROM sobol_control_native_physical p
-            JOIN sobol_control_charges w ON w.attempt=p.attempt ORDER BY p.rowid""")]
+            p.model,p.endpoint,p.kind,p.body_digest,w.account,w.hold,w.settlement,price.model_id,price.input_rate,price.output_rate,
+            h.rev AS reservedRev,h.amount AS reservedAmount,z.rev AS settledRev,z.amount AS settledAmount
+            FROM sobol_control_native_physical p
+            LEFT JOIN sobol_control_charges w ON w.attempt=p.attempt
+            LEFT JOIN sobol_control_native_prices price ON price.attempt=p.attempt
+            LEFT JOIN sobol_control_charge_evidence h ON h.attempt=p.attempt AND h.account=w.account AND h.branch=w.branch AND h.action='reserve'
+            LEFT JOIN sobol_control_charge_evidence z ON z.attempt=p.attempt AND z.account=w.account AND z.branch=w.branch AND z.action='settle'
+            ORDER BY p.rowid""")]
     def origin_tuple(url):
         addr=urllib.parse.urlsplit(url)
         return addr.scheme,addr.hostname,addr.port
-    routes={(p["selection"],origin_tuple(p["baseUrl"])) for p in fresh["profiles"]}
-    if not attempts or any((r["model"],origin_tuple(r["endpoint"])) not in routes or not r["settlement"] for r in attempts):
-        raise AssertionError("the installation contains an unsettled or unaccounted model route")
+    profiles=fresh["profiles"]
+    routes={(p["selection"],origin_tuple(p["baseUrl"])):p for p in profiles}
+    external=[dict(e) for e in witness.received]
+    if (not attempts or not external or len({r["attempt"] for r in attempts})!=len(attempts) or
+            [e["ordinal"] for e in external]!=list(range(1,len(external)+1)) or
+            sorted(e.get("acceptedOrdinal",0) for e in external)!=list(range(1,len(external)+1))):
+        raise AssertionError("the fresh physical streams contain a missing, refused or duplicated dispatch")
+    observed=Counter((e["providerId"],e["port"],e["sha256"]) for e in external)
+    recorded=Counter()
+    for row in attempts:
+        p=routes.get((row["model"],origin_tuple(row["endpoint"])))
+        if (not p or not all(row[k] is not None for k in ("reservedRev","settledRev","input_rate","output_rate","settlement"))
+                or row["reservedRev"]>=row["settledRev"] or row["model_id"]!="t3."+sha([p["instanceId"],p["selection"]])):
+            raise AssertionError("the native wallet is missing a unique funded model route")
+        for name in ("hold","settlement","reservedAmount","settledAmount"):
+            row[name]=json.loads(row[name])
+        usage=row["settlement"]
+        expected=usage[0]*row["input_rate"]+usage[1]*row["output_rate"]
+        if (usage!=[17,5] or row["hold"]!=row["reservedAmount"] or
+                row["settledAmount"]!={"money":{"currency":"XTS","minorUnits":expected},"tokens":sum(usage),"wallTimeMs":None}):
+            raise AssertionError("physical fixture billing does not reconcile to the actual writer settlement")
+        recorded[(p["providerId"],p["port"],row["body_digest"])]+=1
+    if observed!=recorded or Counter(witness.request_digests)!=Counter(e["sha256"] for e in external):
+        raise AssertionError("independently received physical POST hashes and both native accounting ledgers differ")
     observation["physicalRoutes"]=attempts
-    observation["paidProviderCharge"]={"currency":"XTS","minorUnits":0,"basis":"every recorded physical model POST matched an independently registered loopback fixture"}
+    observation["providerReceived"]=external
+    observation["paidProviderCharge"]={"currency":"XTS","minorUnits":0,
+        "basis":"all independently received model POSTs match local fixture ports and settled native reservations"}
     args.verified.append({"phase":"repair-world-comparison-input","sha256":sha(observation),"observation":observation})
     return {"schema":"sobol.h2.repair-world.v1","scenarioId":"E2E-01","variant":args.scenario_variant,"worldSha256":sha(world),
         "terminal":{"step":"S20","data":terminal,"sha256":sha(terminal)},
@@ -223,19 +368,30 @@ def terminal_channels(args,origin,secret,scope,cut,selected,surface,mcp,name,dat
         revision=selected["readPoint"]["branchRevision"]
         events=db.execute("""SELECT e.rev,e.kind,e.subject,e.value,v.body FROM sobol_org_events e LEFT JOIN sobol_org_versions v
             ON e.kind='put' AND v.digest=e.value WHERE e.branch=? AND e.rev<=? ORDER BY e.rev""",(scope["branchId"],revision)).fetchall()
+    def b64(value):
+        return base64.urlsafe_b64encode(value).decode().rstrip("=")
+    def native_id(k):
+        return "s5."+b64(bytes.fromhex(branch[0]))+"."+b64(k.encode()) if k is not None else None
     by_key={}
+    births=[]
     for ordinal,(rev,kind,subject,digest,body) in enumerate(events,1):
         if rev!=ordinal: raise AssertionError("native historical revision gap")
         if kind=="put":
             entity=json.loads(body)
             if entity["key"]!=subject or hashlib.sha256(body.encode()).hexdigest()!=digest:
                 raise AssertionError("native entity body differs from committed digest")
+            if subject not in by_key:
+                births.append({"revision":rev,"id":native_id(subject),"key":subject,"originId":entity["origin"],
+                    "kind":entity["kind"],"parentId":native_id(entity["parent"]),"body":body,"bodySha256":digest})
             by_key[subject]=entity
-    b64=lambda b:base64.urlsafe_b64encode(b).decode().rstrip("=")
-    def native_id(k):
-        return "s5."+b64(bytes.fromhex(branch[0]))+"."+b64(k.encode()) if k is not None else None
     native={native_id(k):[v["origin"],v["kind"],native_id(v["parent"])] for k,v in by_key.items()}
     if len(events)!=revision or {e["id"]:[e["originId"],e["kind"],e["parentId"]] for e in fixed["entities"]}!=native:
         raise AssertionError("three physical views differ from the original SQLite entity, origin or parent")
+    grant_input={"scope":scope,"readPoint":{"mode":"live"},"args":{}}
+    grants={"api":{"request":grant_input,"response":owner_rpc(args,origin,secret,"Query","capabilities.get",grant_input)},
+        "mcp":{"request":grant_input,"response":mcp.call(name("capabilities.get"),grant_input)},"office":office["capabilities"]}
+    for value in grants.values():
+        if value["request"]!=grant_input or not value["response"]["data"]["availableOperations"]:
+            raise AssertionError("final unscoped or missing native capability observation")
     record=next(x for x in reversed(args.verified) if x.get("phase")=="E2E-01.S20")
-    record.update({"organization":fixed,"apiPages":api,"mcpPages":protocol,"office":office,"nativeEntities":native})
+    record.update({"organization":fixed,"apiPages":api,"mcpPages":protocol,"office":office,"nativeEntities":native,"nativeBirths":births,"effectiveGrants":grants})

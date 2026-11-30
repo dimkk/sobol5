@@ -17,6 +17,7 @@ import tempfile
 import urllib.request
 
 from native_mcp import Mcp
+from office_mcp_scenario import public_http_failure
 
 
 def routed_reply(routes, request, ordinal):
@@ -50,7 +51,7 @@ def digest(path):
 
 
 @contextlib.contextmanager
-def launch(kit, generation, exercise_provider, *, route_provider=True, alternate_model=None, fresh=None, separate_instances=False):
+def launch(kit, generation, exercise_provider, *, route_provider=True, alternate_model=None, fresh=None, separate_instances=False, provider_seed="4387"):
     operators = kit / "platform/greenfield/ops/recovery"
     runtime = kit / "generation"
     subprocess.run([sys.executable, "-I", operators / "verify_toolkit.py", runtime,
@@ -81,13 +82,14 @@ def launch(kit, generation, exercise_provider, *, route_provider=True, alternate
                 fixture_options["alternate_model"] = alternate_model
             if separate_instances:
                 from native_inference import deferred_providers
-                config, count_requests, witness, activate = stack.enter_context(deferred_providers("4387", respond))
+                config, count_requests, witness, activate = stack.enter_context(deferred_providers(provider_seed, respond))
                 if witness.config is not config:
                     raise AssertionError("provider configuration differs from the physical observer")
             else:
-                fixture = deterministic_provider("4387", **fixture_options)
+                fixture = deterministic_provider(provider_seed, **fixture_options)
                 witness = stack.enter_context(fixture)
                 count_requests = lambda: len(witness.request_digests)
+            witness.seed = provider_seed
             witness.routes = routes
             if route_provider:
                 # These bounded, scripted turns bill nominal usage independent of the native tool catalogue.
@@ -241,7 +243,7 @@ def physical_turn(executable, home, project, env, witness):
         raise AssertionError("installed T3 did not retain the deterministic provider's exact response")
     if len(witness.request_digests) != 1 or not answer.get("runId") or not answer.get("threadId"):
         raise AssertionError("native turn does not match exactly one physical provider request")
-    return {"seed": 4387, "nativeProject": project_id, "nativeRun": answer["runId"], "nativeThread": answer["threadId"],
+    return {"seed": int(witness.seed), "nativeProject": project_id, "nativeRun": answer["runId"], "nativeThread": answer["threadId"],
             "requestSha256": witness.request_digests[0], "physicalRequests": 1,
             "responseSha256": hashlib.sha256(witness.response.encode()).hexdigest(),
             "providerModel": witness.selection, "scope": "ordinary-T3-thread"}
@@ -252,7 +254,9 @@ def run(args):
         raise ValueError("runtime tar differs from the producing job's digest")
     service = launch(args.kit.resolve(strict=True), args.generation,
                      bool(args.playwright_root and args.catalog and not args.historical_control and (not args.transport_in or args.rendezvous)),
-                     fresh=args if args.fresh_repair else None, separate_instances=args.fresh_repair or args.branch_experiment)
+                     fresh=args if args.fresh_repair or args.branch_experiment else None,
+                     separate_instances=args.fresh_repair or args.branch_experiment,
+                     provider_seed="8017" if args.branch_experiment else "9001" if os.getenv("SOBOL_E2E03_SURFACE") else "4387")
     with service as (origin, secret, session_id, mcp, database, crash_and_restart, standard_turn, provider_count, witness):
         def attempts():
             with contextlib.closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
@@ -303,11 +307,10 @@ def run(args):
                         "verified":args.verified}
             if args.branch_experiment:
                 from experiment_scenario import exercise_experiment
-                standard = standard_turn()
-                args.verified.append({"phase":"installed-standard-provider",**standard})
-                from rendezvous import use_owner_rpc_channel
-                with use_owner_rpc_channel(args,origin,secret):
-                    observation=exercise_experiment(args,origin,secret,session_id,mcp,database,witness,standard,specs)
+                standard = {"nativeProject": args.native_project()}
+                observation = exercise_experiment(args, origin, secret, session_id, mcp, database, witness,
+                                                  standard, specs, installation=args.installation,
+                                                  providers=args.start_providers)
                 args.verified.append(observation)
                 if not observation.get("acceptedBranchResults"):
                     raise AssertionError("complete independent branch-result and transfer witnesses are required")
@@ -365,7 +368,7 @@ def run(args):
                 except Exception as exc:
                     frame = traceback.extract_tb(exc.__traceback__)[-1]
                     counterexample = {"phase": phase, "disposition":"hold", "errorType":type(exc).__name__,
-                                      "file":Path(frame.filename).name, "line":frame.lineno}
+                                      "file":Path(frame.filename).name, "line":frame.lineno, **public_http_failure(exc)}
                     if isinstance(exc,(AssertionError,TimeoutError,ValueError)):
                         counterexample["reason"] = str(exc)[:220]
                     args.verified.append(counterexample)
@@ -440,7 +443,7 @@ def main():
         finding = {"schema": "sobol.h2.receiver-counterexample.v1", "disposition": "hold",
                    "runtimeSha256": args.runtime_sha256, "generation": args.generation,
                    "completed": args.verified, "phase": phase, "errorType": type(exc).__name__, "file": Path(location.filename).name,
-                   "line": location.lineno, "check": (location.line or "")[:240]}
+                   "line": location.lineno, "check": (location.line or "")[:240], **public_http_failure(exc)}
         if isinstance(exc, (AssertionError, TimeoutError, ValueError)):
             finding["reason"] = str(exc)[:240]
         with args.output.open("x") as destination:

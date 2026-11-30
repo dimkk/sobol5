@@ -59,7 +59,7 @@ finish() {
       mkdir -p "$work/public/grading-$slot"
       cp -- "$work/reviewer/$slot.mjs" "$work/public/grading-$slot/artifact.mjs"
     fi
-    for name in input.json signed-body.json verdict.json observed.json tally.png; do
+    for name in input.json signed-body.json verdict.json observed.json tally.png tally-normalized.png; do
       source="$work/reviewer/grading-$slot/$name"
       if [[ -s "$source" ]]; then
         mkdir -p "$work/public/grading-$slot"
@@ -133,6 +133,8 @@ ARTIFACTS
   done
   printf '%s\n' "$rc" > "$work/end.partial"
   mv -- "$work/end.partial" "$work/end"
+  trap - EXIT
+  exit "$rc"
 }
 phase=preparation
 trap finish EXIT

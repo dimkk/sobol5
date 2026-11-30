@@ -52,6 +52,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/frozen" product/node_modules/@t3tools
           ln -s ../../packages/contracts product/node_modules/@t3tools/contracts
           ln -s ../../packages/shared product/node_modules/@t3tools/shared
+          npm ci --prefix platform/greenfield/qualification/owner-ui --ignore-scripts --no-audit --no-fund
+          ln -s "$GITHUB_WORKSPACE/platform/greenfield/qualification/owner-ui/node_modules/effect" product/node_modules/effect
           python3 -m tarfile --filter data -e "$RUNNER_TEMP/subject/h2-release-subject.tar" "$RUNNER_TEMP/frozen"
           python3 -B platform/greenfield/qualification/handoff2/independent/review_mutations.py \
             --repo "$GITHUB_WORKSPACE" --frozen "$RUNNER_TEMP/frozen" --report "$RUNNER_TEMP/producer/business-mutations.json" \

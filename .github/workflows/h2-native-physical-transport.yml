@@ -89,6 +89,9 @@ jobs:
           npm ci --prefix "$RUNNER_TEMP/tools" --include=optional --ignore-scripts --no-audit --no-fund
           echo "$RUNNER_TEMP/tools/node_modules/node-linux-x64/bin" >> "$GITHUB_PATH"
           echo "$RUNNER_TEMP/tools/node_modules/@oven/bun-linux-x64/bin" >> "$GITHUB_PATH"
+      - name: Install the pinned upstream dependencies used by the transport tests and native build
+        working-directory: upstream
+        run: bun install --frozen-lockfile
       - name: Observe physical transfers and fail-closed responses
         env:
           SOBOL_NATIVE_PLAN_SOURCE: ${{ github.workspace }}/upstream/packages/core/src/session/managed-plan.ts
@@ -103,11 +106,10 @@ jobs:
             tests+=("$independent/native_work_plan_transport.test.mjs")
           fi
           node --test --test-reporter=tap "${tests[@]}" | tee "$RUNNER_TEMP/physical.tap"
-      - name: Install the upstream dependency lock and build the ordinary Linux ELF
+      - name: Build the ordinary Linux ELF
         working-directory: upstream
         run: |
           set -euo pipefail
-          bun install --frozen-lockfile
           cd packages/cli
           OPENCODE_CHANNEL=sobol OPENCODE_VERSION=2.4.3 bun run script/build.ts --single --skip-install --skip-web-ui --outdir="$RUNNER_TEMP/native"
           binary="$RUNNER_TEMP/native/cli-linux-x64/bin/opencode"

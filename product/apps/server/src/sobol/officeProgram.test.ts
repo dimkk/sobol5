@@ -3,7 +3,7 @@ import {nativeToolAdmission} from "./officeNativeTool.ts";
 import {parseInstallationAssets,installationAssetOwner,retainInstallationAssets} from "./officeInstallationAssets.ts";
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
-import {createHash,randomUUID} from "node:crypto";
+import {createHash,generateKeyPairSync,randomUUID,sign} from "node:crypto";
 import {mkdtempSync,readFileSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
@@ -1024,4 +1024,42 @@ test("the installation owner imports immutable native Git bytes before the first
     assert.deepEqual(await retainInstallationAssets(files,dir),receipt);
     assert.deepEqual(counts(),[0,0,0]);
   }finally{db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+
+test("a bootstrap pinned to a Git advisor definition verifies its digest and signature without granting its profile",async()=>{
+  const db=install(),dir=mkdtempSync(join(tmpdir(),"sobol-advisor-definition-")),old=process.env.SOBOL_ORG_GIT_DIR;
+  try {
+    execFileSync("git",["init","-q","--bare",dir]);process.env.SOBOL_ORG_GIT_DIR=dir;
+    const {privateKey,publicKey}=generateKeyPairSync("ed25519");
+    const body={authorityProfile:"Proposed study and inspection",role:"advisor",schema:"sobol.advisor-definition.v1"};
+    const doc={body,spki:publicKey.export({format:"der",type:"spki"}).toString("base64"),
+      signature:sign(null,Buffer.from(JSON.stringify(body)),privateKey).toString("base64")};
+    async function persist(envelope:typeof doc){
+      const bytes=Buffer.from(JSON.stringify(envelope));
+      const files=parseInstallationAssets({op:"control.importAssets",files:[
+        {path:"advisor.json",executable:false,contentBase64:bytes.toString("base64")}]});
+      const saved=await retainInstallationAssets(files,dir);
+      const {oid,digest}=saved.inputs[0]!;
+      return {id:"sobol.definition.git."+oid,digest};
+    }
+    const ref=await persist(doc);
+    const attempt=(definition:typeof ref,caller=owner)=>{
+      const x=create();return call(db,caller,"organization.create",{...x,args:{...x.args,advisorDefinitionRef:definition}});
+    };
+    assert.throws(()=>attempt(ref,rival),/Installation owner|current approval/);
+    assert.equal(attempt({...ref,digest:"sha256:"+"0".repeat(64)}).error.code,"EVIDENCE_INVALID");
+    const changed=await persist({...doc,body:{...body,authorityProfile:"Change the original signed profile"}});
+    assert.equal(attempt(changed).error.code,"EVIDENCE_INVALID");
+    assert.equal(db.prepare("SELECT count(*) AS n FROM sobol_control_branches").get()?.n,0);
+    const accepted=attempt(ref);assert.equal(accepted.status,"succeeded");
+    const scope=accepted.resultRef.scope,graph=runOrg(db,null,historicalOrgGraph(scope.branchId));
+    const advisor=[...graph.nodes.values()].find(e=>e.kind==="matryoshka")!;
+    assert.deepEqual(advisor.refs,[{kind:"advisor-definition",oid:ref.id.split(".").at(-1)}]);
+    assert.deepEqual(JSON.parse(advisor.text!).officeV1.definitionRef,ref);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM sobol_control_grants").get()?.n,0);
+  } finally {
+    if(old===undefined)delete process.env.SOBOL_ORG_GIT_DIR; else process.env.SOBOL_ORG_GIT_DIR=old;
+    db.close();rmSync(dir,{recursive:true,force:true});
+  }
 });

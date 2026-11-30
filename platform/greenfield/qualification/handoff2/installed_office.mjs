@@ -44,7 +44,7 @@ const browser = await chromium.launch({
 let phase = "browser-owner-pairing";
 try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-  const { origin, bootstrap, bootstrapOnly, restored, rpcOnly, visualDecision, historicalReplay } = await receive();
+  const { origin, bootstrap, bootstrapOnly, restored, rpcOnly, visualDecision, historicalReplay, primaryOffice } = await receive();
   const session = await context.request.post(origin + "/api/auth/browser-session", {
     data: { credential: bootstrap }, maxRedirects: 0,
   });
@@ -63,7 +63,11 @@ try {
     return { requestId: fields["Запрос"], operationId: fields["Операция"],
       commitSeq: Number(fields["Фиксация"]), digest: fields["Отпечаток"] };
   }
-  if (historicalReplay) {
+  if (primaryOffice) {
+    const {observeOffice}=await import("./independent/office_primary.mjs");
+    await observeOffice({browser,context,page,origin,bootstrap,outputDirectory:dirname(screenshotPath),ownerRpc});
+    send({primaryOffice:true});
+  } else if (historicalReplay) {
     phase = "historical-research-replay";
     await page.goto(origin + "/api/auth/session");
     const { captureHistoricalReplay } = await import("./office_historical_replay.mjs");

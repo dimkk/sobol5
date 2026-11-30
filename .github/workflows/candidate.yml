@@ -563,6 +563,19 @@ jobs:
       extractor_sha256: ${{ needs.native.outputs.extractor_sha }}
       worker_sha256: ${{ needs.worker.outputs.oci_sha }}
 
+  installed-repair-parity:
+    needs: [native, worker, installed-repair-variants]
+    if: ${{ !cancelled() && needs.native.outputs.runtime_sha != '' && needs.worker.outputs.oci_sha != '' }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/h2-repair-parity.yml
+    with:
+      source: ${{ github.event.pull_request.head.sha || github.sha }}
+      generation: ${{ needs.native.outputs.generation }}
+      runtime_sha256: ${{ needs.native.outputs.runtime_sha }}
+      worker_sha256: ${{ needs.worker.outputs.oci_sha }}
+
   installed-experiment-parity:
     needs: [native, installed-native-cutover]
     if: ${{ !cancelled() && needs.native.outputs.runtime_sha != '' }}
@@ -602,6 +615,7 @@ jobs:
       - installed-native-cutover
       - installed-transfer-variants
       - installed-repair-variants
+      - installed-repair-parity
       - installed-experiment-parity
       - installed-office-browser-profile
     runs-on: ubuntu-24.04
@@ -619,7 +633,7 @@ jobs:
 
           installed = {
               "independent-offline-install", "independent-recover-installed",
-              "installed-native-cutover", "installed-office-browser-profile", "installed-transfer-variants", "installed-repair-variants", "installed-experiment-parity",
+              "installed-native-cutover", "installed-office-browser-profile", "installed-transfer-variants", "installed-repair-variants", "installed-repair-parity", "installed-experiment-parity",
           }
           jobs = json.loads(os.environ["JOBS"])
           full = os.environ["SOBOL_EXPORT_OFFLINE"] == "1"
@@ -719,6 +733,20 @@ jobs:
       generation: ${{ needs.native.outputs.generation }}
       extractor: ${{ needs.native.outputs.extractor_sha }}
 
+  handoff2-office-primary-review:
+    needs: [handoff2-release-subject, native]
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/h2-office-primary-review.yml
+    with:
+      source: ${{ github.event.pull_request.head.sha || github.sha }}
+      subject: ${{ needs.handoff2-release-subject.outputs.subject }}
+      manifest: ${{ needs.handoff2-release-subject.outputs.manifest }}
+      runtime: ${{ needs.native.outputs.runtime_sha }}
+      generation: ${{ needs.native.outputs.generation }}
+      extractor: ${{ needs.native.outputs.extractor_sha }}
+
   handoff2-mcp-branches-review:
     needs: [handoff2-release-subject, native]
     permissions:
@@ -782,7 +810,7 @@ jobs:
       pause_sha256: ${{ needs.handoff2-physical-review.outputs.pause_sha256 }}
 
   handoff2-release-assessment:
-    needs: [handoff2-release-subject, independent-offline-install, handoff2-mutation-review, handoff2-graph-review, handoff2-delivery-review, handoff2-mcp-review, handoff2-mcp-browser-review, handoff2-mcp-branches-review, handoff2-mcp-scale-review, handoff2-concurrency-review, handoff2-physical-review, handoff2-lifecycle-review, handoff2-contract-review, handoff2-intent-review, installed-native-cutover, installed-transfer-variants, installed-repair-variants]
+    needs: [handoff2-release-subject, independent-offline-install, handoff2-mutation-review, handoff2-graph-review, handoff2-delivery-review, handoff2-mcp-review, handoff2-mcp-browser-review, handoff2-mcp-branches-review, handoff2-mcp-scale-review, handoff2-concurrency-review, handoff2-physical-review, handoff2-lifecycle-review, handoff2-contract-review, handoff2-intent-review, installed-native-cutover, installed-transfer-variants, installed-repair-variants, installed-repair-parity, installed-experiment-parity, handoff2-office-primary-review]
     if: ${{ !cancelled() && needs.handoff2-release-subject.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -807,11 +835,16 @@ jobs:
           pattern: installed-office-mcp-verdict
           merge-multiple: true
           path: ${{ runner.temp }}/counterexample
-      - if: ${{ needs.installed-native-cutover.result == 'success' || needs.installed-native-cutover.result == 'failure' || needs.installed-transfer-variants.result == 'success' || needs.installed-transfer-variants.result == 'failure' || needs.installed-repair-variants.result == 'success' || needs.installed-repair-variants.result == 'failure' }}
+      - if: ${{ needs.installed-repair-parity.outputs.parity_sha256 != '' || needs.installed-native-cutover.result == 'success' || needs.installed-native-cutover.result == 'failure' || needs.installed-transfer-variants.result == 'success' || needs.installed-transfer-variants.result == 'failure' || needs.installed-repair-variants.result == 'success' || needs.installed-repair-variants.result == 'failure' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           pattern: h2-installed-*-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cutover-observations
+      - if: ${{ needs.installed-experiment-parity.outputs.parity_sha256 != '' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: h2-e2e02-surface-parity-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/experiment-parity
       - if: ${{ needs.handoff2-mutation-review.result == 'success' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -862,6 +895,11 @@ jobs:
         with:
           name: ${{ needs.handoff2-concurrency-review.outputs.review_artifact }}
           path: ${{ runner.temp }}/concurrency-receipts
+      - if: ${{ needs.handoff2-office-primary-review.outputs.review_sha256 != '' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.handoff2-office-primary-review.outputs.review_artifact }}
+          path: ${{ runner.temp }}/office-primary-receipts
       - if: ${{ needs.handoff2-mcp-scale-review.outputs.review_sha256 != '' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -876,6 +914,8 @@ jobs:
         env:
           SUBJECT: ${{ needs.handoff2-release-subject.outputs.subject }}
           MANIFEST: ${{ needs.handoff2-release-subject.outputs.manifest }}
+          REPAIR_PARITY: ${{ needs.installed-repair-parity.outputs.parity_sha256 }}
+          EXPERIMENT_PARITY: ${{ needs.installed-experiment-parity.outputs.parity_sha256 }}
           RECEIVER: ${{ needs.independent-offline-install.result }}
           LIFECYCLE: ${{ needs.handoff2-lifecycle-review.result }}
           LIFECYCLE_REVIEW: ${{ needs.handoff2-lifecycle-review.outputs.review_sha256 }}
@@ -892,6 +932,8 @@ jobs:
           PHYSICAL_TRUST: ${{ needs.handoff2-physical-review.outputs.trust_sha256 }}
           MCP_BRANCHES_REVIEW: ${{ needs.handoff2-mcp-branches-review.outputs.review_sha256 }}
           MCP_BRANCHES_TRUST: ${{ needs.handoff2-mcp-branches-review.outputs.trust_sha256 }}
+          OFFICE_PRIMARY_REVIEW: ${{ needs.handoff2-office-primary-review.outputs.review_sha256 }}
+          OFFICE_PRIMARY_TRUST: ${{ needs.handoff2-office-primary-review.outputs.trust_sha256 }}
           MCP_SCALE_REVIEW: ${{ needs.handoff2-mcp-scale-review.outputs.review_sha256 }}
           MCP_SCALE_TRUST: ${{ needs.handoff2-mcp-scale-review.outputs.trust_sha256 }}
           CONCURRENCY_REVIEW: ${{ needs.handoff2-concurrency-review.outputs.review_sha256 }}
@@ -938,6 +980,9 @@ jobs:
           if [[ -n "$MCP_BRANCHES_REVIEW" ]]; then
             args+=(--review mcp-branches "$RUNNER_TEMP/mcp-branches-receipts" "$MCP_BRANCHES_REVIEW" "$MCP_BRANCHES_TRUST")
           fi
+          if [[ -n "$OFFICE_PRIMARY_REVIEW" ]]; then
+            args+=(--review office-primary "$RUNNER_TEMP/office-primary-receipts" "$OFFICE_PRIMARY_REVIEW" "$OFFICE_PRIMARY_TRUST")
+          fi
           if [[ -n "$MCP_SCALE_REVIEW" ]]; then
             args+=(--review mcp-scale "$RUNNER_TEMP/mcp-scale-receipts" "$MCP_SCALE_REVIEW" "$MCP_SCALE_TRUST")
           fi
@@ -964,6 +1009,15 @@ jobs:
           python3 -B platform/greenfield/qualification/handoff2/independent/index_installed_steps.py \
             "$RUNNER_TEMP/frozen/dossier" "$SUBJECT" "$RUNNER_TEMP/reviewed/installed-steps" "${sources[@]}"
           jq -r '"Invariant coverage: " + ((.invariantCoverage.required - (.invariantCoverage.missing | length)) | tostring) + "/" + (.invariantCoverage.required | tostring)' "$RUNNER_TEMP/reviewed/assessment.json" >> "$GITHUB_STEP_SUMMARY"
+          preserve_parity() {
+            local digest=$1 folder=$2 scenario=$3
+            [[ -n "$digest" ]] || return 0
+            (cd "$folder" && echo "$digest  parity.json" | sha256sum --check --strict)
+            mkdir -p "$RUNNER_TEMP/reviewed/installed-scenario-reviews"
+            cp -R "$folder" "$RUNNER_TEMP/reviewed/installed-scenario-reviews/$scenario"
+          }
+          preserve_parity "$REPAIR_PARITY" "$RUNNER_TEMP/cutover-observations/h2-installed-repair-parity-$GITHUB_RUN_ATTEMPT" E2E-01
+          preserve_parity "$EXPERIMENT_PARITY" "$RUNNER_TEMP/experiment-parity" E2E-02
           tar -C "$RUNNER_TEMP/reviewed" -cf "$RUNNER_TEMP/h2-release-assessed.tar" .
           jq -r '"Release decision: " + .decision + "; missing " + (.missing | length | tostring) + " of " + (.required | tostring)' "$RUNNER_TEMP/reviewed/assessment.json" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

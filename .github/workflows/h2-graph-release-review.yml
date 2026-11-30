@@ -53,6 +53,8 @@ jobs:
           mkdir -p product/node_modules/@t3tools
           ln -s ../../packages/contracts product/node_modules/@t3tools/contracts
           ln -s ../../packages/shared product/node_modules/@t3tools/shared
+          test -f "$RUNNER_TEMP/source/t3/apps/server/node_modules/effect/package.json"
+          ln -s "$RUNNER_TEMP/source/t3/apps/server/node_modules/effect" product/node_modules/effect
       - id: observe
         name: Compare generated histories and forks with the independent graph
         run: |

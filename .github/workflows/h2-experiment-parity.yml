@@ -4,6 +4,8 @@ on:
     inputs:
       runtime_sha256: {type: string, required: true}
       generation: {type: string, required: true}
+    outputs:
+      parity_sha256: {value: '${{ jobs.compare-installed-experiments.outputs.parity_sha256 }}'}
 permissions:
   contents: read
   actions: read
@@ -11,6 +13,8 @@ jobs:
   compare-installed-experiments:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
+    outputs:
+      parity_sha256: ${{ steps.pin.outputs.sha }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -46,6 +50,18 @@ jobs:
           python3 -B platform/greenfield/qualification/handoff2/check_experiment_world_controls.py \
             --api receipts/api/receipt.json --mcp receipts/mcp/receipt.json --office receipts/office/receipt.json \
             --output evidence/controls.json
+      - id: pin
+        if: always()
+        run: |
+          set -eu
+          test -s evidence/parity.json
+          echo "sha=$(sha256sum evidence/parity.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          for surface in api mcp office; do
+            if [[ -f receipts/$surface/receipt.json ]]; then
+              mkdir -p "evidence/originals/$surface"
+              cp "receipts/$surface/receipt.json" "evidence/originals/$surface/"
+            fi
+          done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

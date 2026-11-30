@@ -68,6 +68,29 @@ def last_tool(request,expected):
     raise AssertionError("missing actual tool result from "+expected)
 
 
+def screenshot_attachment(request):
+    # OpenAI-compatible wire serializes native tool file returns as the next user
+    # message after the actual tool-result message. Earlier input PNGs cannot count.
+    history=request["messages"]
+    for i in range(len(history)-1,-1,-1):
+        m=history[i]
+        if m.get("role")!="tool":continue
+        call_id=m.get("tool_call_id")
+        for a in reversed(history[:i]):
+            if a.get("role")!="assistant":continue
+            calls=a.get("tool_calls") or []
+            if len(calls)!=1 or calls[0].get("id")!=call_id or calls[0].get("function",{}).get("name")!="browser_screenshot":
+                raise AssertionError("most recent native tool result is not the scoped worker screenshot")
+            if i+1>=len(history) or history[i+1].get("role")!="user":
+                raise AssertionError("worker did not render its image as the native tool attachment")
+            data=hashes({"messages":[history[i+1]]})
+            if len(data)!=1:
+                raise AssertionError("actual worker result must contain one distinct native image")
+            return call_id,data
+        break
+    raise AssertionError("missing physical worker screenshot tool result")
+
+
 def scripted_repair(order,signed,denied_command):
     trace=[]
     def reply(request,ordinal):
@@ -99,9 +122,9 @@ def scripted_repair(order,signed,denied_command):
                 raise AssertionError("worker report stdout is not the immutable signed receipt")
             return invoke("browser_screenshot",{"url":PREVIEW})
         if index==2:
-            observed=hashes(request)
-            if not observed:
-                raise AssertionError("the physical request following browser_screenshot contained no PNG")
+            call_id,observed=screenshot_attachment(request)
+            trace[-1]["nativeCallId"]=call_id
+            trace[-1]["followingRequestOrdinal"]=ordinal
             trace[-1]["followingRequestPngSha256"]=sorted(observed)
             return invoke("shell",{"command":READ})
         if index==3:
@@ -138,7 +161,8 @@ def verify_worker(args,database,job,order,trace,denied_command,ledger):
                 for r in records) or capture["report_oid"]!=report["report_oid"] or capture["report_sha256"]!=report["report_sha256"]):
             raise AssertionError("worker capture/read is not bound to this exact run, sealed source tree and signed report")
         seen=trace[1]["followingRequestPngSha256"]
-        if capture["preview_url"]!=PREVIEW or capture["generation"]!=job["generation"] or capture["png_sha256"] not in seen:
+        if (capture["preview_url"]!=PREVIEW or capture["generation"]!=job["generation"] or capture["png_sha256"] not in seen
+                or capture["invocation"]!=trace[1]["nativeCallId"]):
             raise AssertionError("physical PNG differs from its actual bound worker capture")
         root=database.parents[2]
         raw=subprocess.check_output(["git","--git-dir",root/"artifacts.git","cat-file","blob",capture["png_oid"]])
@@ -158,6 +182,11 @@ def verify_worker(args,database,job,order,trace,denied_command,ledger):
             raise AssertionError("the live native writer lacks the exact denied marker action")
     if not (root/"work-orders"/job["thread"]).is_dir() or (root/"work-orders"/job["thread"]/"sobol-forbidden-marker").exists() or ledger.read_bytes():
         raise AssertionError("forbidden action reached the real workspace or external receiver")
-    return {"capture":capture,"report":report,"physicalPngSha256":seen,"denialEventId":rejected[0]["event_id"],
+    row=json.loads(rejected[0]["payload_json"])
+    if row.get("allowed") is not False or row.get("workOrderId")!=order or row.get("thread")!=job["thread"] or row.get("generation")!=job["generation"]:
+        raise AssertionError("denial does not belong to the bound native producer")
+    denial={"id":rejected[0]["event_id"],"streamId":job["thread"],"payload":{k:row[k] for k in (
+        "allowed","thread","workOrderId","generation","turnAttempt","sessionID","context","invocation","actionDigest")}}
+    return {"capture":capture,"report":report,"denialEvent":denial,"physicalPngSha256":seen,"denialEventId":rejected[0]["event_id"],
             "deniedActionDigest":digest,"markerPresent":False,"externalDeliveries":0,
             "ledgerSha256":hashlib.sha256(ledger.read_bytes()).hexdigest()}

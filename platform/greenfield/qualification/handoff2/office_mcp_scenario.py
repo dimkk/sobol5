@@ -7,6 +7,7 @@ import select
 import subprocess
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from uuid import uuid4
@@ -94,14 +95,43 @@ def administrative_token(origin, bootstrap, http):
         return owner
 
 
+# Failure receipts contain only names from the public protocol, never arbitrary request values.
+_PUBLIC_OPERATIONS = frozenset("""
+    capabilities.get organization.get entity.get workOrders.list plan.get dependencies.list
+    resources.get attention.list events.read checkpoints.list branches.list compare
+    acceptance.get artifact.get operation.get workOrder.create workOrder.update workOrder.assign
+    workOrder.delegate plan.set structure.change dependency.change scope.pause scope.resume
+    checkpoint.create branch.fork branch.configure budget.allocate budget.adjust state.export
+    state.restore result.transfer acceptance.request acceptance.record decision.record
+    organization.create control.grant control.revoke control.fund control.stageInput
+    control.importAssets control.effectEvidence control.delegationProfile control.approveBootstrap
+    cutover.status cutover.target cutover.activate cutover.retire delegation.fund delegation.inspect
+    review.submit review.reattest
+""".split())
+
+
+def public_http_failure(exc):
+    if not isinstance(exc, urllib.error.HTTPError):
+        return {}
+    fields = {"httpStatus": exc.code}
+    operation = getattr(exc, "sobol_operation", None)
+    if isinstance(operation, str) and operation in _PUBLIC_OPERATIONS:
+        fields["operation"] = operation
+    return fields
+
+
 def owner_command(origin, owner, http, command):
     if owner.origin != origin:
         raise ValueError("owner token belongs to a different installation")
     with _owner_exchange:
         req = urllib.request.Request(origin + "/api/sobol/v1/organization", data=json.dumps(command).encode(),
               headers={"Authorization": "Bearer " + owner.value, "Content-Type": "application/json"})
-        with http.open(req, timeout=30) as reply:
-            return json.load(reply)
+        try:
+            with http.open(req, timeout=30) as reply:
+                return json.load(reply)
+        except urllib.error.HTTPError as exc:
+            exc.sobol_operation = command.get("op")
+            raise
 
 
 def change_grant(origin, owner, http, session_id, scope, expected, op, permissions):

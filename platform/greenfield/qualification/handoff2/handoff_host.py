@@ -256,12 +256,20 @@ def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart
         if after != effect["physical"]:
             raise AssertionError("cold replay, reconciliation or resume physically repeated the external delivery")
         recovered = acknowledged["resumedWork"]
-        observe_control(surface,"S19","host.activation_cutover",{"installationContext":"disposable-qualification",
-                "sourceFence":native["sealDigest"],"sourceAuthority":current["authority"],"sourceGeneration":current["generation"],
-                "receivingActivation":proof,"sourceSessionFingerprints":recovered["sourceSessionFingerprints"],
-                "receiverSessionFingerprints":recovered["receiverSessionFingerprints"],"refusedSecondTarget":competing})
-        observe_control(surface,"S21","runtime.await",{"sourceStoredDescriptor":effect["pending"],"receiverFreshWorkspace":recovered,
-                "externalLedgerAfterTransfer":after,"lateOldGenerationResponse":"unmeasured"})
+        if surface:
+            observe_control(surface,"S19","host.activation_cutover",{"installationContext":"disposable-qualification",
+                    "sourceFence":native["sealDigest"],"sourceAuthority":current["authority"],"sourceGeneration":current["generation"],
+                    "receivingActivation":proof,"sourceSessionFingerprints":recovered["sourceSessionFingerprints"],
+                    "receiverSessionFingerprints":recovered["receiverSessionFingerprints"],"refusedSecondTarget":competing})
+            from late_tool_scenario import submit_to_closed_request
+            delayed = submit_to_closed_request(args,origin,bootstrap,state,scope,effect)
+            observe_control(surface,"S21","runtime.await",{"sourceStoredDescriptor":effect["pending"],"receiverFreshWorkspace":recovered,
+                    "externalLedgerAfterTransfer":after,"lateOldGenerationResponse":delayed})
+            rendezvous.signal(args.rendezvous,"late-checked.json",{"schema":"sobol.h2.retired-tool-refusal.v1",
+                    "generation":args.generation,"runtimeSha256":args.runtime_sha256,"variant":surface.variant,
+                    "sealDigest":native["sealDigest"],"businessId":effect["physical"]["operationId"],
+                    "observation":delayed,
+                    "observationSha256":hashlib.sha256(canonical(delayed)).hexdigest()})
         pins.update({"retiredAfterSecondRestart": True, "resumeRefused": True, "secondTargetRefused": True,
                      "witnessAfterReceiverResume":after})
     return pins
@@ -390,7 +398,17 @@ def accept_export(args, origin, secret, session_id, mcp, state, specs):
         transfer["resumedWork"]=resume_receiver(args,origin,secret,owner,http,mcp,session_id,target,bootstrap_scope,read,
                                                 record,specs,entities)
         args.verified.append(transfer["resumedWork"])
+        rendezvous.signal(args.rendezvous, "activated.json", transfer)
         if surface:
+            peer = rendezvous.await_signal(args.rendezvous,"late-checked.json")
+            if (peer.get("schema")!="sobol.h2.retired-tool-refusal.v1" or peer.get("generation")!=args.generation
+                    or peer.get("runtimeSha256")!=args.runtime_sha256 or peer.get("variant")!=surface.variant
+                    or peer.get("sealDigest")!=activated["sealDigest"] or peer.get("businessId")!=record["externalEffect"]["physical"]["operationId"]
+                    or peer.get("observationSha256")!=hashlib.sha256(canonical(peer["observation"])).hexdigest()):
+                raise AssertionError("S22 lacks the retired donor's observed earlier S21 tool response refusal")
+            from late_tool_scenario import verify_retired_result
+            verify_retired_result(peer["observation"],record["externalEffect"])
+            args.verified.append({"phase":"peer-retired-response-refusal",**peer})
             surface.prepare("S22","operation.get",bootstrap_scope)
             point = read("organization.get",bootstrap_scope)["readPoint"]
             query = {"scope":bootstrap_scope, "args":{"requestId":received["requestId"]},
@@ -405,7 +423,6 @@ def accept_export(args, origin, secret, session_id, mcp, state, specs):
             args.verified.append({"phase":"same-restore-once","scenarioId":"E2E-03","stepId":"S22",
                     "surface":surface.variant,"coverage":"operation_and_assertions","requestId":received["requestId"],
                     "receipt":received,"restoredBranch":target["branchId"],"restoredOrganizationCount":len(created)})
-        rendezvous.signal(args.rendezvous, "activated.json", transfer)
     return {"scope": "installed-distinct-host-paused-restore", "officeReplay": replay_results, "seed": 9001, "producer": record["producer"],
             "receiver": here, "restoreCommitSeq": received["commitSeq"], "bundleSha256": record["bundleSha256"],
             "entityCount": len(entities), "semanticSha256": record["semanticSha256"],

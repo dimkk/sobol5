@@ -317,6 +317,11 @@ def delegate_fixture_work(args, origin, bootstrap, database, witness, scope, ids
 
 
 def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard, witness, previous_scope, *, fresh=None):
+    with contextlib.ExitStack() as login:
+        return _exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard, witness, previous_scope, login, fresh)
+
+
+def _exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard, witness, previous_scope, login, fresh):
     fixture = json.loads(Path(__file__).with_name("organization.fixture.v1.json").read_bytes())
     by_op = {op["operation"]: op for op in specs}
     here = lambda op: by_op[op]["mcpName"]
@@ -338,7 +343,7 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
         missing=sorted(set(permissions)-known)
         if missing:
             change_grant(origin, owner, http, session_id, selected, row["policyRevision"], "control.grant", missing)
-    surface=ScenarioSurface(args,origin,bootstrap,database,mcp,specs,owner_op,grant_mcp=provision,scenario_id="E2E-01")
+    surface=ScenarioSurface(args,origin,bootstrap,database,mcp,specs,owner_op,grant_mcp=provision,scenario_id="E2E-01",role="experiment" if fresh and fresh.get("throughS10") else "standalone")
     if fresh is None:
         surface.prepare("S02","capabilities.get",previous_scope)
         authenticated=surface.invoke("S02","capabilities.get",{"scope":previous_scope,"args":{},"readPoint":{"mode":"live"}})
@@ -349,7 +354,9 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
     else:
         from repair_scenario import authenticate, start_and_import
         policy,grant=authenticate(args,origin,bootstrap,owner,http,mcp,session_id,specs,database)
-    definition = {"id": "native-qualification-advisor", "digest": "sha256:" + hashlib.sha256(b"advisor 4387").hexdigest()}
+    from repair_scenario import read_advisor_definition, import_definition, graph_counts, check_advisor_creation
+    signed_definition=read_advisor_definition(args,database,fixture)
+    definition=signed_definition[1]
     request={"requestId":request_id(),"expected":{"policyRevision":policy},
              "args":{"name":fixture["organization"]["name"],"initialState":"paused","advisorDefinitionRef":definition}}
     consent=None
@@ -361,18 +368,32 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
         grant={**grant,"approvedOwnerIntent":consent}
     args.verified.append({"phase":"E2E-01.S02","variant":surface.variant,"actorRef":actor,
                           "grantDigest":"sha256:"+hashlib.sha256(canonical(grant)).hexdigest(),"capabilities":grant})
+    if not getattr(args,"owner_channel",None):
+        from rendezvous import use_owner_rpc_channel
+        login.enter_context(use_owner_rpc_channel(args, origin, bootstrap))
     files=frozen_seed(args)
     if fresh is not None:
         fresh["grant"]=grant
         fresh["surface"]=surface
-        fresh["profiles"],fresh["assets"]=start_and_import(args,origin,owner,http,database,fresh["providers"],files)
+        fresh["profiles"],fresh["assets"]=start_and_import(args,origin,owner,http,database,fresh["providers"],files,signed_definition)
         if not mcp.protocol:
             mcp.initialize()
+        advisor=fresh["assets"]["advisorDefinition"]
+    else:
+        advisor=import_definition(args,origin,owner,http,database,signed_definition)
     model = {"instanceId": "opencode", "model": witness.selection}
     project = public_rpc(args, origin, bootstrap, "projects.mutate", {"type": "project.update",
             "commandId": request_id(), "projectId": standard["nativeProject"], "defaultModelSelection": model})
     if project["id"] != standard["nativeProject"] or project["defaultModelSelection"] != model:
         raise AssertionError("native project did not retain the selected registered model")
+    digest=definition["digest"].removeprefix("sha256:")
+    changed="sha256:"+("0" if digest[0]!="0" else "1")+digest[1:]
+    invalid={**request,"requestId":request_id(),"args":{**request["args"],"advisorDefinitionRef":{**definition,"digest":changed}}}
+    before=graph_counts(database)
+    denied=owner_op("Command","organization.create",invalid)
+    if (denied["status"]!="rejected" or denied["error"]["code"]!="EVIDENCE_INVALID" or denied["commitSeq"]!=0 or
+        denied["audit"]["actorRef"]!="installation-owner" or graph_counts(database)!=before):
+        raise AssertionError("a substituted advisor digest did not cleanly fail under the actual owner")
     surface.prepare("S05","organization.create",None)
     created=surface.invoke("S05","organization.create",request)
     if created["status"]!="succeeded" or created["audit"]["actorRef"]!=actor:
@@ -380,7 +401,8 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
     if consent:
         if mcp.call(here("organization.create"),request)!=created:
             raise AssertionError("lost bootstrap acknowledgement created a second organization")
-    args.verified.append({"phase":"E2E-01.S05","variant":surface.variant,"receipt":created,"bootstrapApproval":consent})
+    args.verified.append({"phase":"E2E-01.S05","variant":surface.variant,"receipt":created,"bootstrapApproval":consent,
+                          "advisor":check_advisor_creation(database,created,advisor),"wrongDigest":denied})
     scope = created["resultRef"]["scope"]
     model_id = "t3." + hashlib.sha256(canonical(["opencode", witness.selection])).hexdigest()
     owner_cap = owner_op("Query", "capabilities.get", {"scope": scope, "args": {}, "readPoint": {"mode": "live"}})["data"]
@@ -398,10 +420,24 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
         return surface.invoke("S06",op,{**payload,"expected":branch_expected(read,scope)})
     ids, topology = seed_topology(fixture, scope, mcp, here, read,owner_write=structure_write,expected_actor=actor)
     args.verified.append({"phase":"frozen-native-fixture-topology", **topology})
-    opening = owner_command(origin, owner, http, {"op": "control.fund", "requestId": request_id(), "scope": scope,
-             "expected": branch_expected(read, scope), "authorizationRef": {"id": "deterministic-4387", "digest": definition["digest"]},
-             "amount": {"money": {"currency": "XTS", "minorUnits": 100000}, "tokens": 100000, "wallTimeMs": None},
-             "tariff": {"inputTokenMinorUnits": 1, "outputTokenMinorUnits": 4, "maxWallMs": 10000}})
+    if fresh is not None:
+        args.verified.append({"phase":"E2E-01.S06","scope":scope,"aliases":ids,"fixture":topology})
+    seed=fresh.get("seed",4387) if fresh else 4387
+    pricing=fixture["pricing"]
+    def price(alias):
+        rate=pricing["ratesPerToken"][alias]
+        return {"inputTokenMinorUnits":rate["inputMinorUnits"],"outputTokenMinorUnits":rate["outputMinorUnits"]}
+    tariff={**price("inert"),"maxWallMs":10000}
+    if fresh:
+        by_instance={p["instanceId"]:p for p in fresh["profiles"]}
+        if set(by_instance)!={"opencode","opencode_alt"}:
+            raise AssertionError("cannot identify the two isolated native model instances")
+        tariff["modelRates"]={"t3."+hashlib.sha256(canonical([instance,by_instance[instance]["selection"]])).hexdigest():price(alias)
+                              for instance,alias in (("opencode","inert"),("opencode_alt","inert-alt"))}
+    approved=pricing["rootBudgetMinorUnits"]
+    opening = owner_command(origin, owner, http, {"op":"control.fund","requestId":request_id(),"scope":scope,
+             "expected":branch_expected(read,scope),"authorizationRef":{"id":"deterministic-"+str(seed),"digest":definition["digest"]},
+             "amount":{"money":{"currency":pricing["currency"],"minorUnits":approved},"tokens":approved,"wallTimeMs":None},"tariff":tariff})
     draft = {"scope": scope, "requestId": request_id(), "expected": branch_expected(read, scope),
              "args": {"title": "Repair the shared tally", "description": witness.prompt + " Every click must add one hit shared by two clients after a Node restart.",
                       "criteria": {"kind": "draft", "draft": {"items": [{"id": "two-clients",
@@ -450,7 +486,13 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
                           "budget": opening["budgetId"], "operation": ack["operationId"]})
     stop = time.monotonic() + 150
     while time.monotonic() < stop:
-        receipt = read("operation.get", scope, arguments={"requestId": command["requestId"]})["data"]["receipt"]
+        lookup={"scope":child_scope,"args":{"operationId":ack["operationId"]},"readPoint":{"mode":"live"}}
+        status=(mcp.call(here("operation.get"),lookup) if surface.variant=="mcp" else
+                owner_op("Query","operation.get",lookup))
+        receipt=(status.get("data") or {}).get("receipt")
+        if not receipt or receipt["audit"]["actorRef"]!=actor or receipt["requestId"]!=ack["requestId"]:
+            raise AssertionError("activation issuer could not read its own exact native operation receipt")
+
         if receipt["status"] == "succeeded":
             break
         if receipt["status"] in {"rejected", "failed", "unknown"}:
@@ -460,6 +502,17 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
         raise TimeoutError("native activation receipt never observed the admitted T3 turn")
     if receipt["operationId"] != ack["operationId"] or receipt["phase"] != "running":
         raise AssertionError("activation advanced a different work order or failed to reach dispatch")
+    if fresh is not None:
+        from repair_scenario import activation_binding
+        binding=activation_binding(database,order,ack["operationId"],stop)
+        args.verified.append({"phase":"E2E-01.S10","receipt":receipt,"binding":binding,"variant":surface.variant})
+        if fresh.get("throughS10"):
+            from repair_scenario import root_budget
+            budget=root_budget(database,scope,opening)
+            return {"organizationScope":scope,"childScope":child_scope,"aliases":fresh["aliases"],
+                    "openingBudget":budget,"keeperDelegation":delegation,"activation":{"receipt":receipt,"binding":binding},
+                    "workOrderId":order,"providerProfiles":fresh["profiles"],"ownerGrant":fresh["grant"],"assets":fresh["assets"],
+                    "seed":seed,"topology":topology}
     approved = []
     def approval(row):
         if script and not approved:

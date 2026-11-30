@@ -105,6 +105,19 @@ jobs:
       - name: Supply active receiver receipt to the original donor before its final reboot
         if: matrix.role == 'donor'
         run: python3 "$VERIFIER/host_exchange.py" receive activated
+      - name: Await the retired donor's real late tool response
+        if: inputs.scenario_variant != '' && matrix.role == 'donor'
+        run: python3 "$VERIFIER/host_exchange.py" wait late-checked
+      - name: Publish the retired donor's native terminal tool refusal
+        if: inputs.scenario_variant != '' && matrix.role == 'donor'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: h2-cutover-${{ inputs.scenario_variant }}-late-checked-${{ github.run_attempt }}
+          path: ${{ env.CUTOVER_WORK }}/exchange/out/late-checked.json
+          if-no-files-found: error
+      - name: Deliver the retired response refusal before receiver receipt recovery
+        if: inputs.scenario_variant != '' && matrix.role == 'receiver'
+        run: python3 "$VERIFIER/host_exchange.py" receive late-checked
       - name: Require installed program to complete all local and peer checks
         run: python3 "$VERIFIER/host_exchange.py" wait end
       - name: Retain checked phases and first counterexample

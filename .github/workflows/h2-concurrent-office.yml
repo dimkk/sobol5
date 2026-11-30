@@ -41,6 +41,7 @@ jobs:
           sparse-checkout: |
             platform/greenfield/qualification/handoff2/fixtures
             platform/greenfield/qualification/handoff2/independent
+            platform/greenfield/qualification/owner-ui
             platform/greenfield/ops/demo-tools
             product/apps/server/src/sobol
             product/apps/server/src/persistence/Migrations
@@ -57,6 +58,8 @@ jobs:
           mkdir -p product/node_modules/@t3tools observations
           ln -s ../../packages/contracts product/node_modules/@t3tools/contracts
           ln -s ../../packages/shared product/node_modules/@t3tools/shared
+          npm ci --prefix platform/greenfield/qualification/owner-ui --ignore-scripts --no-audit --no-fund
+          ln -s "$GITHUB_WORKSPACE/platform/greenfield/qualification/owner-ui/node_modules/effect" product/node_modules/effect
           suite=platform/greenfield/qualification/handoff2/independent
           "$runtime" "$suite/concurrent-office.mjs" observations
           python3 "$suite/concurrent_observations.py" observations/concurrent-office.json --source "$SOURCE_SHA" --node "$runtime" --output observations/review.json
@@ -94,6 +97,8 @@ jobs:
           mkdir -p product/node_modules/@t3tools
           ln -s ../../packages/contracts product/node_modules/@t3tools/contracts
           ln -s ../../packages/shared product/node_modules/@t3tools/shared
+          test -f "$RUNNER_TEMP/source/t3/apps/server/node_modules/effect/package.json"
+          ln -s "$RUNNER_TEMP/source/t3/apps/server/node_modules/effect" product/node_modules/effect
           suite=platform/greenfield/qualification/handoff2/independent
           export SOBOL_H2_REVIEW_FIXTURE="$RUNNER_TEMP/source/t3/apps/server/src/sobol/officeManagedReview.native.test.ts"
           node "$suite/concurrent-reviewer.mjs" "$RUNNER_TEMP/reviewer-histories"
