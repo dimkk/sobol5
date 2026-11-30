@@ -126,7 +126,7 @@ def lost_ack_witness(*, scenario="E2E-03"):
 def source_order(args, origin, secret, session_id, mcp, state, specs, standard, witness, open_witness, previous):
     """Submit the declared external action through the ordinary native worker and wait for its outcome."""
     from execution_scenario import approve_bounded_command, observe_settlement
-    from handoff_host import branch_expected, public_snapshot
+    from handoff_host import branch_expected, public_snapshot, machine
     from native_mcp import NoRedirect
     from office_mcp_scenario import administrative_token, change_grant, owner_command, request_id
     from rendezvous import owner_rpc, public_rpc
@@ -299,7 +299,7 @@ def source_order(args, origin, secret, session_id, mcp, state, specs, standard, 
         # remains unresolved when viewed from its exact source generation.
         return scope, {"workOrderId":order,"effectId":effects[0]["id"],"effectOrigin":effects[0]["originId"],
                       "run":native["run"],"attempt":native["attempt"],"thread":native["thread"],
-                      "sessionFingerprints":session_fingerprints(session_id,native),
+                      "sessionFingerprints":session_fingerprints(session_id,native,machine(origin)["installationSha256"]),
                       "pauseSeq":paused["commitSeq"],"lateTool":pending_tool,"sourceApprovalIds":approvals,"admissionFence":fence,"stoppedWorkspace":sealed_workspace,"nativeTool":delivered,"physical":physical,
                       "pending":{"origin":pending["originId"],"tree":portable["tree"],"inputOid":portable["inputs"][0]["oid"],
                                  "inputSha256":digest,"descriptor":descriptor}}
@@ -307,11 +307,23 @@ def source_order(args, origin, secret, session_id, mcp, state, specs, standard, 
         witness.routes.pop(order,None)
 
 
-def session_fingerprints(session_id, native):
-    ids = {"externalMcp":session_id,"nativeWorker":native["native_session"],"workerProvider":native["provider_session"]}
-    if not all(isinstance(value,str) and value for value in ids.values()):
-        raise AssertionError("running work order lacks a fresh native session identifier")
-    return {key:hashlib.sha256(value.encode()).hexdigest() for key,value in ids.items()}
+def session_fingerprints(session_id, native, installation):
+    """T3's shared provider-service slot belongs to its issuing installation."""
+    ids = {"externalMcp":session_id,"nativeWorker":native["native_session"],"providerSlot":native["provider_session"]}
+    if not all(isinstance(value,str) and value for value in ids.values()) or not re.fullmatch(r"[0-9a-f]{64}",installation):
+        raise AssertionError("running work order lacks its issuing installation or native session")
+    result = {key:hashlib.sha256(value.encode()).hexdigest() for key,value in ids.items()}
+    result["installation"] = installation
+    result["workerProvider"] = hashlib.sha256(canonical([installation,ids["providerSlot"]])).hexdigest()
+    return result
+
+
+def require_fresh_sessions(source, receiver):
+    # External MCP and the stock worker session are independent allocated identities.
+    # The provider's shared service name can recur on another Linux installation.
+    for key in ("installation","externalMcp","nativeWorker","workerProvider"):
+        if not re.fullmatch(r"[0-9a-f]{64}",source.get(key,"")) or source[key]==receiver[key]:
+            raise AssertionError("cold receiver did not establish a fresh native identity: "+key)
 
 
 def reconcile_receiver(args,origin,secret,owner,http,target,read,record,restored_entities):
@@ -445,9 +457,9 @@ def resume_receiver(args,origin,secret,owner,http,mcp,session_id,scope,seed,read
         completed=observe_settlement(args.receiver_database,order["id"],issued["operationId"],time.monotonic()+140,approve)
         if len(physical)!=2 or "observedDescriptorSha256" not in physical[-1]:
             raise AssertionError("fresh B turn did not physically read the exact archived workspace")
-        fresh_sessions = session_fingerprints(session_id,completed)
-        if set(source["sessionFingerprints"].values()) & set(fresh_sessions.values()):
-            raise AssertionError("cold receiver retained a source credential session or native worker session")
+        from handoff_host import machine
+        fresh_sessions = session_fingerprints(session_id,completed,machine(origin)["installationSha256"])
+        require_fresh_sessions(source["sessionFingerprints"],fresh_sessions)
         if {source["thread"],source["run"],source["attempt"]}&{completed["thread"],completed["run"],completed["attempt"]}:
             raise AssertionError("cold receiver reused source execution identifiers")
         with contextlib.closing(sqlite3.connect(args.receiver_database.as_uri()+"?mode=ro",uri=True)) as db:
