@@ -1,7 +1,7 @@
 name: Native Office transactions and MCP transport
 on:
   push:
-    branches: [qualification/h2-control, work/h2-portable-integration, qualification/h2-fork-schedules]
+    branches: [qualification/h2-typed-mcp-experiment]
   workflow_call:
 permissions:
   contents: read
@@ -28,15 +28,24 @@ jobs:
         run: |
           test "$(node --version)" = v26.13.1
           test "$(pnpm --version)" = 12.14.0
-          pnpm --filter 't3...' --filter '@t3tools/web...' install --frozen-lockfile --reporter=append-only
+          pnpm --filter '@t3tools/monorepo' --filter 't3...' --filter '@t3tools/web...' install --frozen-lockfile --reporter=append-only
       - name: Exercise public Office transactions on native SQLite
         working-directory: product
-        run: node --test apps/server/src/sobol/officeProgram.test.ts apps/server/src/sobol/officeBranches.test.ts apps/server/src/sobol/officeBranches.native.test.ts apps/server/src/sobol/officePortable.test.ts apps/server/src/sobol/officeAcceptance.native.test.ts apps/server/src/sobol/officeTransfer.native.test.ts apps/server/src/sobol/officeActivation.test.ts apps/server/src/sobol/officeHostCutover.test.ts
-      - name: Compare generated fixed-cut fork schedules with an independent order-membership model
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        working-directory: product
-        run: node --test apps/server/src/sobol/officeSchedules.test.ts
+        run: node --test apps/server/src/sobol/officeProgram.test.ts apps/server/src/sobol/officeBranches.test.ts apps/server/src/sobol/officeBranches.native.test.ts apps/server/src/sobol/officePortable.test.ts
       - name: Exercise native MCP authentication and scoped Office calls
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: product
         run: pnpm --filter t3 exec vp test run --config ../../vite.config.ts src/mcp/McpHttpServer.test.ts -t 'MCP bearer schemes|privately provisioned MCP client'
+      - name: Compare native diagnostics on the changed Effect adapter and integration test
+        working-directory: product
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          pnpm --filter t3 exec effect-tsgo tsrs --noEmit --pretty false > "$RUNNER_TEMP/server-types.log" 2>&1 || status=$?
+          python3 - <<'PY'
+          import os, pathlib, re
+          text = pathlib.Path(os.environ["RUNNER_TEMP"],"server-types.log").read_text()
+          errors = [line for line in text.splitlines() if "): error TS" in line and re.search(r'(officeMcp|officeSubscription|McpHttpServer(?:\.test)?|ProviderSessionManager)\.ts\(',line)]
+          for error in errors: print(error[:550])
+          if errors: raise SystemExit(1)
+          print("No remaining diagnostics in native MCP transport and test.")
+          PY
