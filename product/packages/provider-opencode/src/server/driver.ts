@@ -390,6 +390,7 @@ export const OpenCodeDriver: ProviderDriver<
     );
     const openCode2Server = yield* OpenCode2Server.make({
       instanceId,
+      configuredEnvNames: environment?.filter(item => typeof item.value === "string").map(item => item.name) ?? [],
       binaryPath: effectiveConfig.binaryPath,
       serverUrl: effectiveConfig.serverUrl,
       serverPassword: effectiveConfig.serverPassword,
@@ -400,6 +401,15 @@ export const OpenCodeDriver: ProviderDriver<
       Effect.provideService(
         OpenCode2Client.OpenCode2Client,
         yield* OpenCode2Client.make.pipe(Effect.provideService(HttpClient.HttpClient, httpClient)),
+      ),
+      Effect.mapError(
+        (cause) =>
+          new ProviderDriverError({
+            driver: DRIVER_KIND,
+            instanceId,
+            detail: "Failed to initialize the managed OpenCode server.",
+            cause,
+          }),
       ),
     );
     const orchestrationAdapter = selectOpenCodeRuntimeAdapter({
