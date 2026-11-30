@@ -47,7 +47,15 @@ def launch(kit, generation, exercise_provider):
         witness = None
         if exercise_provider:
             from native_inference import deterministic_provider
-            witness = stack.enter_context(deterministic_provider("4387"))
+            routes = {}
+            def respond(request, ordinal):
+                actual = json.dumps(request.get("messages", []), ensure_ascii=False)
+                matches = [route for order_id, route in routes.items() if order_id in actual]
+                if len(matches) > 1:
+                    raise ValueError("fixture capsule named multiple actively routed work orders")
+                return matches[0](request, ordinal) if matches else None
+            witness = stack.enter_context(deterministic_provider("4387", reply_to_request=respond))
+            witness.routes = routes
             settings_file = home / "userdata/settings.json"
             settings = json.loads(settings_file.read_bytes())
             if settings["providerInstances"]["opencode"]["config"]["binaryPath"] != str(runtime / "bin/opencode"):
