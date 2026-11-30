@@ -1,0 +1,64 @@
+name: Native signed review and read model
+on:
+  push:
+    branches: [work/h2-qualification-trace]
+    paths:
+      - 'platform/greenfield/qualification/handoff2/independent/generated-review.ts'
+      - 'platform/greenfield/qualification/handoff2/independent/review-trace.py'
+      - '.github/workflows/h2-generated-review.yml'
+  pull_request:
+    paths:
+      - 'platform/greenfield/qualification/handoff2/independent/generated-review.ts'
+      - 'platform/greenfield/qualification/handoff2/independent/review-trace.py'
+      - '.github/workflows/h2-generated-review.yml'
+permissions:
+  contents: read
+jobs:
+  native-review:
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [4387, 8017, 9001, 4294967295]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      SOURCE_SHA: 4d1f743309933f741ba3c9d6fcd9bd333f106f7a
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: qualification
+          persist-credentials: false
+          sparse-checkout: platform/greenfield/qualification/handoff2/independent
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          path: candidate
+          persist-credentials: false
+      - name: Install locked Node and pnpm
+        run: |
+          test "$(git -C candidate rev-parse HEAD)" = "$SOURCE_SHA"
+          dir="$RUNNER_TEMP/model-tools"
+          mkdir "$dir"
+          cp candidate/platform/greenfield/ops/demo-tools/package*.json "$dir/"
+          npm ci --prefix "$dir" --include=optional --ignore-scripts --no-audit --no-fund
+          echo "$dir/node_modules/node-linux-x64/bin" >> "$GITHUB_PATH"
+          echo "$dir/node_modules/@pnpm/exe.linux-x64" >> "$GITHUB_PATH"
+          if ! command -v strace; then sudo apt-get update && sudo apt-get install -y strace; fi
+      - working-directory: candidate/product
+        run: pnpm --filter 't3...' --filter '@t3tools/scripts...' install --frozen-lockfile --reporter=append-only
+      - name: Compare signed transitions, three read adapters and kernel calls
+        run: |
+          mkdir receipts
+          harness=qualification/platform/greenfield/qualification/handoff2/independent
+          driver=candidate/product/apps/server/src/sobol/generatedIndependentReview.ts
+          cp "$harness/generated-review.ts" "$driver"
+          schema=receipts/review-${{ matrix.seed }}.json
+          calls="$RUNNER_TEMP/calls-${{ matrix.seed }}"
+          strace -f -qq -s 180 -e trace=write,connect,sendto,sendmsg,sendmmsg,execve,execveat -o "$calls" node "$driver" ${{ matrix.seed }} 32 "$schema"
+          python3 "$harness/review-trace.py" "$calls" "$schema" receipts/syscalls-${{ matrix.seed }}.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-review-model-${{ env.SOURCE_SHA }}-${{ matrix.seed }}
+          path: receipts
+          if-no-files-found: error
