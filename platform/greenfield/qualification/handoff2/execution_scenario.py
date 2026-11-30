@@ -502,9 +502,14 @@ def _exercise(args, origin, bootstrap, session_id, mcp, specs, database, standar
                           "advisor":check_advisor_creation(database,created,advisor),"wrongDigest":denied})
     scope = created["resultRef"]["scope"]
     model_id = "t3." + hashlib.sha256(canonical(["opencode", witness.selection])).hexdigest()
-    owner_cap = owner_op("Query", "capabilities.get", {"scope": scope, "args": {}, "readPoint": {"mode": "live"}})["data"]
-    if model_id not in owner_cap["allowedModelIds"]:
-        raise AssertionError("installed T3 registry did not expose the selected stock deterministic model")
+    model_deadline = time.monotonic() + 20
+    while True:
+        owner_cap = owner_op("Query", "capabilities.get", {"scope": scope, "args": {}, "readPoint": {"mode": "live"}})["data"]
+        if model_id in owner_cap["allowedModelIds"]:
+            break
+        if time.monotonic() >= model_deadline:
+            raise AssertionError("installed T3 registry did not expose the selected stock deterministic model")
+        time.sleep(.2)
     allowed = sorted({by_op[k]["neededPermission"] for k in ("resources.get", "branches.list", "organization.get", "workOrders.list",
             "entity.get", "workOrder.create", "operation.get", "scope.resume", "capabilities.get",
             "structure.change", "dependency.change", "dependencies.list", "artifact.get", "plan.get",
