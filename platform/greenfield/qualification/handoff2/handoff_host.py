@@ -156,6 +156,39 @@ def public_snapshot(read, scope, point):
     return entities
 
 
+def retired_mcp_denial(mcp, tool, scope):
+    from native_mcp import ProtocolFailure
+    query = {"scope":scope, "args":{}, "readPoint":{"mode":"live"}}
+    try:
+        reply = mcp.post("tools/call", {"name":tool, "arguments":query})
+    except ProtocolFailure as exc:
+        refusal = re.fullmatch(r"MCP (-?\d+): FORBIDDEN", str(exc))
+        if refusal is None:
+            raise AssertionError("old source MCP received a different protocol refusal") from exc
+        result = {"code":int(refusal.group(1)), "message":"FORBIDDEN"}
+    else:
+        result = reply.get("structuredContent") or {}
+        error = result.get("error") if isinstance(result,dict) else None
+        if not reply.get("isError") or not isinstance(error,dict) or error.get("code") != "FORBIDDEN":
+            raise AssertionError("old source MCP retained read authority after retirement")
+    return {"tool":tool, "arguments":query, "response":result}
+
+
+def retired_resume_denial(args, origin, bootstrap, scope, expected):
+    request = {"operation":"scope.resume", "input":{"scope":scope, "requestId":request_id(), "expected":expected,
+               "args":{"reason":"Verify exclusive source fence"}}}
+    reply = rendezvous.rpc_exit(args, origin, bootstrap, "sobol.officeCommand", request)
+    if reply.get("_tag") == "Failure":
+        failures = reply.get("cause")
+        refused = isinstance(failures,list) and len(failures)==1 and failures[0] == {"_tag":"Fail","error":"BINDING_STALE"}
+    else:
+        error = (reply.get("value") or {}).get("error")
+        refused = reply.get("_tag") == "Success" and isinstance(error,dict) and error.get("code") == "BINDING_STALE"
+    if not refused:
+        raise AssertionError("retired source resume did not return the native stale-binding refusal")
+    return {"request":request, "response":reply}
+
+
 def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart, bootstrap):
     from native_mcp import Mcp
     from transfer_surface import observe_control, product_command, receipt_query
@@ -285,15 +318,13 @@ def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart
         current = rendezvous.assert_retired(origin, owner, http, scope, native)
         expected = {"branchRevision": current["branchRevision"], "policyRevision": current["policyRevision"],
                     "activationGeneration": current["generation"]}
-        assert_denied(restored, name("organization.get"), {"scope": scope, "args": {}, "readPoint": {"mode": "live"}}, "FORBIDDEN")
-        rendezvous.owner_rpc(args, origin, bootstrap, "Command", "scope.resume", {"scope": scope,
-                 "requestId": request_id(), "expected": expected, "args": {"reason": "Verify exclusive source fence"}},
-                 denied="BINDING_STALE")
+        old_grant = retired_mcp_denial(restored,name("organization.get"),scope)
+        stale_resume = retired_resume_denial(args,origin,bootstrap,scope,expected)
         competing = acknowledged["competingTarget"]
         rendezvous.validate_target(competing)
         if competing["authority"] in {current["authority"], proof["authority"]}:
             raise AssertionError("competing installation did not produce a distinct native authority")
-        rendezvous.reject_owner(origin, owner, http, {"op": "cutover.retire", "scope": scope, "expected": expected,
+        retarget = rendezvous.reject_owner(origin, owner, http, {"op": "cutover.retire", "scope": scope, "expected": expected,
                "manifestDigest": "sha256:" + sha, "target": competing}, "BINDING_STALE")
         rendezvous.assert_retired(origin, owner, http, scope, native)
         after = args.external_effect_witness()
@@ -304,7 +335,9 @@ def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart
             observe_control(surface,"S19","host.activation_cutover",{"installationContext":"disposable-qualification","retiredDonorRestart":retired_restart,
                     "sourceFence":native["sealDigest"],"sourceAuthority":current["authority"],"sourceGeneration":current["generation"],
                     "receivingActivation":proof,"sourceSessionFingerprints":recovered["sourceSessionFingerprints"],
-                    "receiverSessionFingerprints":recovered["receiverSessionFingerprints"],"refusedSecondTarget":competing})
+                    "receiverSessionFingerprints":recovered["receiverSessionFingerprints"],"refusedSecondTarget":competing,
+                    "oldMcpDenied":old_grant,"sourceResumeDenied":stale_resume,"sourceRetargetDenied":retarget,
+                    "competingReceiverDenied":acknowledged["competingReceiverRefusal"]})
             from late_tool_scenario import submit_to_closed_request
             delayed = submit_to_closed_request(args,origin,bootstrap,state,scope,effect)
             observe_control(surface,"S21","runtime.await",{"sourceStoredDescriptor":effect["pending"],"receiverFreshWorkspace":recovered,
@@ -432,12 +465,13 @@ def accept_export(args, origin, secret, session_id, mcp, state, specs):
             before_other = rendezvous.status(other_origin, other_owner, other_http, other_target)
             if before_other["phase"] != "restore-awaiting-cutover" or before_other["authority"] == activated["authority"]:
                 raise AssertionError("competing receiver must be separately initialized and fenced")
-            rendezvous.reject_owner(other_origin, other_owner, other_http, {"op": "cutover.activate", "scope": other_target,
+            wrong_target=rendezvous.reject_owner(other_origin, other_owner, other_http, {"op": "cutover.activate", "scope": other_target,
                   "expected": branch_expected(other_read, other_target), "seal": native["seal"],
                   "expectedSealDigest": pins["sealDigest"]}, "FORBIDDEN")
             if before_other != rendezvous.status(other_origin, other_owner, other_http, other_target):
                 raise AssertionError("denied competing handover changed receiver authority")
-        transfer = {"activated": activated, "competingTarget": competing, "otherReceiverRefused": True, "effectReconciled":reconciled,"archivedAcceptance":rechecked}
+        transfer = {"activated": activated, "competingTarget": competing, "otherReceiverRefused": True,
+                    "competingReceiverRefusal":wrong_target,"effectReconciled":reconciled,"archivedAcceptance":rechecked}
         if model_attempts()!=before_model or len(args.physical_witness.request_digests)!=before_physical:
             raise AssertionError("receiver replay, reconciliation or activation triggered an unexpected model call")
         transfer["checkedIdleModelAttempts"]=0
