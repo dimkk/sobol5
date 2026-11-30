@@ -155,6 +155,12 @@ jobs:
           if [[ -f "$root/build-inventory/build-inputs.cdx.json" && -f "$root/native-a1.json" ]]; then
             echo "qualified_build=true" >> "$GITHUB_OUTPUT"
           fi
+      - name: Qualify signed workspace health and one bounded repair on the native writer
+        if: ${{ !cancelled() && steps.prerequisites.outputs.qualified_build == 'true' }}
+        run: |
+          output="$RUNNER_TEMP/sobol-a1"
+          export PATH="$output/tools/node_modules/node-linux-x64/bin:$PATH"
+          node platform/greenfield/qualification/delegation/health_repair.mjs "$output/source/t3" > "$output/bounded-health-repair.json"
       - name: Install the complete pinned engineering runtime and start both programs offline
         id: offline-test
         if: ${{ !cancelled() && steps.prerequisites.outputs.qualified_build == 'true' }}
@@ -254,6 +260,7 @@ jobs:
             ${{ runner.temp }}/sobol-a1/native-a1.json
             ${{ runner.temp }}/sobol-a1/native-a2-plan.json
             ${{ runner.temp }}/sobol-a1/native-a2-repair.json
+            ${{ runner.temp }}/sobol-a1/bounded-health-repair.json
             ${{ runner.temp }}/sobol-a1/native-organization.json
             ${{ runner.temp }}/sobol-a1/native-org-parallel.json
             ${{ runner.temp }}/sobol-a1/release-fixture.json
