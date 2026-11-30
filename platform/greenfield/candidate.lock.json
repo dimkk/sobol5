@@ -237,9 +237,13 @@
         {
           "path": "patches/opencode/0017b-independent-native-idle.patch",
           "sha256": "acc0944262d1ea0226d1795bc67ffbbb6e283b11ccc4097b85f7de59ef72622a"
+        },
+        {
+          "path": "patches/opencode/0018-bound-native-office-mcp.patch",
+          "sha256": "5f9532bc1f0351709504ac8f88cb7a8ad249c047d20f17988e2260b66a12e59c"
         }
       ],
-      "patchedTree": "a99de48c14b5b3ce1a00efc7c84c2b5162fce3c3"
+      "patchedTree": "f8c09430b614a931d91590e99c4b8b32ec5e13eb"
     }
   }
 }

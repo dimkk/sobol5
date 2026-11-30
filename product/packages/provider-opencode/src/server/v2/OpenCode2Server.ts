@@ -1,4 +1,5 @@
 import { providerGrant } from "@t3tools/shared/sobolLaunchGrant";
+import { installOfficeCatalog } from "./sobolOfficeConnection.ts";
 import { join } from "node:path";
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 // One OpenCode 2 process serves all directories; share it across instance threads.
@@ -93,6 +94,11 @@ export const serverEnvironment = (
     child.SOBOL_WORKER_CLI = process.env.SOBOL_WORKER_CLI;
     child.SOBOL_WORKER_TOKEN = grant.token;
     child.SOBOL_WORK_ORDER_ID = grant.order;
+    if (grant.intent.officeMcp === true) {
+      installOfficeCatalog(grant.runtimeHome);
+      child.SOBOL_OFFICE_HOME = grant.runtimeHome;
+      child.SOBOL_PROVIDER_INSTANCE_ID = instanceId;
+    }
     child.SOBOL_GENERATION = String(grant.generation);
     child.OPENCODE_CONFIG_CONTENT = JSON.stringify(config);
     if (grant.intent.planEnabled === true) child.SOBOL_PLAN_PROFILE = "1";

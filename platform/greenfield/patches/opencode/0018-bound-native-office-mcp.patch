@@ -1,0 +1,190 @@
+diff --git a/packages/core/src/mcp/client.ts b/packages/core/src/mcp/client.ts
+index ae361c4bafb318c1b7be015ff15cf5dd65fbdd5d..e65f3372eb89dd56b54ef4924c3e166c684b8918 100644
+--- a/packages/core/src/mcp/client.ts
++++ b/packages/core/src/mcp/client.ts
+@@ -50,6 +50,7 @@
+ import { isRecord } from "@opencode/util/record"
+ import { codecFor } from "../tool/runtime.js"
+ import { McpStdio } from "./stdio.js"
++import { officeBinding } from "./sobol-office-binding.js"
+ import { McpTarget } from "./target.js"
+ import { EventStreamRejectedError, EventStreamTerminatedError, reopen } from "./event-stream.js"
+ import { ConnectError, NeedsAuthError, SessionExpiredError, SkillMismatchError } from "./errors.js"
+@@ -351,6 +352,23 @@
+ const consumeWorkerTransport = (target: ConnectOptions["target"]): boolean =>
+   target.type === "attached" && qualified.delete(target.transport)
+ 
++/** Resolve only the native credential published by the managed T3 adapter for this session. */
++export const sobolOffice = Effect.fnUntraced(function* (sessionID: Session.ID) {
++  const binding = yield* Effect.try({ try: () => officeBinding(sessionID),
++    catch: () => new ConnectError({ server: "sobol-office", message: "Native Sobol binding unavailable" }) })
++  const transport = new StreamableHTTPClientTransport(new URL(binding.endpoint), {
++    fetch: async (input, init) => {
++      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
++      if (url !== binding.endpoint) throw new Error("Native Sobol endpoint mismatch")
++      const headers = new Headers(init?.headers)
++      headers.set("Authorization", binding.authorization)
++      return globalThis.fetch(input, { ...init, headers, redirect: "error" })
++    },
++  })
++  qualified.add(transport)
++  return yield* connect({ server: "sobol-office", directory: "/workspace", target: { type: "attached", transport, protocol: "auto" }, roots: false })
++})
++
+ /** The fixed Playwright stdio command runs inside the same worker as the admitted shell. */
+ export const workerBrowser = Effect.fnUntraced(function* (binding: {
+   cli: string
+diff --git a/packages/core/src/mcp/sobol-office-binding.ts b/packages/core/src/mcp/sobol-office-binding.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..2a094e88cd4da38830748efa469540b0c8fd16cd
+--- /dev/null
++++ b/packages/core/src/mcp/sobol-office-binding.ts
+@@ -0,0 +1,53 @@
++import { createHash } from "node:crypto"
++import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from "node:fs"
++import { isAbsolute, join } from "node:path"
++import { Schema } from "effect"
++
++const refuse = (): never => { throw new Error("Native Sobol Office binding unavailable") }
++const spec = Schema.Struct({
++  name: Schema.String,
++  description: Schema.String,
++  inputSchema: Schema.Record(Schema.String, Schema.Unknown),
++})
++const session = Schema.Struct({
++  nativeSessionId: Schema.String, instanceId: Schema.String, providerSessionId: Schema.String,
++  threadId: Schema.String, order: Schema.String, generation: Schema.Int,
++  endpoint: Schema.String, authorization: Schema.String,
++})
++
++function readPrivate(name: string, maxBytes: number) {
++  const home = process.env.SOBOL_OFFICE_HOME
++  if (!home || !isAbsolute(home) || !process.getuid) return refuse()
++  const dir = lstatSync(home)
++  if (!dir.isDirectory() || dir.uid !== process.getuid() || (dir.mode & 0o077) !== 0) return refuse()
++  const fd = openSync(join(home, name), constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW)
++  try {
++    const stat = fstatSync(fd)
++    if (!stat.isFile() || stat.uid !== dir.uid || stat.nlink !== 1 || (stat.mode & 0o077) !== 0 ||
++        stat.size <= 0 || stat.size > maxBytes) return refuse()
++    return JSON.parse(readFileSync(fd, "utf8")) as unknown
++  } finally {
++    closeSync(fd)
++  }
++}
++
++export function officeCatalog() {
++  if (!process.env.SOBOL_OFFICE_HOME) return []
++  const tools = Schema.decodeUnknownSync(Schema.Array(spec))(readPrivate("office-tools.json", 2_000_000))
++  if (tools.length !== 36 || new Set(tools.map((t) => t.name)).size !== tools.length ||
++      tools.some((t) => !/^sobol_[a-z0-9_]+$/.test(t.name) || t.inputSchema.type !== "object")) return refuse()
++  return tools
++}
++
++export function officeBinding(nativeSessionId: string) {
++  const hash = createHash("sha256").update(nativeSessionId).digest("hex")
++  const binding = Schema.decodeUnknownSync(session)(readPrivate("office-session-" + hash + ".json", 8192))
++  const admit = new URL(process.env.SOBOL_T3_ADMIT_URL ?? "")
++  if (admit.protocol !== "http:" || admit.hostname !== "127.0.0.1" || !admit.port ||
++      admit.search || admit.hash || admit.username || admit.password || admit.pathname !== "/api/sobol/v1/admit" ||
++      binding.endpoint !== new URL("/mcp", admit).href || binding.nativeSessionId !== nativeSessionId ||
++      binding.order !== process.env.SOBOL_WORK_ORDER_ID || binding.instanceId !== process.env.SOBOL_PROVIDER_INSTANCE_ID ||
++      !binding.threadId || !binding.providerSessionId || binding.generation < 1 ||
++      binding.generation !== Number(process.env.SOBOL_GENERATION) || !/^Bearer [A-Za-z0-9_-]{32,128}$/.test(binding.authorization)) return refuse()
++  return binding
++}
+diff --git a/packages/core/src/plugin/sobol-worker.ts b/packages/core/src/plugin/sobol-worker.ts
+index fa0b3c5278d394a0fe015217a9b11d70b07201b2..012be60706b8a64be8c16669ed84ac23099657b7 100644
+--- a/packages/core/src/plugin/sobol-worker.ts
++++ b/packages/core/src/plugin/sobol-worker.ts
+@@ -10,6 +10,7 @@
+ import { Effect, Schema } from "effect"
+ import { Environment } from "../environment/index.js"
+ import { McpClient } from "../mcp/client.js"
++import { officeCatalog } from "../mcp/sobol-office-binding.js"
+ import { SobolToolTurn } from "../session/sobol-turn.js"
+ import * as SobolPlan from "./sobol-plan.js"
+ import { installCompletion } from "./sobol-completion.js"
+@@ -104,7 +105,8 @@
+     const planEnabled = SobolPlan.enabled()
+     const scopedEdit = process.env.SOBOL_LOCAL_MODEL === "qwen3-vl-2b-instruct-q4km" ||
+       (process.env.SOBOL_LOCAL_MODEL === "qwen3-vl-4b-instruct-q4km" && process.env.SOBOL_SCOPED_LINE_EDIT === "1" && process.env.SOBOL_ORG_GRANTS_DIR === undefined)
+-    const names = [...(scopedEdit ? ["replaceLine"] : []), "shell", "browser_screenshot", ...(planEnabled ? ["recordPlan"] : [])]
++    const officeTools = officeCatalog()
++    const names = [...officeTools.map((tool) => tool.name), ...(scopedEdit ? ["replaceLine"] : []), "shell", "browser_screenshot", ...(planEnabled ? ["recordPlan"] : [])]
+     if (planEnabled) yield* ctx.session.hook("context", SobolPlan.onContext)
+     yield* installCompletion(ctx.session)
+     yield* ctx.tool.hook("execute.before", (event) =>
+@@ -273,6 +275,28 @@
+                 })
+                 .pipe(Effect.andThen(SobolPlan.record(input, context))),
+           })
++        for (const tool of officeTools) {
++          editor.add({
++            name: tool.name, description: tool.description, input: tool.inputSchema,
++            options: { codemode: false },
++            execute: (args, context) => Effect.gen(function* () {
++              if (!args || typeof args !== "object" || Array.isArray(args))
++                return yield* deny("Expected a Sobol argument object")
++              yield* ctx.permission.assert({
++                sessionID: context.sessionID, agent: context.agent, action: tool.name,
++                resources: ["sobol-office"], source: { type: "tool", messageID: context.messageID, id: context.id },
++              })
++              const connection = yield* McpClient.sobolOffice(context.sessionID)
++              const result = yield* connection.callTool({ name: tool.name, args: args as Record<string, unknown>, sessionID: context.sessionID })
++              const content = result.structured === undefined
++                ? result.content.filter((item) => item.type === "text").map((item) => item.text).join("\n")
++                : JSON.stringify(result.structured)
++              if (result.isError) return yield* deny(content)
++              return { content }
++            }).pipe(Effect.provideService(Environment.Service, environment), Effect.timeout("30 seconds"), Effect.scoped,
++              Effect.mapError((error) => error instanceof Tool.Error ? error : deny("Native Sobol MCP call unavailable"))),
++          })
++        }
+         for (const name of names) {
+           const original = editor.get(name)
+           if (original) {
+diff --git a/packages/core/test/sobol-guard.test.ts b/packages/core/test/sobol-guard.test.ts
+index a1b5e3e3f31d5cc5e82a657a431242011178b18c..0a6539239cce8c99b12316df51b27d0575fb82c5 100644
+--- a/packages/core/test/sobol-guard.test.ts
++++ b/packages/core/test/sobol-guard.test.ts
+@@ -1,4 +1,6 @@
+-import { expect } from "bun:test"
++import { expect, test } from "bun:test"
++import { createHash } from "node:crypto"
++import { officeBinding } from "../src/mcp/sobol-office-binding.js"
+ import { mkdtemp, rm, copyFile, writeFile, readFile } from "node:fs/promises"
+ import { tmpdir } from "node:os"
+ import path from "node:path"
+@@ -295,3 +297,31 @@
+     expect(started).toBe(0)
+   }),
+ )
++
++test("native Office MCP opens only the privately bound current generation and native session", async () => {
++  const directory = await mkdtemp(path.join(tmpdir(), "sobol-office-"))
++  const saved = Object.fromEntries(["SOBOL_OFFICE_HOME", "SOBOL_T3_ADMIT_URL", "SOBOL_WORK_ORDER_ID",
++    "SOBOL_PROVIDER_INSTANCE_ID", "SOBOL_GENERATION"].map((key) => [key, process.env[key]]))
++  const id = "ses_office_a"
++  const file = path.join(directory, "office-session-" + createHash("sha256").update(id).digest("hex") + ".json")
++  const binding = { nativeSessionId: id, providerSessionId: "ps-a", instanceId: "provider-a", threadId: "thread-a",
++    order: "s5.order-a", generation: 3, endpoint: "http://127.0.0.1:8888/mcp", authorization: "Bearer " + "x".repeat(40) }
++  try {
++    Object.assign(process.env, { SOBOL_OFFICE_HOME: directory, SOBOL_PROVIDER_INSTANCE_ID: binding.instanceId,
++      SOBOL_WORK_ORDER_ID: binding.order, SOBOL_GENERATION: "3", SOBOL_T3_ADMIT_URL: "http://127.0.0.1:8888/api/sobol/v1/admit" })
++    await writeFile(file, JSON.stringify(binding), { mode: 0o600 })
++    expect(officeBinding(id)).toEqual(binding)
++    expect(() => officeBinding("ses_office_b")).toThrow()
++    for (const change of [{ generation: 2 }, { instanceId: "provider-b" }, { order: "s5.order-b" },
++      { nativeSessionId: "ses_office_b" }, { endpoint: "http://127.0.0.1:9999/mcp" }]) {
++      await writeFile(file, JSON.stringify({ ...binding, ...change }))
++      expect(() => officeBinding(id)).toThrow()
++    }
++  } finally {
++    for (const [key, value] of Object.entries(saved)) {
++      if (value === undefined) delete process.env[key]
++      else process.env[key] = value
++    }
++    await rm(directory, { recursive: true, force: true })
++  }
++})
