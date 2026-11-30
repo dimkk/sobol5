@@ -10,6 +10,7 @@ from pathlib import Path
 from assemble import assemble
 from assess import H2_PROFILE, assess, canonical, key_identity, object_record, read_pinned, require, sha
 from attest import sign
+from review_package import collect_review
 
 
 def served_assets(dossier, inputs):
@@ -56,7 +57,8 @@ def check_install(record, runtime, worker, catalog, expected_assets):
     return checks
 
 
-def review(frozen, expected_subject, expected_manifest, catalog_path, receipt, destination, counterexample=None):
+def review(frozen, expected_subject, expected_manifest, catalog_path, receipt, destination, counterexample=None,
+           mutations=None, mutation_review_sha=None, mutation_trust_sha=None):
     dossier = frozen / "dossier"
     manifest = object_record(dossier / "manifest.json", expected_manifest)
     require(manifest["subject"] == expected_subject and not manifest["receipts"], "unexpected starting dossier")
@@ -117,8 +119,10 @@ def review(frozen, expected_subject, expected_manifest, catalog_path, receipt, d
                  reviewer, private, "LIFE-01", outcome, [index], signed)
             spec["receipts"].append(signed.name)
             spec["evidence"].extend(p.name for p in (evidence, decision, index))
-    else:
-        trust_file.write_bytes(canonical(trust))
+    if mutations is not None:
+        collect_review(mutations, mutation_review_sha, mutation_trust_sha, expected_subject, scope["source"],
+                       {f"MUT-{number:02d}" for number in range(1, 12)}, trust, spec)
+    trust_file.write_bytes(canonical(trust))
     spec_path = destination / "inputs.json"
     spec_path.write_bytes(canonical(spec))
     reviewed = destination / "dossier"
@@ -128,7 +132,10 @@ def review(frozen, expected_subject, expected_manifest, catalog_path, receipt, d
     result = assess(reviewed, anchors["manifest"], trust_file, trust_sha, H2_PROFILE)
     # Preserve a portable reassembly descriptor next to the reviewed content-addressed files.
     spec["inputs"] = {field: "dossier/objects/" + digest for field, digest in inputs.items()}
-    spec["evidence"][:len(inherited)] = ["dossier/objects/" + digest for digest in inherited]
+    subject_objects = set(inputs.values())
+    spec["evidence"] = ["dossier/objects/" + path.name for path in sorted((reviewed / "objects").iterdir())
+                        if path.name not in subject_objects]
+    spec["receipts"] = ["dossier/receipts/" + path.name for path in sorted((reviewed / "receipts").iterdir())]
     spec_path.write_bytes(canonical(spec))
     (destination / "assessment.json").write_bytes(canonical(result))
     return result
@@ -143,5 +150,12 @@ if __name__ == "__main__":
     result.add_argument("--counterexample", type=Path)
     p.add_argument("--subject", required=True)
     p.add_argument("--manifest", required=True)
+    p.add_argument("--mutations", type=Path)
+    p.add_argument("--mutation-review-sha")
+    p.add_argument("--mutation-trust-sha")
     a = p.parse_args()
-    print(json.dumps(review(a.frozen, a.subject, a.manifest, a.catalog, a.receipt, a.destination, a.counterexample), sort_keys=True))
+    pins = (a.mutations, a.mutation_review_sha, a.mutation_trust_sha)
+    if any(pins) and not all(pins):
+        p.error("mutation review requires its directory and both output anchors")
+    print(json.dumps(review(a.frozen, a.subject, a.manifest, a.catalog, a.receipt, a.destination, a.counterexample,
+                            a.mutations, a.mutation_review_sha, a.mutation_trust_sha), sort_keys=True))
