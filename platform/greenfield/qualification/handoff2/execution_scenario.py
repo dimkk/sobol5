@@ -97,6 +97,7 @@ def native_failure_diagnostic(database, order, activation, witness, checkpoint):
             "runStatus":row["run_status"],"attemptStatus":row["attempt_status"],
             "physicalRequests":len(witness.received),"acceptedRequests":len(witness.request_digests),
             "acceptedProviderIds":sorted({event["providerId"] for event in witness.received if "acceptedOrdinal" in event}),
+            "routingDecisions":getattr(witness, "routing", [])[-8:],
             "failureClass":failure.get("class"),"failureCode":failure.get("code"),
             "failureMessage":message[:800] if message else None,
             "failureSha256":hashlib.sha256(canonical(failure)).hexdigest() if failure else None,
