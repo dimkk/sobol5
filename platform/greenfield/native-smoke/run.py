@@ -176,6 +176,7 @@ def check(args):
         import org_branch
         local_model.model_name = "inert-alt"
         local_model.required_context = org_branch.MARK
+        local_model.forbidden_context = org_branch.ARCHIVE_ONLY
     with tempfile.TemporaryDirectory(prefix="sobol-native-") as tmp, local_model as model, contextlib.ExitStack() as cleanup:
         control = Path(tmp)
         home, workspace, base = control / "home", control / "project", control / "t3"
@@ -325,7 +326,7 @@ def check(args):
                     os.killpg(server.pid, signal.SIGTERM)
                     server.wait(timeout=25)
                     work = fork["childOrder"]
-                    intent.update(workOrderId=work,workerId=binding[0])
+                    intent.update(workOrderId=work,workerId=binding[0],visibleTranscript=True)
                     replacement = control / "new-work-order.json"
                     private_json(replacement, intent)
                     os.replace(replacement, intent_file)
@@ -403,6 +404,7 @@ def check(args):
                             cleanup, control, git_dir, origin, bearer, source_binding, binding)
                     else:
                         check_original()
+                    proof["nativeVisibleTranscript"] = org_branch.visible_history(origin,bearer,git_dir)
                     proof["organizationFork"] = {**fork, "sourceWorkspaceIsolated":True, "contextAtModel":True,
                         "wireModel":model.model_name, "distinctWorkers":True, "freshNativeSession":proof["binding"]["native_session_id"],
                         "externalInference":False}

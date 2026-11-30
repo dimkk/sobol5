@@ -68,6 +68,7 @@ jobs:
           path: |
             ${{ runner.temp }}/producer/receipt.json
             ${{ runner.temp }}/producer/e1-native-rehearsal.json
+            ${{ runner.temp }}/producer/e1-legacy-codec.json
             ${{ runner.temp }}/producer/e2-cutover-rehearsal.json
           if-no-files-found: error
   restore:

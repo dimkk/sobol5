@@ -31,3 +31,31 @@ Git SHA-1 and SHA-256 stores are supported separately. Blobs, trees, annotated t
 Missing objects, submodule gitlinks, external Git LFS payloads and mismatched object formats block publication. A bundle supports up to 32,768 unique objects, 128 MiB of raw object data and a 32 MiB native snapshot. The transport does not hydrate external providers or restore hidden inference state. Native capabilities, branch policy and reconciliation of uncertain effects are recorded by T3. Content-addressed artifacts referenced by the source remain subject to its confidentiality and retention policy.
 
 Branch comparison and selective transfer operate on the native projection. Use `compare` to pin both revisions. Use `transfer` with the source branch and revision, the accepted result key, the expected target revision and a stable request ID. T3 admits the selected result under its current acceptance and conflict rules. Whole-branch promotion, live execution authority and budget are outside this operation.
+
+## Команды работающей организации
+
+Запускайте клиент на машине владельца. Нужны адрес работающего T3 и файл с bearer его owner-сессии. Функция ниже открывает отдельный дескриптор при каждом вызове. Пример создаёт небольшую новую организацию, сохраняет точку до редактирования и открывает независимую ветвь советника. Замените имена ветвей, если такие уже есть.
+
+```sh
+org() {
+  python3 platform/greenfield/ops/organization/control.py \
+    --server "$T3_ORIGIN" --token-fd 3 "$@" 3< "$OWNER_BEARER_FILE"
+}
+org init example
+echo '{"key":"advisor","kind":"matryoshka","parent":null}' |
+  org put example --expected 0 --request add-advisor
+echo '{"key":"work","kind":"order","parent":"advisor","model":"inert"}' |
+  org put example --expected 1 --request add-order
+point=$(org checkpoint example --root advisor --scope subtree --expected 2 --request before-edit |
+  python3 -c 'import json,sys; print(json.load(sys.stdin)["checkpoint"])')
+org fork alternative "$point" --request alt-1
+echo '{"key":"work","kind":"order","parent":"advisor","model":"inert-alt"}' |
+  org put alternative --expected 0 --request alternative-model
+org view example --at 1
+org replay example --at 2 --root advisor
+org compare example alternative
+org pause alternative --root work --scope self --expected 1 --request pause-1
+org resume alternative --root work --scope self --expected 2 --request resume-1
+```
+
+Для всей организации опустите `--root`. Для одной матрёшки задайте `--scope self`, для всех её подчинённых — `--scope subtree`. `--expected` берётся из поля `at` последнего прочитанного состояния. При конфликте прочтите состояние заново. При потере ответа повторите тот же запрос с прежними параметрами и ключом. Для переноса одного принятого артефакта служит `org transfer TARGET --from SOURCE --source-at N --expected M --key ARTIFACT --decision DECISION --request ID`. Выдача нового worker и сохранение изменённых файлов описаны в [инструкции по исполнению](runtime.md).

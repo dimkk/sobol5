@@ -21,9 +21,11 @@ def verify(root, anchor):
         raise ValueError("untrusted runtime manifest")
     manifest = json.loads(raw)
     exact = {"runtime_generation.py", "runtime_health.py", "component_stage.py", "recovery.py"}
-    if {p.name for p in (root / "tools").iterdir()} != exact:
+    contents = {p.name for p in (root / "tools").iterdir()}
+    extended = exact | {"runtime_switch.py", "runtime_upgrade_drill.py"}
+    if contents not in (exact, extended):
         raise ValueError("unexpected operator toolkit contents")
-    for name in sorted(exact):
+    for name in sorted(contents):
         data = read(root / "tools" / name)
         if hashlib.sha256(data).hexdigest() != manifest["closure"]["files"]["tools/" + name][0]:
             raise ValueError("operator toolkit digest mismatch")

@@ -215,7 +215,8 @@ const app=JSON.parse(fs.readFileSync(process.argv[2]));console.log(JSON.stringif
         copy_attestation(demo, gen, package, lock)
         toolkit = gen / "tools"
         toolkit.mkdir(mode=0o700)
-        for filename in ("runtime_generation.py", "runtime_health.py", "component_stage.py", "recovery.py"):
+        for filename in ("runtime_generation.py", "runtime_health.py", "component_stage.py", "recovery.py",
+                         "runtime_switch.py", "runtime_upgrade_drill.py"):
             shutil.copyfile(Path(__file__).resolve().parent / filename, toolkit / filename)
             (toolkit / filename).chmod(0o400)
         record = {"schema": SCHEMA, "node": expected_node, "componentAnchor": anchor, "modules": modules,

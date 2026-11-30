@@ -5,7 +5,8 @@ set -euo pipefail
 receipt=$(realpath -m "$1")
 [[ ! -e "$receipt" ]]
 tools=$(cd "$(dirname "$0")" && pwd)
-scratch=$(mktemp -d "${RUNNER_TEMP:-/tmp}/worker-oci-XXXXXXXX")
+# Podman rejects runroot pathnames over 50 bytes on this Linux runner.
+scratch=$(mktemp -d /tmp/s5oci-XXXXXXXX)
 trap 'podman unshare rm -rf -- "$scratch"' EXIT
 python3 -B "$tools/worker_image.py" retain "$scratch/worker.tar" > "$scratch/retained.json"
 archive=$(jq -er .archiveSha256 "$scratch/retained.json")

@@ -56,6 +56,7 @@ class LocalModel(ThreadingHTTPServer):
         self.bodies = []
         self.model_name = "inert"
         self.required_context = None
+        self.forbidden_context = None
         self.ready_barrier = None
         self.first_request = None
         self.build_command = BUILD_CMD
@@ -114,6 +115,8 @@ class LocalModel(ThreadingHTTPServer):
             except threading.BrokenBarrierError:
                 raise ValueError("second physical branch request did not enter before provider deadline") from None
             self.first_request = [opened,time.monotonic_ns()]
+        if self.forbidden_context and self.forbidden_context in json.dumps(body.get("messages", [])):
+            raise ValueError("historical message leaked into a new provider request")
         if self.required_context and (self.required_context not in json.dumps(body.get("messages", [])) or
                                       "sobol.portable-context.v1" not in json.dumps(body.get("messages", []))):
             raise ValueError("fresh model request lacks the portable checkpoint context")

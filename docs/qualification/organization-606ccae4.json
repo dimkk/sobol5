@@ -1,0 +1,282 @@
+{
+  "archives": {
+    "producer": {
+      "artifactId": 15372229632,
+      "filesSha256": {
+        "e1-native-rehearsal.json": "3919b108dbdc6f468917180e9f7e1e12752431783bd761b53f9d88301675f29c",
+        "e2-cutover-rehearsal.json": "1a4673848e54f29462e5d9c9f344cb6995078480205dc428acca9ae8bfb6849a",
+        "receipt.json": "53a8d7171e7af32740ea6c1982997a28dfe88242547246c00c5e5f7f2d18c004"
+      },
+      "jobId": 141817255520,
+      "sha256": "25d800f69528556f0fbbf5be94c30feb4a463fdef8e30dcb0c01d979b6bb9338"
+    },
+    "restore": {
+      "artifactId": 15373109403,
+      "filesSha256": {
+        "receipt.json": "39b636cbb9588ea59b11fe9fe49d0280e538d41ba985cd0ee080c50e9d0c12a3"
+      },
+      "jobId": 141818360345,
+      "sha256": "cd63724c191293d0bffa14a2b4fd4422d6de1f44087eee32ac048d39c1fcc907"
+    }
+  },
+  "codeHashes": {
+    "orgCli.ts": "f4b40c59632bdd7989413727747b67ea14a503a638ab0baac52228c701dd8872",
+    "orgSchema.ts": "a10b1f1bebb8ba8a2c4934e099f16e1144b2dcb85afae34b81a51a2fd8684613",
+    "orgTime.ts": "7af1b97b2131633c51cae23c6c9676a9f062dc189eb3bd1f65cc529480884915",
+    "portable.py": "c0fa7b77b456ecbdc9b41cf200a8697d883d2c9df5f842c76579cbb356f0b060",
+    "qualify.py": "464d4e9f5af5f8a558086a337797a0781801171d0588300a3bf158fe6e5e0bf3",
+    "worker.py": "c5a12b0bd3c3662ccd3c95f1e88ec971117ff765ebd8d6639186effdf00f6cee"
+  },
+  "criteriaSha256": "dbed414f5da56dda7a1291e8f3f96b0002b8168382e1dd260a14ab3324be43d2",
+  "environment": {
+    "arch": "x86_64",
+    "ciRun": "46409744903",
+    "gitHubCommit": "ce50a7ca476b6a02f4ede48893f6e3001dc8c82f",
+    "kernel": "7.0.0-1020-azure",
+    "node": "v26.13.1"
+  },
+  "head": "606ccae4f93adefad3b19144d7e7996f8ab2579f",
+  "limits": [
+    "The cross-host fixture uses versioned portable context and runner-local Git. It does not reconstruct hidden model state.",
+    "The scenario 5 report checks native route selection. Wire-level model requests are separately qualified in T3/OpenCode.",
+    "The acceptance transfer exercised an explicit owner decision, recorded with exact artifact and criterion versions."
+  ],
+  "migrationRehearsals": {
+    "e1-native-rehearsal.json": "pass",
+    "e2-cutover-rehearsal.json": "pass"
+  },
+  "restoreEnvironment": {
+    "arch": "x86_64",
+    "ciRun": "46409744903",
+    "gitHubCommit": "ce50a7ca476b6a02f4ede48893f6e3001dc8c82f",
+    "kernel": "7.0.0-1018-aws",
+    "node": "v26.13.1"
+  },
+  "run": "https://github.com/dimkk/sobol5/actions/runs/46409744903",
+  "scenarios": {
+    "01": {
+      "distinctIds": 52,
+      "maximumOrderKeyBytes": 40,
+      "origins": 26,
+      "workerInstanceIdBytes": 80
+    },
+    "02": {
+      "external": "south-order",
+      "members": 20,
+      "neighborAdvanced": true
+    },
+    "03": {
+      "beforeRevision": 26,
+      "currentRevision": 30,
+      "historicalGraphSha256": "1f3101161c858e16a36c4884c172eed78dab59029468777d74f86dae45a5e5a5",
+      "secondReplayMatched": true
+    },
+    "04": {
+      "continuedScopes": [
+        "order",
+        "individual",
+        "subtree",
+        "organization"
+      ]
+    },
+    "05": {
+      "childModel": "inert-alt",
+      "routeEvidence": "native model admission for each branch; no external inference sampled",
+      "sourceModel": "inert"
+    },
+    "06": {
+      "childPlan": "fork-only",
+      "sourcePlan": "source-only",
+      "unchangedVersionedRecords": 9
+    },
+    "07": {
+      "evidenceScope": "real SQLite organization state; native external admission is qualified separately",
+      "evidencedCancellation": true,
+      "fork": {
+        "authority": "ungranted",
+        "credit": "unfunded",
+        "lease": "ungranted",
+        "payment": "reconcile",
+        "session": "portable",
+        "settled-effect": "historical",
+        "workspace": "detached"
+      },
+      "sourceReservation": "reserved",
+      "unsettledAdmission": "reconcile"
+    },
+    "08": {
+      "barrier": "native SQLite fork mutated, before COMMIT",
+      "changedPayloadRejected": true,
+      "matchingRetryIds": 26,
+      "reopenedBeforeRetry": true,
+      "signal": "SIGKILL",
+      "targetRevision": 0
+    },
+    "09": {
+      "archivedGitObjectsVerified": {
+        "artifact": "2d6b9f5b3374f0e4489980853b96bb83de73bb0c",
+        "criteria": "8819f1f18fd210eb9275d989487ab0dc4eb0feee",
+        "instruction": "d7726709e2a004a536184e53e6a3a0808a54be7a",
+        "knowledge": "cf805694d011b5a716b0273f3a61e485f0355cd2",
+        "session": "8121a66b05626f4f51729d5e9cb5db5c7fe94829",
+        "skill": "60b0b500cf2a8191a7024f7ac329dee5ed6bb210",
+        "workspace": "d51b2025aee7fbec1980ab76510c274f489c5903"
+      },
+      "consistentCheckpoint": "aaee304ddf90006417a6a79845574a3ca30376a3a1ba31184fc2b3f48af4fadc",
+      "damagedArchiveRejected": true,
+      "distinctMachines": true,
+      "failedFreshInstallRetried": true,
+      "independentInstallationsWithSameAlias": true,
+      "missingGitObjectRejected": true,
+      "nativeContinuation": true,
+      "recoveredNodes": 26,
+      "restoredWorkspaceOutput": {
+        "computed": 42
+      },
+      "scope": "separate runners",
+      "unrelatedDatabasePreserved": true
+    },
+    "10": {
+      "acceptedKey": "select-result",
+      "acceptedObject": "2d6b9f5b3374f0e4489980853b96bb83de73bb0c",
+      "decisionDigest": "6e2a2d2c09245528873696a417fa4e1b1d27f1d0a8c6c7a185fb158b3a46a0ec",
+      "decisionMode": "owner",
+      "draftRejected": true,
+      "forgedDecisionRejected": true,
+      "labelOnlyRejected": true,
+      "otherTargetRecordsPreserved": 27,
+      "staleCriteriaRejected": true,
+      "staleRevisionsRejected": true,
+      "targetConflictRejected": true
+    },
+    "11": {
+      "repetitions": 3,
+      "samples": [
+        {
+          "afterThreeForks": {
+            "allocatedBytes": 86016,
+            "databaseBytes": 86016,
+            "livePageBytes": 86016,
+            "payloadMarkerCopies": 8
+          },
+          "before": {
+            "allocatedBytes": 86016,
+            "databaseBytes": 86016,
+            "livePageBytes": 86016,
+            "payloadMarkerCopies": 8
+          },
+          "depth": 4,
+          "forkMs": [
+            107.616,
+            113.07,
+            110.832
+          ],
+          "medianForkMs": 110.832,
+          "medianReplayMs": 113.36,
+          "members": 8,
+          "replayMs": [
+            112.209,
+            119.368,
+            113.36
+          ],
+          "shape": "binary",
+          "sourceRevision": 9
+        },
+        {
+          "afterThreeForks": {
+            "allocatedBytes": 131072,
+            "databaseBytes": 131072,
+            "livePageBytes": 131072,
+            "payloadMarkerCopies": 32
+          },
+          "before": {
+            "allocatedBytes": 131072,
+            "databaseBytes": 131072,
+            "livePageBytes": 131072,
+            "payloadMarkerCopies": 32
+          },
+          "depth": 6,
+          "forkMs": [
+            111.501,
+            113.618,
+            112.345
+          ],
+          "medianForkMs": 112.345,
+          "medianReplayMs": 113.838,
+          "members": 32,
+          "replayMs": [
+            110.628,
+            113.838,
+            115.467
+          ],
+          "shape": "binary",
+          "sourceRevision": 33
+        },
+        {
+          "afterThreeForks": {
+            "allocatedBytes": 311296,
+            "databaseBytes": 311296,
+            "livePageBytes": 311296,
+            "payloadMarkerCopies": 128
+          },
+          "before": {
+            "allocatedBytes": 311296,
+            "databaseBytes": 311296,
+            "livePageBytes": 311296,
+            "payloadMarkerCopies": 128
+          },
+          "depth": 8,
+          "forkMs": [
+            112.761,
+            105.329,
+            106.795
+          ],
+          "medianForkMs": 106.795,
+          "medianReplayMs": 121.596,
+          "members": 128,
+          "replayMs": [
+            114.219,
+            123.643,
+            121.596
+          ],
+          "shape": "binary",
+          "sourceRevision": 129
+        },
+        {
+          "afterThreeForks": {
+            "allocatedBytes": 200704,
+            "databaseBytes": 200704,
+            "livePageBytes": 200704,
+            "payloadMarkerCopies": 64
+          },
+          "before": {
+            "allocatedBytes": 200704,
+            "databaseBytes": 200704,
+            "livePageBytes": 200704,
+            "payloadMarkerCopies": 64
+          },
+          "depth": 64,
+          "forkMs": [
+            115.858,
+            118.703,
+            105.643
+          ],
+          "medianForkMs": 115.858,
+          "medianReplayMs": 115.048,
+          "members": 64,
+          "replayMs": [
+            115.048,
+            110.521,
+            118.806
+          ],
+          "shape": "chain",
+          "sourceRevision": 65
+        }
+      ],
+      "scope": "wall time including a fresh native CLI process per operation, SQLite reopened each time"
+    }
+  },
+  "schema": "sobol.org-independent-hosted-review.v1",
+  "scope": "Synthetic organizational state and independent portable continuation on Linux. No paid model, live organization, release activation or production migration.",
+  "verdict": "PASS_ENGINEERING_FIXTURE"
+}

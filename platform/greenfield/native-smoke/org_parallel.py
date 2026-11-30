@@ -11,7 +11,7 @@ from fixture import BUILD_CMD, LocalModel
 import worker_probe
 
 def private_file(path, data):
-    with path.open("x", opener=lambda name,flags: os.open(name,flags,0o600)) as stream:
+    with open(path, "x", opener=lambda name,flags: os.open(name,flags,0o600)) as stream:
         json.dump(data,stream)
 
 class Pair:

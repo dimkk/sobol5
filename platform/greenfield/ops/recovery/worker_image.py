@@ -125,6 +125,8 @@ def retain(archive):
 def restore(archive, expected, store):
     pin, arch = lock()
     require(os.geteuid() != 0, "a non-root local Linux user is required")
+    require(len(os.fsencode((store / "run").absolute())) <= 50,
+            "choose a shorter dedicated store; Podman limits the runroot to 50 bytes")
     require(validate(archive, pin, arch)["archiveSha256"] == expected, "OCI archive differs from trusted transport digest")
     require(not store.is_symlink(), "invalid store")
     store.mkdir(mode=0o700, exist_ok=True)

@@ -102,8 +102,7 @@ def seal(do, repo, directory, branch, order, workspace, worker, generation, expe
          "expected":paused["at"],"observedWorker":worker,"generation":generation,"ref":{"kind":"workspace-tree","oid":tree}}
     attest(directory,{"schema":"sobol.host-seal.v1","frozenDigest":frozen,"command":cmd})
     sealed=do(cmd)
-    point=do({"op":"checkpoint","branch":branch,"root":order,"scope":"self","expected":sealed["at"],"request":request+".checkpoint"})
-    return {"checkpoint":point["checkpoint"],"tree":tree,"frozenDigest":frozen,"at":sealed["at"],
+    return {"checkpoint":sealed["checkpoint"],"tree":tree,"frozenDigest":frozen,"at":sealed["at"],
             "observedTools":sealed["observedTools"],"watermark":sealed["watermark"]}
 
 

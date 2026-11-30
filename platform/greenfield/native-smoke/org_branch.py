@@ -1,4 +1,5 @@
 """Owner-side evidence for a fresh native fork. Uses only T3's authenticated public commands."""
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -12,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ops" / "organizati
 from workspace import materialize
 
 MARK = "SOBOL_PORTABLE_NOTE_78"
+ARCHIVE_ONLY = "HISTORICAL_MESSAGE_92_DO_NOT_DELIVER"
 def request(origin, bearer, command):
     route = urllib.request.Request(origin + "/api/sobol/v1/organization", data=json.dumps(command).encode(),
                                    headers={"Authorization":"Bearer " + bearer.decode(),"Content-Type":"application/json"})
@@ -42,8 +44,16 @@ def checkpoint(origin, bearer, worker_token, tree):
     do(op="put",branch="base",expected=1,request="workspace",
        entity={"kind":"workspace","key":"files","parent":"work","refs":[{"kind":"workspace-tree","oid":tree}]})
     do(op="put",branch="base",expected=2,request="note",
-       entity={"kind":"message","key":"note","parent":"work","text":MARK})
+       entity={"kind":"obligation","key":"note","parent":"work","text":MARK})
+    do(op="put",branch="base",expected=3,request="archived-note",
+       entity={"kind":"message","key":"archived","parent":"work","text":ARCHIVE_ONLY})
     source = do(op="view",branch="base",root="work")
+    cli = Path(__file__).resolve().parents[1] / "ops" / "organization" / "control.py"
+    evidence = subprocess.run([sys.executable,str(cli),"--server",origin,"--token-fd","0",
+                               "replay","base","--at",str(source["at"]),"--root","work","--scope","subtree"],
+                              input=bearer,capture_output=True,check=True)
+    if json.loads(evidence.stdout) != source:
+        raise ValueError("owner CLI replay differs from scoped native T3 view")
     point=do(op="checkpoint",branch="base",request="cut",root="work")
     do(op="fork",branch="alt",request="fork",checkpoint=point["checkpoint"])
     do(op="put",branch="alt",request="child-model",expected=0,entity={**order,"model":"inert-alt"})
@@ -56,6 +66,36 @@ def checkpoint(origin, bearer, worker_token, tree):
         raise ValueError("fork reused organization instance identity")
     return {"checkpoint":point["checkpoint"],"sourceOrder":src_id,"childOrder":dst_id,
             "sourceWorkspace":src_workspace,"childWorkspace":dst_workspace,"tree":tree}
+
+def visible_history(origin, bearer, git_dir):
+    def cut(branch):
+        return request(origin,bearer,{"op":"view","branch":branch,"root":"work","scope":"self"})
+    def messages(view):
+        return {e["key"]:e for e in view["entities"] if e["kind"] == "message" and e["key"].startswith("m.")}
+    before = cut("alt")
+    source = messages(before)
+    roles, final, prompt = set(), False, False
+    for e in source.values():
+        meta = json.loads(e["text"])
+        if e["state"] != "visible" or len(e["refs"]) != 1 or meta["schema"] != "sobol.visible-message.v1":
+            raise ValueError("unexpected native visible transcript record")
+        ref = e["refs"][0]
+        content = subprocess.check_output(["git","--git-dir",str(git_dir),"cat-file","blob",ref["oid"]])
+        if ref["kind"] != "visible-transcript" or hashlib.sha256(content).hexdigest() != meta["sha256"]:
+            raise ValueError("native visible bytes differ from retained version")
+        roles.add(meta["role"])
+        final |= meta["role"]=="assistant" and b"SOBOL_NATIVE_OK" in content
+        prompt |= meta["role"]=="user" and b"SOBOL_A1_FIXTURE" in content
+    if roles != {"user","assistant"} or not final or not prompt:
+        raise ValueError("missing completed native user or assistant message")
+    point = request(origin,bearer,{"op":"checkpoint","branch":"alt","root":"work","scope":"self","request":"transcript-point"})
+    request(origin,bearer,{"op":"fork","branch":"history","request":"transcript-fork","checkpoint":point["checkpoint"]})
+    inherited = messages(cut("history"))
+    if inherited.keys()!=source.keys() or any(e["refs"]!=source[k]["refs"] or e["origin"]!=source[k]["origin"]
+        or e["id"]==source[k]["id"] for k,e in inherited.items()):
+        raise ValueError("fork lost transcript identity or Git versions")
+    return {"nativeVisibleRecords":len(source),"roles":sorted(roles),"exactGitBytes":True,"historicalPromptExcludedOnWire":True,
+            "checkpoint":point["checkpoint"],"forkedInstances":len(inherited),"ownerCliReplayMatched":True}
 
 def workers(cleanup, control, git_dir, data):
     original=cleanup.enter_context(worker_probe.isolated(data["sourceOrder"]))

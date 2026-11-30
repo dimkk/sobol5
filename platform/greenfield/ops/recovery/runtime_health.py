@@ -25,7 +25,7 @@ def port():
         return s.getsockname()[1]
 
 
-def config(root, state):
+def config(root, state, opencode=None):
     state.mkdir(mode=0o700, exist_ok=True)
     require(not state.is_symlink() and state.stat().st_uid == os.getuid() and state.stat().st_mode & 0o077 == 0,
             "service state must be a private owned directory")
@@ -37,7 +37,7 @@ def config(root, state):
     workspace.mkdir(mode=0o700, exist_ok=True)
     settings = userdata / "settings.json"
     body = canonical({"providerInstances": {"opencode": {"driver":"opencode", "enabled":True,
-                      "config":{"binaryPath":str(root / "bin/opencode")}}}})
+                      "config":{"binaryPath":str(opencode or root / "bin/opencode")}}}})
     try:
         fd = os.open(settings, os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_WRONLY, 0o600)
     except FileExistsError:
@@ -61,9 +61,13 @@ def t3_args(root, home, project, listen):
             "--port", str(listen), "--base-dir", str(home), "--no-browser", "--log-level", "warn", str(project)]
 
 
-def serve(root, state, listen):
-    home, project, env = config(root, state)
+def serve(root, state, listen, opencode=None, bootstrap_fd=None):
+    home, project, env = config(root, state, opencode)
     argv = t3_args(root, home, project, listen)
+    if bootstrap_fd is not None:
+        require(bootstrap_fd > 2, "invalid bootstrap descriptor")
+        os.set_inheritable(bootstrap_fd, True)
+        argv[-1:-1] = ["--bootstrap-fd", str(bootstrap_fd)]
     os.chdir(project)
     os.execve(argv[0], argv, env)
 

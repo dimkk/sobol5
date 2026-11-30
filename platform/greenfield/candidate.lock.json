@@ -84,11 +84,19 @@
           "sha256": "6326873d376c72ca14597ba0e0a032716ef6fd320745cdaadb904a52d90b40f4"
         },
         {
+          "path": "patches/t3/0008d-continuous-scope-seal.patch",
+          "sha256": "5e98881614ac22be5192340c72ba9dad624940a3190129d3a2f7a822dbd516a6"
+        },
+        {
           "path": "patches/t3/0009-local-inference.patch",
           "sha256": "df8bf2fb9feedaeb2ac6764cb71663e932c921a999cb299dd14b3d996b075a04"
+        },
+        {
+          "path": "patches/t3/0010-native-visible-transcript.patch",
+          "sha256": "ac82ffe2537afc83c704d5d048dae6071d3e7c0380b5eb947f657f227aa89eb6"
         }
       ],
-      "patchedTree": "e85d901e1d668c2e15d2a4d97c41b04e7505cb5d"
+      "patchedTree": "56270a859a61cfaa0c02f62b91e45ad327e4bb7e"
     },
     "opencode": {
       "url": "https://github.com/anomalyco/opencode.git",
