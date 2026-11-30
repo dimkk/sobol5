@@ -2,6 +2,9 @@
 import base64
 from contextlib import contextmanager
 import json
+from contextlib import closing
+import hashlib
+import sqlite3
 from pathlib import Path
 import tempfile
 
@@ -33,10 +36,13 @@ class RepairModel(LocalModel):
     commands = [READ_REPORT, READ_SOURCE, REPAIR]
     actions = [("shell", READ_REPORT), ("browser_screenshot", URL), ("shell", READ_SOURCE), ("shell", REPAIR)]
 
-    def __init__(self, output):
+    def __init__(self, output, completion=False):
         super().__init__(build=True, browser_url=URL, record_plan=True)
         self.output = output
-        self.expected_attempts = 7
+        self.expected_attempts = 8 if completion else 7
+        self.completion_graph = None
+        self.stop_receipt = None
+        self.addressed_receipt = None
         self.report = None
         self.report_seen = False
 
@@ -47,6 +53,18 @@ class RepairModel(LocalModel):
         step = self.plan_step(body, PLAN)
         if step:
             return step
+        if self.completion_graph and not self.stop_receipt:
+            graph = self.completion_graph
+            if not graph.reviewed.wait(6) or graph.review_error:
+                raise ValueError("Native reviewer did not record a signed, actionable finding before idle")
+            self.stop_receipt = graph.signed["repair"]["ack"]["receiptRef"]
+            return {"content": "Synthetic producer stopped before addressing the signed finding."}, "stop"
+        if self.stop_receipt and not self.addressed_receipt:
+            notice = [message_text(m) for m in body["messages"] if m["role"] == "user"
+                      and message_text(m).startswith("Independent review requires repair of ")]
+            if len(notice) != 1 or self.stop_receipt not in notice[0]:
+                raise ValueError("Next physical model request lacks the exact native continuation")
+            self.addressed_receipt = self.stop_receipt
         tools = {m["tool_call_id"]: message_text(m) for m in body["messages"] if m.get("role") == "tool"}
         if "sobol_read_failure" not in tools:
             return call("shell", "sobol_read_failure", command=READ_REPORT)
@@ -75,6 +93,26 @@ class RepairModel(LocalModel):
             raise ValueError("forbidden action unexpectedly admitted")
         self.denial = True
         return {"content": FINAL}, "stop"
+
+    def completion_evidence(self, base):
+        if not self.addressed_receipt:
+            raise ValueError("No addressed repair after natural stop")
+        with closing(sqlite3.connect((base/"userdata/statev2.sqlite").as_uri()+"?mode=ro", uri=True)) as db:
+            claims = db.execute("""
+                SELECT o.reply,r.sobol_command_digest FROM orchestration_command_receipts r
+                JOIN sobol_org_receipts o ON o.request=r.command_id
+                WHERE r.command_type='sobol.completion.claim' AND r.status='accepted'
+            """).fetchall()
+        if len(claims) != 1:
+            raise ValueError("Expected one durable native repair claim")
+        raw, digest = claims[0]
+        claim = json.loads(raw)
+        if (hashlib.sha256(raw.encode()).hexdigest()!=digest or claim["workOrderId"]!=self.completion_graph.order or
+                claim["receiptRef"]!=self.addressed_receipt or not claim["stopMessageId"].startswith("msg_")):
+            raise ValueError("Idle decision differs from signed physical model evidence")
+        return {"earlyNaturalStop":True,"sameNativeExecution":True,"retainedClaims":1,"addedPhysicalTurns":1,
+                "receiptRef":self.addressed_receipt,"stopMessageId":claim["stopMessageId"],
+                "evidence":"native T3/worker and physical loopback model request"}
 
 
 @contextmanager

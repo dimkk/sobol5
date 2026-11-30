@@ -80,6 +80,7 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/source/opencode/packages/core"
           bun test test/sobol-guard.test.ts test/sobol-model-attempt.test.ts test/sobol-plan.test.ts test/sobol-line-edit.test.ts
+          bun test test/session-runner.test.ts -t "Sobol uses one native idle continuation"
           bun check -b --no-script --threads=2 -p tsconfig.tests.json
   native:
     outputs:
@@ -179,7 +180,7 @@ jobs:
           export PATH="$tools/node-linux-x64/bin:$tools/@pnpm/exe.linux-x64:$tools/@oven/bun-linux-x64/bin:$tools/.bin:$PATH"
           python3 platform/greenfield/native-smoke/run.py --t3 "$output/source/t3" --opencode "$output/source/opencode" \
             --t3-bundle --opencode-bin "$output/source/opencode/packages/cli/dist/cli-linux-x64/bin/opencode" \
-            --graph-product --repair-output "$RUNNER_TEMP/tally" --receipt "$output/native-a2-repair.json"
+            --completion-profile --graph-product --repair-output "$RUNNER_TEMP/tally" --receipt "$output/native-a2-repair.json"
       - name: Run two delegated sibling orders against the same compiled T3 writer
         id: siblings
         if: ${{ !cancelled() && steps.prerequisites.outputs.qualified_build == 'true' }}

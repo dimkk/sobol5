@@ -18,6 +18,12 @@ class GrantTest(unittest.TestCase):
             with patch.dict("os.environ",{"SOBOL_LOCAL_MODEL":LOCAL_MODEL}):
                 cpu={**intent,"providerInstanceId":"new-cpu"}
                 self.assertEqual(issue(store,LOCAL_MODEL,cpu)["model"],LOCAL_MODEL)
+            completion = {**intent, "providerInstanceId": "scoped-completion", "completionEnabled": True}
+            with self.assertRaisesRegex(ValueError, "explicit plan"):
+                issue(store, "inert", completion)
+            issue(store, "inert", {**completion, "planEnabled": True})
+            with self.assertRaisesRegex(ValueError, "explicit plan"):
+                issue(store, "inert", {**completion, "planEnabled": True, "completionEnabled": False})
             response=issue(store,"inert",intent)
             data=store/(identity("fresh")+".json")
             original=data.read_bytes()

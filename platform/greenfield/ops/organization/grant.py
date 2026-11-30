@@ -30,7 +30,7 @@ def issue(directory, model, intent, receipt=None, *, home_delivery=None):
     protected(directory,directory=True)
     required = {"workOrderId", "providerInstanceId", "generation", "commandId", "threadId", "workerId",
                 "criteriaDigest", "artifactDigest", "maxModelAttempts", "fixtureUrl", "allowedCommands"}
-    optional = {"browserUrl", "planEnabled", "visibleTranscript"}
+    optional = {"browserUrl", "planEnabled", "visibleTranscript", "completionEnabled"}
     if not isinstance(intent, dict) or not required <= intent.keys() <= required | optional:
         raise ValueError("fresh intent has missing or unknown fields")
     def matches(key, pattern):
@@ -49,6 +49,8 @@ def issue(directory, model, intent, receipt=None, *, home_delivery=None):
             or not all(matches(k, r"[0-9a-f]{64}") for k in ("criteriaDigest", "artifactDigest", "workerId"))
             or intent.get("planEnabled", True) is not True or intent.get("visibleTranscript", True) is not True):
         raise ValueError("invalid worker, command list or budget")
+    if "completionEnabled" in intent and (intent["completionEnabled"] is not True or intent.get("planEnabled") is not True):
+        raise ValueError("completion requires explicit plan and completion grants")
     for key, suffix in (("fixtureUrl", "/v1/chat/completions"), ("browserUrl", "/")):
         if key in intent and (not matches(key, r"http://127\.0\.0\.1:[1-9][0-9]{0,4}" + suffix)
                               or not urlsplit(intent[key]).port):

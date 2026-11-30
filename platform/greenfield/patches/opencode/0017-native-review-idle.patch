@@ -1,0 +1,273 @@
+diff --git a/packages/core/src/plugin/sobol-completion.ts b/packages/core/src/plugin/sobol-completion.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..a4b149b88ea6f5e7d9fe2faa77b24a9e0b89a77f
+--- /dev/null
++++ b/packages/core/src/plugin/sobol-completion.ts
+@@ -0,0 +1,103 @@
++import { createHash } from "node:crypto"
++import type { SessionDomain, SessionIdle } from "@opencode/plugin/effect/session"
++import { SessionMessage } from "@opencode/schema/session-message"
++import { Cause, Effect } from "effect"
++import { enabled, sendControl } from "./sobol-plan.js"
++
++type Session = Pick<SessionDomain, "context" | "synthetic">
++const digestRef = (value: unknown): value is string => typeof value === "string" && /^sha256:[a-f0-9]{64}$/.test(value)
++
++export function installCompletion(session: Pick<SessionDomain, "context" | "synthetic" | "hook">) {
++  return enabled() && process.env.SOBOL_COMPLETION_PROFILE === "1"
++    ? session.hook("experimental.idle", (event) => completionIdle(session, event))
++    : Effect.void
++}
++
++export function completionIdle(session: Session, event: SessionIdle) {
++  return Effect.gen(function* () {
++    if (event.background.length) return
++    const messages = yield* session.context({ sessionID: event.sessionID })
++    const stop = messages.at(-1)
++    if (
++      stop?.type !== "assistant" ||
++      stop.agent !== "build" ||
++      stop.finish !== "stop" ||
++      stop.error ||
++      !stop.time.completed
++    )
++      return
++    const turnPrompt = messages.findLast(
++      (m) => m.type === "user" && m.id.startsWith("msg_t3_turn_" + event.sessionID + ":"),
++    )?.id
++    const workOrderId = process.env.SOBOL_WORK_ORDER_ID
++    const generation = Number(process.env.SOBOL_GENERATION)
++    if (!workOrderId || !Number.isSafeInteger(generation) || generation < 1) return
++    const { status, data } = yield* Effect.tryPromise((signal) =>
++      sendControl(
++        {
++          kind: "completion.claim",
++          workOrderId,
++          generation,
++          sessionID: event.sessionID,
++          stopMessageId: stop.id,
++          turnPrompt,
++        },
++        signal,
++      ),
++    )
++    if (
++      status !== 200 ||
++      data.allowed !== true ||
++      data.sessionID !== event.sessionID ||
++      data.workOrderId !== workOrderId ||
++      data.generation !== generation ||
++      data.disposition !== "repair"
++    )
++      return
++    const repair = data.repair
++    if (typeof repair !== "object" || repair === null || Array.isArray(repair)) return
++    const r = repair as Record<string, unknown>
++    if (
++      !digestRef(r.receiptRef) ||
++      !digestRef(r.artifactRef) ||
++      !digestRef(r.criteriaRef) ||
++      !digestRef(r.planRef) ||
++      typeof r.planRevision !== "number" ||
++      !Number.isSafeInteger(r.planRevision) ||
++      r.planRevision < 1
++    )
++      return
++    const id = createHash("sha256")
++      .update(JSON.stringify([workOrderId, generation, event.sessionID, r.receiptRef]))
++      .digest("hex")
++    // No wake or new goal. The active native drain reads its own inbox after all idle hooks return.
++    yield* session.synthetic({
++      sessionID: event.sessionID,
++      id: SessionMessage.ID.make("msg_sobol_review_" + id),
++      resume: false,
++      text:
++        "Independent review requires repair of " +
++        r.artifactRef +
++        " under plan revision " +
++        r.planRevision +
++        ". Read the signed findings in the current work-order snapshot (" +
++        r.receiptRef +
++        "), address the failed criteria and verify the changed result.",
++      description: "Apply a verified review finding",
++      metadata: {
++        source: "sobol.signed-repair",
++        receiptRef: r.receiptRef,
++        artifactRef: r.artifactRef,
++        criteriaRef: r.criteriaRef,
++        planRef: r.planRef,
++        planRevision: r.planRevision,
++      },
++    })
++  }).pipe(
++    Effect.catchCause((cause) =>
++      Cause.hasInterruptsOnly(cause)
++        ? Effect.interrupt
++        : Effect.logWarning("Sobol completion check unavailable; preserving the partial result"),
++    ),
++  )
++}
+diff --git a/packages/core/src/plugin/sobol-plan.ts b/packages/core/src/plugin/sobol-plan.ts
+index 883eb92c7d0e6d7502d5bc45ca7bc43aaf8c6346..976865e862782b17d118bb1465ea2c70e1186d86 100644
+--- a/packages/core/src/plugin/sobol-plan.ts
++++ b/packages/core/src/plugin/sobol-plan.ts
+@@ -75,7 +75,7 @@ function identity(sessionID: string, contextKey: string): Identity {
+   return { sessionID, contextKey, workOrderId, generation }
+ }
+ 
+-async function send(body: Record<string, unknown>, signal: AbortSignal) {
++export async function sendControl(body: Record<string, unknown>, signal: AbortSignal) {
+   const url = process.env.SOBOL_T3_ADMIT_URL ?? ""
+   const token = process.env.SOBOL_WORKER_TOKEN ?? ""
+   if (!/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}\/api\/sobol\/v1\/admit$/.test(url) || !/^[a-f0-9]{64}$/.test(token))
+@@ -102,7 +102,7 @@ const revision = (value: unknown): value is number =>
+ 
+ async function capture(sessionID: string, contextKey: string, signal: AbortSignal, turnPrompt?:string): Promise<Snapshot> {
+   const who = identity(sessionID, contextKey)
+-  const { status, data } = await send({ kind: "plan.capture", turnPrompt, ...who }, signal)
++  const { status, data } = await sendControl({ kind: "plan.capture", turnPrompt, ...who }, signal)
+   const { planRevision, planRef, criteriaRef, artifactRef } = data
+   const plan = data.plan === null ? null : canonical(data.plan)
+   if (
+@@ -184,7 +184,7 @@ async function save(snapshot: Snapshot, id: string, plan: Plan, signal: AbortSig
+   const invocationId = hash(JSON.stringify([sessionID, contextKey, id]))
+   const digest = planDigest(plan)
+   const command = { sessionID, contextKey, workOrderId, generation, turnPrompt:snapshot.turnPrompt, invocationId, expectedRevision, digest, plan }
+-  const check = ({ status, data }: Awaited<ReturnType<typeof send>>): Outcome => {
++  const check = ({ status, data }: Awaited<ReturnType<typeof sendControl>>): Outcome => {
+     if (status === 409 && data.allowed === false && data.error === "stale_plan" && revision(data.planRevision))
+       return { type: "stale", revision: data.planRevision }
+     if ([401, 403].includes(status)) return { type: "denied" }
+@@ -201,10 +201,10 @@ async function save(snapshot: Snapshot, id: string, plan: Plan, signal: AbortSig
+     return { type: "ack", revision: expectedRevision + 1, ref: "sha256:" + digest }
+   }
+   try {
+-    return check(await send({ kind: "plan.record", ...command }, signal))
++    return check(await sendControl({ kind: "plan.record", ...command }, signal))
+   } catch {
+     // A timeout or malformed ACK can follow a successful commit. Only reconcile the identical durable command.
+-    const receipt = check(await send({ kind: "plan.receipt", ...command }, signal))
++    const receipt = check(await sendControl({ kind: "plan.receipt", ...command }, signal))
+     if (receipt.type !== "ack") throw new Error("Plan acknowledgement unavailable")
+     return receipt
+   }
+diff --git a/packages/core/src/plugin/sobol-worker.ts b/packages/core/src/plugin/sobol-worker.ts
+index 704217839239d6d0b37c597b1125783be0eee66c..fa0b3c5278d394a0fe015217a9b11d70b07201b2 100644
+--- a/packages/core/src/plugin/sobol-worker.ts
++++ b/packages/core/src/plugin/sobol-worker.ts
+@@ -12,6 +12,7 @@ import { Environment } from "../environment/index.js"
+ import { McpClient } from "../mcp/client.js"
+ import { SobolToolTurn } from "../session/sobol-turn.js"
+ import * as SobolPlan from "./sobol-plan.js"
++import { installCompletion } from "./sobol-completion.js"
+ 
+ const runFile = promisify(execFile)
+ const Input = Schema.Struct({ command: Schema.String })
+@@ -105,6 +106,7 @@ export const Plugin = define({
+       (process.env.SOBOL_LOCAL_MODEL === "qwen3-vl-4b-instruct-q4km" && process.env.SOBOL_SCOPED_LINE_EDIT === "1" && process.env.SOBOL_ORG_GRANTS_DIR === undefined)
+     const names = [...(scopedEdit ? ["replaceLine"] : []), "shell", "browser_screenshot", ...(planEnabled ? ["recordPlan"] : [])]
+     if (planEnabled) yield* ctx.session.hook("context", SobolPlan.onContext)
++    yield* installCompletion(ctx.session)
+     yield* ctx.tool.hook("execute.before", (event) =>
+       event.info && event.tool === event.info.name && known.has(event.info) && !event.codemode
+         ? Effect.void
+diff --git a/packages/core/test/session-runner.test.ts b/packages/core/test/session-runner.test.ts
+index 45fcae55187634225eeaee2fa28820d42f6420b2..e76ba89d0c31ca7172baed7ca55c0e54ef80f457 100644
+--- a/packages/core/test/session-runner.test.ts
++++ b/packages/core/test/session-runner.test.ts
+@@ -100,6 +100,7 @@ import {
+   Tracer,
+ } from "effect"
+ import { TestClock } from "effect/testing"
++import { installCompletion } from "../src/plugin/sobol-completion.js"
+ import { and, asc, desc, eq, sql } from "drizzle-orm"
+ import { testEffect } from "./lib/effect"
+ import { promptLocationNode } from "./fixture/prompt-location"
+@@ -1243,6 +1244,87 @@ describe("SessionRunnerLLM", () => {
+     expect(s.requests[0]?.messages.at(-1)?.content).toEqual([Message.text("EDITED"), Message.text("Start")])
+   })
+ 
++  scenario(
++    "Sobol uses one native idle continuation for an addressed repair and keeps other stops partial",
++    function* (s) {
++      const calls: Array<Record<string, unknown>> = []
++      const ref = (char: string) => "sha256:" + char.repeat(64)
++      const verdict = {
++        receiptRef: ref("a"),
++        artifactRef: ref("b"),
++        criteriaRef: ref("c"),
++        planRef: ref("d"),
++        planRevision: 1,
++        observed: "Synthetic failed criterion",
++      }
++      const statuses = ["repair", "partial", "accepted", "partial"]
++      const server = Bun.serve({
++        hostname: "127.0.0.1",
++        port: 0,
++        async fetch(request) {
++          const command = (await request.json()) as Record<string, unknown>
++          if (
++            new URL(request.url).pathname !== "/api/sobol/v1/admit" ||
++            command.kind !== "completion.claim" ||
++            request.headers.get("authorization") !== "Bearer " + "f".repeat(64)
++          )
++            return new Response(null, { status: 403 })
++          calls.push(command)
++          return Response.json({ ...command, allowed: true, disposition: statuses.shift(), repair: verdict })
++        },
++      })
++      const env = {
++        SOBOL_PLAN_PROFILE: "1",
++        SOBOL_COMPLETION_PROFILE: "1",
++        SOBOL_WORK_ORDER_ID: "fixture-order",
++        SOBOL_GENERATION: "1",
++        SOBOL_T3_ADMIT_URL: "http://127.0.0.1:" + server.port + "/api/sobol/v1/admit",
++        SOBOL_WORKER_TOKEN: "f".repeat(64),
++      }
++      const old = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]))
++      try {
++        yield* s.llm.push(TestLLM.text("Done", "first-unassisted-stop"))
++        yield* s.runPrompt("Start")
++        expect(s.requests).toHaveLength(1)
++        Object.assign(process.env, env)
++        const hooks = yield* PluginHooks.Service
++        yield* installCompletion({
++          hook: (name, fn) => hooks.register("session", name, fn),
++          context: ({ sessionID }) => s.session.context(sessionID),
++          synthetic: (input) => s.session.synthetic(input),
++        })
++        yield* s.llm.push(TestLLM.text("Done", "premature-stop"), TestLLM.text("Checked the repair", "repair-stop"))
++        yield* s.runPrompt("Continue this order")
++        expect(s.requests).toHaveLength(3)
++        const addressed = s.requests[2]?.messages.at(-1)
++        expect(addressed?.role).toBe("user")
++        expect(JSON.stringify(addressed?.content)).toContain(verdict.receiptRef)
++        expect(JSON.stringify(addressed?.content)).toContain(verdict.artifactRef)
++        yield* s.llm.push(TestLLM.text("Accepted", "accepted-stop"), TestLLM.text("Remaining work", "partial-stop"))
++        yield* s.runPrompt("Inspect result")
++        yield* s.runPrompt("Inspect unresolved work")
++        const history = yield* s.context
++        const notices = history.filter((m) => m.type === "synthetic" && m.metadata?.source === "sobol.signed-repair")
++        expect(notices).toHaveLength(1)
++        expect(notices[0]?.id).toMatch(/^msg_sobol_review_[a-f0-9]{64}$/)
++        expect(calls.map((c) => c.stopMessageId)).toEqual(
++          history
++            .filter((m) => m.type === "assistant")
++            .slice(1)
++            .map((m) => m.id),
++        )
++        expect(statuses).toHaveLength(0)
++        expect(s.requests).toHaveLength(5)
++      } finally {
++        for (const [k, v] of Object.entries(old)) {
++          if (v === undefined) delete process.env[k]
++          else process.env[k] = v
++        }
++        server.stop(true)
++      }
++    },
++  )
++
+   for (const resume of [false, true]) {
+     scenario(
+       `continues instead of going idle when a session idle hook admits input (resume: ${resume})`,
