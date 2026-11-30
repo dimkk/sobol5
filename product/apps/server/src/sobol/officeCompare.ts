@@ -1,3 +1,4 @@
+import {compareOfficeMetrics} from "./officeCompareMetrics.ts";
 import type {SobolInput, SobolOutput} from "@t3tools/contracts/sobol-office";
 import {authorize, contains, fail, hash, keyOf, OfficeFault, rows, type Actor, type Scope} from "./officeAuthority.ts";
 import {graphAtCut} from "./officeBranches.ts";
@@ -103,8 +104,6 @@ function* ancestry(actor:Actor, organization:string, start:Point) {
   }
   return observed;
 }
-const noMetrics=(at:number):Comparison["leftMetrics"]=>({spent:null,reserved:null,tokens:null,elapsedMs:null,
-  coverage:"unavailable",measuredThroughCommitSeq:at});
 export function* compareOffice(actor:Actor, scope:Scope, args:Request["args"]) {
   const left=yield* fixedSide(actor,scope.organizationId,args.left);
   const right=yield* fixedSide(actor,scope.organizationId,args.right);
@@ -112,9 +111,8 @@ export function* compareOffice(actor:Actor, scope:Scope, args:Request["args"]) {
   let ancestor:Point|null=null;
   for(const [id,l] of ls){const r=rs.get(id);if(r){ancestor=l.commitSeq<=r.commitSeq?l:r;break;}}
   const leftContext=context(left),rightContext=context(right);
+  const metrics=yield* compareOfficeMetrics(actor,left,right,ancestor,args.dimensions.some(d=>d==="cost"||d==="performance"));
   return {leftReadPoint:left.positioned,rightReadPoint:right.positioned,items:compareEntities(left,right,args.dimensions),
-    commonAncestorReadPoint:ancestor,commonAncestorMetrics:noMetrics(ancestor?.commitSeq??0),
-    leftMetrics:noMetrics(left.positioned.commitSeq),rightMetrics:noMetrics(right.positioned.commitSeq),
-    leftIncrementalMetrics:noMetrics(left.positioned.commitSeq),rightIncrementalMetrics:noMetrics(right.positioned.commitSeq),
+    commonAncestorReadPoint:ancestor,...metrics,
     leftContext,rightContext,comparability:comparability(leftContext,rightContext)} satisfies Comparison;
 }

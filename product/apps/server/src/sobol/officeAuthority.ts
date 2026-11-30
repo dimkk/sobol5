@@ -56,7 +56,23 @@ export function contains(graph:Graph,root:string|null,subject:string|null){
   }
   return false;
 }
+function classForPermission(permission:string):string|null {
+  if(permission.endsWith(":read"))return "read";
+  if(permission==="sobol:work:write"||permission==="sobol:structure:write")return "produce";
+  if(permission==="sobol:work:delegate")return "delegate";
+  if(permission==="sobol:acceptance:request")return "request_review";
+  return null;
+}
+export function* boundPermission(actor:Actor,permission:string):Program<void>{
+  if(!actor.workOrder)return;
+  const [table]=yield* rows("SELECT 1 FROM sqlite_schema WHERE name='sobol_control_delegate_bounds'");
+  if(!table)return;
+  const [bound]=yield* rows("SELECT classes FROM sobol_control_delegate_bounds WHERE work=?",actor.workOrder);
+  if(bound && !JSON.parse(String(bound.classes)).includes(classForPermission(permission)))
+    fail("FORBIDDEN","Delegated native work does not admit this action class.");
+}
 export function* authorize(actor:Actor,branch:OrgRow,scope:Scope,permission:string,g:Graph):Program<void>{
+  yield* boundPermission(actor,permission);
   if(!actor.write && !permission.endsWith(":read"))fail("FORBIDDEN","The native session is read-only.");
   if(scope.organizationId!==branch.org)fail("FORBIDDEN","Scope is unavailable.");
   if(actor.owner && actor.principal===branch.creator){keyOf(g,scope.rootId);return;}

@@ -167,7 +167,7 @@ export async function readBranches(
     more = false;
   const seen = new Set<string>();
   while (active()) {
-    const page = checked(
+    const page:Extract<SobolOutput<"branches.list">,{data:unknown}> = checked(
       await call("branches.list", { scope, readPoint, args: {}, page: { limit: 200, cursor } }),
     );
     if (!active()) throw Error("Scope changed");

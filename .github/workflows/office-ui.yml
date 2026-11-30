@@ -36,3 +36,6 @@ jobs:
       - name: Build the native T3 web workspace
         working-directory: product
         run: pnpm --filter @t3tools/web build
+      - name: Typecheck the production web workspace
+        working-directory: product
+        run: pnpm --filter @t3tools/web exec effect-tsgo tsrs --noEmit

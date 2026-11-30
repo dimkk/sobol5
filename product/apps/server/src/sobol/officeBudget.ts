@@ -25,7 +25,7 @@ function calc(a:Amount,b:Amount,coefficient:1|-1):Amount{
   return {money:a.money?{currency:a.money.currency,minorUnits:z.money!}:null,tokens:z.tokens,wallTimeMs:z.wallTimeMs};
 }
 const free=(a:Account)=>calc(calc(a.limit,a.reserved,-1),a.spent,-1);
-function accounts(g:Graph):Account[]{
+export function officeAccounts(g:Graph):Account[]{
   const result:Account[]=[];
   for(const e of g.nodes.values()){
     if(e.kind!=="budget"||e.state!=="funded"||!e.text?.startsWith('{"officeBudget":'))continue;
@@ -38,7 +38,7 @@ function* put(g:Graph,a:Account){
   return yield* recordOfficeBudget(g,a.key,a.subject,JSON.stringify({officeBudget:a}));
 }
 function account(g:Graph,id:string,scope:Scope){
-  const a=accounts(g).find(v=>instanceId(g.namespace,v.key)===id);
+  const a=officeAccounts(g).find(v=>instanceId(g.namespace,v.key)===id);
   const root=keyOf(g,scope.rootId);
   if(!a || (scope.extent==="self"?root!==a.subject:!contains(g,root,a.subject)))fail("FORBIDDEN","Budget account is unavailable in this scope.");
   return a;
@@ -47,10 +47,10 @@ function positive(a:Amount){return dimensions.some(k=>(numbers(a)[k]??0)>0);}
 export function* officeBudgetReady(g:Graph,scope:Scope):Program<boolean>{
   const key=keyOf(g,scope.rootId);
   const root=key??[...g.nodes.values()].find(e=>e.parent===null)?.key??null;
-  return accounts(g).some(a=>contains(g,a.subject,root)&&positive(free(a)));
+  return officeAccounts(g).some(a=>contains(g,a.subject,root)&&positive(free(a)));
 }
 export function budgetGroups(g:Graph,scope:Scope,cut:number){
-  const k=keyOf(g,scope.rootId),current=accounts(g).filter(a=>scope.extent==="self"?a.subject===k:contains(g,k,a.subject));
+  const k=keyOf(g,scope.rootId),current=officeAccounts(g).filter(a=>scope.extent==="self"?a.subject===k:contains(g,k,a.subject));
   const metrics=(a:Account)=>({spent:a.spent.money,reserved:a.reserved.money,tokens:a.spent.tokens,elapsedMs:a.spent.wallTimeMs,
     coverage:"partial",measuredThroughCommitSeq:cut});
   const groups=current.map(a=>({subjectId:instanceId(g.namespace,a.subject),metrics:metrics(a),limit:a.limit}));
@@ -61,7 +61,7 @@ export function budgetGroups(g:Graph,scope:Scope,cut:number){
   const spent=current.reduce((sum,a)=>calc(sum,a.spent,1),none(dim)),reserved=current.reduce((sum,a)=>calc(sum,a.reserved,1),none(dim));
   return {groups,total:{spent:spent.money,reserved:reserved.money,tokens:spent.tokens,elapsedMs:spent.wallTimeMs,coverage:"partial",measuredThroughCommitSeq:cut}};
 }
-export function* transferBudget(actor:Actor,g:Graph,scope:Scope,args:SobolInput<"budget.allocate">["args"]|SobolInput<"budget.adjust">["args"],policy:number):Program<Change>{
+export function* transferBudget(actor:Actor,g:Graph,scope:Scope,args:SobolInput<"budget.allocate">["args"]|SobolInput<"budget.adjust">["args"],policy:number,delegation?:{parent:string;child:string}):Program<Change>{
   const target=args.targetScope;
   if(target.organizationId!==scope.organizationId)fail("FORBIDDEN","Funding cannot cross organizations.");
   yield* publishNative(target.branchId);
@@ -69,7 +69,7 @@ export function* transferBudget(actor:Actor,g:Graph,scope:Scope,args:SobolInput<
   if(!branch)fail("FORBIDDEN","Target scope is unavailable.");
   const dest=g.branch===target.branchId?g:yield* historicalOrgGraph(target.branchId);
   const adjust="targetBudgetId" in args;
-  yield* authorize(actor,branch,target,adjust?"sobol:budget:adjust":"sobol:budget:allocate",dest);
+  if(!delegation)yield* authorize(actor,branch,target,adjust?"sobol:budget:adjust":"sobol:budget:allocate",dest);
   if(args.targetExpected.policyRevision!==policy)fail("POLICY_CHANGED","Target policy changed.");
   if(args.targetExpected.activationGeneration!==branch.generation)fail("GENERATION_CHANGED","Target generation changed.");
   if(args.targetExpected.branchRevision!==dest.at)fail("STALE_REVISION","Target branch advanced.");
@@ -77,7 +77,11 @@ export function* transferBudget(actor:Actor,g:Graph,scope:Scope,args:SobolInput<
   if(src.revision!==args.sourceBudgetRevision)fail("STALE_REVISION","Source budget advanced.");
   const subject=keyOf(dest,target.rootId)??[...dest.nodes.values()].find(e=>e.parent===null)?.key;
   if(!subject)fail("SCOPE_MISMATCH","Target scope has no canonical root.");
-  if(g.branch===dest.branch&&!contains(g,src.subject,subject))fail("SCOPE_MISMATCH","Funding must follow the scoped source relationship.");
+  if(g.branch===dest.branch&&!contains(g,src.subject,subject)){
+    const [native]=delegation?yield* rows("SELECT 1 FROM sobol_delegation_grants WHERE work_order=? AND parent_order=? AND state='active'",
+      instanceId(g.namespace,subject),instanceId(g.namespace,src.subject)):[];
+    if(!native||delegation?.parent!==src.subject||delegation.child!==subject)fail("SCOPE_MISMATCH","Funding must follow the scoped source relationship.");
+  }
   if(g.branch!==dest.branch){
     const [lineage]=yield* rows(`WITH RECURSIVE path(branch) AS (
       SELECT ? UNION SELECT p.branch FROM path JOIN sobol_org_branches b ON b.branch=path.branch JOIN sobol_org_points p ON p.digest=b.base
@@ -101,7 +105,7 @@ export function* transferBudget(actor:Actor,g:Graph,scope:Scope,args:SobolInput<
     src.limit=calc(calc(sourceFree,src.spent,1),src.reserved,1);
     dst.limit=args.newLimit;dst.revision++;
   }else{
-    if(accounts(dest).some(a=>a.subject===subject))fail("INVALID_ARGUMENT","Target already has an active account; adjust its existing allocation.");
+    if(officeAccounts(dest).some(a=>a.subject===subject))fail("INVALID_ARGUMENT","Target already has an active account; adjust its existing allocation.");
     if(!positive(args.amount))fail("INVALID_ARGUMENT","Allocation is empty.");
     calc(free(src),args.amount,-1);src.limit=calc(src.limit,args.amount,-1);
     dst={...src,key:randomUUID(),subject,source:args.sourceBudgetId,revision:1,branch:dest.branch,limit:args.amount,
@@ -162,7 +166,7 @@ export function* openOfficeBudget(sessionId:string,cmd:unknown):Program<unknown>
   if(cmd.expected.activationGeneration!==b.generation)fail("GENERATION_CHANGED","Opening generation advanced.");
   const subject=keyOf(g,scope.rootId)??[...g.nodes.values()].find(e=>e.parent===null)?.key;
   if(!subject)fail("NOT_FOUND","Missing canonical scope root.");
-  if(accounts(g).some(a=>a.subject===subject))fail("INVALID_ARGUMENT","An opening account already exists for this subject.");
+  if(officeAccounts(g).some(a=>a.subject===subject))fail("INVALID_ARGUMENT","An opening account already exists for this subject.");
   const a:Account={key:randomUUID(),subject,source:null,revision:1,currency:cmd.amount.money?.currency??null,
     limit:cmd.amount,reserved:none(cmd.amount),spent:none(cmd.amount),inputRate:cmd.tariff.inputTokenMinorUnits,
     outputRate:cmd.tariff.outputTokenMinorUnits,branch:g.branch};
@@ -198,7 +202,7 @@ export function* chargeOfficeAttempt(workOrderId:string,attempt:string,action:"r
   if(g.nodes.get(key)?.kind!=="order")fail("BINDING_STALE","Work order is unavailable.");
   const [charge]=yield* rows("SELECT * FROM sobol_control_charges WHERE attempt=?",attempt);
   let a:Account|undefined;
-  const wallets=accounts(g);
+  const wallets=officeAccounts(g);
   if(action==="reserve"){
     if(charge)fail("IDEMPOTENCY_CONFLICT","Physical attempt already reserved.");
     let subject:string|null=key;

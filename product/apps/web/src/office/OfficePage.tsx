@@ -255,7 +255,7 @@ function Board({
   const [speed, setSpeed] = useState(1),
     [playing, setPlaying] = useState(false),
     playList = useRef<number[]>([]);
-  useEffect(() => watchOffice(
+  useEffect(() => watchOffice<Page>(
     (previous,active)=>loadPage(call,scope,location.cut,limit,previous,active,branchLimit),
     officeObserver(environmentId,scope),
     next=>{
@@ -541,6 +541,7 @@ function Board({
               </div>
               {available.includes("attention.list") && (
                 <LiveAttention
+                  expected={expected} mayDecide={available.includes("decision.record")} onReceipt={record}
                   observedThrough={page.observedThrough}
                   key={page.capabilities.grantEpoch}
                   scope={scope}

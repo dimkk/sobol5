@@ -36,7 +36,6 @@ export function* visibleBranches(actor: Actor, scope: Scope, current: OrgRow, cu
     WHERE b.org=? ORDER BY b.branch`, cut, scope.organizationId);
   const result: BranchSummary[] = [];
   for (const candidate of candidates) {
-    if (filter !== undefined && candidate.parent_branch !== filter) continue;
     if (scope.rootId !== null && candidate.branch !== current.branch) continue;
     const branchId = String(candidate.branch);
     const graph = yield* historicalOrgGraph(branchId, Number(candidate.cut_rev));
@@ -50,12 +49,26 @@ export function* visibleBranches(actor: Actor, scope: Scope, current: OrgRow, cu
         throw error;
       }
     }
-    const source = candidate.descriptor ? JSON.parse(String(candidate.descriptor)) as Descriptor : null;
+    let source = candidate.descriptor ? JSON.parse(String(candidate.descriptor)) as Descriptor : null;
+    if (source) {
+      const [parent] = yield* rows("SELECT * FROM sobol_control_branches WHERE branch=? AND org=?",
+        source.scope.branchId, scope.organizationId);
+      if (!parent) fail("HISTORY_UNAVAILABLE","The branch lineage has no retained parent.");
+      try {
+        yield* authorize(actor,parent,source.scope,"sobol:history:read",yield* historicalOrgGraph(source.scope.branchId));
+        yield* authorize(actor,parent,source.scope,"sobol:history:read",
+          yield* historicalOrgGraph(source.scope.branchId,source.readPoint.branchRevision));
+      } catch(error) {
+        if (!(error instanceof OfficeFault && ["FORBIDDEN","NOT_FOUND"].includes(error.code))) throw error;
+        source=null;
+      }
+    }
+    if (filter !== undefined && (!source || source.scope.branchId !== filter)) continue;
     result.push({
       id: branchId, name:String(candidate.name), organizationId:scope.organizationId,
-      parentBranchId:candidate.parent_branch ? String(candidate.parent_branch) : null,
+      parentBranchId:source?.scope.branchId ?? null,
       sourceCheckpoint:source ? {id:source.id, digest:source.digest} : null,
-      sourceReadPoint:source?.readPoint ?? null, continuation:candidate.continuation as BranchSummary["continuation"],
+      sourceReadPoint:source?.readPoint ?? null, continuation:source ? candidate.continuation as BranchSummary["continuation"] : null,
       executionState:[...graph.fences.values()].some(f => f.root === null) ? "paused" : "unavailable",
       activationGeneration:Number(candidate.cut_generation), policyRevision:livePolicy ?? Number(candidate.cut_policy),
     });
@@ -81,7 +94,7 @@ export function* checkpointRoots(actor:Actor, scope:Scope, request:PointInput, b
   return [...refs.values()];
 }
 
-function requirePortable(entities: FrozenEntity[], verified: ReadonlySet<string>) {
+export function requirePortable(entities: FrozenEntity[], verified: ReadonlySet<string>) {
   for (const entity of entities) {
     if (entity.refs.some(ref => !verified.has(refKey(ref)))) {
       fail("ASSET_CLOSURE_INCOMPLETE", "A referenced Git object has no verified content closure.");

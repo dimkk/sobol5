@@ -283,7 +283,7 @@ function inherited(e: Entity): Entity {
   }
   return state === undefined ? e : { ...e, state };
 }
-function parsedSnapshot(input: unknown): Snapshot {
+export function parsedSnapshot(input: unknown): Snapshot {
   const s = obj(input);
   fields(s, [
     "format",
@@ -921,8 +921,12 @@ function* save(
   input: Entity,
   externalOrigin = false,
   revoking = false,
+  verifiedPublication = false,
 ) {
   const known = g.nodes.get(input.key);
+  if (/^p\.[a-f0-9]{38}$/.test(input.key) && !verifiedPublication &&
+        (input.state === "published" || known?.state === "published"))
+    fail("immutable verified publication");
   const origin =
     known?.origin ??
     (externalOrigin ? input.origin : instanceId(g.namespace, input.key));
@@ -979,8 +983,8 @@ export function officeEntityModel(g: Graph, key: string) {
 export function* authorOfficeDraft(graph: Graph, entity: Entity) {
   if ((entity.kind !== "order" && entity.kind !== "criteria") || graph.nodes.has(entity.key)
       || !entity.parent || entity.model || entity.state || entity.refs.length || entity.origin
-      || entity.links.some(link => link.rel !== "assigned" || link.external
-        || graph.nodes.get(link.to)?.kind !== "matryoshka"))
+      || entity.links.some(link => link.external ||
+        (link.rel==="assigned"?graph.nodes.get(link.to)?.kind!=="matryoshka":link.rel==="parent-order"?graph.nodes.get(link.to)?.kind!=="order":true)))
     fail("invalid new office draft");
   return yield* save(graph, parseEntity(entity), false, true);
 }
@@ -1169,6 +1173,43 @@ export function* retainOfficeDecision(
   const next = yield* graph(g.branch,entry.at);
   const updated = yield* save(next,parseEntity({...subject,state:settled,refs:witness.refs}),false,true);
   return {...entry,at:updated.at};
+}
+
+
+
+// A publication is a new fact in the target. Its only Git payload is the selected
+// result blob. Native links stay qualified to the source, including its verifier.
+export function* publishOfficeArtifact(
+  target: Graph, source: Graph, resultKey: string, decisionKey: string, targetParent: string | null,
+  provenance: {artifactDigest:string; acceptanceDigest:string; criteriaDigest:string; criteriaRevision:number; sourceCommitSeq:number},
+) {
+  const {item,decision,criteria,proof} = yield* acceptedBinding(source,resultKey,decisionKey);
+  if (proof.mode !== "verified" || !item.origin || !decision.origin || !criteria.origin)
+    fail("independent verified result required");
+  const data = item.refs.filter(ref=>ref.kind === "artifact");
+  if (data.length !== 1) fail("ambiguous result content");
+  if (target.branch === source.branch) fail("transfer requires distinct branches");
+  const collision = target.nodes.get(resultKey);
+  if (collision && (collision.origin !== item.origin || canonical(collision.refs)!==canonical(item.refs)))
+    fail("target result conflict");
+  let producer = item.parent ? source.nodes.get(item.parent) : undefined;
+  while (producer && producer.kind !== "order") producer = producer.parent ? source.nodes.get(producer.parent) : undefined;
+  if (!producer) fail("verified producer order is unavailable");
+  const key = "p." + digest([source.namespace,item.origin,targetParent]).slice(0,38);
+  const body = {format:"sobol.office.publication.v1",sourceBranch:source.branch,sourceNamespace:source.namespace,
+    sourceRevision:source.at,sourceOrigin:item.origin,sourceProducerWorkOrderId:instanceId(source.namespace,producer.key),
+    decisionOrigin:decision.origin,criteriaOrigin:criteria.origin,...provenance};
+  const projected:Entity = {key, kind:"artifact", parent:targetParent, refs:[data[0]!],links:[
+    {rel:"published-from",to:item.key,external:source.namespace},
+    {rel:"source-acceptance",to:decision.key,external:source.namespace},
+    {rel:"source-criteria",to:criteria.key,external:source.namespace},
+  ],state:"published",text:canonical(body)};
+  const current=target.nodes.get(key);
+  if (current) {
+    if (canonical({...projected,origin:current.origin})!==canonical(current)) fail("target result conflict");
+    return {at:target.at,key,id:instanceId(target.namespace,key),digest:digest(current)};
+  }
+  return yield* save(target,parseEntity(projected),false,true,true);
 }
 
 export function* recordParentAgreement(
@@ -1915,4 +1956,19 @@ export function orgTransaction(db: DatabaseSync, command: unknown): Reply {
     db.exec("ROLLBACK");
     throw error;
   }
+}
+
+/** An inert publication of an independently verified review. Native d.* identities
+ * already reject generic puts. A recorded verdict can arrive after execution pauses. */
+export function* recordOfficeReviewMarker(graph:Graph,producer:string,reviewer:string,decision:string,eventId:string,evidenceDigest:string,receiptOid:string,verdict:"accepted"|"rejected"){
+  const order=graph.nodes.get(producer),reviewOrder=graph.nodes.get(reviewer),signed=graph.nodes.get(decision);
+  if(order?.kind!=="order" || reviewOrder?.kind!=="order" || producer===reviewer ||
+    !signed?.refs.some(ref=>ref.kind==="evidence"&&ref.oid===receiptOid) ||
+    !/^sha256:[a-f0-9]{64}$/.test(evidenceDigest))fail("invalid independent review marker");
+  const key="d."+digest(["sobol.office.review.v1",order.origin,reviewOrder.origin,eventId,evidenceDigest]).slice(0,38);
+  if(graph.nodes.has(key))fail("review identity already exists");
+  return yield* save(graph,parseEntity({key,kind:"decision",parent:producer,
+    links:[{rel:"native-review",to:decision},{rel:"review-order",to:reviewer}],
+    refs:[{kind:"evidence",oid:receiptOid}],state:verdict,text:canonical({officeV1:{review:{id:eventId,digest:evidenceDigest}}})
+  }),false,true);
 }

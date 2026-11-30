@@ -1,7 +1,11 @@
+import {requestAcceptance,recordAcceptance} from "./officeAcceptance.ts";
+import {commitTransfer,type TransferProof} from "./officePortable.ts";
 import {recordOfficeDecision} from "./officeAttention.ts";
 import { configureOfficeBranch, type ModelCatalog } from "./officeModels.ts";
+import {delegateOffice} from "./officeDelegation.ts";
 import {transferBudget} from "./officeBudget.ts";
 import {editOffice,editOperations} from "./officeEdits.ts";
+import {transferOfficeResult} from "./officeTransfer.ts";
 import {publishNative} from "./officeNativeHistory.ts";
 import {createHash,randomUUID} from "node:crypto";
 import {parseSobolInput,parseSobolOutput,canonicalSobolIntent,sobolOperation,type SobolOperation,type SobolInput} from "@t3tools/contracts/sobol-office";
@@ -18,6 +22,8 @@ function classified(error:unknown):OfficeFault|null {
   if(error instanceof OfficeFault)return error;
   if(!(error instanceof Error))return null;
   switch(error.message) {
+    case "insufficient live parent escrow":return new OfficeFault("INSUFFICIENT_BUDGET","Parent native escrow is unavailable.");
+    case "child must belong to a subordinate instance":case "delegation action escalation":case "repair cannot delegate authority":return new OfficeFault("FORBIDDEN","Requested delegation exceeds native authority.");
     case "scope paused":case "nested scope paused":return new OfficeFault("PAUSED","The selected organizational scope is paused.");
     case "stale target revision":return new OfficeFault("STALE_REVISION","Branch revision changed.");
     case "cyclic hierarchy":case "missing parent":case "invalid new office draft":return new OfficeFault("INVALID_ARGUMENT","Invalid organization structure.");
@@ -48,6 +54,8 @@ function* bootstrap(actor:Actor,intent:Intent):Program<Change>{
     kind:"organization",id:org,key:org,digest:null,event:"entity.changed",phase:"paused"};
 }
 function* mutate(op:SobolOperation,intent:Intent,g:Graph,scope:Scope,actor:Actor,branch:OrgRow,catalog:ModelCatalog):Program<Change>{
+  if(op==="acceptance.request")return yield* requestAcceptance(g,scope,intent.args as SobolInput<"acceptance.request">["args"]);
+  if(op==="acceptance.record")return yield* recordAcceptance(actor,g,scope,intent.args as SobolInput<"acceptance.record">["args"]);
   if(op==="branch.configure")return yield* configureOfficeBranch(actor,branch,scope,g,intent.args as SobolInput<"branch.configure">["args"],catalog);
   if(op==="decision.record")return yield* recordOfficeDecision(g,scope,intent.args as SobolInput<"decision.record">["args"]);
   if(editOperations.has(op))return yield* editOffice(op,intent.args,g,scope);
@@ -65,8 +73,11 @@ function* mutate(op:SobolOperation,intent:Intent,g:Graph,scope:Scope,actor:Actor
       if(!contains(g,root,key)||g.nodes.get(key)?.kind!==kind)fail("FORBIDDEN","Referenced entity is unavailable.");
       return key;
     };
-    const parent=args.parentWorkOrderId?referenced(args.parentWorkOrderId,"order"):root??scope.organizationId;
+    const parentOrder=args.parentWorkOrderId?referenced(args.parentWorkOrderId,"order"):null;
     const assignee=args.assigneeId?referenced(args.assigneeId,"matryoshka"):null;
+    const roots=[...g.nodes.values()].filter(entity=>entity.parent===null);
+    const parent=assignee??parentOrder??root??(roots.length===1?roots[0]!.key:null);
+    if (!parent) fail("SCOPE_MISMATCH","Choose an explicit parent within this scope.");
     const order=randomUUID(),criteria=randomUUID(),orderId=instanceId(g.namespace,order);
     let criteriaRef;
     if(args.criteria.kind==="draft"){
@@ -79,7 +90,7 @@ function* mutate(op:SobolOperation,intent:Intent,g:Graph,scope:Scope,actor:Actor
         fail("CRITERIA_CHANGED","Criteria reference has no matching retained version.");
       criteriaRef={...args.criteria.ref,id:observed.id};
     }
-    const result=yield* authorOfficeDraft(g,{key:order,kind:"order",parent,links:assignee?[{rel:"assigned",to:assignee}]:[],refs:[],
+    const result=yield* authorOfficeDraft(g,{key:order,kind:"order",parent,links:[...(assignee?[{rel:"assigned",to:assignee}]:[]),...(parentOrder?[{rel:"parent-order",to:parentOrder}]:[])],refs:[],
       text:JSON.stringify({officeV1:{title:args.title,description:args.description,priority:args.priority,
         assigneeId:args.assigneeId,parentWorkOrderId:args.parentWorkOrderId,criteriaRef}})});
     let rev=result.at;
@@ -98,7 +109,7 @@ function validated(op:SobolOperation,payload:unknown){
   if(Buffer.byteLength(JSON.stringify(result))>65536)fail("PAYLOAD_TOO_LARGE","Response exceeds transport byte budget.");
   return result;
 }
-export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unknown,catalog:ModelCatalog=new Map(),verifiedRoots:ReadonlySet<string>=new Set()):Program<unknown>{
+export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unknown,catalog:ModelCatalog=new Map(),verifiedRoots:ReadonlySet<string>=new Set(),transferProof?:TransferProof):Program<unknown>{
   const spec=sobolOperation(op);
   if(!spec)fail("INVALID_ARGUMENT","Unknown operation.");
   const parsed=parseSobolInput(op,input),intent=parsed as unknown as Intent,scope=intent.scope;
@@ -136,11 +147,14 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
     if(current && intent.expected.branchRevision!==current.branchRevision)fail("STALE_REVISION","Branch revision changed.");
     if(current && intent.expected.activationGeneration!==current.activationGeneration)fail("GENERATION_CHANGED","Activation generation changed.");
     if(!available.has(op))fail("UNSUPPORTED_CAPABILITY","No qualified handler for this operation.");
-    if(op==="budget.allocate"||op==="budget.adjust")
+    if(op==="workOrder.delegate")result=yield* delegateOffice(actor,g!,scope!,intent.args as SobolInput<"workOrder.delegate">["args"],policy);
+    else if(op==="budget.allocate"||op==="budget.adjust")
       result=yield* transferBudget(actor,g!,scope!,intent.args as SobolInput<"budget.allocate">["args"]|SobolInput<"budget.adjust">["args"],policy);
     else if (op === "organization.create") result = yield* bootstrap(actor,intent);
+    else if (op === "result.transfer") result = yield* transferOfficeResult(actor,parsed as SobolInput<"result.transfer">,g!,verifiedRoots);
     else if (op === "checkpoint.create") result = yield* createOfficePoint(actor,parsed as SobolInput<"checkpoint.create">,branch!,g!,operationId,recordedAt,verifiedRoots);
     else if (op === "branch.fork") result = yield* forkOfficePoint(actor,parsed as SobolInput<"branch.fork">,branch!,g!,operationId,verifiedRoots);
+    else if (op==="state.export" || op==="state.restore") result=yield* commitTransfer(actor,op,parsed,branch!,g!,operationId,transferProof);
     else result = yield* mutate(op,intent,g!,scope!,actor,branch!,catalog);
   }catch(e){
     const known=classified(e);if(!known)throw e;

@@ -8,8 +8,12 @@ import {test} from "node:test";
 import type {SobolOperation} from "@t3tools/contracts/sobol-office";
 import {orgSchema} from "./orgSchema.ts";
 import {nativeHistorySchema} from "./officeNativeHistory.ts";
+import {delegationProgram,delegationSchema} from "./delegation.ts";
+import {provisionDelegation} from "./officeDelegation.ts";
+import {officeDelegationSchema} from "./officeDelegationSchema.ts";
 import {officeBudgetSchema} from "./officeBudgetSchema.ts";
 import {chargeOfficeAttempt,openOfficeBudget} from "./officeBudget.ts";
+import {provisionProgram} from "./officeProvision.ts";
 import {officeSchema} from "./officeSchema.ts";
 import {officeProgram} from "./officeProgram.ts";
 import {type OfficeCaller} from "./officeAuthority.ts";
@@ -234,4 +238,70 @@ test("decisions consume only open scoped requests and retain historical deferral
     assert.deepEqual(call(db,owner,"decision.record",settle),settled);
     assert.equal(call(db,owner,"attention.list",live(scoped,{minimumSeverity:"critical"})).data.items.length,0);
   } finally { db.close(); }
+});
+
+test("revoking an issued scope invalidates a live and a historical grant",()=>{
+  const db=install();
+  try{
+    db.prepare("UPDATE auth_sessions SET subject=?,scopes=? WHERE session_id='paired'").run("mcp-client",'["orchestration:read","orchestration:operate"]');
+    const c=call(db,owner,"organization.create",create()),scope=c.resultRef.scope;
+    const req={op:"control.grant",requestId:randomUUID(),scope,expected:{policyRevision:1},
+      target:{sessionId:"paired"},permissions:["sobol:read","sobol:history:read"]};
+    const provision=(op:unknown)=>{
+      db.exec("BEGIN");try{const ret=runOrg(db,null,provisionProgram("owner",op));db.exec("COMMIT");return JSON.parse(JSON.stringify(ret));}
+      catch(e){db.exec("ROLLBACK");throw e;}
+    };
+    const grant=provision(req);
+    assert.deepEqual(provision(req),grant);
+    const asClient:OfficeCaller={channel:"mcp",sessionId:"paired"};
+    const first=call(db,asClient,"organization.get",{...live(scope),page:{limit:1}});
+    assert.equal(first.page.hasMore,true);
+    provision({...req,op:"control.revoke",requestId:randomUUID(),expected:{policyRevision:grant.policyRevision}});
+    assert.throws(()=>call(db,asClient,"organization.get",{...live(scope),page:{limit:1,cursor:first.page.nextCursor}}),/Permission is unavailable/);
+    assert.throws(()=>call(db,asClient,"organization.get",{scope,readPoint:{mode:"at",branchId:scope.branchId,commitSeq:c.commitSeq},args:{}}),/Permission is unavailable/);
+  }finally{db.close();}
+});
+
+test("delegated action classes and child funding narrow the existing D1 escrow atomically",()=>{
+  const db=install();
+  try{
+    db.exec("CREATE TABLE sobol_model_attempts(work_order_id TEXT,attempt_id TEXT PRIMARY KEY,state TEXT,generation INTEGER);CREATE TABLE sobol_tool_reservations(work_order_id TEXT,invocation_id TEXT PRIMARY KEY,action_digest TEXT,generation INTEGER)");
+    for(const statement of [...delegationSchema,...officeDelegationSchema])db.exec(statement);
+    const native=<T>(p:Parameters<typeof runOrg<T>>[2]):T=>{
+      db.exec("BEGIN IMMEDIATE");try{const value=runOrg<T>(db,null,p);db.exec("COMMIT");return value;}catch(e){db.exec("ROLLBACK");throw e;}
+    };
+    const c=call(db,owner,"organization.create",create()),scope=c.resultRef.scope;
+    const advisor=call(db,owner,"organization.get",live(scope)).data.advisorId;
+    const cas=()=>{const b=call(db,owner,"branches.list",live(scope));return {branchRevision:b.readPoint.branchRevision,
+      activationGeneration:b.data.items[0].activationGeneration,policyRevision:b.data.items[0].policyRevision};};
+    const worker=call(db,owner,"structure.change",{requestId:randomUUID(),scope,expected:cas(),args:{action:"create_matryoshka",
+      parentId:advisor,name:"Researcher",definitionRef:{id:"research",digest:"sha256:"+"2".repeat(64)}}}).resultRef.id;
+    const d=draft(scope,cas().branchRevision);
+    const parent=call(db,owner,"workOrder.create",{...d,args:{...d.args,assigneeId:advisor}}).resultRef.id;
+    const parentKey=Buffer.from(parent.split(".").at(-1),"base64url").toString();
+    const pScope={...scope,rootId:parent};
+    const amount={money:{minorUnits:100,currency:"XTS"},tokens:100,wallTimeMs:null};
+    native(openOfficeBudget("owner",{op:"control.fund",scope:pScope,requestId:randomUUID(),expected:cas(),
+      authorizationRef:{id:"parent-escrow",digest:"sha256:"+"e".repeat(64)},amount,tariff:{inputTokenMinorUnits:1,outputTokenMinorUnits:1}}));
+    orgTransaction(db,{op:"resume",branch:scope.branchId,scope:"subtree",root:null,request:"owner-live",expected:cas().branchRevision});
+    const action="a".repeat(64);
+    native(delegationProgram({op:"delegation.fund",branch:scope.branchId,request:"owner-native-root",expected:cas().branchRevision,
+      order:parentKey,units:4,actions:[action]}));
+    native(provisionDelegation("owner",{op:"control.delegationProfile",branchId:scope.branchId,requestId:randomUUID(),
+      expectedPolicyRevision:1,parentWorkOrderId:parent,attemptUnits:2,actionClasses:{read:[],produce:[action]}}));
+    const criteriaRef=call(db,owner,"workOrders.list",live(scope)).data.items[0].criteriaRef;
+    const args={parentWorkOrderId:parent,assigneeId:worker,title:"Inspect result",description:"Read only",criteriaRef,
+      bounds:{targetScope:{...scope,rootId:worker},budget:{money:{currency:"XTS",minorUnits:30},tokens:30,wallTimeMs:null},allowedActionClasses:["read"]}};
+    const req={scope,requestId:randomUUID(),expected:cas(),args};
+    const delegated=call(db,owner,"workOrder.delegate",req);
+    assert.equal(delegated.status,"succeeded");assert.deepEqual(call(db,ownerMcp,"workOrder.delegate",req),delegated);
+    const child=delegated.resultRef.id;
+    const row=db.prepare("SELECT units,actions,parent_order FROM sobol_delegation_grants WHERE work_order=?").get(child);
+    assert.equal(row?.units,2);assert.equal(row?.actions,"[]");assert.equal(row?.parent_order,parent);
+    assert.equal(call(db,owner,"workOrders.list",live(scope)).data.items.find((w:{id:string})=>w.id===child).parentWorkOrderId,parent);
+    const refused=call(db,owner,"workOrder.delegate",{...req,requestId:randomUUID(),expected:cas(),
+      args:{...args,bounds:{...args.bounds,allowedActionClasses:["request_review"]}}});
+    assert.equal(refused.error.code,"FORBIDDEN");
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sobol_delegation_grants WHERE parent_order=?").get(parent)?.n,1);
+  }finally{db.close();}
 });

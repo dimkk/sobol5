@@ -92,6 +92,8 @@ const labels: Record<string, string> = {
   organizationId: "Организация",
   commitSeq: "Номер фиксации",
   mode: "Режим",
+  rationale:"Обоснование",
+  evidenceRefs:"Подтверждения",
   strategyRef: "Версия инструкции или навыка",
   sourceBudgetId: "Бюджет источника",
   sourceBudgetRevision: "Ревизия бюджета",

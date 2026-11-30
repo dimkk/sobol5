@@ -34,7 +34,7 @@ def receive(browser):
 
 
 @contextlib.contextmanager
-def owner_browser(args, origin, credential):
+def owner_browser(args, origin, credential, *, bootstrap_only=False, restored=None):
     node = args.kit.resolve() / "generation/bin/node"
     script = Path(__file__).with_name("installed_office.mjs")
     child = subprocess.Popen([node, script, args.playwright_root, args.chromium,
@@ -42,7 +42,7 @@ def owner_browser(args, origin, credential):
                              text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              start_new_session=True)
     try:
-        send(child, {"origin": origin, "bootstrap": credential})
+        send(child, {"origin": origin, "bootstrap": credential, "bootstrapOnly": bootstrap_only, "restored": restored})
         yield child
     finally:
         import runtime_health
@@ -166,7 +166,7 @@ def qualify_fork(args, origin, mcp, owner, http, session_id, scope, work, draft,
             "remappedEntities": len(mapped), "lostReplyRecovered": True, "freshGrantRequired": True}
 
 
-def qualify(args, origin, bootstrap, session_id, mcp, catalog, specs, crash_and_restart):
+def qualify(args, origin, bootstrap, session_id, mcp, catalog, specs, crash_and_restart, state):
     required = {row["mcpName"] for row in specs}
     if len(specs) != 36 or len(required) != 36 or sum(row["kind"] == "query" for row in specs) != 15:
         raise ValueError("unrecognized frozen Handoff 2 operations")
@@ -192,7 +192,7 @@ def qualify(args, origin, bootstrap, session_id, mcp, catalog, specs, crash_and_
         live = {"scope": scope, "args": {}, "readPoint": {"mode": "live"}}
         assert_denied(mcp, name("organization.get"), live, "FORBIDDEN")
         ops = ("organization.get", "workOrders.list", "branches.list", "workOrder.create",
-               "operation.get", "events.read", "checkpoint.create", "branch.fork", "compare")
+               "operation.get", "events.read", "checkpoint.create", "branch.fork", "compare", "state.export")
         permissions = sorted({by_op[op]["neededPermission"] for op in ops})
         owner = administrative_token(origin, bootstrap, http)
         grant = change_grant(origin, owner, http, session_id, scope, 1, "control.grant", permissions)
@@ -252,6 +252,13 @@ def qualify(args, origin, bootstrap, session_id, mcp, catalog, specs, crash_and_
         owner = administrative_token(origin, bootstrap, http)
         fork = qualify_fork(args, origin, mcp, owner, http, session_id, scope, work, draft, specs, read)
         args.verified.append(fork)
+        if args.transport_out:
+            from handoff_host import create_export
+            exported = create_export(args, origin, mcp, state, scope, name, read, crash_and_restart)
+            args.verified.append(exported)
+            mcp = Mcp(origin, mcp.token)
+            mcp.initialize()
+            owner = administrative_token(origin, bootstrap, http)
         latest = read("branches.list", scope)
         final_policy = next(b for b in latest["data"]["items"] if b["id"] == scope["branchId"])["policyRevision"]
         revoke = change_grant(origin, owner, http, session_id, scope, final_policy, "control.revoke", permissions)
@@ -260,4 +267,5 @@ def qualify(args, origin, bootstrap, session_id, mcp, catalog, specs, crash_and_
             "catalog": sorted(required), "created": created, "grantCommitSeq": grant["commitSeq"],
             "work": {k: draft[k] for k in ("requestId", "operationId", "intentDigest", "commitSeq", "branchRevision")},
             "historicalCut": observed["fixedCut"], "sigkillReceiptRecovered": True, "fork": fork, "paused": paused, "revokedAt": revoke["commitSeq"],
-            "forcedWebGlLossReachedTable": initial["forcedWebGlLossReachedTable"]}
+            "forcedWebGlLossReachedTable": initial["forcedWebGlLossReachedTable"],
+            "hostExport": exported if args.transport_out else None}

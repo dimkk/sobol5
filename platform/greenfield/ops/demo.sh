@@ -83,7 +83,7 @@ for tool, pin in json.load(open(sys.argv[1]))["toolchain"].items():
 PY
 t3="$source_dir/t3"
 oc="$source_dir/opencode"
-run_stage install-t3 in_dir "$t3" pnpm --filter 't3...' --filter '@t3tools/web...' install --frozen-lockfile --reporter=append-only
+run_stage install-t3 in_dir "$t3" pnpm --filter 't3...' --filter '@t3tools/web...' --filter '@t3tools/scripts...' install --frozen-lockfile --reporter=append-only
 run_stage build-native-opencode python3 "$ops/build-native-opencode.py" "$source_dir" "$package/candidate.lock.json" "$output/native-opencode.json"
 run_stage install-opencode in_dir "$oc" bun install --frozen-lockfile
 if [[ $mode == full ]]; then

@@ -267,7 +267,25 @@ def closure(roots, algorithm, reader):
     return found
 
 
-def pack(checkpoint, repository, destination):
+def validate_origin(origin, snapshot):
+    keys = {"authority", "organizationId", "branchId", "namespace", "commitSeq", "branchRevision",
+            "checkpointId", "checkpointDigest", "nativeDigest"}
+    require(isinstance(origin, dict) and origin.keys() == keys, "invalid Office source provenance")
+    for key in ("authority", "namespace"):
+        require(isinstance(origin[key], str) and re.fullmatch(r"[a-f0-9]{32}", origin[key]), "invalid source identity")
+    for key in ("organizationId", "branchId", "checkpointId"):
+        require(isinstance(origin[key], str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,191}", origin[key]),
+                "invalid source identifier")
+    for key in ("branchRevision", "commitSeq"):
+        require(type(origin[key]) is int and 0 <= origin[key] <= 2**53 - 1, "invalid source position")
+    require(isinstance(origin["checkpointDigest"], str) and re.fullmatch(r"sha256:[0-9a-f]{64}", origin["checkpointDigest"]),
+            "invalid public checkpoint digest")
+    require(origin["nativeDigest"] == snapshot["digest"] and origin["branchId"] == snapshot["source"] and
+            origin["namespace"] == snapshot["sourceId"] and origin["branchRevision"] == snapshot["at"],
+            "source provenance differs from retained checkpoint")
+
+
+def pack(checkpoint, repository, destination, office_origin=None):
     snapshot = decode(limited(checkpoint, MAX_SNAPSHOT))
     roots = validate_snapshot(snapshot)
     repo = Git(repository)
@@ -275,8 +293,11 @@ def pack(checkpoint, repository, destination):
         objects = closure(roots, repo.algorithm, read)
     records = [{"oid": oid, "type": kind, "base64": base64.b64encode(data).decode("ascii")}
                for oid, (kind, data) in sorted(objects.items())]
-    raw = canonical({"format": FORMAT, "gitObjectFormat": repo.algorithm,
-                     "snapshot": snapshot, "objects": records})
+    doc = {"format": FORMAT, "gitObjectFormat": repo.algorithm, "snapshot": snapshot, "objects": records}
+    if office_origin is not None:
+        validate_origin(office_origin, snapshot)
+        doc.update(format="sobol.portable.v1", officeOrigin=office_origin)
+    raw = canonical(doc)
     require(len(raw) <= MAX_WIRE, "bundle exceeds byte limit")
     # Protect source versions against ordinary Git GC as soon as the portable
     # checkpoint is issued. The pins are in a dedicated namespace outside heads.
@@ -286,15 +307,20 @@ def pack(checkpoint, repository, destination):
             "objectCount": len(objects), "bytes": len(raw)}
 
 
-def unpack(bundle, expected, repository, destination):
+def unpack(bundle, expected, repository, destination, require_office=False):
     require(isinstance(expected, str) and OID_RE["sha256"].fullmatch(expected), "expected trusted bundle SHA-256")
     raw = limited(bundle, MAX_WIRE)
     require(sha(raw) == expected, "wrong bundle digest")
     doc = decode(raw)
-    require(isinstance(doc, dict) and set(doc) == {"format", "gitObjectFormat", "snapshot", "objects"}
-            and doc["format"] == FORMAT, "unsupported bundle format")
+    require(isinstance(doc, dict), "unsupported bundle format")
+    base = {"format", "gitObjectFormat", "snapshot", "objects"}
+    office = doc.get("format") == "sobol.portable.v1"
+    require((office and set(doc) == base | {"officeOrigin"}) or
+            (not require_office and set(doc) == base and doc.get("format") == FORMAT), "unsupported bundle format")
     snapshot = doc["snapshot"]
     roots = validate_snapshot(snapshot)
+    if office:
+        validate_origin(doc["officeOrigin"], snapshot)
     snapshot_bytes = canonical(snapshot)
     require(len(snapshot_bytes) <= MAX_SNAPSHOT, "checkpoint exceeds byte limit")
     repo = Git(repository)
@@ -322,7 +348,8 @@ def unpack(bundle, expected, repository, destination):
     repo.store(objects)
     repo.pin(snapshot["digest"], roots)
     publish(destination, snapshot_bytes)
-    return {"bundleSha256": expected, "checkpointDigest": snapshot["digest"], "objectCount": len(objects)}
+    return {"bundleSha256": expected, "checkpointDigest": snapshot["digest"], "objectCount": len(objects),
+            **({"officeOrigin": doc["officeOrigin"]} if office else {})}
 
 
 def read_token(fd):
@@ -390,6 +417,68 @@ def restore_native(args):
     return receipt
 
 
+
+def office_store(directory):
+    store = Path(directory)
+    require(store.is_absolute(), "absolute Office manifest store required")
+    info = store.lstat()
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077,
+            "Office manifest store must be private and owned")
+    return store
+
+
+def manifest_name(expected):
+    require(isinstance(expected, str) and OID_RE["sha256"].fullmatch(expected), "expected manifest SHA-256")
+    return "manifest-" + expected
+
+
+def receiver_ticket(store, expected, scope_json):
+    scope = decode(scope_json.encode())
+    require(isinstance(scope, dict) and set(scope) == {"organizationId", "branchId", "rootId", "extent"},
+            "invalid receiver scope")
+    ident = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,191}")
+    for key in ("organizationId", "branchId", "rootId"):
+        require((key == "rootId" and scope[key] is None) or
+                (isinstance(scope[key], str) and ident.fullmatch(scope[key])), "invalid scope ID")
+    require(scope["extent"] in ("self", "subtree"), "invalid scope extent")
+    ticket = canonical({"format": "sobol.office.receiver.v1", "bundleSha256": expected, "scope": scope})
+    return store / ("received-" + sha(ticket) + ".json"), ticket
+
+
+def store_export(args):
+    store = office_store(args.store)
+    with tempfile.TemporaryDirectory(dir=store) as tmp:
+        stage = Path(tmp) / "export.json"
+        receipt = pack(args.checkpoint, args.git_repo, stage, decode(args.origin.encode()))
+        publish(store / (manifest_name(receipt["bundleSha256"]) + ".json"), limited(stage, MAX_WIRE))
+        return receipt
+
+
+def store_receive(args):
+    store = office_store(args.store)
+    name = manifest_name(args.expected_sha256)
+    ticket, content = receiver_ticket(store, args.expected_sha256, args.scope)
+    with tempfile.TemporaryDirectory(dir=store) as tmp:
+        # Stage immutable bytes before issuing the recipient's scoped receipt.
+        raw = limited(args.bundle, MAX_WIRE)
+        require(sha(raw) == args.expected_sha256, "wrong received bundle digest")
+        stage = Path(tmp) / "received.json"
+        publish(stage, raw)
+        receipt = unpack(stage, args.expected_sha256, args.git_repo, Path(tmp) / "verified.json", require_office=True)
+        publish(store / (name + ".json"), raw)
+        publish(ticket, content)
+        return {"manifestRef": {"id": name, "digest": "sha256:" + args.expected_sha256}, **receipt}
+
+
+def store_open(args):
+    store = office_store(args.store)
+    name = manifest_name(args.expected_sha256)
+    if args.received_scope is not None:
+        ticket, content = receiver_ticket(store, args.expected_sha256, args.received_scope)
+        require(limited(ticket, 4096) == content, "no matching recipient authorization")
+    return unpack(store / (name + ".json"), args.expected_sha256, args.git_repo, args.checkpoint, require_office=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     subs = parser.add_subparsers(dest="action", required=True)
@@ -419,9 +508,32 @@ def main():
         action.add_argument("--token-fd", type=int, help="descriptor carrying native T3 owner bearer")
         action.add_argument("--database", help="dedicated offline T3 fixture database")
         action.add_argument("--node", default="node", help="locked Node executable")
+    export = subs.add_parser("store-export", help="stage a checked Office export in the private manifest store")
+    export.add_argument("checkpoint")
+    export.add_argument("git_repo")
+    export.add_argument("store")
+    export.add_argument("origin", help="native immutable Office source provenance as JSON")
+    receive = subs.add_parser("receive", help="verify an incoming bundle and approve it for the exact recipient scope")
+    receive.add_argument("bundle")
+    receive.add_argument("expected_sha256")
+    receive.add_argument("git_repo")
+    receive.add_argument("store")
+    receive.add_argument("scope", help="exact target scope as JSON")
+    verify = subs.add_parser("store-open", help="verify stored immutable bytes and their Git asset closure")
+    verify.add_argument("expected_sha256")
+    verify.add_argument("git_repo")
+    verify.add_argument("store")
+    verify.add_argument("checkpoint")
+    verify.add_argument("--received-scope")
     args = parser.parse_args()
     try:
-        if args.action == "pack":
+        if args.action == "store-export":
+            receipt = store_export(args)
+        elif args.action == "receive":
+            receipt = store_receive(args)
+        elif args.action == "store-open":
+            receipt = store_open(args)
+        elif args.action == "pack":
             receipt = pack(args.checkpoint, args.git_repo, args.bundle)
         elif args.action == "unpack":
             receipt = unpack(args.bundle, args.expected_sha256, args.git_repo, args.checkpoint)

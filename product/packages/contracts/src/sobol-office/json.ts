@@ -1,5 +1,6 @@
 export const SOBOL_BYTE_LIMIT = 65536;
 const encoder = new TextEncoder();
+const hasUnpairedSurrogate = (value: string) => /[\uD800-\uDFFF]/u.test(value);
 
 export class SobolContractError extends Error {
   readonly code: "SCHEMA_INVALID" | "INVALID_ARGUMENT" | "PAYLOAD_TOO_LARGE" | "READ_POINT_MISMATCH" | "SCOPE_MISMATCH" | "MANIFEST_INVALID";
@@ -27,7 +28,7 @@ export function canonical(value: unknown, native = false): string {
   function render(item: unknown): string {
     if (item === null || typeof item === "boolean") return JSON.stringify(item);
     if (typeof item === "string") {
-      if (!item.isWellFormed()) invalid("Unpaired surrogate");
+      if (hasUnpairedSurrogate(item)) invalid("Unpaired surrogate");
       return JSON.stringify(item);
     }
     if (typeof item === "number") {
@@ -44,7 +45,7 @@ export function canonical(value: unknown, native = false): string {
       if (proto !== Object.prototype && proto !== null) invalid("Expected a JSON object");
       const entries = Object.entries(item).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
       result = "{" + entries.map(([key, v]) => {
-        if (!key.isWellFormed() || (!native && /[^\x00-\x7F]/u.test(key))) invalid("Invalid JSON member name");
+        if (hasUnpairedSurrogate(key) || (!native && /[^\x00-\x7F]/u.test(key))) invalid("Invalid JSON member name");
         return JSON.stringify(key) + ":" + render(v);
       }).join(",") + "}";
     }
