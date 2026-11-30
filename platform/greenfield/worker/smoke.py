@@ -100,12 +100,15 @@ class MCP:
         return match[1]
 
     def screenshot(self):
+        started = time.monotonic()
         results = self.call("browser_take_screenshot", type="png", scale="css")
+        elapsed = round(time.monotonic() - started, 3)
         image = next(x for x in results if x["type"] == "image" and x["mimeType"] == "image/png")
         payload = base64.b64decode(image["data"], validate=True)
         if not payload.startswith(b"\x89PNG\r\n\x1a\n"):
             raise RuntimeError("MCP image payload is not a PNG")
-        return {"bytes": len(payload), "sha256": hashlib.sha256(payload).hexdigest()}
+        return {"bytes": len(payload), "sha256": hashlib.sha256(payload).hexdigest(),
+                "toolSeconds": elapsed}
 
 
 # Checks refer exclusively to synthetic sentinels and standard namespace metadata.
@@ -167,6 +170,8 @@ def main():
                 url = f"http://127.0.0.1:{port}/"
                 for browser in browsers:
                     browser.call("browser_navigate", url=url)
+                stats = json.loads(worker.engine("stats", "--no-stream", "--format", "json", ref).stdout)
+                results["memoryWithTwoBrowsers"] = stats[0]["mem_usage"]
                 ids = [b.observe(0, 0) for b in browsers]
                 assert ids[0] != ids[1], "browser storage is shared"
                 shot_before = browsers[0].screenshot()
