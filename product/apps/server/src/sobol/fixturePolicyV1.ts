@@ -10,3 +10,6 @@ export const validFixtureUrl = (url: unknown, approved: string): url is string =
   typeof url === "string" &&
   url === approved &&
   /^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}\/v1\/chat\/completions$/.test(url);
+
+// Historical migration consumers import the v1 profile from this module.
+export { fixtureModel, localModel, localRepairModel, pricingProfile, supportedFixtureModel } from "./legacyEngineeringSelection.ts";
