@@ -485,7 +485,8 @@ def _exercise(args, origin, bootstrap, session_id, mcp, specs, database, standar
         surface.prepare("S06",op,scope)
         return surface.invoke("S06",op,{**payload,"expected":branch_expected(read,scope)})
     ids, topology = seed_topology(fixture, scope, mcp, here, read,owner_write=structure_write,expected_actor=actor)
-    args.verified.append({"phase":"frozen-native-fixture-topology", **topology})
+    summary_keys=("commitSeq","members","dependencies","nativeMutations","fixtureDigest")
+    args.verified.append({"phase":"frozen-native-fixture-topology",**{key:topology[key] for key in summary_keys}})
     if fresh is not None:
         args.verified.append({"phase":"E2E-01.S06","scope":scope,"aliases":ids,"fixture":topology})
     seed=fresh.get("seed",4387) if fresh else 4387

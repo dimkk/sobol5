@@ -396,6 +396,7 @@ def terminal_channels(args,origin,secret,scope,cut,selected,surface,mcp,name,dat
             raise AssertionError("The fixed public order evidence lacks its real native journal entry")
     by_key={}
     births=[]
+    last_order_put={}
     for ordinal,(rev,kind,subject,digest,body) in enumerate(events,1):
         if rev!=ordinal: raise AssertionError("native historical revision gap")
         if kind=="put":
@@ -406,6 +407,10 @@ def terminal_channels(args,origin,secret,scope,cut,selected,surface,mcp,name,dat
                 births.append({"revision":rev,"id":native_id(subject),"key":subject,"originId":entity["origin"],
                     "kind":entity["kind"],"parentId":native_id(entity["parent"]),"body":body,"bodySha256":digest})
             by_key[subject]=entity
+            if entity["kind"]=="order":
+                last_order_put[subject]={"order":native_id(subject),"key":subject,"revision":rev,
+                                         "sha256":digest,"body":body}
+    assignments=sorted(last_order_put.values(),key=lambda row:row["revision"])
     native={native_id(k):[v["origin"],v["kind"],native_id(v["parent"])] for k,v in by_key.items()}
     if len(events)!=revision or {e["id"]:[e["originId"],e["kind"],e["parentId"]] for e in fixed["entities"]}!=native:
         raise AssertionError("three physical views differ from the original SQLite entity, origin or parent")
@@ -416,4 +421,4 @@ def terminal_channels(args,origin,secret,scope,cut,selected,surface,mcp,name,dat
         if value["request"]!=grant_input or not value["response"]["data"]["availableOperations"]:
             raise AssertionError("final unscoped or missing native capability observation")
     record=next(x for x in reversed(args.verified) if x.get("phase")=="E2E-01.S20")
-    record.update({"organization":fixed,"apiPages":api,"mcpPages":protocol,"office":office,"nativeEntities":native,"nativeBirths":births,"nativeOrderObservations":observed_states,"effectiveGrants":grants})
+    record.update({"organization":fixed,"apiPages":api,"mcpPages":protocol,"office":office,"nativeEntities":native,"nativeBirths":births,"nativeAssignments":assignments,"nativeOrderObservations":observed_states,"effectiveGrants":grants})
