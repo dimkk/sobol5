@@ -14,9 +14,9 @@ describe("canonical Office projection",()=>{
     expect(a.instances).toEqual(b.instances);
     expect(a.positions.map(p=>p.id).sort()).toEqual(input.map(e=>e.id).sort());
     expect(a.instances.length).toBeGreaterThan(count*9);
-    for(const [i,l] of a.positions.entries()) for(const r of a.positions.slice(i+1)){
-      expect(Math.abs(l.x-r.x)>=3.12 || Math.abs(l.z-r.z)>=2.64).toBe(true);
-    }
+    const overlap=a.positions.some((left,i)=>a.positions.slice(i+1).some(right=>
+      Math.abs(left.x-right.x)<3.12 && Math.abs(left.z-right.z)<2.64));
+    expect(overlap).toBe(false);
     if(count===10)expect(rooms(input.map(e=>e.id))[9]).not.toMatchObject({x:a.positions[0]!.x,z:a.positions[0]!.z});
   });
   it("preserves the full canonical path and stops at an unavailable parent",()=>{
