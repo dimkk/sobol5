@@ -32,9 +32,13 @@ console.log('SOBOL_BUILD_OK');
 
 
 def cli(*args, stdin=None, timeout=70):
-    return subprocess.run(["/usr/bin/python3", "-I", str(WORKER_DIR / "worker.py"), *args],
-                          env=worker.engine_env(), input=stdin, capture_output=True, text=True,
-                          timeout=timeout, check=True).stdout.strip()
+    result = subprocess.run(["/usr/bin/python3", "-I", str(WORKER_DIR / "worker.py"), *args],
+                            env=worker.engine_env(), input=stdin, capture_output=True, text=True, timeout=timeout)
+    if result.returncode:
+        # Controller is invoked with a fixed action, an empty credential environment, and fixture-only arguments.
+        problem = result.stderr.strip()[:360] if args[0] in {"start", "prepare", "retire"} else "observation failed"
+        raise ValueError(f"worker {args[0]} failed ({result.returncode}): {problem}")
+    return result.stdout.strip()
 
 
 @contextlib.contextmanager
