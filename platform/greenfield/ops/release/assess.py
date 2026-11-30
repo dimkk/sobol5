@@ -158,7 +158,7 @@ if __name__ == "__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("dossier",type=Path)
     p.add_argument("--manifest-sha256",required=True)
-    p.add_argument("--expect-profile",required=True,choices=["organization-fixture","controlled-migration"])
+    p.add_argument("--expect-profile",required=True,choices=sorted(json.loads(REGISTRY.read_bytes())["profiles"]))
     p.add_argument("--trust",required=True,type=Path)
     p.add_argument("--trust-sha256",required=True)
     args=p.parse_args()

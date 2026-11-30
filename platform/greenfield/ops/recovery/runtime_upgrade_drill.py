@@ -62,7 +62,7 @@ def failed_schema_trial(database, lock, store, artifacts, oid, payload, branch, 
             "gitArtifact":oid, "artifactSha256":hashlib.sha256(payload).hexdigest()}
 
 
-def drill(a, anchor_a, b, anchor_b):
+def drill(a, anchor_a, b, anchor_b, *, select_target=None):
     a, b = a.resolve(strict=True), b.resolve(strict=True)
     steps = []
     with tempfile.TemporaryDirectory(prefix="sobol-upgrade-") as tmp:
@@ -78,7 +78,8 @@ def drill(a, anchor_a, b, anchor_b):
         for index, (generation, anchor, other, next_anchor) in enumerate(((a,anchor_a,b,anchor_b),
                                                                            (b,anchor_b,a,anchor_a),
                                                                            (a,anchor_a,b,anchor_b))):
-            current = runtime_switch.select(home,generation,anchor,index)
+            select = select_target if index == 1 and select_target else runtime_switch.select
+            current = select(home,generation,anchor,index)
             listen = port()
             secret = secrets.token_hex(32)
             with contextlib.ExitStack() as stack:

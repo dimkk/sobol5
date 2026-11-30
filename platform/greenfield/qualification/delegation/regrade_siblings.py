@@ -108,6 +108,13 @@ def measure(bundle, native_digest, reviewer_digest):
     require(agree["order"]=="chief" and agree["orderId"]==d["parentOrderId"] and agree["branch"]==BRANCH
             and agree["agreement"]==entity["key"] and entity["parent"]=="chief" and entity["kind"]=="decision"
             and entity["state"]=="agreed", "incorrect parent decision")
+    stored={k:v for k,v in entity.items() if k not in ("id","parentId")}
+    require(all(link.get("external") is False and link.get("id") for link in entity["links"]),
+            "selected result link leaves the organization")
+    stored["links"]=[{k:v for k,v in link.items() if k not in ("id","external")} for link in entity["links"]]
+    key = "d."+freeze.sha(freeze.canonical(["parent-agreement",d["parentOrderId"]]))[:38]
+    require(entity["key"]==key and entity["parentId"]==d["parentOrderId"] and agree["events"]==[key]
+            and agree["agreementDigest"]==freeze.sha(freeze.canonical(stored)), "immutable parent decision differs")
     detail = json.loads(entity["text"])
     selected = {k:children[k]["decision"] for k in JOBS}
     command = detail["command"]

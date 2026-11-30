@@ -257,6 +257,7 @@ jobs:
             ${{ runner.temp }}/sobol-a1/native-org-parallel.json
             ${{ runner.temp }}/sobol-a1/release-fixture.json
             ${{ runner.temp }}/sobol-a1/offline-install.json
+            ${{ runner.temp }}/sobol-a1/routine-update.json
             ${{ runner.temp }}/sobol-a1/runtime-closure.json
             ${{ runner.temp }}/sobol-a1/negative-a1.json
             ${{ runner.temp }}/sobol-a1/build-inventory/
