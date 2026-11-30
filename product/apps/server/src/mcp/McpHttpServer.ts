@@ -15,6 +15,9 @@ import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
+import * as SqlClient from "effect/sql/SqlClient";
+import { sobolOperations, sobolResources, sobolTools } from "@t3tools/contracts/sobol-office";
+import { invokeSobolTool, readSobolResource } from "../sobol/officeMcp.ts";
 import * as Stream from "effect/Stream";
 import type * as Types from "effect/Types";
 import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
@@ -1603,6 +1606,35 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
     registrations,
   }).pipe(Layer.provide(layerMcpAuthMiddleware));
 
+export const layerSobolTools = Layer.effectDiscard(Effect.gen(function* () {
+  const server = yield* McpServer.McpServer;
+  const sql = yield* SqlClient.SqlClient;
+  const annotations = Context.empty();
+  for (const definition of sobolTools) {
+    const row = sobolOperations.find((item) => item.mcpName === definition.name);
+    if (!row) return yield* Effect.die(new Error("Unmapped Sobol tool " + definition.name));
+    yield* server.addTool({
+      tool: new McpSchema.Tool({
+        ...definition,
+        inputSchema: Schema.decodeUnknownSync(McpSchema.ToolJson)(definition.inputSchema),
+      }),
+      annotations,
+      handle: (payload) => invokeSobolTool(sql, row.operation, row.kind === "mutation", payload),
+    });
+  }
+  for (const family of sobolResources.families) {
+    yield* server.addResourceTemplate({
+      template: new McpSchema.ResourceTemplate({
+        name: "sobol_" + family.kind, uriTemplate: family.uriTemplate, mimeType: "application/json",
+      }),
+      routerPath: "sobol:://v1/" + family.kind + "/:descriptor",
+      completions: {},
+      annotations,
+      handle: (uri) => readSobolResource(sql, family.queryOperation, uri),
+    });
+  }
+}));
+
 /** Every tool the T3 MCP server advertises. AgentContextBudget.test.ts measures this set. */
 export const layerTools = Layer.mergeAll(
   layerPreviewToolkit,
@@ -1882,5 +1914,5 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 );
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents),
+  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents, layerSobolTools),
 );
