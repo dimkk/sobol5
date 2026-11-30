@@ -15,6 +15,22 @@ function writePrivate(home: string, name: string, value: unknown) {
   }
 }
 
+/** OpenCode applies this presentation to one existing, authenticated per-thread MCP registration. */
+export function officeMcpRegistration(
+  url: string,
+  credential: string,
+  managed: boolean,
+  codeMode: boolean,
+) {
+  return {
+    type: "remote" as const,
+    url,
+    headers: { Authorization: credential },
+    ...(managed ? { codemode: codeMode } : {}),
+    oauth: false as const,
+  };
+}
+
 export function installOfficeCatalog(home: string) {
   writePrivate(home, "office-tools.json", sobolTools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })));
 }

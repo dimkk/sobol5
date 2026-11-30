@@ -3,6 +3,9 @@ import { createHash, createPublicKey, verify } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import * as Schema from "effect/Schema";
+import { OpenCodeSettings } from "../../settings.ts";
+import { officeMcpRegistration } from "./sobolOfficeConnection.ts";
 import { newOfficePhysicalChannel } from "./officePhysicalSession.ts";
 
 test("owned process signs the exact funding class and requires the managed native handler", () => {
@@ -24,4 +27,21 @@ test("owned process signs the exact funding class and requires the managed nativ
     channel.bind("other");
     assert.throws(() => channel.bind("other",grant), /funding class changed/);
   } finally { channel.close(); }
+});
+
+
+test("stock Code Mode changes only the presentation of an issued worker MCP registration", () => {
+  const endpoint = "http://127.0.0.1:4400/mcp";
+  const credential = "test-only";
+  const ordinary = { type: "remote", url: endpoint, headers: { Authorization: credential }, oauth: false };
+  for (const requested of [false, true]) {
+    assert.deepEqual(officeMcpRegistration(endpoint, credential, false, requested), ordinary);
+    const selected = Schema.decodeSync(OpenCodeSettings)({ managedOfficeCodeMode: requested });
+    assert.deepEqual(officeMcpRegistration(endpoint, credential, true, selected.managedOfficeCodeMode === true), {
+      ...ordinary, codemode: requested,
+    });
+  }
+  const legacy = Schema.decodeSync(OpenCodeSettings)({});
+  assert.equal(officeMcpRegistration(endpoint, credential, true, legacy.managedOfficeCodeMode === true).codemode, false);
+  assert.throws(() => Schema.decodeUnknownSync(OpenCodeSettings)({ managedOfficeCodeMode: "true" }));
 });
