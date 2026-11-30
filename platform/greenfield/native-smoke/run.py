@@ -325,7 +325,8 @@ def check(args):
                 if repair:
                     require(model.report_seen, "original rejection missing from native turn")
                     worker_probe.cli("exec", *binding, "--", "test", "!", "-e", MARKER)
-                    model.proof = proof["repair"] = {"signedFailureInNativeRequest": True,
+                    model.proof = proof["repair"] = {"workOrderId": work, "generation": intent["generation"],
+                        "signedFailureInNativeRequest": True,
                         "scope": "one scripted loopback response path, real product and browsers",
                         "modelAuthoredRepairProven": False, "operatorInterventionsDuringTurn": 0}
                 return proof

@@ -13,10 +13,10 @@ python3 platform/greenfield/native-smoke/run.py \
   --repair-output "$output/tally" --receipt "$output/tally-native.json"
 ```
 
-A second machine can replay the result using the checkout, rootless Podman and the exported `tally/` directory. It needs no producer workspace, private verifier key or model endpoint. It independently signs both newly observed verdicts.
+A second machine can replay the result using the checkout, rootless Podman and the exported `tally/` directory together with the separate compiled-session receipt. It needs no producer workspace, private verifier key or model endpoint. It independently signs both newly observed verdicts.
 
 ```sh
-python3 platform/greenfield/production-repair/grader.py /path/to/tally /new/replay-receipts
+python3 platform/greenfield/production-repair/grader.py /path/to/tally /new/replay-receipts /path/to/tally-native.json
 python3 -m unittest discover -s platform/greenfield/production-repair -v
 ```
 

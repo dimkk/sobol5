@@ -122,9 +122,30 @@ def keys(path):
     return secret, public
 
 
-def replay(bundle, output):
+def check_native(manifest, native, before, after, lock):
+    repair = native.get("repair", {})
+    binding = native.get("binding", {})
+    if (native.get("status") != "PASS" or native.get("scope") != "native-a2-repair-turn"
+        or native.get("sources", {}).get("candidateLockSHA256") != lock
+        or native.get("executables", {}).get("t3", {}).get("type") != "node-bundle"
+        or native.get("executables", {}).get("opencode", {}).get("type") != "compiled-binary"
+        or manifest.get("format") != "sobol.repair-trial.v1" or manifest["before"] == manifest["after"]
+        or repair.get("workOrderId") != manifest["workOrderId"] or repair.get("generation") != 1
+        or repair.get("signedFailureInNativeRequest") is not True or not native.get("browserImageAtModelBoundary")
+        or not native.get("plan", {}).get("receiptAndEvent") or native["plan"].get("digest") != PLAN_DIGEST
+        or binding.get("criteria_digest") != freeze.sha(freeze.canonical(CRITERIA))
+        or binding.get("artifact_digest") != manifest["before"] or repair.get("acceptedArtifact") != manifest["after"]
+        or before != repair.get("before") or after != repair.get("after")
+        or before["binding"]["artifact"] != manifest["before"] or after["binding"]["artifact"] != manifest["after"]):
+        raise ValueError("bundle differs from the separate compiled-native receipt or checked-out source lock")
+
+
+def replay(bundle, output, native_path):
     import tempfile
     manifest = json.loads((bundle / "manifest.json").read_bytes())
+    before, after = [json.loads((bundle / (name + ".json")).read_bytes())["body"] for name in ("before", "after")]
+    check_native(manifest, json.loads(native_path.read_bytes()), before, after,
+                 freeze.sha((PACKAGE / "candidate.lock.json").read_bytes()))
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory() as private:
         secret, public = keys(Path(private))
@@ -144,5 +165,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
     parser.add_argument("new_output", type=Path)
+    parser.add_argument("native_receipt", type=Path, help="receipt from the separate native job output")
     args = parser.parse_args()
-    replay(args.bundle, args.new_output)
+    replay(args.bundle, args.new_output, args.native_receipt)

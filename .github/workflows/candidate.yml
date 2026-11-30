@@ -102,8 +102,12 @@ jobs:
         with:
           name: frozen-tally-trial
           path: ${{ runner.temp }}/frozen-tally
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: candidate-receipts
+          path: ${{ runner.temp }}/native-proof
       - name: Replay both frozen products under a fresh signing key
-        run: python3 platform/greenfield/production-repair/grader.py "$RUNNER_TEMP/frozen-tally" "$RUNNER_TEMP/independent"
+        run: python3 platform/greenfield/production-repair/grader.py "$RUNNER_TEMP/frozen-tally" "$RUNNER_TEMP/independent" "$RUNNER_TEMP/native-proof/native-a2-repair.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: independent-product-verdicts

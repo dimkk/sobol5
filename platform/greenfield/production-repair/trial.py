@@ -50,9 +50,9 @@ class RepairModel(LocalModel):
         tools = {m["tool_call_id"]: message_text(m) for m in body["messages"] if m.get("role") == "tool"}
         if "sobol_read_failure" not in tools:
             return call("shell", "sobol_read_failure", command=READ_REPORT)
-        # Check both the signature bytes and artifact identity on the physical request.
+        # Require the complete authenticated observations on the physical request.
         sent = tools["sobol_read_failure"]
-        if (self.report["signature"] not in sent or self.before not in sent or '"repair"' not in sent):
+        if freeze.canonical(self.report).decode() not in sent:
             raise ValueError("signed rejection did not reach the native model request")
         self.report_seen = True
         if "sobol_view_failure" not in tools:
