@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 import urllib.parse
 import zipfile
 from pathlib import Path
@@ -21,8 +22,16 @@ def api(*args):
 
 
 def download(endpoint, path, accept="application/vnd.github+json"):
-    with path.open("wb") as stream:
-        subprocess.run(["gh", "api", "-H", "Accept: " + accept, endpoint], stdout=stream, check=True)
+    for attempt in range(5):
+        with path.open("wb") as stream:
+            result = subprocess.run(["gh", "api", "-H", "Accept: " + accept, endpoint], stdout=stream, stderr=subprocess.PIPE)
+        if result.returncode == 0:
+            return
+        error = result.stderr.decode(errors="replace")
+        transient = any(s in error for s in ("HTTP 429", "HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504", "unexpected EOF", "timeout"))
+        if not transient or attempt == 4:
+            raise RuntimeError(f"{endpoint}: {error.strip()}")
+        time.sleep(2 ** attempt)
 
 
 def digest(path):
