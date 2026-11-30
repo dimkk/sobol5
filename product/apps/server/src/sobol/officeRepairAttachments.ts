@@ -1,6 +1,10 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- The receiving host verifies the actual Git object store by invoking the installed Git binary.
 import { execFile } from "node:child_process";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Verify immutable Git object payloads with their repository hash format.
 import { createHash, randomUUID } from "node:crypto";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- The native T3 attachment store needs link-if-absent publication with byte-identical retry checks.
 import { link, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- This standalone Git verifier builds native paths outside the application runtime.
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { promisify } from "node:util";
 import type { ChatAttachment } from "@t3tools/contracts";

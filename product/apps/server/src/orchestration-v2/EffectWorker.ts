@@ -169,8 +169,10 @@ export const layerExecutor: Layer.Layer<
           case "sobol.scope.stop":
           case "sobol.scope.activate": {
             const job = effect.request;
-            const activation = Option.isNone(office) ? Effect.fail(new Error("Missing native Office activation runtime"))
-              : job.type==="sobol.order.seal" ? office.value.seal(effect.threadId)
+            if (Option.isNone(office)) return Effect.fail(new OrchestrationEffectExecutionError({
+              effectId:effect.id, effectType:job.type, cause:"Missing native Office activation runtime",
+            }));
+            const activation = job.type==="sobol.order.seal" ? office.value.seal(effect.threadId)
               : job.type==="sobol.scope.stop" ? office.value.stop(effect.threadId,job.run,effect.commandId)
               : office.value.run(job.operationId,willRetry);
             return activation.pipe(Effect.mapError(cause => new OrchestrationEffectExecutionError({
