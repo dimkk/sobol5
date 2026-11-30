@@ -22,7 +22,9 @@ def main():
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     evidence = {"schemaVersion": "sobol.office-browser-installed.v1", "runtimeSha256": args.runtime_sha256,
-                "generation": args.generation, "mode": args.mode, "nodes": args.nodes, "soakMinutes": args.soak_minutes, "qualified": False}
+                "generation": args.generation, "mode": args.mode, "qualified": False}
+    if args.mode == "visual":
+        evidence["requestedVisualProfile"] = {"nodes": args.nodes, "soakMinutes": args.soak_minutes}
     start = time.monotonic()
     try:
         assert digest(args.archive) == args.runtime_sha256, "installed archive differs from upstream build receipt"

@@ -23,7 +23,9 @@ export async function runOfficePressure({browser,context,ownerRpc,origin,outputD
     assert(!result.error);return result.data.items.find(b=>b.id===scope.branchId);};
   let expected=fixture.last,head=fixture.lastCommitSeq,count=0;
   const seal=createHash("sha256"),phaseCounts={},checks={},history=[],phases=[],participants=[],baselines=[];
-  const manifest={schemaVersion:"sobol.office-pressure.v1",scope,seed:4387,hardware:{os:release(),arch:arch(),
+  const permanentIdentities=new Set([fixture.advisor,fixture.guardian,fixture.deep,...fixture.workers]);
+  const manifest={schemaVersion:"sobol.office-pressure.v1",scope,seed:4387,
+    fixture:{permanentIdentities:permanentIdentities.size,nativeMutations:fixture.mutationCount,commitSeq:fixture.lastCommitSeq},hardware:{os:release(),arch:arch(),
     cpu:cpus()[0]?.model,logicalCpus:cpus().length,ramBytes:totalmem(),browser:browser.version(),dpr:1,network:"private Linux loopback",
     viewport:{width:1280,height:720},mode:"paused native control writer and authenticated Office table clients"},
     thresholds:{steady:50,burst:500,burstSeconds:10,clients:5,frameBytes:65536,localMs:1000,scoped10kMs:2000,overheadPct:5},
