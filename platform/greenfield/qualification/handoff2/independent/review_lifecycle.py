@@ -1,0 +1,127 @@
+"""Independently inspect pinned installed observations and sign only the corresponding LIFE criteria."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE=Path(__file__).resolve().parent
+sys.path.insert(0,str(HERE.parents[2]/"ops/release"))
+from assess import H2_PROFILE, canonical, key_identity, object_record, read_pinned, require, sha, validate_h2_delivery
+from attest import sign
+
+MANDATE=("LIFE-02","LIFE-03","LIFE-04")
+PRIOR_TAR="70da0e38f5058ab86d3ac3c45d2d27c4e0ba851b5d5d088519538a80a23aa7e8"
+
+
+def is_sha(value):
+    return isinstance(value,str) and re.fullmatch(r"[a-f0-9]{64}",value) is not None
+
+
+def checks(criterion, observations, anchor, closure):
+    result=observations["migration" if criterion=="LIFE-02" else "transitions"]
+    if result["status"]=="incomplete":
+        require(isinstance(result.get("diagnostic"),str) and result["diagnostic"],"missing incomplete-run diagnostic")
+        return {}, "not_run"
+    require(result["status"]=="observed","unexpected lifecycle execution state")
+    item=result["observation"]
+    if criterion=="LIFE-02":
+        old=item["oldLedger"]; new=item["newLedger"]; bad=item["rejectedLedger"]
+        values={"older shipping bytes":item["oldRuntimeTarSha256"]==PRIOR_TAR and is_sha(item["oldGeneration"]),
+                "strict migration extension":len(new)>len(old)>0 and new[:len(old)]==old,
+                "one formerly acknowledged event":len(item["originalEvents"])==1 and
+                       item["originalEvents"][0][-1]==item["acknowledgedVersion"] and is_sha(item["acknowledgedVersion"]),
+                "unchanged replay in same database":item["sameDatabaseInode"] is True and
+                       item["beforeProjectionSha256"]==item["afterProjectionSha256"] and is_sha(item["beforeProjectionSha256"]),
+                "idempotent restart":item["restartReplayed"] is True,
+                "one incompatible ledger entry":bad[:-1]==new[:-1] and bad[-1]==[new[-1][0],"ForeignFixture"] and bad[-1]!=new[-1],
+                "explicit native migration refusal":item["rejection"]["exit"]!=0 and
+                       item["rejection"]["reason"]=="skip required schema migrations" and is_sha(item["rejection"]["logSha256"])}
+    else:
+        steps=item["steps"]
+        require(len(steps)==3,"wrong number of installed-generation transitions")
+        a,b,again=steps; trial=item["failedSchemaTrial"]
+        files=closure["closure"]["files"]
+        values={"installed operator programs": all(item["installedToolSha256"].get(k)==files["tools/"+k][0]
+                      for k in ("node_patch.py","runtime_switch.py","runtime_upgrade_drill.py")),
+                "physical A/B/A":b["generation"]==anchor and a["generation"]==again["generation"]!=anchor and
+                      a["nodeSha256"]==again["nodeSha256"]!=b["nodeSha256"] and b["nodeSha256"]==files["bin/node"][0] and
+                      [s["nodeVersion"] for s in steps]==["v26.13.0","v26.13.1","v26.13.0"],
+                "three monotonic selected epochs":[s["epoch"] for s in steps]==[1,2,3],
+                "native writes before and after switch":all((s["revisionBefore"],s["revisionAfter"])==(i,i+1) for i,s in enumerate(steps)),
+                "one native writer":all(s["liveSwitchFenced"] is True for s in steps),
+                "same durable database":item["sameDatabaseInode"] is True,
+                "artifact and decisions retained":re.fullmatch(r"[0-9a-f]{40}",trial["gitArtifact"]) is not None
+                   and trial["artifactSha256"]==hashlib.sha256(b"offline engineering artifact at generation B\n").hexdigest()
+                   and trial["restoredRevisions"]==[1,2] and len(set(trial["restoredVersions"]))==2 and all(is_sha(x) for x in trial["restoredVersions"])}
+        if criterion=="LIFE-04":
+            late=item["lateWriter"]
+            values.update({"compatible rollback restored previous runtime":a["generation"]==late["currentAnchor"]!=late["attemptedAnchor"]==anchor,
+                           "unactivated damaged trial":trial["activated"] is False and
+                               trial["recoveredDatabaseSha256"]!=trial["rejectedDatabaseSha256"] and is_sha(trial["retainedManifestSha256"]),
+                           "late B writer fenced after rollback":late["exit"]==1 and late["reason"]=="service start fenced" and
+                               late["retiredEpoch"]==2 and late["currentEpoch"]==3 and is_sha(late["stderrSha256"]),
+                           "latest B fact survived on writable A":late["sameDatabaseInode"] is True and
+                               late["beforeEventCount"]==late["afterRejectedStartEventCount"]==1 and
+                               late["afterAuthorizedWriteEventCount"]==2 and is_sha(late["committedByB"]) and is_sha(late["committedByAAfterRollback"])})
+    return values,"pass" if all(values.values()) else "fail"
+
+
+def review(args):
+    dossier=args.frozen/"dossier"
+    manifest=object_record(dossier/"manifest.json",args.manifest)
+    require(manifest["subject"]==args.subject,"manifest and release subject disagree")
+    subject=object_record(dossier/"subject.json",args.subject)
+    require(subject["profile"]==H2_PROFILE,"unexpected profile")
+    inputs=subject["inputs"]
+    runtime,worker=validate_h2_delivery(dossier,inputs)
+    scope=object_record(dossier/"objects"/inputs["migrationScope"],inputs["migrationScope"])
+    closure=json.loads(read_pinned(dossier/"objects"/inputs["runtimeClosure"],inputs["runtimeClosure"],32<<20))
+    raw=read_pinned(args.observation,args.observation_sha)
+    execution=json.loads(raw)
+    require(execution["format"]=="sobol.h2-installed-lifecycle.v1" and execution["source"]==scope["source"]
+            and execution["subject"]==args.subject and execution["generation"]==runtime["generation"]
+            and execution["candidateTarSha256"]==runtime["tarSha256"] and
+            execution["runnerSha256"]==sha((HERE/"installed_lifecycle.py").read_bytes()) and
+            set(execution["results"])=={"migration","transitions"},"observation does not describe this frozen execution")
+    out=args.output;out.mkdir()
+    witness=out/"observed.json";witness.write_bytes(raw)
+    evidence={witness.name:args.observation_sha}; receipts={}; outcomes={}
+    with tempfile.TemporaryDirectory() as tmp:
+        key=Path(tmp)/"review.key";public=out/"reviewer.pub"
+        subprocess.run(["openssl","genpkey","-algorithm","ED25519","-out",key],check=True)
+        subprocess.run(["openssl","pkey","-in",key,"-pubout","-out",public],check=True)
+        signer=key_identity(public)
+        require(signer not in subject["producerKeys"],"release producer cannot attest lifecycle results")
+        trust=out/"trust.json"
+        trust.write_bytes(canonical({"format":"sobol.release-trust/v1","reviewers":{
+            signer:{"publicKey":public.read_text(),"criteria":list(MANDATE)}}}))
+        for criterion in MANDATE:
+            verdict,outcome=checks(criterion,execution["results"],runtime["generation"],closure)
+            index=out/(criterion+".index.json")
+            index.write_bytes(canonical({"format":"sobol.h2-execution.v1","subject":args.subject,"criterion":criterion,
+                "source":scope["source"],"runtimeSha256":runtime["tarSha256"],"workerSha256":worker["archiveSha256"],
+                "installed":True,"seed":"fixed historical release and deterministic decision fixture","checks":verdict,
+                "counts":{"executed":int(outcome!="not_run"),"assertions":len(verdict),"failed":sum(not v for v in verdict.values()),
+                          "skipped":int(outcome=="not_run")},"observations":[evidence[witness.name]]}))
+            evidence[index.name]=sha(index.read_bytes())
+            rec=out/(criterion+".receipt.json")
+            receipts[rec.name]=sign(dossier,args.subject,H2_PROFILE,trust,sha(trust.read_bytes()),signer,key,
+                                    criterion,outcome,[index],rec)
+            outcomes[criterion]=outcome
+    report=out/"review.json"
+    report.write_bytes(canonical({"format":"sobol.h2-review-package.v1","profile":H2_PROFILE,
+             "source":scope["source"],"subject":args.subject,"reviewer":signer,
+             "trust":{"path":trust.name,"sha256":sha(trust.read_bytes())},"evidence":evidence,"receipts":receipts}))
+    return {"subject":args.subject,"outcomes":outcomes,"reviewSha256":sha(report.read_bytes()),"trustSha256":sha(trust.read_bytes())}
+
+
+if __name__=="__main__":
+    p=argparse.ArgumentParser()
+    for k in ("frozen","output","observation"):p.add_argument("--"+k,type=Path,required=True)
+    for k in ("manifest","subject","observation-sha"):p.add_argument("--"+k,required=True)
+    print(json.dumps(review(p.parse_args()),sort_keys=True))

@@ -17,11 +17,9 @@ import urllib.request
 RECOVERY = Path(__file__).resolve().parents[3] / "ops/recovery"
 sys.path.insert(0, str(RECOVERY))
 from offline_bundle import extract
-from node_patch import ARCHIVE, stage as stage_node
+from node_patch import ARCHIVE
 from recovery import canonical, digest, require
 from runtime_health import config, port, read_when_ready, stop, t3_args
-import runtime_switch
-from runtime_upgrade_drill import drill
 
 OLD_TAR = "70da0e38f5058ab86d3ac3c45d2d27c4e0ba851b5d5d088519538a80a23aa7e8"
 
@@ -123,13 +121,17 @@ def migration(old, candidate, root):
 def transitions(kit, generation, anchor, root):
     # The alternate Node package is already in the delivered kit. The stock H2 selector limits this path to its pinned patch pair.
     older=root/"prior-node-generation"
-    old_anchor=stage_node(generation,anchor,kit/"toolchain"/ARCHIVE,older)["anchor"]
-    result=drill(older,old_anchor,generation,anchor)
+    def run(script,*argv):
+        return json.loads(subprocess.check_output([sys.executable,"-B",str(generation/"tools"/script),*map(str,argv)]))
+    old_anchor=run("node_patch.py",generation,kit/"toolchain"/ARCHIVE,older,"--expect",anchor)["anchor"]
+    result=run("runtime_upgrade_drill.py",older,old_anchor,generation,anchor)
+    result["installedToolSha256"]={name:digest(generation/"tools"/name)
+                                 for name in ("node_patch.py","runtime_switch.py","runtime_upgrade_drill.py")}
     # Exercise an actual second B launch after B has retired and the previous compatible generation has been reselected.
     home=root/"epoch-control"
-    runtime_switch.init(home)
-    runtime_switch.select(home,older,old_anchor,0)
-    runtime_switch.select(home,generation,anchor,1)
+    run("runtime_switch.py","init",home)
+    run("runtime_switch.py","select",home,older,"--expect",old_anchor,"--epoch","0")
+    run("runtime_switch.py","select",home,generation,"--expect",anchor,"--epoch","1")
     state=home/"state"
     provider=root/"epoch-provider"
     db=state/"t3/userdata/statev2.sqlite"
@@ -141,11 +143,11 @@ def transitions(kit, generation, anchor, root):
         committed=org({"op":"replay","branch":branch})
     prior_events=sql(db,EVENTS)
     identity=db.stat().st_ino
-    selected=runtime_switch.select(home,older,old_anchor,2)
+    selected=run("runtime_switch.py","select",home,older,"--expect",old_anchor,"--epoch","2")
     cmd=[sys.executable,"-B",str(generation/"tools/runtime_switch.py"),"serve",str(home),"--epoch","2","--expect",anchor,"--port",str(port())]
     stale=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=20)
     require(stale.returncode==1 and b"service start fenced" in stale.stderr and
-            runtime_switch.status(home)==selected and db.stat().st_ino==identity and sql(db,EVENTS)==prior_events,
+            run("runtime_switch.py","status",home)==selected and db.stat().st_ino==identity and sql(db,EVENTS)==prior_events,
             "a retired writer was admitted or changed the retained history")
     with native(older,state,provider,selection=(home,3,old_anchor)) as org:
         require(org({"op":"replay","branch":branch})==committed,"compatible rollback omitted a committed B fact")
