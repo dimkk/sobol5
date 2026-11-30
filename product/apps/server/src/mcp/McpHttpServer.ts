@@ -1,3 +1,4 @@
+import { officeTransportFailure } from "../sobol/officeIngress.ts";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -253,9 +254,11 @@ const checkSobolEnvelope = Effect.fnUntraced(function* (request: HttpServerReque
       !(packet.method==="resources/read" && sobolUri(params.uri)) && !subscription) return;
   const id=typeof packet.id==="string" || typeof packet.id==="number" ? packet.id : null;
   const raw=yield* Effect.orElseSucceed(request.text,()=>"");
-  try { parseSobolJson(raw,true); }
-  catch (error) {
-    const code=error instanceof SobolContractError?error.code:"INVALID_ARGUMENT";
+  const code = yield* Effect.try({
+    try: () => { parseSobolJson(raw, true); },
+    catch: (error) => error instanceof SobolContractError ? error.code : "INVALID_ARGUMENT",
+  }).pipe(Effect.match({ onFailure: (reason) => reason, onSuccess: () => undefined }));
+  if (code) {
     return HttpServerResponse.jsonUnsafe({jsonrpc:"2.0",id,error:{code:-32602,message:code}},{status:code==="PAYLOAD_TOO_LARGE"?413:400});
   }
   // Other native T3 resources may support notifications. A Sobol URI may
@@ -473,12 +476,12 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const guarded=Option.isSome(officeSql) && request.headers["mcp-method"]==="subscriptions/listen"
       ? Effect.provideService(httpEffect,OfficeSubscriptionAccess,{
           key:admitted.requestNamespace,
-          read:(descriptor,prior)=>Effect.gen(function*(){
+          read: Effect.fn("SobolMcp.reauthorizeResource")(function* (descriptor,prior) {
             const fresh=yield* authenticateRequest(request);
             if(HttpServerResponse.isHttpServerResponse(fresh) || fresh.requestNamespace!==admitted.requestNamespace)
               return yield* Effect.fail("BINDING_STALE");
-            const caller=yield* currentCaller(false).pipe(Effect.provideService(McpInvocationContext.McpInvocationContext,fresh));
-            return yield* resourceVersion(officeSql.value,caller,descriptor,prior);
+            const caller=yield* currentCaller(false).pipe(Effect.provideService(McpInvocationContext.McpInvocationContext,fresh), Effect.mapError(() => "FORBIDDEN"));
+            return yield* resourceVersion(officeSql.value,caller,descriptor,prior).pipe(Effect.mapError(officeTransportFailure));
           }),
         })
       : httpEffect;
@@ -1671,7 +1674,7 @@ export const layerSobolTools = Layer.effectDiscard(Effect.gen(function* () {
     yield* server.addTool({
       tool: new McpSchema.Tool({
         ...definition,
-        inputSchema: Schema.decodeUnknownSync(McpSchema.ToolJson)(definition.inputSchema),
+        inputSchema: yield* Schema.decodeUnknownEffect(McpSchema.ToolJson)(definition.inputSchema).pipe(Effect.orDie),
       }),
       annotations,
       handle: (payload) => invokeSobolTool(sql, row.operation, row.kind === "mutation", payload),

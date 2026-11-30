@@ -1,6 +1,7 @@
 import {readOfficeSubject} from "./officeResource.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { McpSchema } from "effect/ai";
 import type * as SqlClient from "effect/sql/SqlClient";
 import {
@@ -14,6 +15,9 @@ const invalid = (message: string) => new McpSchema.InvalidParams({ message });
 const internal = (message: string) => new McpSchema.InternalError({ message });
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+const encodeWire = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const wireText = (value: unknown) => encodeWire(value).pipe(Effect.mapError(() => internal("INVALID_RESOURCE")));
 
 type Caller = Parameters<typeof officeRequest>[1];
 export const currentCaller = (writes: boolean): Effect.Effect<Caller, McpSchema.InvalidParams> =>
@@ -37,28 +41,28 @@ export const currentCaller = (writes: boolean): Effect.Effect<Caller, McpSchema.
     return Effect.succeed<Caller>({ channel: "mcp", sessionId: scope.client.sessionId });
   });
 
-export const invokeSobolTool = (
+export const invokeSobolTool = Effect.fn("SobolMcp.invokeTool")(function* (
   sql: SqlClient.SqlClient, operation: SobolOperation, writes: boolean, payload: unknown,
-) => Effect.gen(function* () {
+) {
   const caller = yield* currentCaller(writes);
   const result = yield* officeRequest(sql, caller, operation, payload).pipe(
     Effect.mapError((error) => invalid(officeTransportFailure(error))),
   );
   const isError = record(result) && (result.error != null || ["rejected", "failed", "unknown"].includes(String(result.status)));
-  const text = JSON.stringify(result);
+  const text = yield* wireText(result);
   const response = new McpSchema.CallToolResult({
     structuredContent: result,
     content: [{ type: "text", text }],
     isError,
   });
-  if (Buffer.byteLength(JSON.stringify(response)) > 65_536) {
+  if (Buffer.byteLength(yield* wireText(response)) > 65_536) {
     // Preserve a committed receipt and allow lookup/retry with its original request ID.
     const compact = new McpSchema.CallToolResult({
       structuredContent: result,
       content: [{ type: "text", text: operation }],
       isError,
     });
-    if (Buffer.byteLength(JSON.stringify(compact)) > 65_536) return yield* internal("PAYLOAD_TOO_LARGE");
+    if (Buffer.byteLength(yield* wireText(compact)) > 65_536) return yield* internal("PAYLOAD_TOO_LARGE");
     return compact;
   }
   return response;
@@ -68,8 +72,7 @@ const subjectArgument = {
   state: null, attention: null, entity: "entityId", operation: "operationId", acceptance: "acceptanceId",
 } as const;
 
-export const readSobolResource = (sql: SqlClient.SqlClient, operation: SobolOperation, uri: string) =>
-  Effect.gen(function* () {
+export const readSobolResource = Effect.fn("SobolMcp.readResource")(function* (sql: SqlClient.SqlClient, operation: SobolOperation, uri: string) {
     const caller = yield* currentCaller(false);
     const descriptor = yield* Effect.try({
       try: () => decodeSobolResource(uri), catch: () => invalid("INVALID_ARGUMENT"),
@@ -88,8 +91,8 @@ export const readSobolResource = (sql: SqlClient.SqlClient, operation: SobolOper
       catch: () => internal("INVALID_RESOURCE"),
     });
     const response = McpSchema.ReadResourceResult.make({
-      contents: [{ uri, mimeType: "application/json", text: JSON.stringify(payload) }],
+      contents: [{ uri, mimeType: "application/json", text: yield* wireText(payload) }],
     });
-    if (Buffer.byteLength(JSON.stringify(response)) > 65_536) return yield* internal("PAYLOAD_TOO_LARGE");
+    if (Buffer.byteLength(yield* wireText(response)) > 65_536) return yield* internal("PAYLOAD_TOO_LARGE");
     return response;
   });

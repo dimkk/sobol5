@@ -6,11 +6,11 @@ import {decodeSobolResource,parseSobolWire} from "@t3tools/contracts/sobol-offic
 import {registerOfficeListener} from "./officeSignal.ts";
 
 import type {ResourceVersion} from "./officeResource.ts";
-type Access={key:string;read:(descriptor:ResourceDescriptor,prior?:ResourceVersion)=>Effect.Effect<ResourceVersion,unknown>};
-export class OfficeSubscriptionAccess extends Context.Service<OfficeSubscriptionAccess,Access>()("Sobol/OfficeSubscriptionAccess") {}
+type Access={key:string;read:(descriptor:ResourceDescriptor,prior?:ResourceVersion)=>Effect.Effect<ResourceVersion,string>};
+export class OfficeSubscriptionAccess extends Context.Service<OfficeSubscriptionAccess,Access>()("t3/sobol/officeSubscription/OfficeSubscriptionAccess") {}
 type Invocation={client:{id:number};requestId:string|number};
 type NativeSend=(version:string,client:number,packet:{tag:string;payload:unknown})=>Effect.Effect<void>;
-type NativeListen=(input:unknown,invocation:Invocation)=>Effect.Effect<unknown,unknown,unknown>;
+type NativeListen<A,E,R>=(input:unknown,invocation:Invocation)=>Effect.Effect<A,E,R>;
 type NativeContext={sendNotification?:NativeSend;serverInfo:{name:string;version:string}};
 const version="2026-07-28";
 const used=new Map<string,number>();
@@ -18,18 +18,17 @@ const used=new Map<string,number>();
 function makeWake(){
   let wake:(()=>void)|undefined,pending=false;
   const off=registerOfficeListener(()=>{pending=true;wake?.();});
-  const wait=()=>Effect.promise(signal=>new Promise<void>(resolve=>{
-    if(pending || signal.aborted) {pending=false;resolve();return;}
-    const done=()=>{clearTimeout(timer);signal.removeEventListener("abort",done);wake=undefined;pending=false;resolve();};
-    const timer=setTimeout(done,500);
-    wake=done;signal.addEventListener("abort",done,{once:true});
-  }));
+  const wait=()=>Effect.callback<void>(resume=>{
+    if(pending){pending=false;resume(Effect.void);return;}
+    wake=()=>{pending=false;wake=undefined;resume(Effect.void);};
+    return Effect.sync(()=>{wake=undefined;});
+  }).pipe(Effect.timeoutOption("500 millis"),Effect.asVoid);
   return {wait,close:()=>{off();wake?.();}};
 }
 
 // T3 still negotiates, decodes, frames, cancels and finishes the native POST
 // SSE. This adapter directs domain notifications to this request's client ID.
-function listen(context:NativeContext,original:NativeListen,input:unknown,invocation:Invocation) {
+function listen<A,E,R>(context:NativeContext,original:NativeListen<A,E,R>,input:unknown,invocation:Invocation) {
   const notifications=(input as {notifications?:{resourceSubscriptions?:string[]}})?.notifications;
   const uris=notifications?.resourceSubscriptions;
   if (!Array.isArray(uris) || !uris.some(uri=>uri.startsWith("sobol://"))) return original(input,invocation);
@@ -41,10 +40,10 @@ function listen(context:NativeContext,original:NativeListen,input:unknown,invoca
     const complete={_meta:{...meta,"io.modelcontextprotocol/serverInfo":{name:context.serverInfo.name,version:context.serverInfo.version}},resultType:"complete"};
     const ack=(honored:readonly string[])=>send(version,invocation.client.id,{tag:"notifications/subscriptions/acknowledged",
       payload:{_meta:meta,notifications:{resourceSubscriptions:honored}}});
-    const accepted=yield* Effect.try(()=>{
+    const accepted=yield* Effect.try({try:()=>{
       parseSobolWire("ModernSubscriptionsListenInput",input);
       return uris.map(uri=>({uri,descriptor:decodeSobolResource(uri)}));
-    }).pipe(Effect.orElseSucceed(()=>[]));
+    },catch:()=>"INVALID_ARGUMENT"}).pipe(Effect.orElseSucceed(()=>[]));
     if(!access || !accepted.length || accepted.length>16 || new Set(uris).size!==uris.length ||
        (used.get(access.key)??0)+accepted.length>16) {
       yield* ack([]);return complete;
@@ -84,7 +83,7 @@ const stock=McpProtocol.v2026_07_28;
 export const officeProtocol:typeof stock={
   ...stock,
   installHandlers:(core,lifecycle,target)=>stock.installHandlers(core,lifecycle,{
-    ...target,install:(protocol:unknown,rpcs:unknown,handlers:Record<string,NativeListen>)=>{
+    ...target,install:<A,E,R>(protocol:unknown,rpcs:unknown,handlers:Record<string,NativeListen<A,E,R>>)=>{
       const native=handlers["subscriptions/listen"];
       return target.install(protocol,rpcs,!native?handlers:{...handlers,
         "subscriptions/listen":(input:unknown,invocation:Invocation)=>listen(target.context,native,input,invocation)});

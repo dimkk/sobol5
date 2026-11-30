@@ -47,7 +47,9 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as SqlClient from "effect/sql/SqlClient";
-import { randomUUID } from "node:crypto";
+import * as Clock from "effect/Clock";
+import * as Queue from "effect/Queue";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import { dispatchOfficeRpc } from "../sobol/officeIngress.ts";
 import { provisionProgram } from "../sobol/officeProvision.ts";
 import { execute } from "../sobol/orgRuntime.ts";
@@ -2676,34 +2678,35 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("a privately provisioned MCP client reads the Office cut and loses access on revocation", () =>
+it.live("a privately provisioned MCP client reads the Office cut and loses access on revocation", () =>
   Effect.scoped(Effect.gen(function* () {
     const auth = yield* EnvironmentAuth.EnvironmentAuth;
     const sql = yield* SqlClient.SqlClient;
-    // EnvironmentAuth issues deadlines against the Effect clock. SQLite checks
-    // expiry against the host clock inside every Sobol admission transaction.
-    yield* TestClock.adjust(Date.now());
+    // The real HTTP transport and SQLite expiry checks share the live clock.
+    const random = yield* SecureRandom.SecureRandom;
     const owner = yield* auth.issueSession({ subject: "desktop-bootstrap", scopes: ["access:write"] });
-    expect(owner.expiresAt.epochMilliseconds).toBeGreaterThan(Date.now());
+    expect(owner.expiresAt.epochMilliseconds).toBeGreaterThan(yield* Clock.currentTimeMillis);
     const oauth = yield* auth.issueMcpClientSession({
       label: "Office reader", access: "read-only", peerLink: false, client: { deviceType: "bot" },
     });
     const created = (yield* dispatchOfficeRpc(sql, owner.sessionId, "mutation", {
-      operation: "organization.create", input: { requestId: randomUUID(), expected: { policyRevision: 1 },
+      operation: "organization.create", input: { requestId: yield* random.uuidV4(), expected: { policyRevision: 1 },
         args: { name: "Transport test", initialState: "paused", advisorDefinitionRef: { id: "advisor", digest: "sha256:" + "a".repeat(64) } } },
     })) as { status: string; commitSeq:number; branchRevision:number; resultRef: {scope: Scope} };
     expect(created.status).toBe("succeeded");
     const scope = created.resultRef.scope;
     const checkpoint=(yield* dispatchOfficeRpc(sql,owner.sessionId,"mutation",{
-      operation:"checkpoint.create",input:{scope,requestId:randomUUID(),
+      operation:"checkpoint.create",input:{scope,requestId:yield* random.uuidV4(),
         expected:{policyRevision:1,branchRevision:created.branchRevision,activationGeneration:0},
         args:{fromReadPoint:{mode:"at",branchId:scope.branchId,commitSeq:created.commitSeq},label:"Transport point",
           continuation:"portable",closureRequired:true}},
     })) as {status:string;resultRef:{id:string;digest:string}};
     expect(checkpoint.status).toBe("succeeded");
-    const provision = (op: string, policyRevision: number) => sql.withTransaction(execute(sql, provisionProgram(owner.sessionId, {
-      op, requestId: randomUUID(), expected: { policyRevision }, scope, target: { sessionId: oauth.sessionId }, permissions: ["sobol:read","sobol:history:read"],
-    })));
+    const provision = Effect.fnUntraced(function* (op: string, policyRevision: number) {
+      return yield* sql.withTransaction(execute(sql, provisionProgram(owner.sessionId, {
+      op, requestId: yield* random.uuidV4(), expected: { policyRevision }, scope, target: { sessionId: oauth.sessionId }, permissions: ["sobol:read","sobol:history:read"],
+      })));
+    });
     yield* HttpRouter.serve(McpHttpServer.layerMcpTransport(McpHttpServer.layerSobolTools).pipe(
       Layer.provide(McpOAuth.layerMcpClientAuthenticator), Layer.provide(ServerSettings.layerTest()),
     ), { disableListenLog: true, disableLogger: true }).pipe(Layer.build);
@@ -2761,38 +2764,24 @@ it.effect("a privately provisioned MCP client reads the Office cut and loses acc
       body:HttpBody.text('{"jsonrpc":"2.0","id":8,"method":"resources/read","params":{"uri":"ignored","uri":'+JSON.stringify(uri)+'}}',"application/json"),
     });
     expect(duplicate.status).toBe(400);
-    const {address}=yield* HttpServer.HttpServer;
-    if(!NetAddress.isInetAddress(address)) throw new Error("Expected a TCP endpoint");
-    const listener=yield* Effect.tryPromise(()=>fetch(`http://127.0.0.1:${address.port}/mcp`,{
-      method:"POST",headers:{...headers,"content-type":"application/json","mcp-method":"subscriptions/listen","mcp-protocol-version":"2026-07-28"},
-      body:JSON.stringify({jsonrpc:"2.0",id:11,method:"subscriptions/listen",params:{
+    const listener=yield* http.post("/mcp",{
+      headers:{...headers,"mcp-method":"subscriptions/listen","mcp-protocol-version":"2026-07-28"},
+      body:HttpBody.text(JSON.stringify({jsonrpc:"2.0",id:11,method:"subscriptions/listen",params:{
         _meta:{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},
-          "io.modelcontextprotocol/clientInfo":clientInfo},notifications:{resourceSubscriptions:[uri]}}}),
-      signal:AbortSignal.timeout(6000),
-    }));
-    expect(listener.status).toBe(200);
-    expect(listener.headers.get("content-type")).toContain("text/event-stream");
-    const reader=listener.body!.pipeThrough(new TextDecoderStream()).getReader();
-    let incoming="";
-    const message=()=>Effect.tryPromise(async()=>{
-      for(;;) {
-        const end=incoming.indexOf("\n");
-        if(end!==-1) {
-          const line=incoming.slice(0,end).trimEnd();incoming=incoming.slice(end+1);
-          if(line.startsWith("data:") && line.slice(5).trim())return JSON.parse(line.slice(5));
-          continue;
-        }
-        const part=await reader.read();
-        if(part.done)throw new Error("Incomplete native subscription");
-        incoming+=part.value;
-      }
+          "io.modelcontextprotocol/clientInfo":clientInfo},notifications:{resourceSubscriptions:[uri]}}}),"application/json"),
     });
+    expect(listener.status).toBe(200);
+    expect(listener.headers["content-type"]).toContain("text/event-stream");
+    const frames=yield* listener.stream.pipe(Stream.decodeText(),Stream.splitLines,
+      Stream.filter(line=>line.startsWith("data:") && line.slice(5).trim().length>0),
+      Stream.map(line=>line.slice(5)),Stream.toQueue({capacity:16}));
+    const message=()=>Queue.take(frames).pipe(Effect.timeout("6 seconds"),Effect.map(line=>JSON.parse(line)));
     const ack=yield* message();
     expect(ack.method).toBe("notifications/subscriptions/acknowledged");
     parseSobolWire("ModernSubscriptionsAcknowledged",ack.params);
     expect(ack.params.notifications.resourceSubscriptions).toEqual([uri]);
     const edit=(yield* dispatchOfficeRpc(sql,owner.sessionId,"mutation",{operation:"workOrder.create",input:{
-      requestId:randomUUID(),scope,expected:{policyRevision:grant.policyRevision,branchRevision:created.branchRevision,activationGeneration:0},
+      requestId:yield* random.uuidV4(),scope,expected:{policyRevision:grant.policyRevision,branchRevision:created.branchRevision,activationGeneration:0},
       args:{title:"A new scoped order",description:"Change the subscribed organization",priority:"normal",assigneeId:null,
         parentWorkOrderId:null,criteria:{kind:"draft",draft:{items:[{id:"change",description:"Observe the commit",
         verification:{kind:"test",instruction:"Check the published resource"},required:true}]}}}}})) as {status:string};
@@ -2806,7 +2795,6 @@ it.effect("a privately provisioned MCP client reads the Office cut and loses acc
     const complete=yield* message();
     expect(complete.id).toBe(11);
     parseSobolWire("ModernSubscriptionsComplete",complete.result);
-    yield* Effect.promise(()=>reader.cancel());
     const denied = (yield* read(false)).packet;
     expect(denied.error || denied.result?.isError).toBeTruthy();
     expect(JSON.stringify(denied)).not.toContain("Transport test");

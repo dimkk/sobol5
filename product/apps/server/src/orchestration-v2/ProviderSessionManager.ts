@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import * as Digest from "effect/crypto/Digest";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -490,6 +490,7 @@ export const layerWithOptions = (
       const fileSystem = yield* FileSystem.FileSystem;
       const mcpSessionRegistry = yield* McpSessionRegistry.McpSessionRegistry;
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const credentialDigest = yield* Digest.Digest.pipe(Effect.provide(Digest.layerWebCrypto));
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
@@ -3376,7 +3377,13 @@ export const layerWithOptions = (
       );
 
       return ProviderSessionManagerV2.of({
-        currentMcpCredential: (thread,instance) => mcpSessions.read(thread).pipe(Effect.map(c => c?.providerInstanceId === instance && c.authorizationHeader.startsWith("Bearer ") ? {id:c.providerSessionId,fingerprint:createHash("sha256").update(c.authorizationHeader.slice(7)).digest("hex")} : undefined)),
+        currentMcpCredential: Effect.fn("ProviderSessionManager.currentMcpCredential")(function* (thread, instance) {
+          const session = yield* mcpSessions.read(thread);
+          if (session?.providerInstanceId !== instance || !session.authorizationHeader.startsWith("Bearer ")) return undefined;
+          const token = new TextEncoder().encode(session.authorizationHeader.slice(7));
+          const fingerprint = yield* credentialDigest.digestHex(Digest.sha256, token);
+          return { id: session.providerSessionId, fingerprint };
+        }),
         shutdown,
         open: (input) =>
           sessionOpen.withLock(
