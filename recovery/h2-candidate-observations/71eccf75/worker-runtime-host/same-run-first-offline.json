@@ -1,0 +1,52 @@
+{
+  "source": "71eccf75446a74a32ee40cb707532d13cdbe4dca",
+  "run": 46474006244,
+  "nativeJob": 142043160998,
+  "originalZip": 15407997631,
+  "originalZipSha256": "7f9230700806d4778f04ff151330eb7f12417ceb4510f19a768739966bc119d0",
+  "member": "offline-install.json",
+  "originalMemberSha256": "0a4e85390df356f9a33a14b8bfef935a72ff5d88e50b23b35654a770b0a470fd",
+  "scope": "fresh-linux-user/offline-loopback",
+  "freshReceiver": "pass",
+  "nativeOAuth": true,
+  "modelAttempts": 0,
+  "newNativeFactRetained": true,
+  "ordinaryPhysicalGenerationRehearsal": {
+    "verdict": "pass",
+    "modelCalls": 0,
+    "sameDatabaseInode": true,
+    "sameQualifiedNativeTrees": true,
+    "steps": [
+      {
+        "epoch": 1,
+        "generation": "6d1117be59b3c8a4fd92f9eb0b48ad5fa33bd6b0c4ad790107b4f4e83a143c94",
+        "liveSwitchFenced": true,
+        "nodeSha256": "0adde40d1b7dfa57c8bc83cbc319758c3ec6ebba21363bb2fa752ea6b267ad1b",
+        "nodeVersion": "v26.13.0",
+        "revisionAfter": 1,
+        "revisionBefore": 0
+      },
+      {
+        "epoch": 2,
+        "generation": "362c5f22a2804bbb8f4c9b699c59cff91aa1770466a757e7dcac2f04fa1ceb7e",
+        "liveSwitchFenced": true,
+        "nodeSha256": "d931c649850ffa7155b8ceffb400dc916ef325866e509cc52ae36e33e8fbb9a9",
+        "nodeVersion": "v26.13.1",
+        "revisionAfter": 2,
+        "revisionBefore": 1
+      },
+      {
+        "epoch": 3,
+        "generation": "6d1117be59b3c8a4fd92f9eb0b48ad5fa33bd6b0c4ad790107b4f4e83a143c94",
+        "liveSwitchFenced": true,
+        "nodeSha256": "0adde40d1b7dfa57c8bc83cbc319758c3ec6ebba21363bb2fa752ea6b267ad1b",
+        "nodeVersion": "v26.13.0",
+        "revisionAfter": 3,
+        "revisionBefore": 2
+      }
+    ],
+    "failedSchemaActivated": false
+  },
+  "separatePolicyGatedRehearsal": "failed during OAuth health; no qualified exported runtime",
+  "sourceOfSpecificError": "The historical job retained only python3 exit 1."
+}
