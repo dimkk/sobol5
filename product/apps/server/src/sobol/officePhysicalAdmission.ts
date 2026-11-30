@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
-import { recordManagedPlanPost } from "./officeNativePlan.ts";
+import { managedPlanInput, recordManagedPlanPost } from "./officeNativePlan.ts";
 import { checkDelegatedOrder } from "./delegation.ts";
 import { validAttemptId, validDigest, validRequestKind, validUsage } from "./fixturePolicyV1.ts";
 import { rows, type Program } from "./officeAuthority.ts";
@@ -13,14 +13,14 @@ import { execute } from "./orgRuntime.ts";
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 const denied = { allowed: false } as const;
 
-export function* issuePhysicalGrant(thread: string, attempt: string): Program<{bearer:string;workOrderId:string;generation:number;maxWallMs?:number}> {
-  const [job] = yield* rows(`SELECT j.order_id,j.order_key,a.branch,a.generation+1 AS generation FROM sobol_control_native_orders j
+export function* issuePhysicalGrant(thread: string, attempt: string): Program<{bearer:string;workOrderId:string;generation:number;maxWallMs?:number;managedWorkPlan?:true}> {
+  const [job] = yield* rows(`SELECT j.order_id,j.order_key,j.prompt,a.branch,a.generation+1 AS generation FROM sobol_control_native_orders j
     JOIN sobol_control_activations a ON a.id=j.activation WHERE j.thread=? AND j.attempt=?`,thread,attempt);
   if (!job) throw new Error("No current issued turn for physical admission.");
   const account = dispatchAccount(yield* historicalOrgGraph(String(job.branch)),String(job.order_key));
   const bearer = randomBytes(32).toString("hex");
   yield* rows("INSERT INTO sobol_control_native_grants(thread,turn_attempt,bearer_sha,wall_ceiling) VALUES(?,?,?,?)", thread, attempt, sha(bearer),account.maxWallMs??null);
-  return {bearer,workOrderId:String(job.order_id),generation:Number(job.generation),...(account.maxWallMs ? {maxWallMs:account.maxWallMs} : {})};
+  return {bearer,workOrderId:String(job.order_id),generation:Number(job.generation),...((yield* managedPlanInput(job))?{managedWorkPlan:true as const}:{}),...(account.maxWallMs ? {maxWallMs:account.maxWallMs} : {})};
 }
 
 function safeEndpoint(endpoint: unknown): endpoint is string {
