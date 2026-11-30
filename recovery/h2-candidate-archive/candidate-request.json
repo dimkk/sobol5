@@ -1,34 +1,15 @@
 {
-  "source": "57fb86561ec0bc004de26007e152accd57359711",
-  "run": 46460347486,
+  "source": "6b5e8a7601674d033fc749a2466e56053cf07911",
+  "run": 46478465845,
   "artifacts": [
     {
-      "id": 15400387531,
-      "sha": "57fb86561ec0bc004de26007e152accd57359711",
-      "run": 46460347486,
-      "bytes": 462953153,
-      "zip": "f17d093fe0537f06ae5c4bd3546e96d8037bb71d67d7b0383d785edd7a3e6584",
-      "name": "engineering-worker-oci-linux-x64",
-      "payload": [
-        "worker.oci.tar",
-        "2f1e4bd73f54ba66092155f7766d2ff9be2a4af8d532c14c27ca55ee69d223f0"
-      ]
-    },
-    {
-      "id": 15400192967,
-      "sha": "57fb86561ec0bc004de26007e152accd57359711",
-      "run": 46460347486,
-      "bytes": 442,
-      "zip": "f9f56a7e4137e088e5db48c897af84baf3fb4100c52cdf6d76031a6b215345a3",
-      "name": "offline-worker-image"
-    },
-    {
-      "id": 15399679272,
-      "sha": "57fb86561ec0bc004de26007e152accd57359711",
-      "run": 46460347486,
-      "bytes": 7292,
-      "zip": "cd87a7458c330ab45a37c34746e1afe6ab16750d18948fad4b01dc5dde7d9a36",
-      "name": "business-source-mutations"
+      "id": 15410264265,
+      "name": "engineering-runtime-linux-x64",
+      "sha": "6b5e8a7601674d033fc749a2466e56053cf07911",
+      "run": 46478465845,
+      "bytes": 530882207,
+      "zip": "0804cb9c4b67f0f49adea3ae0e06b43b456bab7643d363eb49b6981bdd74662c"
     }
-  ]
+  ],
+  "workflow": "Native Office burst comparison"
 }
