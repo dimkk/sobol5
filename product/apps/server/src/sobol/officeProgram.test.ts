@@ -718,6 +718,11 @@ test("a bound module keeper delegates from its own order with a narrowed escrow 
     db.prepare("INSERT INTO projection_projects VALUES ('project','/workspace',?,NULL,NULL)").run(JSON.stringify(selection));
     const catalog=new Map([[nativeSelectionId(selection),selection]]);
     const childScope={...scope,rootId:child};
+    const plan=(version:number|null)=>call(db,owner,"plan.set",{scope:childScope,expected:cas(),requestId:randomUUID(),args:{
+      workOrderId:child,basedOnPlanVersion:version,steps:[{id:"build",text:"Build the tally",verify:"Grade two real browser clients"}]}});
+    assert.equal(plan(null).status,"succeeded");
+    const pinned=call(db,owner,"workOrder.assign",{scope,expected:cas(),requestId:randomUUID(),args:{workOrderId:child,assigneeId:other}});
+    assert.equal(pinned.error.code,"FORBIDDEN");
     const pause=call(db,owner,"scope.pause",{scope:childScope,expected:cas(),requestId:randomUUID(),args:{reason:"Prepare only the delegated child"}});
     assert.equal(pause.status,"succeeded");
     const issued=JSON.parse(JSON.stringify(tx(officeProgram(owner,"scope.resume",{scope:childScope,expected:cas(),
@@ -737,6 +742,7 @@ test("a bound module keeper delegates from its own order with a narrowed escrow 
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sobol_control_charges WHERE attempt=?").get(turn.attemptId)?.n,0);
     guardian(keeper);
     assert.equal(tx(admitOfficeNativeTurn(turn)),true);
+    assert.equal(plan(1).error.code,"BINDING_STALE");
     db.prepare("INSERT INTO orchestration_v2_projection_threads VALUES (?,?,NULL,NULL)").run(turn.threadId,turn.providerThreadId);
     db.prepare("INSERT INTO orchestration_v2_projection_runs VALUES (?,?,'running',?)").run(turn.runId,turn.threadId,JSON.stringify({activeAttemptId:turn.attemptId}));
     db.prepare("INSERT INTO orchestration_v2_projection_run_attempts VALUES (?,?,?,?,'running')").run(turn.runId,turn.attemptId,turn.threadId,turn.providerThreadId);

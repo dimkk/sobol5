@@ -9,7 +9,7 @@ import {fact,reviewCommandId,shaBytes,canonical as reviewCanonical,type ReviewFa
 import {isRecord} from "./intent.ts";
 import {reviewObject} from "./officeReviewObjects.ts";
 import {independentReviewIdentity} from "./officeReviewerIdentity.ts";
-import {managedCriterion} from "./officeManagedReview.ts";
+import {managedCriterion,orderCriterion} from "./officeManagedReview.ts";
 import {signedRepairImages} from "./officeSignedAssets.ts";
 import type {Change} from "./officeProgram.ts";
 
@@ -60,7 +60,7 @@ function producerOutput(e:Entity){
 function* source(g:Graph,s:Scope,args:ReviewRequest,fresh:boolean) {
   const order=selected(g,s,args.producerWorkOrderId,"order"),item=selected(g,s,args.artifactRef.id,"artifact"),criteria=selected(g,s,args.criteriaRef.id,"criteria");
   if(!producerOutput(item))return fail("EVIDENCE_INVALID","A staged input cannot be accepted as a produced result.");
-  if(owningOrder(g,item).key!==order.key || owningOrder(g,criteria).key!==order.key)
+  if(owningOrder(g,item).key!==order.key || !orderCriterion(g,order,criteria))
     return fail("EVIDENCE_INVALID","The native result or criteria belong to another work order.");
   const object=reviewObject(oid(item,"artifact"),12*1024*1024,fresh);
   if(object.digest!==args.artifactRef.digest)return fail("ARTIFACT_CHANGED","The result bytes differ.");
