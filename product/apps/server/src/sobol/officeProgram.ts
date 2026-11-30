@@ -1,4 +1,5 @@
 import {requestAcceptance,recordAcceptance} from "./officeAcceptance.ts";
+import {checkAdvisorOperation} from "./officeAdvisorGrant.ts";
 import {commitTransfer,type TransferProof} from "./officePortable.ts";
 import {recordOfficeDecision} from "./officeAttention.ts";
 import {type ActivationEvidence,activationReceipt,cancelOfficeActivations,enqueueOfficeActivation} from "./officeActivation.ts";
@@ -128,6 +129,7 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
   const g=scope?yield* historicalOrgGraph(scope.branchId):null;
   if(scope&&branch&&g)yield* authorize(actor,branch,scope,spec.neededPermission,g);
   else if(op!=="organization.create"||!actor.owner)fail("FORBIDDEN","Installation owner is required.");
+  if(actor.workOrder && scope && g)yield* checkAdvisorOperation(actor,g,scope,op,parsed);
   if(spec.kind==="query"){
     let out;
     try{out=yield* officeRead(actor,op,parsed as unknown as ReadInput,branch!,g!,policy,catalog);}

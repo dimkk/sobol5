@@ -1,4 +1,5 @@
 import { nativeOfficeActor, nativeOwnerProvisioningActor } from "./officeNativeAdmission.ts";
+import { advisorGrant, inIssuedOrder } from "./officeAdvisorGrant.ts";
 import {checkDelegatedOrder} from "./delegation.ts";
 import {createHash} from "node:crypto";
 import {hostFenceReason} from "./officeHostGuard.ts";
@@ -116,5 +117,9 @@ export function* authorize(actor:Actor,branch:OrgRow,scope:Scope,permission:stri
     actor.principal,scope.branchId,actor.epoch,permission);
   if(!grants.length)fail("FORBIDDEN","Permission is unavailable.");
   const key=keyOf(g,scope.rootId);
-  if(!grants.some(grant=>contains(g,grant.root===""?null:String(grant.root),key)))fail("FORBIDDEN","Permission is unavailable.");
+  for(const grant of grants){
+    const root=grant.root===""?null:String(grant.root);
+    if(contains(g,root,key) && (inIssuedOrder(actor,g,root) || (yield* advisorGrant(actor,g,root,permission))))return;
+  }
+  fail("FORBIDDEN","Permission is unavailable.");
 }
