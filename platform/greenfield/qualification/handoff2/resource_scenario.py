@@ -1,0 +1,240 @@
+"""Black-box scope and directed-MCP checks against an extracted running installation."""
+import base64
+import contextlib
+import hashlib
+import json
+import queue
+import re
+import threading
+import time
+import urllib.request
+from uuid import uuid4
+
+from native_mcp import ProtocolFailure
+
+
+VERSION = "2026-07-28"
+META = "io.modelcontextprotocol/"
+FAMILIES = {
+    "state": ("sobol_organization_get", None),
+    "attention": ("sobol_attention_list", None),
+    "entity": ("sobol_entity_get", "entityId"),
+    "operation": ("sobol_operation_get", "operationId"),
+    "checkpoint": ("sobol_checkpoints_list", "checkpointId"),
+    "acceptance": ("sobol_acceptance_get", "acceptanceId"),
+    "artifact": ("sobol_artifact_get", "artifactRef"),
+}
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False).encode()
+
+
+def descriptor(scope, kind, subject, point=None):
+    return {"kind": kind, "scope": scope, "readPoint": point or {"mode": "live"}, "subjectId": subject}
+
+
+def address(desc):
+    token = base64.urlsafe_b64encode(canonical(desc)).rstrip(b"=").decode("ascii")
+    return "sobol://v1/" + desc["kind"] + "/" + token
+
+
+def read(mcp, desc):
+    uri = address(desc)
+    result = mcp.post("resources/read", {"uri": uri})
+    items = result.get("contents", [])
+    if len(items) != 1 or items[0].get("uri") != uri or items[0].get("mimeType") != "application/json":
+        raise AssertionError("native MCP read returned a different resource or media type")
+    value = json.loads(items[0]["text"])
+    if set(value) != {"descriptor", "kind", "snapshot"} or value["descriptor"] != desc or value["kind"] != desc["kind"]:
+        raise AssertionError("resource identity changed in transit")
+    snapshot = value["snapshot"]
+    if not isinstance(snapshot.get("data"), dict) or snapshot["readPoint"]["branchId"] != desc["scope"]["branchId"]:
+        raise AssertionError("resource yielded an invalid or cross-branch snapshot")
+    return snapshot
+
+
+def fixed_query(mcp, desc, ids, snapshot):
+    kind, scope = desc["kind"], desc["scope"]
+    fixed = {"mode": "at", "branchId": scope["branchId"], "commitSeq": snapshot["readPoint"]["commitSeq"]}
+    fixed_desc = {**desc, "readPoint": fixed}
+    reread = read(mcp, fixed_desc)
+    if reread["data"] != snapshot["data"] or reread["coverage"] != snapshot["coverage"]:
+        raise AssertionError("a fixed resource read did not reproduce data and coverage at its returned cut")
+    tool, key = FAMILIES[kind]
+    query = {"scope": scope, "readPoint": fixed, "args": {} if key is None or kind == "checkpoint" else {key: ids[key]}}
+    if kind != "checkpoint":
+        public = mcp.call(tool, query)
+        if public["data"] != reread["data"] or public["readPoint"] != reread["readPoint"] or public["coverage"] != reread["coverage"]:
+            raise AssertionError(f"{kind} disagrees with the public Office operation on the same read point")
+    else:
+        cursor = None
+        seen = set()
+        while True:
+            page = {"limit": 25}
+            if cursor is not None:
+                page["cursor"] = cursor
+            public = mcp.call(tool, {**query, "page": page})
+            match = [c for c in public["data"]["items"] if c["id"] == ids["checkpointId"]]
+            if match:
+                if len(match) != 1 or match[0] != reread["data"]["checkpoint"]:
+                    raise AssertionError("checkpoint descriptor differs from its public history record")
+                break
+            cursor = public["page"]["nextCursor"]
+            if not cursor or cursor in seen:
+                raise AssertionError("checkpoint missing from independently paged fixed history")
+            seen.add(cursor)
+    if kind == "artifact":
+        artifact = reread["data"]["artifact"]
+        if artifact["digest"] != ids["artifactRef"]["digest"] or artifact["availability"] != "available":
+            raise AssertionError("resource did not resolve the produced, immutable physical object")
+    if kind == "acceptance":
+        acceptance = reread["data"]["decision"]
+        if (acceptance["mode"], acceptance["decision"], acceptance["independence"]) != ("independent", "accepted", "verified"):
+            raise AssertionError("resource is not an independently verified acceptance record")
+        if acceptance["artifactRef"] != ids["artifactRef"]:
+            raise AssertionError("review record refers to a different asset")
+    return fixed_desc
+
+
+def assert_hidden(mcp, desc):
+    try:
+        read(mcp, desc)
+    except ProtocolFailure as exc:
+        # Permit the domain's public, non-disclosing forms; metadata, URIs and
+        # entity content included in an error would fail this full-string match.
+        if not re.fullmatch(r"MCP -\d+: (FORBIDDEN|NOT_FOUND|BINDING_STALE|RESOURCE_UNAVAILABLE)", str(exc)):
+            raise AssertionError("unexpected resource denial or unredacted error") from exc
+    else:
+        raise AssertionError("MCP returned a resource outside its current authorization")
+
+
+@contextlib.contextmanager
+def listen(mcp, uris):
+    subscription_id = str(uuid4())
+    body = {"jsonrpc": "2.0", "id": subscription_id, "method": "subscriptions/listen",
+            "params": {"_meta": {META + "protocolVersion": VERSION, META + "clientCapabilities": {},
+                                 META + "clientInfo": {"name": "independent-resource-verifier", "version": "1"}},
+                       "notifications": {"resourceSubscriptions": uris}}}
+    headers = {"Authorization": "Bearer " + mcp.token, "Accept": "application/json, text/event-stream",
+               "Content-Type": "application/json", "Mcp-Protocol-Version": VERSION, "Mcp-Method": "subscriptions/listen"}
+    request = urllib.request.Request(mcp.url, data=canonical(body), headers=headers)
+    inbox = queue.Queue()
+    with mcp.http.open(request, timeout=90) as response:
+        if response.headers.get_content_type() != "text/event-stream":
+            raise AssertionError("directed native subscriptions require a framed POST SSE response")
+        def capture():
+            try:
+                data = []
+                for raw in response:
+                    line = raw.decode("utf-8").rstrip("\r\n")
+                    if line.startswith("data:"):
+                        data.append(line[5:].lstrip(" "))
+                    elif not line and data:
+                        message = json.loads("\n".join(data))
+                        inbox.put(message)
+                        if message.get("id") == subscription_id:
+                            return
+                        data = []
+                raise ProtocolFailure("native stream ended without its completion")
+            except Exception as exc:
+                inbox.put(exc)
+        worker = threading.Thread(target=capture, name="mcp-directed-resource-events", daemon=True)
+        worker.start()
+        def take(timeout=30):
+            try:
+                m = inbox.get(timeout=timeout)
+            except queue.Empty as exc:
+                raise TimeoutError("native directed resource event did not arrive") from exc
+            if isinstance(m, Exception):
+                raise m
+            if m.get("jsonrpc") != "2.0" or "error" in m:
+                raise AssertionError("native resource stream produced a protocol error")
+            return m
+        yield subscription_id, take
+
+
+def ack(message, sub_id, expected):
+    if (message.get("method") != "notifications/subscriptions/acknowledged"
+            or message["params"]["notifications"].get("resourceSubscriptions", []) != expected
+            or message["params"]["_meta"].get(META + "subscriptionId") != sub_id):
+        raise AssertionError("native listener acknowledged different authorized descriptors")
+
+
+def complete(message, sub_id):
+    result = message.get("result") or {}
+    meta = result.get("_meta") or {}
+    info = meta.get(META + "serverInfo") or {}
+    if (message.get("id") != sub_id or result.get("resultType") != "complete" or meta.get(META + "subscriptionId") != sub_id
+            or not info.get("name") or not info.get("version") or set(result) != {"resultType", "_meta"}
+            or set(meta) != {META + "subscriptionId", META + "serverInfo"}):
+        raise AssertionError("native subscription completion leaked data or had the wrong identity")
+
+
+def exercise_resources(origin, native_mcp, scope, ids, issue_grant, revoke_grant, mutate, *, foreign_scope, partial=False):
+    """Callbacks use the real owner or an independent writer. mutate returns a committed receipt."""
+    if native_mcp.url != origin.rstrip("/") + "/mcp" or foreign_scope == scope:
+        raise ValueError("resources need a running native host and a distinct, ungranted scope")
+    missing = [kind for kind, (_, key) in FAMILIES.items() if key and not ids.get(key)]
+    if missing and not partial:
+        raise AssertionError("fresh installed subjects missing: " + ", ".join(missing))
+    if "acceptance" not in missing and "artifact" in missing:
+        raise AssertionError("signed review must identify its produced physical artifact")
+    granted = issue_grant()
+    descs = {}
+    for kind, (_, key) in FAMILIES.items():
+        if kind in missing:
+            continue
+        subject = ids.get(key) if key else None
+        descs[kind] = descriptor(scope, kind, subject["id"] if kind == "artifact" else subject)
+    first = {kind: read(native_mcp, d) for kind, d in descs.items()}
+    fixed = {kind: fixed_query(native_mcp, d, ids, first[kind]) for kind, d in descs.items()}
+    for d in descs.values():
+        assert_hidden(native_mcp, {**d, "scope": foreign_scope})
+    uris = [address(d) for d in descs.values()]
+    fixed_uris = [address(d) for d in fixed.values()]
+    # Bound is 16 per external identity; seven live + seven historical URIs
+    # also prove that a clock/revision/coverage change alone cannot fan out.
+    expected = uris + fixed_uris
+    with listen(native_mcp, expected) as (sub_id, take):
+        ack(take(), sub_id, expected)
+        receipt = mutate()
+        if receipt.get("status") != "succeeded" or not isinstance(receipt.get("commitSeq"), int):
+            raise AssertionError("subscription stimulus requires a durably committed scoped change")
+        second = {kind: read(native_mcp, d) for kind, d in descs.items()}
+        def visible(s):
+            return (s["data"], (s.get("page") or {}).get("hasMore"))
+        changes = {address(d) for kind, d in descs.items() if visible(first[kind]) != visible(second[kind])}
+        if address(descs["state"]) not in changes:
+            raise AssertionError("the verifier's controlled mutation did not change the observed organization")
+        observed = set()
+        def changed(message):
+            params = message.get("params", {})
+            if (message.get("method") != "notifications/resources/updated" or set(params) != {"uri", "_meta"}
+                    or params["_meta"] != {META + "subscriptionId": sub_id} or params["uri"] not in changes):
+                raise AssertionError("unexpected recipient, content, historical update or out-of-scope URI")
+            if params["uri"] in observed:
+                raise AssertionError("one controlled visible change generated duplicate notifications")
+            observed.add(params["uri"])
+        until = time.monotonic() + 30
+        while observed != changes:
+            changed(take(max(.1, until - time.monotonic())))
+        revoked = revoke_grant()
+        while True:
+            event = take()
+            if "result" in event:
+                complete(event, sub_id)
+                break
+            changed(event)
+    for d in [*descs.values(), *fixed.values()]:
+        assert_hidden(native_mcp, d)
+    with listen(native_mcp, expected) as (denied_id, take):
+        ack(take(), denied_id, [])
+        complete(take(), denied_id)
+    return {"phase": "installed-native-resource-families" if not missing else "installed-native-resource-subset",
+            "families": sorted(descs), "missingFamilies": missing, "allSeven": not missing,
+            "grantCommitSeq": granted["commitSeq"], "writeCommitSeq": receipt["commitSeq"],
+            "revokeCommitSeq": revoked["commitSeq"], "changedFamilies": sorted(k for k, d in descs.items() if address(d) in observed),
+            "foreignScopeDenied": sorted(descs), "historicalUrisWithoutFalseUpdates": len(fixed),
+            "revokedReadDenied": len(expected), "revokedSubscriptionsHonored": 0,
+            "snapshotDigests": {k: hashlib.sha256(canonical(v["data"])).hexdigest() for k, v in first.items()}}

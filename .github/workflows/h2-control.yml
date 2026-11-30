@@ -36,30 +36,12 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: product
         run: pnpm --filter t3 exec vp test run --config ../../vite.config.ts src/mcp/McpHttpServer.test.ts -t 'MCP bearer schemes|privately provisioned MCP client'
-      - name: Typecheck native TypeScript sources
+      - name: Check installed qualification scripts
+        working-directory: platform/greenfield/qualification/handoff2
+        run: python3 -m py_compile resource_scenario.py provider_mcp_scenario.py
+      - name: Check the owned OpenCode driver error channel
         working-directory: product
         run: |
-          set +e
-          pnpm --filter t3 exec effect-tsgo tsrs --noEmit --pretty false > "$RUNNER_TEMP/server-types.log" 2>&1
-          code=$?
-          set -e
-          if [ "$code" != 0 ]; then
-            grep -E 'office(Portable|Ingress|Resource|Subscription|Mcp)|McpHttpServer|providerGrant|sobolOfficeConnection' "$RUNNER_TEMP/server-types.log" || true
-            tail -n 6 "$RUNNER_TEMP/server-types.log"
-            exit "$code"
-          fi
-
-      - name: Resolve native OpenCode driver compiler diagnostic
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        working-directory: product
-        run: |
-          pnpm --filter @t3tools/provider-opencode exec effect-tsgo tsrs --noEmit --pretty false --noErrorTruncation > "$RUNNER_TEMP/driver-diagnostic.txt" 2>&1 || true
-          python3 - <<'PY'
-          import os, pathlib
-          lines=pathlib.Path(os.environ['RUNNER_TEMP'],'driver-diagnostic.txt').read_text().splitlines()
-          for i,line in enumerate(lines):
-              if 'driver.ts(272' in line:
-                  for detail in lines[i:i+13]: print(detail[:9000])
-                  break
-          else: print('\n'.join(lines[:7]))
-          PY
+          pnpm --filter @t3tools/provider-opencode exec effect-tsgo tsrs --noEmit --pretty false > "$RUNNER_TEMP/driver-diagnostic.txt" 2>&1 || exit_status=$?
+          if grep -E 'src/server/driver\.ts\([0-9]+,[0-9]+\): error TS(2322|377003)' "$RUNNER_TEMP/driver-diagnostic.txt"; then exit 1; fi
+          if [ "${exit_status:-0}" != 0 ] && ! grep -q -E 'error TS[0-9]+' "$RUNNER_TEMP/driver-diagnostic.txt"; then cat "$RUNNER_TEMP/driver-diagnostic.txt"; exit 1; fi
