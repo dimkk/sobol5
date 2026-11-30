@@ -313,7 +313,7 @@ export function* delegationProgram(c: Cmd, keeperModule?: string): Program<Recor
       links: parent ? [{ rel: "delegated-by", to: parent.key }] : [],
       refs: [],
       text: canonical({ op, ...details }),
-    });
+    }, op === "delegation.fund");
     rev = Number(saved.at);
     published.push(key);
   }
@@ -369,6 +369,11 @@ export function* delegationProgram(c: Cmd, keeperModule?: string): Program<Recor
       activity?.started === 0,
       "work already admitted before delegation",
     );
+    if (op === "delegation.fund" &&
+        (yield* sql("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='sobol_control_native_orders'")).length) {
+      const issued = yield* sql("SELECT 1 FROM sobol_control_native_orders WHERE order_id=? LIMIT 1",target.id);
+      requireValue(!issued.length, "work already issued before delegation");
+    }
     const repairing = op === "delegation.repair";
     const units = repairing ? 1 : c.units;
     requireValue(
