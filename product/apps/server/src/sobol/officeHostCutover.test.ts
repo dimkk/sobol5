@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -18,6 +18,7 @@ import { observeOfficeNativeTool } from "./officeNativeEffects.ts";
 import { ownerCutover } from "./officeHostAuthority.ts";
 import { orgTransaction, historicalOrgGraph, orgAdmissionProgram, instanceId, runOrg, type OrgQuery, type OrgRow } from "./orgTime.ts";
 import { hash } from "./officeAuthority.ts";
+import { canonical as signedCanonical } from "./reviewProof.ts";
 
 const call=<T>(db:DatabaseSync, program:Generator<OrgQuery,T,OrgRow[]>)=>{
   db.exec("BEGIN IMMEDIATE");
@@ -144,6 +145,43 @@ for(const unknown of [false,true]) test(unknown ? "a drained source retains its 
       assert.deepEqual(graph().nodes.get(key),retained);
       assert.throws(activate,/Witnessed reconciliation/);
       assert.equal(runOrg(b,null,orgAdmissionProgram(incoming)).reason,"restore-not-activated");
+      const oldTrust=process.env.SOBOL_VERIFIER_PUBLIC_KEY;
+      const signer=generateKeyPairSync("ed25519"),wrong=generateKeyPairSync("ed25519");
+      const publicPath=join(dir,"independent-public.pem");
+      writeFileSync(publicPath,signer.publicKey.export({type:"spki",format:"pem"}));
+      process.env.SOBOL_VERIFIER_PUBLIC_KEY=publicPath;
+      try{
+        const external=JSON.parse(retained.text!);
+        const body={schemaVersion:"sobol.external-effect.receipt.v1",receiverAuthority:status(b,dest).authority,
+          manifestDigest,effectOrigin:retained.origin,effectDigest:"sha256:"+hash(retained),
+          operationId:external.operationId,actionDigest:external.actionDigest,outcome:"applied",physicalCalls:1,uniqueEffects:1,
+          ledgerDigest:"sha256:"+hash(["independent-witness",external.operationId,1])};
+        const payload=(value:object, signingKey=signer.privateKey)=>({op:"control.effectEvidence",scope:dest,
+          expected:stamp(b,dest),observation:{body:value,signature:sign(null,Buffer.from(signedCanonical(value)),signingKey).toString("base64")}});
+        assert.throws(()=>invoke(b,payload(body,wrong.privateKey)),/independently signed/);
+        assert.throws(()=>invoke(b,payload({...body,physicalCalls:2})),/independently signed/);
+        assert.throws(()=>invoke(b,payload({...body,operationId:randomUUID()})),/independently signed/);
+        assert.throws(()=>invoke(c,payload(body)),/independently signed/);
+        assert.throws(()=>invoke(b,payload(body),"paired"),/Installation owner/);
+        const registration=payload(body);
+        const receipt=invoke(b,registration);
+        assert.deepEqual(invoke(b,registration),receipt);
+        assert.throws(activate,/Witnessed reconciliation/);
+        const args={decisionRequestId:receipt.decisionRequestId,decision:"approved",evidenceRefs:[receipt.evidenceRef],
+          rationale:"Reconciled against the independent external ledger.",deferUntil:null};
+        const request={scope:dest,requestId:randomUUID(),expected:stamp(b,dest),args};
+        const settle=(input:unknown)=>JSON.parse(JSON.stringify(call(b,officeProgram({channel:"office",sessionId:"owner"},"decision.record",input))));
+        const result=settle(request);
+        assert.equal(result.status,"succeeded",JSON.stringify(result));assert.deepEqual(settle(request),result);
+        assert.equal(graph().nodes.get(key)!.state,"settled");
+        assert.equal(graph().nodes.get(key)!.origin,retained.origin);
+        assert.equal(activate().phase,"paused");
+        assert.equal(runOrg(b,null,orgAdmissionProgram(incoming)).reason,"paused");
+        assert.equal(runOrg(a,null,orgAdmissionProgram(job)).reason,"source-retired");
+        assert.equal([...graph().nodes.values()].filter(e=>e.kind==="effect").length,1);
+      } finally {
+        if(oldTrust===undefined)delete process.env.SOBOL_VERIFIER_PUBLIC_KEY;else process.env.SOBOL_VERIFIER_PUBLIC_KEY=oldTrust;
+      }
       return;
     }
     const budgetScope=whole(dest.organizationId,"receiving-base");

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { fail, hash, identify, rows, type Program, type Scope } from "./officeAuthority.ts";
 import { publishNative } from "./officeNativeHistory.ts";
 import { historicalOrgGraph, instanceId, type Graph, type OrgRow } from "./orgTime.ts";
+import { prepareExternalObservation, registerExternalObservation } from "./officeEffectEvidence.ts";
 import { hostFenceReason } from "./officeHostGuard.ts";
 
 type Expected = { branchRevision:number; activationGeneration:number; policyRevision:number };
@@ -144,6 +145,19 @@ export function* ownerCutover(sessionId:string, raw:unknown):Program<unknown>{
     const [activated]=yield* rows("SELECT seal_digest FROM sobol_host_activations WHERE branch=?",raw.scope.branchId);
     return {authority:local,branch:raw.scope.branchId,generation:b!.generation,policyRevision:b!.policy,branchRevision:(yield* historicalOrgGraph(raw.scope.branchId)).at,phase:reason==="source-retired"?"source-retired":
       reason==="restore-not-activated"?"restore-awaiting-cutover":activated?"receiver-authorized":"local",sealDigest:retired?.seal_digest??activated?.seal_digest??null};
+  }
+  if(raw.op==="control.effectEvidence"){
+    if(!exact(raw,["op","scope","expected","observation"]) || !wholeScope(raw.scope) || !expected(raw.expected))
+      fail("INVALID_ARGUMENT","Restored whole scope, expected versions and external observation are required");
+    const scope=raw.scope;
+    const [branch]=yield* rows(`SELECT b.*,o.namespace FROM sobol_control_branches b JOIN sobol_org_branches o USING(branch)
+      WHERE b.branch=? AND b.org=? AND b.creator=?`,scope.branchId,scope.organizationId,actor.principal);
+    if(!branch)fail("FORBIDDEN","Restored scope is unavailable to this owner");
+    const evidence=yield* prepareExternalObservation(scope.branchId,String(branch.namespace),local,raw.observation);
+    if(evidence.prior)return evidence.prior;
+    if((yield* hostFenceReason(scope.branchId))!=="restore-not-activated")fail("FORBIDDEN","Receiver must await owner cutover");
+    const graph=yield* fresh(scope,raw.expected,branch);
+    return yield* registerExternalObservation(graph,evidence);
   }
   const retiring=raw.op==="cutover.retire";
   if(!(retiring || raw.op==="cutover.activate") || !exact(raw,retiring?

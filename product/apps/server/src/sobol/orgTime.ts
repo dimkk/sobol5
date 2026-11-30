@@ -1147,22 +1147,36 @@ export function* retainOfficeDecision(
   let witness: Entity | undefined;
   if (subject.kind === "effect" && body.decision === "approved") {
     if (subject.state !== "reconcile") return null;
-    const review = evidence.find(e=>e?.kind === "acceptance" && e.state === "verified-accepted");
-    witness = evidence.find(e=>e?.kind === "artifact" && review?.links.some(l=>!l.external && l.rel === "result" && l.to === e.key));
-    if (!review || !witness?.text) return null;
-    let observed: Record<string,unknown>;
-    try { observed = obj(JSON.parse(witness.text)); } catch { return null; }
-    if (observed.format !== "sobol.external-effect.observation.v1" || observed.effectOrigin !== subject.origin ||
-      observed.effectDigest !== "sha256:"+digest(subject) || !["applied","not_applied"].includes(String(observed.outcome))) return null;
-    // Fail closed if the portable proof was never re-attested on this receiver.
-    try {
-      const verified = yield* acceptedBinding(g,witness.key,review.key);
-      if (verified.proof.mode !== "verified") return null;
-    } catch (error) {
-      if (error instanceof Error && ["unattested decision on this installation","verified result requires reattestation for this branch","stale decision binding","accepted immutable artifact and its decision required"].includes(error.message)) return null;
-      throw error;
+    const external=evidence.find(e=>e?.kind==="knowledge" && e.parent===subject.key && e.state==="verified" && e.key.startsWith("n."));
+    if(external){
+      const request="sobol.effectEvidence:"+digest([g.namespace,subject.origin,"sha256:"+digest(subject)]);
+      const [row]=yield* sql("SELECT reply FROM sobol_org_receipts WHERE request=?",request);
+      if(!row)return null;
+      const registered=obj(JSON.parse(String(row.reply)));
+      if(registered.format!=="sobol.local-effect-evidence.v1" || registered.namespace!==g.namespace ||
+         registered.branch!==g.branch || registered.version!==digest(external))return null;
+      const outcome=obj(obj(registered.verified).body).outcome;
+      if(outcome!=="applied" && outcome!=="not_applied")return null;
+      witness=external;
+      settled=outcome==="applied"?"settled":"cancelled";
+    } else {
+      const review = evidence.find(e=>e?.kind === "acceptance" && e.state === "verified-accepted");
+      witness = evidence.find(e=>e?.kind === "artifact" && review?.links.some(l=>!l.external && l.rel === "result" && l.to === e.key));
+      if (!review || !witness?.text) return null;
+      let observed: Record<string,unknown>;
+      try { observed = obj(JSON.parse(witness.text)); } catch { return null; }
+      if (observed.format !== "sobol.external-effect.observation.v1" || observed.effectOrigin !== subject.origin ||
+        observed.effectDigest !== "sha256:"+digest(subject) || !["applied","not_applied"].includes(String(observed.outcome))) return null;
+      // Fail closed if the portable proof was never re-attested on this receiver.
+      try {
+        const verified = yield* acceptedBinding(g,witness.key,review.key);
+        if (verified.proof.mode !== "verified") return null;
+      } catch (error) {
+        if (error instanceof Error && ["unattested decision on this installation","verified result requires reattestation for this branch","stale decision binding","accepted immutable artifact and its decision required"].includes(error.message)) return null;
+        throw error;
+      }
+      settled = observed.outcome === "applied" ? "settled" : "cancelled";
     }
-    settled = observed.outcome === "applied" ? "settled" : "cancelled";
   }
   const entry = yield* save(g,parseEntity({key,kind:"decision",parent:subjectKey,state:body.decision,
     text:canonical(body),links:evidence.map(e=>({rel:"evidence",to:e.key})),refs:[]}),false,true);
@@ -1223,6 +1237,13 @@ export function* recordNativeExternalEffect(g:Graph, order:string, observation:N
     return;
   }
   yield* save(g,{key,kind:"effect",parent:order,state:"unknown",text:canonical(observation),refs:[],links:[]},false,true);
+}
+
+export function* retainExternalObservation(g:Graph,effect:string,request:string,verified:object){
+  const key="n."+digest(["external-witness",request]).slice(0,38);
+  if(g.nodes.has(key))fail("external witness already exists");
+  return yield* save(g,{key,kind:"knowledge",parent:effect,state:"verified",refs:[],links:[],
+    text:canonical({format:"sobol.local-effect-evidence.v1",verified})},false,true);
 }
 
 export function* retainHistoricalOfficePoint(g: Graph, root: string | null, scope: Scope) {

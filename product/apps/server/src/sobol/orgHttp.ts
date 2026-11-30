@@ -61,7 +61,7 @@ export const layer = HttpRouter.add(
         ByteSize.bytes(limit),
       ),
       Effect.flatMap((body) =>
-        isRecord(body) && typeof body.op==="string" && ["cutover.target","cutover.status","cutover.retire","cutover.activate"].includes(body.op)
+        isRecord(body) && typeof body.op==="string" && ["cutover.target","cutover.status","cutover.retire","cutover.activate","control.effectEvidence"].includes(body.op)
           ? sql.withTransaction(execute(sql,ownerCutover(sessionId,body)))
           : isRecord(body) && body.op==="control.fund"
           ? sql.withTransaction(execute(sql,openOfficeBudget(sessionId,body)))
