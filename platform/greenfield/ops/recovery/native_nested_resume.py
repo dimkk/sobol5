@@ -89,8 +89,13 @@ def verify(binary, *, calibration=False):
         def script(request, ordinal):
             case = receiver.case
             if len(case["posts"]) > 1:
-                last = request["messages"][-1]
+                issuer,last = request["messages"][-2:]
+                calls = [call for call in issuer.get("tool_calls",[]) if call.get("id")==last.get("tool_call_id")]
+                if issuer.get("role")!="assistant" or len(calls)!=1 or calls[0]["function"]["name"]!="execute":
+                    raise AssertionError("actual paid stock result has a different preceding issuer")
                 seen.append({"case":case["name"],"role":last["role"],"callId":last.get("tool_call_id"),
+                             "issuer":{"role":"assistant","toolName":"execute","id":calls[0]["id"],
+                             "argumentsSha256":hashlib.sha256(calls[0]["function"]["arguments"].encode()).hexdigest()},
                              "content":last.get("content")})
                 return None
             if "execute" not in {t["function"]["name"] for t in request.get("tools",[])}:
@@ -179,7 +184,11 @@ def verify(binary, *, calibration=False):
                 raise AssertionError("independent physical bytes differ from the stock signed reservations")
             matched = bound and next_result.get("role")=="tool" and next_result.get("callId") and actual==peer.receipt
             blocked = len(reserves)==len(settlements)==len(case["posts"])==1 and not tail
+            retained = content if actual in (peer.receipt,{**peer.receipt,"commitSeq":999}) else None
             observations.append({"case":name,"mcpCalls":len(peer.invocations),"reserves":len(reserves),"settlements":len(settlements),
+                                 "issuer":next_result.get("issuer"),"toolResult":retained,"registeredReceipt":peer.receipt,
+                                 "secondReserveOperations":reserves[1].get("completedOfficeOperations",[]) if len(reserves)==2 else [],
+                                 "secondSettleOperations":settlements[1].get("completedOfficeOperations",[]) if len(settlements)==2 else [],
                                  "rawPostSha256":case["posts"],"receivedToolCallId":next_result.get("callId"),
                                  "modelReceivedOriginalReceipt":actual==peer.receipt,"reserveAndSettlementBound":bound,
                                  "toolResultSha256":hashlib.sha256(content.encode()).hexdigest() if isinstance(content,str) else None,
@@ -198,4 +207,7 @@ if __name__=="__main__":
     parser.add_argument("binary",type=Path)
     parser.add_argument("--calibration",action="store_true")
     args=parser.parse_args()
-    print(json.dumps(verify(args.binary,calibration=args.calibration),sort_keys=True))
+    result = verify(args.binary,calibration=True)
+    print(json.dumps(result,sort_keys=True),flush=True)
+    if not result["passed"] and not args.calibration:
+        raise SystemExit(1)
