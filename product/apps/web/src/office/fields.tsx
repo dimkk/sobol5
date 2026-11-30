@@ -56,6 +56,7 @@ const labels: Record<string, string> = {
   args: "Параметры",
   name: "Название",
   title: "Заголовок",
+  label: "Метка точки",
   description: "Описание",
   reason: "Причина",
   initialState: "Начальное состояние",

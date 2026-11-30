@@ -630,7 +630,7 @@ function Board({
                 <label>
                   Скорость
                   <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
-                    {[0.5, 1, 2, 4].map((v) => (
+                    {[0.5, 1, 2, 4, 10].map((v) => (
                       <option key={v}>{v}</option>
                     ))}
                   </select>

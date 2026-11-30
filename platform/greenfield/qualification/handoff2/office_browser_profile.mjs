@@ -181,6 +181,11 @@ export async function seedOffice(raw,baseScope,count){
   await change({action:"assign_role",entityId:guardian,role:"guardian"});
   const module=await change({action:"create_module",parentId:orgId,name:"Исследования 4387",guardianId:guardian});
   const nested=await change({action:"create_module",parentId:module,name:"Вложенный модуль 4387",guardianId:guardian});
+  const modules=[module,nested];
+  if(count>=50){
+    for(let i=2;i<10;i++)modules.push(await change({action:"create_module",parentId:i%2?modules[i-1]:orgId,
+      name:"Отдел "+i+" · 4387",guardianId:guardian}));
+  }
   const deep=await person(nested,"Архивист 4387");
   await change({action:"deactivate",entityId:deep,reason:"Сохранить постоянное рабочее место в историческом срезе."});
   // Native pause may advance activationGeneration independently of the branch revision.
@@ -188,8 +193,8 @@ export async function seedOffice(raw,baseScope,count){
   const activeBranch=afterPause.data.items.find(b=>b.id===scope.branchId);assert(activeBranch);
   expected={branchRevision:expected.branchRevision,activationGeneration:activeBranch.activationGeneration,policyRevision:activeBranch.policyRevision};
   // Count permanent identities, including the advisor, guardian and deep inactive worker.
-  for(let i=3;i<count;i++)workers.push(await person(orgId,"Рабочее место "+i.toString().padStart(3,"0")));
-  return {scope,orgId,module,nested,deep,guardian,workers,advisor:org.data.advisorId,last:expected,seed:4387,definitionRef,
+  for(let i=3;i<count;i++)workers.push(await person(i<3+modules.length?modules[i-3]:orgId,"Рабочее место "+i.toString().padStart(3,"0")));
+  return {scope,orgId,module,nested,modules,deep,guardian,workers,advisor:org.data.advisorId,last:expected,seed:4387,definitionRef,
     mutationCount:witness.length,seedCommandMs:statistics(witness.map(r=>r.latencyMs)),lastCommitSeq:witness.at(-1).commitSeq};
 }
 
@@ -207,8 +212,10 @@ export async function runOfficeVisualProfile({browser,context,origin,scope=null,
     os:platform()+" "+release(),arch:arch(),cpu:cpus()[0]?.model,logicalCpus:cpus().length,ramBytes:totalmem(),
     browser:browser.version(),viewport:{width:1440,height:900},deviceScaleFactor:1,network:"isolated host loopback",gpu:null
   },limits:{responseFrameBytes:65536,assembledInitialBytes:512*1024,inputP95Ms:150,visibleFps:30,heapMiB:350,heapGrowthMiB:30},shots,checks};
+  let finishTrace=null;
   const refs=referenceManifest?JSON.parse(await readFile(referenceManifest,"utf8")):null;
   async function capture(name){
+    await page.evaluate(mark=>performance.mark("office."+mark),name);
     const path=join(outputDirectory,name+".png");
     const bytes=await page.screenshot({path,animations:"disabled"});
     const expected=refs?.sha256?.[name]??null,digest=sha(bytes);
@@ -301,9 +308,50 @@ export async function runOfficeVisualProfile({browser,context,origin,scope=null,
     await button("Таблица").click();await table.getByText(fixture.deep,{exact:true}).waitFor();
     assert((await table.innerText()).includes("idle"),"inactive native worker was lost at L3");
     await capture("L3-inactive");checks.recursiveInactive=true;
-    await go(fixture.deep,"space",fixture.lastCommitSeq);
-    await button("История").click();await capture("historical-time");await button("Создать точку выбранного среза").click();
-    await capture("historical-checkpoint");
+    // Save a native Chromium timeline without network packets, cookies or application payloads.
+    const trace=await runner.newCDPSession(page),traceEvents=[],traceLabels=new Set(["Paint","Layout","Commit","DrawFrame","BeginFrame","EventDispatch"]);
+    let dropped=0;
+    trace.on("Tracing.dataCollected",({value})=>{
+      for(const e of value){
+        if(!traceLabels.has(e.name)&&!/^office\.[A-Za-z0-9-]+$/.test(e.name))continue;
+        if(traceEvents.length>=100000){dropped++;continue;}
+        traceEvents.push({cat:e.name.startsWith("office.")?"blink.user_timing":"devtools.timeline",name:e.name,ph:e.ph,ts:e.ts,
+          ...(Number.isFinite(e.dur)?{dur:e.dur}:{}),pid:e.pid,tid:e.tid});
+      }
+    });
+    await trace.send("Tracing.start",{categories:"devtools.timeline,blink.user_timing,benchmark",transferMode:"ReportEvents"});
+    finishTrace=async()=>{
+      const complete=new Promise(resolve=>trace.once("Tracing.tracingComplete",resolve));
+      await trace.send("Tracing.end");await complete;await trace.detach();
+      await output(outputDirectory,"office-chromium-trace.json",{traceEvents,dropped});
+      report.trace={file:"office-chromium-trace.json",stored:traceEvents.length,dropped};finishTrace=null;
+    };
+    await go(null,"space",fixture.lastCommitSeq);
+    await button("История").click();await capture("historical-time");
+    const replay=button("Воспроизвести выборку");
+    await page.waitForFunction(()=>[...document.querySelectorAll("button")].some(b=>b.textContent==="Воспроизвести выборку"&&!b.disabled));
+    await page.getByLabel("Скорость",{exact:true}).selectOption("10");
+    await replay.click();await button("Остановить воспроизведение").waitFor();
+    await capture("historical-replay");
+    if(await button("Остановить воспроизведение").isVisible())await button("Остановить воспроизведение").click();
+    await go(null,"space",fixture.lastCommitSeq);await button("История").click();
+    await button("Создать точку выбранного среза").click();
+    await page.getByRole("textbox",{name:"Метка точки",exact:true}).fill("VIS-03 · исходный срез");
+    await button("Проверить команду").click();await capture("historical-checkpoint");await button("Подтвердить").click();
+    await button("Создать приостановленную ветвь").click();
+    await page.getByRole("textbox",{name:"Название",exact:true}).fill("VIS-03 · проверка ревизии");
+    await button("Проверить команду").click();await capture("staged-fork");
+    const current=await rpcCall(ownerRpc,"branches.list",{scope:dataset,readPoint:{mode:"live"},args:{},page:{limit:200}});
+    const predecessor=current.data.items.find(b=>b.id===dataset.branchId);assert(predecessor);
+    const head=await rpcCall(ownerRpc,"organization.get",{scope:dataset,readPoint:{mode:"live"},args:{},page:{limit:1}});
+    const moved=await rpcCall(ownerRpc,"structure.change",{scope:dataset,requestId:randomUUID(),
+      expected:{branchRevision:head.readPoint.branchRevision,policyRevision:predecessor.policyRevision,activationGeneration:predecessor.activationGeneration},
+      args:{action:"move",entityId:fixture.workers.at(-1),newParentId:fixture.nested}},true);
+    assert.equal(moved.status,"succeeded");
+    await button("Подтвердить").click();
+    await page.getByRole("status",{name:"Квитанция"}).filter({hasText:"STALE_REVISION"}).first().waitFor();
+    await capture("refused-fork");checks.staleForkRejected=true;
+    await finishTrace();
     await go(null,"space");
     await page.setViewportSize({width:390,height:844});
     const canvas=space().locator("canvas");await canvas.waitFor();
@@ -346,6 +394,7 @@ export async function runOfficeVisualProfile({browser,context,origin,scope=null,
     }
     return report;
   }finally{
+    if(finishTrace)await finishTrace();
     await output(outputDirectory,"office-profile.json",report);
     await runner.close();
   }

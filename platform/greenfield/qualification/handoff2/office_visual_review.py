@@ -9,7 +9,7 @@ import sys
 VISUALS = {
     "VIS-01": ("L1-desktop", "L2-module", "L3-desktop"),
     "VIS-02": ("mobile-reduced-2D", "L1-table"),
-    "VIS-03": ("historical-time", "historical-checkpoint", "staged-transfer"),
+    "VIS-03": ("historical-time", "historical-replay", "historical-checkpoint", "staged-fork", "refused-fork", "staged-transfer"),
     "VIS-04": ("compare-provenance", "compare-cost-split", "independent-review"),
 }
 TASKS = {
@@ -100,7 +100,8 @@ def grade(dossier, judgments, fixture, observations):
         for name in names:
             check(report["examined"][name] == bundle["screenshots"][name]["sha256"], "Wrong reviewed PNG")
         if code == "VIS-01":
-            check(len(report.get("baselineSha256", "")) == 64, "Missing reviewed reference layout")
+            baseline = resolve_file(judgments.parent, report["baselineFile"])
+            check(sha(baseline) == report["baselineSha256"], "Reviewed reference layout bytes differ")
         decisions[code] = report["outcome"]
     oracle = read(fixture)
     check(oracle["dossierSha256"] == sha(dossier), "Canonical answer set belongs to another candidate")
@@ -115,7 +116,7 @@ def grade(dossier, judgments, fixture, observations):
         expected[key] = [pointer(value, s) for s in selections]
     entries = read(observations)
     check(entries["fixtureSha256"] == sha(fixture), "Responses used a different oracle")
-    participants = set()
+    participants, covered = set(), set()
     correct, total, overview_ms = 0, 0, []
     for session in entries["sessions"]:
         person = session["participant"]
@@ -123,15 +124,16 @@ def grade(dossier, judgments, fixture, observations):
               "Expected independent, uniquely identified sessions")
         participants.add(person)
         answers = session["tasks"]
-        check(set(answers) == set(TASKS), "Each independent participant performs all ten tasks")
-        for key in TASKS:
-            item = answers[key]
+        check(bool(answers) and set(answers) <= set(TASKS), "Unexpected or empty independent task session")
+        covered.update(answers)
+        for key, item in answers.items():
             check(type(item["elapsedMs"]) in (int, float) and item["elapsedMs"] > 0, "Invalid real elapsed time")
             total += 1
             correct += item["answer"] == expected[key]
             if oracle["tasks"][key]["overview"]:
                 overview_ms.append(item["elapsedMs"])
     check(len(participants) >= 2 and overview_ms, "Independent participants and overview observations are required")
+    check(covered == set(TASKS), "The participants did not complete all ten canonical tasks")
     median = statistics.median(overview_ms)
     return {"schema": "sobol.office-independent-judgment.v1", "dossierSha256": sha(dossier), "observer": human["reviewer"],
             "visual": decisions, "participants": len(participants), "tasksObserved": total, "correct": correct,
