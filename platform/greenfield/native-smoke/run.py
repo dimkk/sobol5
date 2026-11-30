@@ -193,7 +193,7 @@ def check(args):
             "providers": {"sobol-fixture": {"name": "Local inert fixture",
                 "package": "@opencode/ai/providers/openai-compatible",
                 "settings": {"baseURL": model.url.removesuffix("/chat/completions"), "apiKey": "inert"},
-                "models": {"inert": {"name": "Inert", "limit": {"context": 128000, "output": 2048},
+                "models": {"inert": {"name": "Inert", "modelID": "inert", "package": "@opencode/ai/providers/openai-compatible", "limit": {"context": 128000, "output": 2048},
                                     "capabilities": {"tools": True, "input": ["text", "image"], "output": ["text"]}}}}}
         }
         (control / "tmp").mkdir()
@@ -247,8 +247,18 @@ def check(args):
                     "subject_token": bootstrap_secret,
                 }).encode()
                 exchange = urllib.request.Request(origin + "/oauth/token", data=form, method="POST")
-                with urllib.request.urlopen(exchange, timeout=30) as response:
-                    bearer = json.load(response)["access_token"].encode()
+                for _ in range(120):
+                    try:
+                        with urllib.request.urlopen(exchange, timeout=5) as response:
+                            bearer = json.load(response)["access_token"].encode()
+                        break
+                    except urllib.error.HTTPError as exc:
+                        waiting = exc.code == 503 and json.loads(exc.read()).get("status") == "starting"
+                        if not waiting:
+                            raise
+                        time.sleep(0.5)
+                else:
+                    raise TimeoutError("T3 did not finish its startup migrations")
                 snapshot = control / "projection.json"
                 rpc = subprocess.run([node, str(control / "rpc.mjs"), origin, str(workspace), thread, str(snapshot)],
                                      cwd=t3, env=env, input=bearer, capture_output=True, timeout=170)
