@@ -66,6 +66,24 @@ def wire_value(content, mutation):
     return None
 
 
+def scope_resume_delivery(request, selected, call_id, receipt):
+    messages = request["messages"]
+    issuer, result = messages[-2:]
+    calls = [c for c in issuer.get("tool_calls", []) if c.get("id") == call_id]
+    if (issuer.get("role") != "assistant" or result.get("role") != "tool" or result.get("tool_call_id") != call_id
+            or len(calls) != 1 or calls[0]["function"]["name"] != "execute" or selected["name"] != "execute"):
+        raise AssertionError("guardian's paid POST lacks the native execute immediately preceding its receipt")
+    raw_args = calls[0]["function"]["arguments"]
+    raw = result.get("content")
+    if ((receipt.get("audit") or {}).get("operation") != "scope.resume" or json.loads(raw_args) != selected["arguments"]
+            or not isinstance(raw, str) or json.loads(raw) != receipt):
+        raise AssertionError("guardian's physical tool result differs from the accepted scope.resume receipt")
+    return {"issuer": {"role": issuer["role"], "toolCallId": call_id, "toolName": "execute",
+                       "argumentsSha256": hashlib.sha256(raw_args.encode()).hexdigest()},
+            "result": {"role": result["role"], "toolCallId": call_id, "content": raw,
+                       "contentSha256": hashlib.sha256(raw.encode()).hexdigest()}}
+
+
 @dataclass
 class Step:
     operation: str
@@ -189,6 +207,8 @@ class NativeOfficeActor:
                             if current.guard is not None:
                                 evidence["guardScope"] = current.guard
                                 evidence["expected"] = current.actual_request["expected"]
+                        if current.guard is not None and current.operation == "scope.resume" and value.get("status") in {"accepted","succeeded"}:
+                            evidence["scopeResumeDelivery"] = scope_resume_delivery(request, current.selected, call_id, value)
                         current.value = value
                         evidence["resultSha256"] = hashlib.sha256(canonical(value)).hexdigest()
                 self.calls.append(evidence)
