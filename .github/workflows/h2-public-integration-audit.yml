@@ -14,7 +14,7 @@ jobs:
       - name: Fetch the integrated candidate Git tree
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_SHA: 2dcb17ac6f6bd21cd059fbdf17cf6ce42eb87e7e
+          SOURCE_SHA: 4d1f743309933f741ba3c9d6fcd9bd333f106f7a
         run: |
           git init -q
           git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
@@ -36,7 +36,7 @@ jobs:
         run: |
           test "$(node --version)" = v26.13.1
           test "$(pnpm --version)" = 12.14.0
-          pnpm --filter 't3...' --filter '@t3tools/web...' install --frozen-lockfile --reporter=append-only
+          pnpm --filter 't3...' --filter '@t3tools/web...' --filter '@t3tools/scripts...' install --frozen-lockfile --reporter=append-only
       - name: Typecheck the integrated contracts, T3 server and Office renderer
         working-directory: product
         run: |
