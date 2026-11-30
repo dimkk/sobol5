@@ -15,7 +15,7 @@
         "sha256": "4fba318d44b84cc6af5c6e70b65560ac0d72486fe033fe2efc835566d641a876"
       },
       "patches": [],
-      "patchedTree": "50361fa263f8fb79d4c04a28c94d09870de07e28",
+      "patchedTree": "61f24daf462488aa2480b9269e40d95f048a6941",
       "workspacePath": "product"
     },
     "opencode": {
@@ -99,7 +99,7 @@
       "productProfile": {
         "kind": "upstream-native-physical-admission",
         "tree": "0106f6a56ceeb8774a06bf78d33b85a0592cfedd",
-        "patchedTree": "968da5b3cee53b9313329577c4ebe71bc16d5448",
+        "patchedTree": "40c31b4537ed9fdd9677b2b56a02e12196fb265f",
         "patches": [
           {
             "path": "patches/opencode-native/0001-physical-admission.patch",
@@ -116,6 +116,10 @@
           {
             "path": "patches/opencode-native/0004-bounded-shell-admission.patch",
             "sha256": "2ce08a37a2f47283f0e5c73ea4c6db32984e8ddc258e795a5ee33a9be7144535"
+          },
+          {
+            "path": "patches/opencode-native/0005-signed-repair-preview.patch",
+            "sha256": "cf884de4fd2915b068480f9d53ed7c433642bcbc09fd6f44b912930d4a713849"
           }
         ]
       }
