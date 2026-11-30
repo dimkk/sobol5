@@ -28,6 +28,7 @@ class PhysicalRequestWitness:
                 if db.execute("SELECT 1 FROM sqlite_schema WHERE name='sobol_control_native_prices'").fetchone():
                     rows = db.execute("""
                         SELECT p.attempt,p.logical_id,p.session_id,p.model,p.endpoint,p.generation,
+                               p.body_digest,p.work_order_id,p.turn_attempt,j.run AS run_id,
                                p.max_input,p.max_output,h.branch,h.rev,h.amount,c.settlement,
                                price.model_id,price.input_rate,price.output_rate
                         FROM sobol_control_native_physical p
@@ -36,7 +37,7 @@ class PhysicalRequestWitness:
                         JOIN sobol_control_charges c ON c.attempt=p.attempt
                         JOIN sobol_control_charge_evidence h ON h.attempt=p.attempt AND h.action='reserve'
                           AND h.work=j.order_key AND h.account=c.account AND h.branch=c.branch
-                        WHERE j.order_id=? AND p.body_digest=? AND p.session_id=j.native_session
+                        WHERE j.order_id=? AND p.work_order_id=j.order_id AND p.body_digest=? AND p.session_id=j.native_session
                           AND p.model=j.model AND p.generation=(
                             SELECT generation+1 FROM sobol_control_activations WHERE id=j.activation)
                         """, (self.work_order, digest)).fetchall()
@@ -70,7 +71,8 @@ class PhysicalRequestWitness:
         with self.reader() as db:
             for event, row in zip(observed, reservations):
                 if (not all(row[key] for key in ("logical_id", "session_id", "model", "endpoint", "generation"))
-                        or row["model"] != selection or row["model_id"] != model_id
+                        or row["body_digest"] != event["bodySha256"] or row["work_order_id"] != self.work_order
+                        or not row["turn_attempt"] or not row["run_id"] or row["model"] != selection or row["model_id"] != model_id
                         or (row["input_rate"], row["output_rate"]) != (rates["inputMinorUnits"], rates["outputMinorUnits"])
                         or (row["max_input"], row["max_output"]) != (ceiling["maxInputTokens"], ceiling["maxOutputTokens"])
                         or json.loads(row["amount"]) != expected_hold or row["settlement"] is not None):
