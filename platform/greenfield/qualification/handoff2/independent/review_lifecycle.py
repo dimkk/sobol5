@@ -95,9 +95,18 @@ def checks(criterion, observations, anchor, closure):
                 return {}, "not_run"
             require(late_result["status"]=="observed","unexpected rollback execution state")
             late=late_result["observation"]
+            change=late["lateSelectionWrite"]
+            old_slots=change["slotsBefore"]
+            slot_names={f"1-{a['generation']}",f"2-{anchor}",f"3-{a['generation']}"}
+
             values.update({"compatible rollback restored previous runtime":a["generation"]==late["currentAnchor"]!=late["attemptedAnchor"]==anchor,
                            "unactivated damaged trial":trial["activated"] is False and
                                trial["recoveredDatabaseSha256"]!=trial["rejectedDatabaseSha256"] and is_sha(trial["retainedManifestSha256"]),
+                           "late B selection write refused with intact epochs and native history":
+                               change["exit"]==1 and change["reason"]=="stale installation epoch" and is_sha(change["stderrSha256"])
+                               and set(old_slots)==slot_names and all(is_sha(v) for v in old_slots.values())
+                               and change["slotsAfter"]==old_slots and change["selectedEpoch"]==3 and
+                               change["selectedAnchor"]==a["generation"] and change["databaseUnchanged"] is True,
                            "late B writer fenced after rollback":late["exit"]==1 and late["reason"]=="service start fenced" and
                                late["retiredEpoch"]==2 and late["currentEpoch"]==3 and is_sha(late["stderrSha256"]),
                            "latest B fact survived on writable A":late["sameDatabaseInode"] is True and
@@ -117,7 +126,8 @@ def reject_altered_outputs(criterion, observations, anchor, closure):
                    ("transitions",("failedSchemaTrial","artifactSha256"),"altered"),
                    ("upgrade",("blobAfterUpgrade",),"altered")],
         "LIFE-04":[("rollback",("currentEpoch",),2),
-                   ("rollback",("afterRejectedStartEventCount",),2)],
+                   ("rollback",("afterRejectedStartEventCount",),2),
+                   ("rollback",("lateSelectionWrite","exit"),0)],
     }
     rejected=[]
     for group,path,replacement in mutations[criterion]:

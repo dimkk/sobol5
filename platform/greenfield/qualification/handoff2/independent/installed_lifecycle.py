@@ -206,7 +206,22 @@ def rollback(generation,anchor,root):
     prior_events=sql(db,EVENTS)
     identity=db.stat().st_ino
     selected=run("runtime_switch.py","select",home,older,"--expect",old_anchor,"--epoch","2")
-    cmd=[sys.executable,"-B",str(generation/"tools/runtime_switch.py"),"serve",str(home),"--epoch","2","--expect",anchor,"--port",str(port())]
+    # Re-deliver an actual state-changing selection that was valid under B's
+    # old epoch. Both the selection journal and the application database must
+    # keep the committed A/epoch-3 state when that late command arrives.
+    def epoch_state():
+        return {slot.name:digest(slot/"transition.json") for slot in (home/"epochs").iterdir()}
+    before_slots=epoch_state()
+    program=str(generation/"tools/runtime_switch.py")
+    late_select=subprocess.run([sys.executable,"-B",program,"select",str(home),str(generation),
+                               "--epoch","2","--expect",anchor],capture_output=True,timeout=120)
+    selection_after=run("runtime_switch.py","status",home)
+    selection_fence={"exit":late_select.returncode,
+                     "reason":"stale installation epoch" if b"stale installation epoch" in late_select.stderr else "unexpected",
+                     "stderrSha256":hashlib.sha256(late_select.stderr).hexdigest(),
+                     "slotsBefore":before_slots,"slotsAfter":epoch_state(),"selectedEpoch":selection_after["epoch"],
+                     "selectedAnchor":selection_after["anchor"],"databaseUnchanged":sql(db,EVENTS)==prior_events}
+    cmd=[sys.executable,"-B",program,"serve",str(home),"--epoch","2","--expect",anchor,"--port",str(port())]
     stale=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=20)
     require(stale.returncode==1 and b"service start fenced" in stale.stderr and
             run("runtime_switch.py","status",home)==selected and db.stat().st_ino==identity and sql(db,EVENTS)==prior_events,
@@ -216,7 +231,7 @@ def rollback(generation,anchor,root):
         after=org({"op":"put","branch":branch,"expected":1,"request":"writable-after-rollback",
                    "entity":{"key":"written-by-a","kind":"decision","parent":None,"state":"recorded","links":[],"refs":[]}})
     require(len(prior_events)==1 and len(sql(db,EVENTS))==2,"unexpected writes around stale writer")
-    return {"retiredEpoch":2,"currentEpoch":selected["epoch"],"currentAnchor":selected["anchor"],
+    return {"lateSelectionWrite":selection_fence,"retiredEpoch":2,"currentEpoch":selected["epoch"],"currentAnchor":selected["anchor"],
                           "attemptedAnchor":anchor,"exit":stale.returncode,"sameDatabaseInode":True,
                           "beforeEventCount":1,"afterRejectedStartEventCount":1,"afterAuthorizedWriteEventCount":2,
                           "committedByB":ack["digest"],"committedByAAfterRollback":after["digest"],
