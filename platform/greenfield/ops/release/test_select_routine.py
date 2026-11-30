@@ -48,7 +48,8 @@ class RoutineSelection(unittest.TestCase):
     def rebuild(self):
         d = self.d
         inputs = d.subject["inputs"]
-        for field, name in assess.CLOSURE_FILES.items():
+        files = json.loads((self.newer / "runtime.json").read_bytes())["closure"]["files"]
+        for field, name in assess.closure_files(files).items():
             inputs[field] = d.object((self.newer/name).read_bytes())
         self.new = inputs["runtimeClosure"] = d.object((self.newer/"runtime.json").read_bytes())
         d.subject_digest = d.json(d.bundle/"subject.json",d.subject)
