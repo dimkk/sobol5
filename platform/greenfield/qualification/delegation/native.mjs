@@ -390,6 +390,40 @@ const main = Effect.gen(function* () {
         "stale " + changed + " authorized or fixture mutation failed",
       );
     }
+    // Materialize a mixed backup in an isolated SQLite savepoint. Root arithmetic
+    // remains balanced even though neither child spent its returned allowance.
+    let mixedRejected = false;
+    yield* Effect.isFailure(
+      sql.withTransaction(
+        Effect.gen(function* () {
+          yield* sql.unsafe("DROP TRIGGER sobol_delegation_close_only");
+          yield* sql.unsafe("UPDATE sobol_delegation_grants SET returned=0");
+          mixedRejected = yield* Effect.isFailure(command(request(head)));
+          return yield* Effect.fail(
+            "discard intentionally inconsistent restored grants",
+          );
+        }),
+      ),
+    );
+    assert.ok(mixedRejected, "correlated false child costs accepted by parent");
+    // Independent review: a legitimate owner command changes scope after signed child acceptance.
+    let moved = false;
+    yield* Effect.isFailure(sql.withTransaction(Effect.gen(function* () {
+      const edited = yield* mutate("put","independent-move-a",{
+        entity:{key:"a",kind:"matryoshka",parent:"b"}
+      });
+      moved = yield* Effect.isFailure(command(request(edited.at)));
+      return yield* Effect.fail("rollback independent move");
+    })));
+    assert.ok(moved,"signed child that has left the originally authorized lineage was accepted");
+    // A fork keeps the graph of decisions but has new order IDs and no active escrow.
+    const snapshot = yield* command({op:"checkpoint",branch,request:"independent-parent-boundary"});
+    const alt = "parallel-branch";
+    yield* command({op:"fork",branch:alt,request:"independent-copy",checkpoint:snapshot.checkpoint});
+    const childView = yield* command({op:"view",branch:alt});
+    assert.ok(childView.entities.some(e=>e.key===decisions.left));
+    assert.ok(yield* Effect.isFailure(command({...request(childView.at),request:"alt-parent",branch:alt})),
+      "Fork inherited the source organization's financial authority or signed-review subject");
     const kw = request(head),
       agreed = yield* command(kw);
     assert.deepEqual(yield* command(kw), agreed);
@@ -413,6 +447,8 @@ const main = Effect.gen(function* () {
       parent,
       parentDecision: entity.key,
       selectedDeps: entity.links.length,
+      movedChildRefused: moved,
+      forkInheritedAgreementRefused: true,
       childDecisions: retained.children,
       charged: retained.charged,
       returned: retained.returned,
@@ -422,6 +458,7 @@ const main = Effect.gen(function* () {
       earlyAndSwappedRefused: true,
       staleInputArtifactCriteriaRefused: true,
       retryIdempotent: true,
+      mixedEscrowRejected: true,
     };
   }
   throw Error("unsupported qualification phase");

@@ -112,7 +112,9 @@ def drill(a, anchor_a, b, anchor_b):
                 def organization(command):
                     req = urllib.request.Request(url+"/api/sobol/v1/organization",data=json.dumps(command).encode(),
                         headers={"Content-Type":"application/json","Authorization":"Bearer "+token})
-                    return read_when_ready(proc,req,log)
+                    safe = command["op"] == "view" or (command["op"] == "put" and
+                            isinstance(command.get("request"), str) and type(command.get("expected")) is int)
+                    return read_when_ready(proc,req,log,replayable=safe)
                 branch = "offline-generation-history"
                 if index == 0:
                     organization({"op":"init","branch":branch})

@@ -25,7 +25,9 @@ PLAN = {"steps":[
     {"text":"Read the pinned source and generate the two delivery documents.", "verify":"Check the exact report bytes against the independent source and row links."},
     {"text":"Resolve unsupported confirmation evidence and regenerate the documents.", "verify":"A fresh reader checks confirmed units, outstanding placement and the cited signed record."}]}
 READ = "cat evidence.xhtml"
-BUILD = "node produce.mjs"
+SOURCE_SHA = freeze.sha((PILOT/"source/evidence.xhtml").read_bytes())
+DRAFT = f"node produce.mjs --expect latest-support {SOURCE_SHA}"
+REBUILD = f"node produce.mjs --expect signed {SOURCE_SHA}"
 FEEDBACK = "cat /state/x1-feedback.json"
 FIX = """node -e "require('node:fs').writeFileSync('policy.json',JSON.stringify({confirmation:'signed'}))" """
 FIX = FIX.strip()
@@ -59,8 +61,8 @@ def frozen_product(binding, output, key, order, input_digest):
 
 class AuditModel(LocalModel):
     plan=PLAN
-    commands=[READ,BUILD,FEEDBACK,FIX]
-    actions=[("shell",s) for s in (READ,BUILD,FEEDBACK,FIX,BUILD)]
+    commands=[READ,DRAFT,FEEDBACK,FIX,REBUILD]
+    actions=[("shell",command) for command in commands]
 
     def __init__(self,output):
         super().__init__(build=True,record_plan=True)
@@ -103,7 +105,7 @@ class AuditModel(LocalModel):
         if '<tr id="p2-draft">' not in outputs["x1_read_source"] or '<tr id="s2">' not in outputs["x1_read_source"]:
             raise ValueError("the competing primary records did not reach the physical model request")
         if "x1_first_report" not in outputs:
-            return call("shell","x1_first_report",command=BUILD)
+            return call("shell","x1_first_report",command=DRAFT)
         if self.before not in outputs["x1_first_report"] or "latest-support" not in outputs["x1_first_report"]:
             raise ValueError("wrong initial report source")
         if "x1_read_feedback" not in outputs:
@@ -116,7 +118,7 @@ class AuditModel(LocalModel):
         if "x1_fix_policy" not in outputs:
             return call("shell","x1_fix_policy",command=FIX)
         if "x1_rebuild" not in outputs:
-            return call("shell","x1_rebuild",command=BUILD)
+            return call("shell","x1_rebuild",command=REBUILD)
         if self.before not in outputs["x1_rebuild"] or '"policy":"signed"' not in outputs["x1_rebuild"]:
             raise ValueError("native rebuild did not apply the signed-evidence rule")
         self.observe("after")

@@ -140,7 +140,7 @@ def check_native(manifest, native, before, after, lock):
         raise ValueError("bundle differs from the separate compiled-native receipt or checked-out source lock")
 
 
-def replay(bundle, output, native_path, require_graph=False, expect_open_weight=False, expect_scoped_edit=False):
+def replay(bundle, output, native_path, require_graph=False, expect_open_weight=False, expect_scoped_edit=False, expected_model=None):
     import tempfile
     manifest = json.loads((bundle / "manifest.json").read_bytes())
     before, after = [json.loads((bundle / (name + ".json")).read_bytes())["body"] for name in ("before", "after")]
@@ -149,8 +149,8 @@ def replay(bundle, output, native_path, require_graph=False, expect_open_weight=
     if (expect_open_weight or expect_scoped_edit) and not real:
         raise ValueError("the required native open-weight execution receipt is missing")
     if real:
-        from open_weight import check_native as check_real
-        check_real(manifest, native, before, after, freeze.sha((PACKAGE / "candidate.lock.json").read_bytes()))
+        from open_weight import MODEL, check_native as check_real
+        check_real(manifest, native, before, after, freeze.sha((PACKAGE / "candidate.lock.json").read_bytes()), expected_model or MODEL)
         if expect_scoped_edit or native.get("inference",{}).get("editMode")=="scoped-line-cas-v1":
             from open_weight import verify_scoped_source
             verify_scoped_source(bundle,manifest,native)
@@ -194,11 +194,15 @@ if __name__ == "__main__":
     parser.add_argument("--expect-scoped-edit", action="store_true", help="also replay the model-authored bounded edit against the exact committed source bytes")
     parser.add_argument("--expect-open-weight", action="store_true", help="accept only pinned real CPU-model physical evidence")
     parser.add_argument("--require-graph", action="store_true", help="require the graph-owned product, fork and verified transfer evidence")
+    from open_weight import MODEL, MODELS
+    parser.add_argument("--require-model",choices=MODELS,default=MODEL)
     args = parser.parse_args()
+    if args.require_model!=MODEL and not (args.expect_scoped_edit and args.expect_open_weight):
+        parser.error("the 4B trial requires the scoped editor and the native CPU model")
     if args.inspect_incomplete:
         if not args.expect_open_weight or args.require_graph:
             parser.error("--inspect-incomplete requires --expect-open-weight and a failed product run")
         from open_weight import inspect_incomplete
-        inspect_incomplete(args.bundle, args.new_output, args.native_receipt, args.expect_scoped_edit)
+        inspect_incomplete(args.bundle, args.new_output, args.native_receipt, args.expect_scoped_edit, args.require_model)
     else:
-        replay(args.bundle, args.new_output, args.native_receipt, args.require_graph, args.expect_open_weight, args.expect_scoped_edit)
+        replay(args.bundle, args.new_output, args.native_receipt, args.require_graph, args.expect_open_weight, args.expect_scoped_edit, args.require_model)

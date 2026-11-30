@@ -10,19 +10,22 @@ const server = resolve(process.argv[2], "apps/server");
 const local = createRequire(resolve(server, "package.json"));
 const module = (path) => import(pathToFileURL(path).href);
 const [NodeSqliteClient, Effect, { default: localModelMigration }, { admit, bindTurn },
-       { intent, setup, token, turn }, { localModel }] = await Promise.all([
+       { intent, setup, token, turn }, { localModel, localRepairModel }, {default: strongerMigration}] = await Promise.all([
   module(resolve(server,"../../packages/shared/src/nodeSqliteClient.ts")), module(local.resolve("effect/Effect")),
   module(resolve(server,"src/persistence/Migrations/129_SobolLocalModel.ts")),
   module(resolve(server,"src/sobol/admission.ts")), module(resolve(server,"src/sobol/admissionTestFixture.ts")),
   module(resolve(server,"src/sobol/fixturePolicyV1.ts")),
+  module(resolve(server,"src/persistence/Migrations/136_SobolLocalRepairModel.ts")),
 ]);
 const old = process.env.SOBOL_LOCAL_MODEL;
+const oldScope = process.env.SOBOL_SCOPED_LINE_EDIT;
+delete process.env.SOBOL_SCOPED_LINE_EDIT;
   delete process.env.SOBOL_LOCAL_MODEL;
   try {
     await Effect.runPromise(
       Effect.gen(function* () {
         const sql = yield* setup;
-        yield* sql.withTransaction(bindTurn(sql, intent, turn, 8));
+        yield* sql.withTransaction(bindTurn(sql, {...intent,maxModelAttempts:3}, turn, 8));
         const msg = {
           workOrderId: intent.workOrderId, generation: 1, sessionID: turn.sessionID,
           logicalID: randomUUID(), attemptID: randomUUID(), requestKind: "primary",
@@ -42,18 +45,34 @@ const old = process.env.SOBOL_LOCAL_MODEL;
         assert.equal((yield* send(reserve)).allowed, false);
         process.env.SOBOL_LOCAL_MODEL = localModel;
         assert.equal((yield* send(reserve)).allowed, true);
-        assert.equal((yield* send({ ...reserve, attemptID: randomUUID() })).allowed, false);
+
         assert.equal((yield* send({ ...real, kind: "model.settle", inputTokens: 23, outputTokens: 11 })).allowed, true);
+        const oldEvents = yield* events();
+        const oldLedger = yield* sql`SELECT * FROM sobol_model_attempts ORDER BY rowid`;
+        yield* sql.withTransaction(strongerMigration);
+        assert.deepEqual(yield* events(),oldEvents);
+        assert.deepEqual(yield* sql`SELECT * FROM sobol_model_attempts ORDER BY rowid`,oldLedger);
+        const larger = {...reserve, model:localRepairModel, attemptID:randomUUID(), logicalID:randomUUID()};
+        yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json=json_set(payload_json,'$.modelSelection.model',${"sobol-local/" + localRepairModel})`;
+        assert.equal((yield* send(larger)).allowed,false);
+        process.env.SOBOL_LOCAL_MODEL=localRepairModel;
+        assert.equal((yield* send(larger)).allowed,false);
+        process.env.SOBOL_SCOPED_LINE_EDIT="1";
+        assert.equal((yield* send(larger)).allowed,true);
+        assert.equal((yield* send({...larger,attemptID:randomUUID()})).allowed,false);
+        assert.equal((yield* send({...larger,kind:"model.settle",inputTokens:44,outputTokens:13})).allowed,true);
         const rows = yield* sql`SELECT model,pricing_profile,state FROM sobol_model_attempts ORDER BY rowid`;
         assert.deepEqual(rows.map(r => [r.model, r.pricing_profile, r.state]), [
           ["inert", "local-inert-v1", "settled"], [localModel, "local-open-weight-v1", "settled"],
+          [localRepairModel, "local-open-weight-v1", "settled"],
         ]);
-        assert.equal((yield* events()).length, previous.length + 3);
+        assert.equal((yield* events()).length, previous.length + 5);
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
     );
   } finally {
+    if (oldScope === undefined) delete process.env.SOBOL_SCOPED_LINE_EDIT; else process.env.SOBOL_SCOPED_LINE_EDIT=oldScope;
     if (old === undefined) delete process.env.SOBOL_LOCAL_MODEL;
     else process.env.SOBOL_LOCAL_MODEL = old;
   }
 console.log(JSON.stringify({upgrade:"passed",originalLedgerRows:1,originalFactsPreserved:true,
-  legacySettlement:true,openWeightSettlement:true,ungrantedModelRejected:true,overQuotaRejected:true}));
+  legacySettlement:true,openWeightSettlement:true,separateScoped4bSelectionAndSettlement:true,ungrantedModelRejected:true,overQuotaRejected:true}));

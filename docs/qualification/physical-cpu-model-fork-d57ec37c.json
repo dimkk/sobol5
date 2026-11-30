@@ -1,0 +1,65 @@
+{
+  "alternativeWorkspaceInstance": "s5.U4qKSv8r_MBY6t-nsGbUSA.ZmlsZXM",
+  "archive": {
+    "digest": "sha256:cdfe603fd0206b34ad8c567a0874b2ae7f785fc4540c963d6010d5d50d6eee6d",
+    "id": 15377032966,
+    "name": "organization-cpu-model-fork",
+    "size": 2498
+  },
+  "evidence": {
+    "attemptIds": [
+      "9cf30b93-aae3-4db4-8817-36c10a8b60a7"
+    ],
+    "childModel": "qwen3-vl-2b-instruct-q4km",
+    "childOrder": "s5.XBMksvxj5MFH-NxK4DtPZw.d29yaw",
+    "externalInference": false,
+    "inputTokens": 3504,
+    "nativeSession": "ses_dd3994063ffemguBvnsjj8rXw7",
+    "outputTokens": 2,
+    "physicalContextChecked": true,
+    "productActions": 0,
+    "providerInstance": "sobol-cpu-fork",
+    "runtimeAndWeightSha256": {
+      "Qwen3VL-2B-Instruct-Q4_K_M.gguf": "089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae",
+      "mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf": "f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82",
+      "runtime/llama-server": "40c8df2baabed052e31d8750bd3c266f1544ec3043e3e09314f68b5b0bb0a918"
+    },
+    "sharedPoint": "f5c387e083344bfaf0127c5d0421eb33554c53a3993764a499288b488149c56e",
+    "sourceModel": "inert-alt",
+    "sourceOrder": "s5.U4qKSv8r_MBY6t-nsGbUSA.d29yaw",
+    "wireSha256": [
+      "d0f4d0bd63cac8f80850f807321dd76536206930d42402146b19577923b5efd3"
+    ]
+  },
+  "executables": {
+    "opencode": {
+      "entrySHA256": "50775913c8adf4454d7c9c4b22efb090e4144e93e393fb98cf357ade9ab6154f",
+      "type": "compiled-binary",
+      "version": "opencode v2.4.3"
+    },
+    "t3": {
+      "entrySHA256": "e9b5c4ae7dfc09ace9759b26edcf30c35317c3c7e6cff9380e5fe66db209c617",
+      "type": "node-bundle"
+    }
+  },
+  "head": "d57ec37cea58125ddf598ad9007a7abf47ebfb8e",
+  "independentLocalWeightHashesMatched": true,
+  "inheritedTree": "e314abd915379574abc98fbb17c69ec431705329",
+  "limits": [
+    "The hosted program checked the raw wire against the settled SQLite row. The downloadable receipt retains the hash and token counts.",
+    "The CPU branch materialized its inherited Git tree in the program. Its own workspace and worker identifiers are absent from this receipt."
+  ],
+  "originalWorkspaceInstance": "s5.MioA2ya1cG3iI1Wg0_AV-Q.ZmlsZXM",
+  "receiptSha256": "c8fc564e11f84b51ef353ed93f966e3db7e22385263be919c2e754eb630c5a4f",
+  "run": "https://github.com/dimkk/sobol5/actions/runs/46416192446",
+  "schema": "sobol.independent-hosted-cpu-fork.v1",
+  "scope": "compiled T3/OpenCode and one newly bound CPU branch; unrelated product repair does not qualify",
+  "step": {
+    "conclusion": "success",
+    "job": 141839374000,
+    "jobConclusion": "failure",
+    "name": "Test the model change in a separate organization on pinned CPU weights",
+    "step": 8
+  },
+  "verdict": "pass_for_physical_model_change"
+}

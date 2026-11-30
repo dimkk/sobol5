@@ -6,6 +6,11 @@ const input = readFileSync("evidence.xhtml");
 const { subject, period } = JSON.parse(readFileSync("case.json", "utf8"));
 const { confirmation } = JSON.parse(readFileSync("policy.json", "utf8"));
 if (!["signed", "latest-support"].includes(confirmation)) throw Error("Unsupported evidence policy");
+const sha256 = createHash("sha256").update(input).digest("hex");
+const args = process.argv.slice(2);
+if (args.length && (args.length !== 3 || args[0] !== "--expect" || args[1] !== confirmation || args[2] !== sha256)) {
+  throw Error("Evidence source or policy differs from the authorized report stage");
+}
 const table = /<tbody>([\s\S]*?)<\/tbody>/.exec(input.toString("utf8"));
 if (!table) throw Error("Synthetic evidence table missing");
 // This fixture format has six plain text cells and an ASCII row identifier.
@@ -20,7 +25,6 @@ for (const line of table[1].trim().split(/\r?\n/)) {
 const applicable = records.filter(r=>r.owner===subject && r.when===period);
 const ordered = applicable.filter(r=>r.kind==="order").sort((a,b)=>a.placement.localeCompare(b.placement));
 if (!ordered.length || new Set(ordered.map(r=>r.placement)).size!==ordered.length) throw Error("Invalid order population");
-const sha256 = createHash("sha256").update(input).digest("hex");
 const csv = (v) => '"' + String(v).replaceAll('"','""') + '"';
 const xml = (v) => String(v).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
 const data = ordered.map(order => {

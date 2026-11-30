@@ -1,0 +1,46 @@
+{
+  "agreementModuleSha256": "159a3af53c7585cc3fefa33db4a9f39152bb2f328c0496d3feb21e205610ad35",
+  "branch": "puzzle-studio",
+  "charged": 0,
+  "childDecisions": [
+    {
+      "charged": 0,
+      "decision": "accepted-left",
+      "order": "left",
+      "principal": "verifier:4b4ccb307d092d4470e78f7d4dbe63d5ace474f370487473d3e91c4089ab2626",
+      "receipt": "b3cfeb45f73f95c4231eacd63f1a998899e5416e229eb60aeb4d704089972596",
+      "result": "product-left",
+      "returned": 1,
+      "sequence": 9,
+      "units": 1,
+      "workOrderId": "s5.ZdFs068QIqrGkfdMPgMZhg.bGVmdA"
+    },
+    {
+      "charged": 0,
+      "decision": "accepted-right",
+      "order": "right",
+      "principal": "verifier:4b4ccb307d092d4470e78f7d4dbe63d5ace474f370487473d3e91c4089ab2626",
+      "receipt": "7da3374bf3ff5956aef067ff1e80d2b691ef498f03a43c68fcc9a1c46692ff6f",
+      "result": "product-right",
+      "returned": 1,
+      "sequence": 10,
+      "units": 1,
+      "workOrderId": "s5.ZdFs068QIqrGkfdMPgMZhg.cmlnaHQ"
+    }
+  ],
+  "closedAllocations": true,
+  "earlyAndSwappedRefused": true,
+  "finalRevision": 27,
+  "forkInheritedAgreementRefused": true,
+  "missingParentReceiptRejected": true,
+  "movedChildRefused": true,
+  "parent": "chief",
+  "parentDecision": "d.ee527ed411cdd49589e2c2b92fef6239f252da",
+  "profile": "Independent repeat with two fresh native scope probes and 0015a escrow cross-checks",
+  "retryIdempotent": true,
+  "returned": 2,
+  "scope": "sobol.d1.parent-agreement.v1",
+  "selectedDeps": 2,
+  "staleInputArtifactCriteriaRefused": true,
+  "units": 2
+}

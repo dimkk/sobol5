@@ -1,6 +1,7 @@
 """Start a private loopback T3 and OpenCode V2 for an installed generation."""
 import base64
 import contextlib
+import errno
 import json
 import os
 from pathlib import Path
@@ -89,7 +90,10 @@ def stop(process):
         process.wait()
 
 
-def read_when_ready(proc, request, log):
+def read_when_ready(proc, request, log, *, replayable=False):
+    # A TCP reset or incomplete reply can occur after the server commits.
+    # Only a read or a command bound to a stable idempotency key may be retried.
+    replayable = replayable or request.get_method() in {"GET", "HEAD"}
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     for _ in range(180):
         if proc.poll() is not None:
@@ -106,13 +110,37 @@ def read_when_ready(proc, request, log):
         except urllib.error.HTTPError as exc:
             if exc.code != 503:
                 raise
-        except (urllib.error.URLError, TimeoutError):
-            pass
+            if not replayable:
+                try:
+                    starting = json.loads(exc.read(4096)).get("status") == "starting"
+                except (ValueError, AttributeError):
+                    starting = False
+                if not starting:
+                    raise
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+            cause = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+            refused = isinstance(cause, OSError) and cause.errno == errno.ECONNREFUSED
+            transient = isinstance(cause, (ConnectionResetError, ConnectionAbortedError, TimeoutError))
+            if not refused and not (replayable and transient):
+                if isinstance(cause, (ConnectionResetError, ConnectionAbortedError)):
+                    raise cause
+                raise
         time.sleep(0.25)
     raise TimeoutError("installed service did not become ready")
 
 
 def drill(root):
+    # A whole fresh disposable home can be retried after an uncertain socket
+    # close. No live service, receipt or database survives from that attempt.
+    try:
+        return _fresh_drill(root)
+    except (ConnectionResetError, ConnectionAbortedError):
+        result = _fresh_drill(root)
+        result["freshRetriesAfterSocketClose"] = 1
+        return result
+
+
+def _fresh_drill(root):
     with tempfile.TemporaryDirectory(prefix="sobol-installed-health-") as tmp, contextlib.ExitStack() as stack:
         state = Path(tmp)
         home, project, env = config(root, state)
@@ -160,7 +188,9 @@ def drill(root):
                 call = urllib.request.Request(f"http://127.0.0.1:{t3port}/api/sobol/v1/organization",
                         headers={"Authorization":"Bearer "+answer["access_token"],"Content-Type":"application/json"},
                         data=json.dumps(command).encode())
-                return read_when_ready(t3, call, t3log)
+                safe = command["op"] == "view" or (command["op"] == "put" and
+                        isinstance(command.get("request"), str) and type(command.get("expected")) is int)
+                return read_when_ready(t3, call, t3log, replayable=safe)
             organization({"op":"init","branch":branch})
             kits = state / "kits"
             old = retain(dbfile, root / "components/evidence/candidate.lock.json", kits)["anchor"]

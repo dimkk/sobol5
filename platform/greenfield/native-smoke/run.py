@@ -173,7 +173,7 @@ def check(args):
         import trial as repair
         if args.local_model_dir:
             from open_weight import LocalInference
-            local_model = LocalInference(args.local_model_dir, args.repair_output, oc if args.scoped_line_edit else None)
+            local_model = LocalInference(args.local_model_dir, args.repair_output, oc if args.scoped_line_edit else None, args.local_model)
         else:
             local_model = repair.RepairModel(args.repair_output)
     else:
@@ -546,6 +546,8 @@ def main():
     parser.add_argument("--record-plan", action="store_true", help="verify the native C plan tool in a physical loopback model turn")
     parser.add_argument("--graph-product", action="store_true", help="execute a real graph-owned product and retain the signed acceptance through fork and transfer")
     parser.add_argument("--scoped-line-edit", action="store_true", help="use one immutable source/line grant with a model-authored bounded replacement")
+    parser.add_argument("--local-model",choices=("qwen3-vl-2b-instruct-q4km","qwen3-vl-4b-instruct-q4km"),
+                        default="qwen3-vl-2b-instruct-q4km")
     parser.add_argument("--local-model-dir", type=Path, help="run pinned local open-weight inference with --repair-output")
     parser.add_argument("--repair-output", type=Path,
                         help="run the frozen shared tally repair trial and persist its two exact snapshots in a new directory")
@@ -555,6 +557,8 @@ def main():
     parser.add_argument("--delegated-siblings",type=Path,help="qualify two physical native children, their signed levels and parent settlement under one writer")
     parser.add_argument("--audit-output", type=Path, help="produce and repair the synthetic X1 audit pair in a new output directory")
     args = parser.parse_args()
+    if args.local_model=="qwen3-vl-4b-instruct-q4km" and not (args.local_model_dir and args.scoped_line_edit and args.repair_output and not args.graph_product):
+        parser.error("4B is qualified only for a scoped single-order repair")
     if args.scoped_line_edit and not args.local_model_dir:
         parser.error("--scoped-line-edit requires --local-model-dir")
     if args.graph_product and not args.repair_output:

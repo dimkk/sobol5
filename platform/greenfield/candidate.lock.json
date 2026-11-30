@@ -142,9 +142,17 @@
         {
           "path": "patches/t3/0015-parent-agreement.patch",
           "sha256": "7464d26ec4505a593bf592411f16052a1487ee8da712d92d3dd22a23059628f2"
+        },
+        {
+          "path": "patches/t3/0015a-parent-agreement-settlement.patch",
+          "sha256": "a34ae53c224765d8706fe589e21dd0ec8a4310d05ec74ab8ec46782ea9cbd44a"
+        },
+        {
+          "path": "patches/t3/0016-pinned-4b-repair-profile.patch",
+          "sha256": "842a7c92c3074d36b1ecb86eef07eb413bcb7f6fdac8315387453b1b8e5ba0c7"
         }
       ],
-      "patchedTree": "5a0d18d98cf21dcfb39a8326ae804191ffae3b36"
+      "patchedTree": "5897b2ee4d304d129379fba8320b7e29db3fb2cb"
     },
     "opencode": {
       "url": "https://github.com/anomalyco/opencode.git",
@@ -201,9 +209,13 @@
         {
           "path": "patches/opencode/0014a-scoped-generation-limit.patch",
           "sha256": "5009b72a66e94e7969a6e853d0b02546cbaa29824255332b1a92d8d5c61373cf"
+        },
+        {
+          "path": "patches/opencode/0016-pinned-4b-repair-profile.patch",
+          "sha256": "2c77914bb263a5363a16a5b2a7332a110059d3b2e0279d9495a1aef0772dfac5"
         }
       ],
-      "patchedTree": "00559a363928397a42149796a7b71223ebab31ce"
+      "patchedTree": "8cbaf73e4c74515bf1ab09ae52ef45638d9c7afa"
     }
   }
 }

@@ -10,7 +10,7 @@ import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 
 const [origin, workspace, threadId, output, brief, selectedModel = "inert", providerInstance = "opencode", readyDirectory, priorRunId] = process.argv.slice(2);
-const realInference = selectedModel === "qwen3-vl-2b-instruct-q4km";
+const realInference = ["qwen3-vl-2b-instruct-q4km", "qwen3-vl-4b-instruct-q4km"].includes(selectedModel);
 const chunks = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
 const token = Buffer.concat(chunks).toString("utf8").trim();
