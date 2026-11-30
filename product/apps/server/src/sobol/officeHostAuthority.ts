@@ -1,4 +1,7 @@
+// The SQLite program also runs directly from the installed offline owner CLI.
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import { randomUUID } from "node:crypto";
+import { isRecord } from "./intent.ts";
 import { fail, hash, identify, rows, type Program, type Scope } from "./officeAuthority.ts";
 import { publishNative } from "./officeNativeHistory.ts";
 import { historicalOrgGraph, instanceId, type Graph, type OrgRow } from "./orgTime.ts";
@@ -121,7 +124,7 @@ function* bump(branch:string) {
 // Called only by the native, loopback owner ingress. BEGIN/writer precedes
 // CAS, reservation, grant invalidation and receipt creation on each host.
 export function* ownerCutover(sessionId:string, raw:unknown):Program<unknown>{
-  if(!raw || typeof raw!=="object" || !("op" in raw))fail("INVALID_ARGUMENT","Unknown host command");
+  if(!isRecord(raw) || typeof raw.op!=="string")fail("INVALID_ARGUMENT","Unknown host command");
   yield* rows("UPDATE sobol_control_authority SET policy=policy WHERE singleton=1");
   const actor=yield* identify({channel:"office",sessionId});
   if(!actor.owner)fail("FORBIDDEN","Installation owner required");

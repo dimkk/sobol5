@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+// File-backed SQLite and the independent key in this test must outlive the simulated restart.
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
@@ -107,6 +111,7 @@ for(const unknown of [false,true]) test(unknown ? "a drained source retains its 
       db.prepare("INSERT INTO sobol_control_branches(branch,org,name,creator) VALUES(?,?,?,?)").run(dest.branchId,dest.organizationId,"Recovered","installation-owner");
       command(db,dest.branchId,"pause",{expected:0,scope:"subtree",root:null});
       const authority=a.prepare("SELECT id FROM sobol_control_authority").get()!.id;
+      assert.ok(typeof authority==="string");
       db.prepare("INSERT INTO sobol_control_restores VALUES(?,?,?,?,?,?,?,?,?,?,?)").run(dest.branchId,authority,org,branch,sourceGraph.namespace,sourceSeq,sourceGraph.at,checkpointId,pointDigest,nativeDigest,manifestDigest);
     }
     restored(b);restored(c);

@@ -1,4 +1,7 @@
+// Verify exactly the Ed25519 receipt bytes in the synchronous native SQLite writer.
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import { createPublicKey, verify } from "node:crypto";
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import { readFileSync } from "node:fs";
 import { canonical as signedCanonical, shaBytes } from "./reviewProof.ts";
 import { attentionItems } from "./officeAttention.ts";
