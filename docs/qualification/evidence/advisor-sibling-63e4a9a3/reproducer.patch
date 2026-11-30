@@ -1,0 +1,33 @@
+--- a/product/apps/server/src/sobol/officeActivation.test.ts
++++ b/product/apps/server/src/sobol/officeActivation.test.ts
+@@ -287,6 +287,12 @@
+     const checkpoint=f.request("checkpoint.create",envelope(research,{fromReadPoint:{mode:"at",branchId:research.branchId,commitSeq:readPoint.commitSeq},
+       continuation:"portable",label:"Authorized research module",closureRequired:true}));
+     assert.equal(checkpoint.status,"succeeded");
++    const independent=f.request("workOrder.create",envelope(sibling,{title:"Evaluate the main product",description:"Independent main branch task",priority:"normal",assigneeId:null,parentWorkOrderId:null,
++      criteria:{kind:"draft",draft:{items:[{id:"check",description:"Inspect",verification:{kind:"test",instruction:"Inspect a fixture."},required:true}]}}}));
++    assert.equal(independent.status,"succeeded",JSON.stringify(independent));
++    const independentScope={...f.scope,rootId:independent.resultRef.id,extent:"self"};
++    const pauseSibling=f.request("scope.pause",envelope(independentScope,{reason:"Keep the adjacent work paused until the research actor is active"}));
++    assert.equal(pauseSibling.status,"succeeded");
+     const issuing=f.request("scope.resume",envelope(f.scope,{reason:"Start the canonical advisor"})),{turn}=f.job();
+     f.db.prepare("UPDATE sobol_control_native_orders SET prepared=1").run();
+     f.tx(releasePreparedActivation(issuing.operationId,catalog));
+@@ -337,6 +343,17 @@
+     denied(()=>command("organization.get",live(child)));
+     provision("control.grant",child,["sobol:read"]);
+     assert.ok(command("organization.get",live(child)).data);
++    const endedCut=command("organization.get",live(child)).readPoint;
++    const readChild=()=>command("organization.get",{scope:child,readPoint:{mode:"at",branchId:child.branchId,commitSeq:endedCut.commitSeq},args:{}});
++    assert.ok(readChild().data);
++    const independentResume=f.request("scope.resume",envelope(independentScope,{reason:"Run separately funded adjacent source work"}));
++    assert.equal(independentResume.status,"accepted",JSON.stringify(independentResume));
++    const prepared=f.db.prepare("UPDATE sobol_control_native_orders SET prepared=1 WHERE activation=?").run(independentResume.operationId);
++    assert.equal(prepared.changes,1);
++    f.tx(releasePreparedActivation(independentResume.operationId,catalog));
++    assert.equal(f.tx(orgAdmissionProgram(independent.resultRef.id)).allowed,true);
++    assert.equal(f.tx(orgAdmissionProgram(f.work.resultRef.id)).allowed,true);
++    assert.ok(readChild().data);
+     f.db.prepare("UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id=?").run(turn.runId);
+     assert.throws(()=>command("organization.get",live(child)),(err:unknown)=>(err as {code?:string}).code==="BINDING_STALE");
+   } finally { f.db.close(); }
