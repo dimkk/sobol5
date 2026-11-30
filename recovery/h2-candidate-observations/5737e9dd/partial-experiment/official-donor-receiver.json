@@ -1,0 +1,72 @@
+{
+  "scope": "official historical cutover partial observations",
+  "source": "5737e9ddd0a807805f3f10b715b422e6693dfc0d",
+  "run": 46466780985,
+  "roles": {
+    "donor": {
+      "originalArtifact": 15408639921,
+      "originalZipSha256": "288e19ed095cf534f9c2bf415434c129965fdb63f189512c7fd0879c00fec939",
+      "originalReceiptSha256": "5cfb0bf3ce83e90ecee7db701ac9af3ea630ab5feb54a565d48457aece696ff9",
+      "disposition": "hold",
+      "generation": "f0b470b21d915982f192b479fc9cec9f6d33eb85fcc91bb7b2b5ccbc91ac4a02",
+      "runtimeSha256": "b4be6186d03d2409c85b90a3d12bfd154ebcc37b6d69342121825a0fc512086e",
+      "observations": [
+        {
+          "phase": "installed-standard-provider"
+        },
+        {
+          "phase": "native-owner-and-external-grant"
+        },
+        {
+          "phase": "installed-office-fanout"
+        },
+        {
+          "phase": "two-client-live-control-and-history"
+        },
+        {
+          "phase": "same-install-sigkill-and-durable-retry"
+        },
+        {
+          "phase": "fixed-subtree-fork"
+        },
+        {
+          "phase": "installed-subtree-fork-and-compare"
+        },
+        {
+          "phase": "frozen-native-fixture-topology"
+        },
+        {
+          "phase": "E2E-01.S07"
+        },
+        {
+          "phase": "fundedNativeWorkOrder",
+          "errorType": "AssertionError",
+          "file": "provider_mcp_scenario.py",
+          "line": 32,
+          "reason": "the registered OpenCode model received no callable native Sobol tool"
+        },
+        {
+          "phase": "provider-mcp-configured-paused-fork"
+        },
+        {
+          "phase": "agentNativeMcp",
+          "errorType": "AssertionError",
+          "file": "provider_mcp_scenario.py",
+          "line": 32,
+          "reason": "the registered OpenCode model received no callable native Sobol tool"
+        }
+      ]
+    },
+    "receiver": {
+      "originalArtifact": 15408853378,
+      "originalZipSha256": "a85ba173a20795f0f4fd35154a8e68d98af6b7d9c4c0fef7e99b1380ba59e708",
+      "originalReceiptSha256": "e980f9b7b7d5d5040364a5950234748f192c790f114341a4506fd0b95f26b961",
+      "jobId": 142049711141,
+      "firstFailedStep": "Supply receiver reservation and await source retirement",
+      "jobConclusion": "failure",
+      "publicationConclusion": "skipped",
+      "publicationStep": "Publish donor's authenticated portable bytes",
+      "expectedArtifact": "h2-cutover-portable-1"
+    }
+  }
+}
