@@ -62,6 +62,20 @@ jobs:
           persist-credentials: false
       - name: Reproduce the candidate from a clean checkout
         run: bash platform/greenfield/ops/demo.sh "$RUNNER_TEMP/sobol-a1"
+      - name: Repair one observed interaction in the bound native session
+        run: |
+          output="$RUNNER_TEMP/sobol-a1"
+          tools="$output/tools/node_modules"
+          export PATH="$tools/node-linux-x64/bin:$tools/@pnpm/exe.linux-x64:$tools/@oven/bun-linux-x64/bin:$tools/.bin:$PATH"
+          python3 platform/greenfield/native-smoke/run.py --t3 "$output/source/t3" --opencode "$output/source/opencode" \
+            --t3-bundle --opencode-bin "$output/source/opencode/packages/cli/dist/cli-linux-x64/bin/opencode" \
+            --repair-output "$RUNNER_TEMP/tally" --receipt "$output/native-a2-repair.json"
+      - name: Preserve the frozen products for independent replay
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: frozen-tally-trial
+          path: ${{ runner.temp }}/tally
+          if-no-files-found: error
       - name: Preserve qualification receipts
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -72,5 +86,26 @@ jobs:
             ${{ runner.temp }}/sobol-a1/source/source-receipt.json
             ${{ runner.temp }}/sobol-a1/native-a1.json
             ${{ runner.temp }}/sobol-a1/native-a2-plan.json
+            ${{ runner.temp }}/sobol-a1/native-a2-repair.json
             ${{ runner.temp }}/sobol-a1/negative-a1.json
             ${{ runner.temp }}/sobol-a1/build-inventory/
+
+  independent-product:
+    needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: frozen-tally-trial
+          path: ${{ runner.temp }}/frozen-tally
+      - name: Replay both frozen products under a fresh signing key
+        run: python3 platform/greenfield/production-repair/grader.py "$RUNNER_TEMP/frozen-tally" "$RUNNER_TEMP/independent"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: independent-product-verdicts
+          path: ${{ runner.temp }}/independent
+          if-no-files-found: error

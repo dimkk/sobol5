@@ -1,0 +1,148 @@
+"""Replay frozen shared tally source using two separate Chromium clients in a fresh worker."""
+import argparse
+import base64
+from contextlib import ExitStack, contextmanager
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import uuid
+
+HERE = Path(__file__).resolve().parent
+PACKAGE = HERE.parent
+sys.path[:0] = [str(PACKAGE / "acceptance"), str(PACKAGE / "worker"), str(PACKAGE / "native-smoke")]
+import freeze
+import verify
+import smoke
+import worker_probe
+from contract import BRIEF, CRITERIA, PLAN_DIGEST, PORT, URL
+
+
+def snapshot_source(store, digest):
+    if not verify.HASH.fullmatch(digest):
+        raise ValueError("invalid artifact digest")
+    path = Path(store) / (digest + ".json")
+    if path.is_symlink() or path.stat().st_size > freeze.MAX_BYTES:
+        raise ValueError("invalid frozen tally envelope")
+    data = path.read_bytes()
+    if freeze.sha(data) != digest:
+        raise ValueError("frozen tally digest mismatch")
+    artifact = json.loads(data)
+    if artifact.get("format") != "sobol.snapshot.v1" or set(artifact["entries"]) != {"app.mjs"}:
+        raise ValueError("only one declared application entry is supported")
+    entry = artifact["entries"]["app.mjs"]
+    if entry["type"] != "file" or entry["executable"] is not False:
+        raise ValueError("invalid application entry")
+    return base64.b64decode(entry["base64"], validate=True).decode()
+
+
+def stage(binding, contents, target):
+    if target not in ("app.mjs", "/state/sobol-feedback.json"):
+        raise ValueError("unsupported fixture destination")
+    worker_probe.cli("exec", *binding, "--", "/bin/sh", "-ec", 'cat > "$1"', "stage", target, stdin=contents)
+
+
+@contextmanager
+def server(binding):
+    args = [*smoke.CLI, "exec", *binding, "--", "node", "app.mjs", "/state/score.json", str(PORT)]
+    with smoke.child(args) as process:
+        if int(smoke.line(process)) != PORT:
+            raise RuntimeError("tally did not bind the expected port")
+        yield
+
+
+def read(browser, players):
+    browser.call("browser_wait_for", text=f"Players {players} | Hits")
+    content = browser.call("browser_snapshot")
+    value = "\n".join(x["text"] for x in content if x["type"] == "text")
+    match = re.search(r"Player ([0-9a-f-]{36}) \| Players (\d+) \| Hits (\d+)", value)
+    if not match or int(match[2]) != players:
+        raise ValueError("shared tally DOM lacks the expected state")
+    return match[1], int(match[3])
+
+
+def decision(e):
+    if (e["clickTotals"] == CRITERIA["clickTotals"] and e["beforeRestart"] == CRITERIA["afterRestart"]
+            and e["afterRestart"] == CRITERIA["afterRestart"] and e["identitiesDistinct"]
+            and e["identitiesStable"] and e["viewportChanged"]):
+        return "accepted"
+    return "repair"
+
+
+def grade(store, digest, work_order, key):
+    source = snapshot_source(store, digest)
+    with worker_probe.isolated("verify-" + uuid.uuid4().hex) as binding, ExitStack() as stack:
+        stage(binding, source, "app.mjs")
+        clients = [smoke.MCP(stack.enter_context(smoke.child([*smoke.CLI, "browser", *binding]))) for _ in range(2)]
+        with server(binding):
+            for client in clients:
+                client.call("browser_navigate", url=URL)
+            identities = [read(client, 0)[0] for client in clients]
+            initial = clients[0].screenshot()
+            clicks = []
+            for players, client in enumerate(clients, 1):
+                client.call("browser_mouse_click_xy", x=40, y=40)
+                clicks.append(read(client, players)[1])
+            before = []
+            for client in clients:
+                client.call("browser_navigate", url=URL)
+                before.append(read(client, 2)[1])
+            final = clients[0].screenshot()
+        with server(binding):
+            after = []
+            for client in clients:
+                client.call("browser_navigate", url=URL)
+                after.append(read(client, 2))
+    observations = {"clickTotals": clicks, "beforeRestart": before, "afterRestart": [x[1] for x in after],
+                    "identitiesDistinct": identities[0] != identities[1], "identitiesStable": identities == [x[0] for x in after],
+                    "viewportChanged": initial["sha256"] != final["sha256"]}
+    body = {"format": "sobol.tally-verdict.v1", "binding": {
+        "workOrderId": work_order, "generation": 1, "artifact": digest, "input": freeze.sha(BRIEF.encode()),
+        "criteria": freeze.sha(freeze.canonical(CRITERIA)), "plan": PLAN_DIGEST},
+        "evidence": observations, "decision": decision(observations)}
+    return {"body": body, "signature": base64.b64encode(verify.openssl(freeze.canonical(body), key)).decode()}
+
+
+def verify_receipt(receipt, key, order, digest):
+    body = receipt["body"]
+    verify.openssl(freeze.canonical(body), key, base64.b64decode(receipt["signature"], validate=True))
+    if (body.get("format") != "sobol.tally-verdict.v1" or body["binding"] !=
+        {"workOrderId": order, "generation": 1, "artifact": digest, "input": freeze.sha(BRIEF.encode()),
+         "criteria": freeze.sha(freeze.canonical(CRITERIA)), "plan": PLAN_DIGEST}
+        or decision(body["evidence"]) != body["decision"]):
+        raise ValueError("stale or inconsistent tally receipt")
+    return body["decision"]
+
+
+def keys(path):
+    secret, public = path / "grader-key.pem", path / "grader-public.pem"
+    subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", str(secret)], check=True)
+    subprocess.run(["openssl", "pkey", "-in", str(secret), "-pubout", "-out", str(public)], check=True)
+    return secret, public
+
+
+def replay(bundle, output):
+    import tempfile
+    manifest = json.loads((bundle / "manifest.json").read_bytes())
+    output.mkdir(mode=0o700, parents=True, exist_ok=False)
+    with tempfile.TemporaryDirectory() as private:
+        secret, public = keys(Path(private))
+        for name, expected in (("before", "repair"), ("after", "accepted")):
+            digest = manifest[name]
+            old = json.loads((bundle / (name + ".json")).read_bytes())
+            if verify_receipt(old, bundle / "producer-grader-public.pem", manifest["workOrderId"], digest) != expected:
+                raise ValueError("previous verdict mismatches the frozen tuple")
+            receipt = grade(bundle / "store", digest, manifest["workOrderId"], secret)
+            if verify_receipt(receipt, public, manifest["workOrderId"], digest) != expected or receipt["body"] != old["body"]:
+                raise ValueError("independent replay disagrees with the frozen observations")
+            freeze.publish_once(output / (name + ".json"), freeze.canonical(receipt))
+        freeze.publish_once(output / "independent-public.pem", public.read_bytes())
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("bundle", type=Path)
+    parser.add_argument("new_output", type=Path)
+    args = parser.parse_args()
+    replay(args.bundle, args.new_output)

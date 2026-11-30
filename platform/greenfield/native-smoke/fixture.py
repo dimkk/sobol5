@@ -19,7 +19,7 @@ PLAN_DIGEST = hashlib.sha256(json.dumps(PLAN, separators=(",", ":")).encode()).h
 FINAL = "SOBOL_NATIVE_OK"
 
 
-def check_viewport(png):
+def check_viewport(png, background='183b48'):
     if len(png) < 100 or png[:8] != b"\x89PNG\r\n\x1a\n" or png[12:16] != b"IHDR":
         raise ValueError("invalid physical PNG input")
     width, height, depth, color_type, compression, filtering, interlace = struct.unpack(">IIBBBBB", png[16:29])
@@ -44,10 +44,10 @@ def check_viewport(png):
             if len(prefix) == 4:
                 break
         offset = end + 4
-    if len(prefix) != 4 or prefix[0] > 4 or prefix[1:] != bytes.fromhex("183b48"):
+    if len(prefix) != 4 or prefix[0] > 4 or prefix[1:] != bytes.fromhex(background):
         raise ValueError("physical screenshot does not show the built fixture page")
     return {"sha256": hashlib.sha256(png).hexdigest(), "bytes": len(png),
-            "width": width, "height": height, "pageBackground": "#183b48"}
+            "width": width, "height": height, "pageBackground": "#" + background}
 
 
 class LocalModel(ThreadingHTTPServer):
@@ -69,36 +69,43 @@ class LocalModel(ThreadingHTTPServer):
     def url(self):
         return f"http://127.0.0.1:{self.server_port}/v1/chat/completions"
 
+    def plan_step(self, body, plan):
+        messages = body["messages"]
+        digest = hashlib.sha256(json.dumps(plan, separators=(",", ":")).encode()).hexdigest()
+        available = [tool.get("function", {}).get("name") for tool in body.get("tools", [])]
+        if "recordPlan" not in available or any(name in available for name in ("todowrite", "todo")):
+            raise ValueError("unexpected native planning tool catalog")
+        snapshot = None
+        marker = "Work-order snapshot (data)\n"
+        for message in messages:
+            if message.get("role") != "user":
+                continue
+            content = message.get("content", "")
+            parts = [content] if isinstance(content, str) else [p.get("text", "") for p in content if isinstance(p, dict)]
+            for part in parts:
+                if marker in part:
+                    snapshot, _ = json.JSONDecoder().raw_decode(part.rsplit(marker, 1)[-1])
+        if not isinstance(snapshot, dict):
+            raise ValueError("physical model request lacks a work-order capsule")
+        planned = [m for m in messages if m.get("role") == "tool" and m.get("tool_call_id") == PLAN_ID]
+        if not planned:
+            if snapshot.get("planRevision") != 0 or snapshot.get("planRef") is not None:
+                raise ValueError("expected fresh plan revision on first model request")
+            return {"tool_calls": [{"index": 0, "id": PLAN_ID, "type": "function",
+                    "function": {"name": "recordPlan", "arguments": json.dumps(plan)}}]}, "tool_calls"
+        if ("Recorded plan revision 1 sha256:" + digest not in str(planned[-1].get("content"))
+                or snapshot.get("planRevision") != 1 or snapshot.get("planRef") != "sha256:" + digest):
+            raise ValueError("next physical model request lacks the committed plan and its acknowledgement")
+        self.plan_seen = True
+
     def reply(self, body):
         if body.get("model") != "inert" or body.get("stream") is not True:
             raise ValueError("unexpected model or wire protocol")
         messages = body["messages"]
         if self.record_plan:
-            available = [tool.get("function", {}).get("name") for tool in body.get("tools", [])]
-            if "recordPlan" not in available or any(name in available for name in ("todowrite", "todo")):
-                raise ValueError("unexpected native planning tool catalog")
-            snapshot = None
-            marker = "Work-order snapshot (data)\n"
-            for message in messages:
-                if message.get("role") != "user":
-                    continue
-                content = message.get("content", "")
-                parts = [content] if isinstance(content, str) else [p.get("text", "") for p in content if isinstance(p, dict)]
-                for part in parts:
-                    if marker in part:
-                        snapshot, _ = json.JSONDecoder().raw_decode(part.rsplit(marker, 1)[-1])
-            if not isinstance(snapshot, dict):
-                raise ValueError("physical model request lacks a work-order capsule")
-            planned = [m for m in messages if m.get("role") == "tool" and m.get("tool_call_id") == PLAN_ID]
-            if not planned:
-                if snapshot.get("planRevision") != 0 or snapshot.get("planRef") is not None:
-                    raise ValueError("expected fresh plan revision on first model request")
-                return {"tool_calls": [{"index": 0, "id": PLAN_ID, "type": "function",
-                        "function": {"name": "recordPlan", "arguments": json.dumps(PLAN)}}]}, "tool_calls"
-            if ("Recorded plan revision 1 sha256:" + PLAN_DIGEST not in str(planned[-1].get("content"))
-                    or snapshot.get("planRevision") != 1 or snapshot.get("planRef") != "sha256:" + PLAN_DIGEST):
-                raise ValueError("next physical model request lacks the committed plan and its acknowledgement")
-            self.plan_seen = True
+            step = self.plan_step(body, PLAN)
+            if step is not None:
+                return step
         tool_messages = [m for m in messages if m.get("role") == "tool" and m.get("tool_call_id") == CALL_ID]
         if tool_messages:
             output = json.dumps(tool_messages[-1].get("content", "")).lower()

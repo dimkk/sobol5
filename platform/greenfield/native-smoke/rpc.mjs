@@ -8,7 +8,7 @@ import * as Layer from "effect/Layer";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 
-const [origin, workspace, threadId, output] = process.argv.slice(2);
+const [origin, workspace, threadId, output, brief] = process.argv.slice(2);
 const chunks = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
 const token = Buffer.concat(chunks).toString("utf8").trim();
@@ -50,7 +50,7 @@ await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
   });
   yield* client["orchestration.dispatchCommand"]({
     type: "message.dispatch", commandId: randomUUID(), threadId, messageId: randomUUID(),
-    text: "SOBOL_A1_FIXTURE: run the harmless negative-control check and report the result.",
+    text: brief ?? "SOBOL_A1_FIXTURE: run the harmless negative-control check and report the result.",
     attachments: [], dispatchMode: { type: "queue_after_active" },
     createdBy: "user", creationSource: "server",
   });
