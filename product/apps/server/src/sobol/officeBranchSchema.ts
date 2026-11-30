@@ -7,7 +7,7 @@ export const officeBranchSchema = [
     root TEXT, extent TEXT NOT NULL CHECK(extent IN ('self','subtree')),
     source_seq INTEGER NOT NULL CHECK(source_seq>=0), source_rev INTEGER NOT NULL CHECK(source_rev>=0),
     native_digest TEXT NOT NULL REFERENCES sobol_org_points(digest),
-    digest TEXT NOT NULL, descriptor TEXT NOT NULL,
+    digest TEXT NOT NULL, label TEXT NOT NULL, descriptor TEXT NOT NULL,
     publication_id TEXT NOT NULL UNIQUE REFERENCES sobol_control_commits(operation_id) DEFERRABLE INITIALLY DEFERRED
   ) STRICT`,
   "CREATE INDEX sobol_control_points_branch ON sobol_control_points(branch,source_seq)",

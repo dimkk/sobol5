@@ -1,10 +1,11 @@
 import {createHmac,randomBytes,randomUUID,timingSafeEqual} from "node:crypto";
 import {sobolOperations,sobolOperation,type SobolOperation} from "@t3tools/contracts/sobol-office";
+import {visibleBranches,visiblePoints} from "./officeBranches.ts";
 import {historicalOrgGraph,instanceId,type Graph,type OrgRow} from "./orgTime.ts";
 import {authorize,contains,fail,hash,keyOf,OfficeFault,rows,type Actor,type Program,type Scope} from "./officeAuthority.ts";
 
 export const available=new Set<SobolOperation>(["organization.create","workOrder.create","scope.pause",
-  "organization.get","entity.get","operation.get","workOrders.list","branches.list","capabilities.get","events.read"]);
+  "organization.get","entity.get","operation.get","workOrders.list","branches.list","checkpoints.list","checkpoint.create","branch.fork","capabilities.get","events.read"]);
 const epoch=randomUUID(), secret=randomBytes(32);
 type Point={mode:"live"}|{mode:"at";branchId:string;commitSeq:number}|{mode:"time";branchId:string;recordedAt:string};
 export type ReadInput={scope:Scope;readPoint:Point;page?:{cursor?:string;limit?:number};args:Record<string,unknown>};
@@ -111,12 +112,14 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
     if(!r?.receipt||(root!==null&&!visible.has(String(r.subject))))fail("NOT_FOUND","Receipt is unavailable.");
     return reply({receipt:JSON.parse(String(r.receipt))});
   }
-  if(op==="branches.list"){
-    const p=paginate(args.parentBranchId!=null?[]:[{id:scope.branchId,name:branch.name,organizationId:scope.organizationId,
-      parentBranchId:null,sourceCheckpoint:null,sourceReadPoint:null,continuation:null,
-      executionState:[...g.fences.values()].some(f=>f.root===null)?"paused":"unavailable",
-      activationGeneration:Number(point.generation),policyRevision:readPoint.mode==="live"?policy:Number(point.policy)}]);
-    return {...reply({items:p.items}),page:p.page};
+  if (op === "branches.list" || op === "checkpoints.list") {
+    if (op === "checkpoints.list") {
+      const page = paginate(yield* visiblePoints(scope,g,cut,args));
+      return {...reply({items:page.items}),page:page.page};
+    }
+    const page = paginate(yield* visibleBranches(actor,scope,branch,cut,args.parentBranchId,
+      readPoint.mode==="live" ? policy : null));
+    return {...reply({items:page.items}),page:page.page};
   }
   if(op==="capabilities.get"){
     const ops=[];
