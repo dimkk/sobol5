@@ -15,7 +15,7 @@ jobs:
       matrix:
         include:
           - tree: candidate
-            source: f45f8e7527e9b63e93f07f78b55476017ac8c1ac
+            source: 2e9d538ad2e16074b79b65007621af49f39e9780
           - tree: before-handoff
             source: 42614ea4901c2f678a78c2a4d5a472ad5c1d6ddc
     name: ${{ matrix.tree }}
