@@ -14,7 +14,7 @@ jobs:
       - name: Fetch the frozen source and registry without initializing optional third-party submodules
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_SHA: 0ad1297fdee15cfbd18b95358acdea1fe0f0dc61
+          SOURCE_SHA: 9fc1512835bf05230c3e5fe338c03c4093acd610
         run: |
           git init -q
           git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
@@ -39,4 +39,4 @@ jobs:
           pnpm --filter 't3...' install --frozen-lockfile --reporter=append-only
       - name: Execute native Office writer, stream, grants, settlement and delegation regressions
         working-directory: product
-        run: node --test apps/server/src/sobol/officeProgram.test.ts
+        run: node --test apps/server/src/sobol/officeProgram.test.ts apps/server/src/sobol/officeManagedReview.native.test.ts
