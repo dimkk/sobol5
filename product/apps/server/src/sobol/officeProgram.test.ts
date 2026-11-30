@@ -443,3 +443,102 @@ test("an Office self read projects the exact captured native plan, stable steps 
     assert.deepEqual(call(db,owner,"workOrders.list",live(self)).data.items[0].planRef,changed.data.planRef);
   }finally{db.close();}
 });
+
+test("generated fork budgets conserve holdings across allocations, retries and physical settlement", async (t)=>{
+  const {officeActivationSchema}=await import("./officeActivationSchema.ts");
+  const total=2000;
+  const amount=(units:number)=>({money:{currency:"XTS",minorUnits:units},tokens:null,wallTimeMs:null});
+  const seeds=[4387,8017,9001,42539];
+  for(const seed of seeds) {
+    let random=seed;
+    const pick=(n:number)=>{random=(Math.imul(random,1664525)+1013904223)>>>0;return Math.floor(random/0x100000000*n);};
+    const counts={adjusted:0,refused:0,reserved:0,settled:0,retried:0,unfundedResume:0};
+    for(let schedule=0;schedule<8;schedule++){
+      const db=install();
+      const tx=<T>(program:Parameters<typeof runOrg<T>>[2]):T=>{
+        db.exec("BEGIN IMMEDIATE");
+        try{const result=runOrg(db,null,program);db.exec("COMMIT");return result;}
+        catch(error){db.exec("ROLLBACK");throw error;}
+      };
+      try{
+        for(const ddl of officeActivationSchema)db.exec(ddl);
+        const initial=call(db,owner,"organization.create",create());
+        type TestScope={organizationId:string;branchId:string;rootId:string|null;extent:"subtree"|"self"};
+        const parent:TestScope=initial.resultRef.scope;
+        const cas=(s:TestScope)=>{
+          const read=call(db,owner,"branches.list",live(s));
+          const branch=read.data.items.find((b:{id:string})=>b.id===s.branchId);
+          return {policyRevision:branch.policyRevision,branchRevision:read.readPoint.branchRevision,activationGeneration:branch.activationGeneration};
+        };
+        const issue=(s:TestScope,op:SobolOperation,args:object)=>call(db,owner,op,{scope:s,requestId:randomUUID(),expected:cas(s),args});
+        const order=call(db,owner,"workOrder.create",draft(parent,initial.branchRevision));
+        const pos=call(db,owner,"organization.get",live(parent)).readPoint;
+        const checkpoint=issue(parent,"checkpoint.create",{fromReadPoint:{mode:"at",branchId:parent.branchId,commitSeq:pos.commitSeq},
+          continuation:"portable",closureRequired:true,label:"Before funding"});
+        assert.equal(checkpoint.status,"succeeded");
+        const fork=issue(parent,"branch.fork",{checkpointRef:{id:checkpoint.resultRef.id,digest:checkpoint.resultRef.digest},
+          name:"Experiment",initialState:"paused",continuation:"portable"});
+        assert.equal(fork.status,"succeeded");
+        const child:TestScope=fork.resultRef.scope;
+        const blocked=issue(child,"scope.resume",{reason:"Resume before receipt of a child allocation"});
+        assert.equal(blocked.error.code,"INSUFFICIENT_BUDGET");
+        assert.equal(db.prepare("SELECT COUNT(*) n FROM sobol_control_native_orders").get()?.n,0);
+        counts.unfundedResume++;
+        const fund=JSON.parse(JSON.stringify(tx(openOfficeBudget("owner",{op:"control.fund",scope:parent,requestId:randomUUID(),
+          expected:cas(parent),authorizationRef:{id:"funding-envelope",digest:"sha256:"+"a".repeat(64)},amount:amount(total),
+          tariff:{inputTokenMinorUnits:1,outputTokenMinorUnits:1}}))));
+        const opening=200+pick(total-400);
+        const allocation=issue(parent,"budget.allocate",{sourceScope:parent,sourceBudgetId:fund.budgetId,sourceBudgetRevision:1,
+          targetScope:child,targetExpected:cas(child),amount:amount(opening)});
+        assert.equal(allocation.status,"succeeded");
+        const childOrder=call(db,owner,"workOrders.list",live(child)).data.items[0].id;
+        type Wallet={limit:number;spent:number;hold:number;revision:number;attempt:string|null};
+        const wallets:Wallet[]=[{limit:total-opening,spent:0,hold:0,revision:2,attempt:null},
+          {limit:opening,spent:0,hold:0,revision:1,attempt:null}];
+        const scopes=[parent,child],orders=[order.resultRef.id,childOrder];
+        for(let step=0;step<32;step++){
+          const where=`seed=${seed} schedule=${schedule} step=${step}`;
+          const side=pick(2),wallet=wallets[side]!,op=pick(3);
+          if(op===0){
+            const requested=1+pick(total-1),stale=pick(5)===0;
+            const args={sourceScope:parent,sourceBudgetId:fund.budgetId,sourceBudgetRevision:wallets[0]!.revision-(stale?1:0),
+              targetScope:child,targetExpected:cas(child),targetBudgetId:allocation.resultRef.id,
+              targetBudgetRevision:wallets[1]!.revision,newLimit:amount(requested)};
+            const cmd={scope:parent,requestId:randomUUID(),expected:cas(parent),args};
+            const answer=call(db,owner,"budget.adjust",cmd);
+            const enough=requested>=wallets[1]!.spent+wallets[1]!.hold && total-requested>=wallets[0]!.spent+wallets[0]!.hold;
+            assert.equal(answer.status, !stale&&enough?"succeeded":"rejected",where);
+            assert.deepEqual(call(db,ownerMcp,"budget.adjust",cmd),answer,where);
+            counts.retried++;
+            if(!stale&&enough){
+              wallets[0]!.limit=total-requested;wallets[1]!.limit=requested;
+              wallets[0]!.revision++;wallets[1]!.revision++;counts.adjusted++;
+            }else counts.refused++;
+          }else if(wallet.attempt===null){
+            if(wallet.limit>wallet.spent){
+              const attempt=`funding-${schedule}-${step}-${side}`;
+              tx(chargeOfficeAttempt(orders[side],attempt,"reserve"));
+              wallet.hold=wallet.limit-wallet.spent;wallet.attempt=attempt;wallet.revision++;counts.reserved++;
+            }
+          }else{
+            const used=1+pick(Math.min(30,wallet.hold));
+            tx(chargeOfficeAttempt(orders[side],wallet.attempt,"settle",used,0));
+            tx(chargeOfficeAttempt(orders[side],wallet.attempt,"settle",used,0));
+            wallet.spent+=used;wallet.hold=0;wallet.attempt=null;wallet.revision++;counts.settled++;counts.retried++;
+          }
+          let totalLimits=0;
+          for(let i=0;i<2;i++){
+            const actual=call(db,owner,"resources.get",live(scopes[i],{groupBy:"organization"})).data;
+            const limit=actual.groups.reduce((n:number,g:{limit:{money:{minorUnits:number}}|null})=>n+(g.limit?.money.minorUnits??0),0);
+            assert.deepEqual([limit,actual.total.spent.minorUnits,actual.total.reserved.minorUnits],
+              [wallets[i]!.limit,wallets[i]!.spent,wallets[i]!.hold],where);
+            totalLimits+=limit;
+          }
+          assert.equal(totalLimits,total,where);
+        }
+      }finally{db.close();}
+    }
+    assert.ok(Object.values(counts).every(n=>n>0),JSON.stringify({seed,counts}));
+    t.diagnostic(JSON.stringify({seed,schedules:8,steps:256,counts}));
+  }
+});

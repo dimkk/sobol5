@@ -1,7 +1,7 @@
 name: Native Office transactions and MCP transport
 on:
   push:
-    branches: [qualification/h2-control, work/h2-portable-integration, qualification/h2-fork-schedules]
+    branches: [qualification/h2-control, work/h2-portable-integration, qualification/h2-fork-schedules, qualification/h2-budget-schedules]
   workflow_call:
 permissions:
   contents: read
