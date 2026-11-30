@@ -53,6 +53,11 @@ def routed_reply(routes, request, ordinal):
                     continue
                 route = routes.get(envelope["workOrderId"])
                 return route(request, ordinal) if route else None
+            matches = [(order, route) for order, route in routes.items() if order in text]
+            if len(matches) > 1:
+                raise AssertionError("one native user capsule names multiple active work orders")
+            if matches:
+                return matches[0][1](request, ordinal)
     return None
 
 
