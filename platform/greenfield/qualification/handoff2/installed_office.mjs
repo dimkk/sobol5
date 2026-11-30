@@ -1,0 +1,107 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { stdin, stdout } from "node:process";
+
+const [dependencies, executablePath, screenshotPath] = process.argv.slice(2);
+const require = createRequire(resolve(dependencies, "package.json"));
+const { chromium } = require("playwright");
+const lines = createInterface({ input: stdin })[Symbol.asyncIterator]();
+async function receive() {
+  const { value, done } = await lines.next();
+  assert(!done, "qualification host closed the browser protocol");
+  return JSON.parse(value);
+}
+
+function send(data) {
+  stdout.write(JSON.stringify(data) + "\n");
+}
+
+const browser = await chromium.launch({
+  executablePath, headless: true,
+  args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
+});
+try {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const { origin, bootstrap } = await receive();
+  const session = await context.request.post(origin + "/api/auth/browser-session", {
+    data: { credential: bootstrap }, maxRedirects: 0,
+  });
+  assert.equal(session.status(), 200, "native bootstrap could not open an owner browser session");
+  assert.equal((await session.json()).authenticated, true);
+  const page = await context.newPage();
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const click = (name) => button(name).click();
+  const status = page.getByRole("status", { name: "Квитанция", exact: true });
+  async function receipt() {
+    await status.getByRole("heading", { name: "Квитанция · succeeded", exact: true }).waitFor();
+    const fields = await status.locator("dt").evaluateAll((nodes) =>
+      Object.fromEntries(nodes.map((node) => [node.textContent, node.nextElementSibling?.textContent])));
+    assert.match(fields["Запрос"], /^[0-9a-f-]{36}$/i);
+    assert(Number.isSafeInteger(Number(fields["Фиксация"])) && Number(fields["Фиксация"]) > 0);
+    return { requestId: fields["Запрос"], operationId: fields["Операция"],
+      commitSeq: Number(fields["Фиксация"]), digest: fields["Отпечаток"] };
+  }
+  await page.goto(origin + "/office");
+  await page.getByRole("heading", { name: "Соболь Office", exact: true }).waitFor();
+  await page.getByLabel("Название", { exact: true }).fill("Engineering office 4387");
+  const advisor = page.getByRole("group", { name: "Определение советника", exact: true });
+  await advisor.getByLabel("Идентификатор", { exact: true }).fill("independent-advisor-4387");
+  await advisor.getByLabel("SHA-256", { exact: true }).fill("sha256:" + "a".repeat(64));
+  await click("Проверить команду");
+  await click("Подтвердить");
+  const created = await receipt();
+  await click("Открыть созданную организацию");
+  await page.waitForURL((url) => /^\/office\/[^/]+$/.test(url.pathname) && url.searchParams.has("branch"));
+  const location = new URL(page.url());
+  const scope = { organizationId: decodeURIComponent(location.pathname.split("/").pop()),
+    branchId: location.searchParams.get("branch"), rootId: null, extent: "subtree" };
+  const canvas = page.getByRole("region", { name: "Пространство Claw3D" }).locator("canvas");
+  await canvas.waitFor({ state: "visible" });
+  await click("Повернуть вправо");
+  await page.screenshot({ path: screenshotPath });
+  const glAvailable = await canvas.evaluate((element) => {
+    const gl = element.getContext("webgl2");
+    const loss = gl?.getExtension("WEBGL_lose_context");
+    if (!loss) return false;
+    loss.loseContext();
+    return true;
+  });
+  assert(glAvailable, "installed scene did not use a working WebGL2 context");
+  const table = page.getByRole("table");
+  await table.waitFor({ state: "visible" });
+  send({ scope, created, forcedWebGlLossReachedTable: true });
+
+  const { orderTitle, orderId, writeSeq } = await receive();
+  // Keep the tab untouched. An MCP write must appear through its regular live feed.
+  await table.getByRole("button", { name: orderTitle, exact: true }).waitFor();
+  assert((await table.innerText()).includes(orderId), "Office row identifies a different order");
+  const seq = page.getByTestId("office-commit");
+  assert(Number(await seq.innerText()) >= writeSeq, "Office rendered an order ahead of its read point");
+  await click("История");
+  await page.getByLabel("Номер фиксации", { exact: true }).fill(String(created.commitSeq));
+  await click("Открыть срез");
+  await page.waitForFunction((point) =>
+    document.querySelector('[data-testid="office-commit"]')?.textContent === String(point), created.commitSeq);
+  await click("Обзор");
+  await click("Таблица");
+  await table.waitFor();
+  assert.equal(await table.getByRole("button", { name: orderTitle, exact: true }).count(), 0);
+  await click("История");
+  await click("Вернуться в Live");
+  await click("Обзор");
+  await click("Таблица");
+  await table.getByRole("button", { name: orderTitle, exact: true }).waitFor();
+  await click("Управление");
+  await page.getByLabel("Операция", { exact: true }).selectOption("scope.pause");
+  await page.getByLabel("Причина", { exact: true }).fill("Independent pause at the live cut.");
+  await click("Проверить команду");
+  await click("Подтвердить");
+  const paused = await receipt();
+  assert(paused.commitSeq > writeSeq);
+  send({ paused, fixedCut: created.commitSeq });
+} finally {
+  await browser.close();
+  stdin.destroy();
+}
