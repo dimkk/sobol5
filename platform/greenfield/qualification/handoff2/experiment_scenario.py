@@ -39,8 +39,18 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
             if not isinstance(code,str) or not re.fullmatch(r"[A-Z_]{2,64}|owner_authorization_required|organization_command_rejected",code):
                 code="unknown"
             raise AssertionError(f"owner operation {command['op']} returned HTTP {exc.code} ({code})") from exc
-    identity=lambda selection:"t3."+hashlib.sha256(canonical(["opencode",selection])).hexdigest()
-    selections=[identity(witness.selection),identity(witness.alternate_selection)]
+    primary_instance=witness.instance_id
+    alternate_instance=witness.alternate_instance_id
+    installed_profiles = {(row["instanceId"],row["selection"]):row for row in witness.profiles}
+    primary_profile=installed_profiles[(primary_instance,witness.selection)]
+    alternate_profile=installed_profiles[(alternate_instance,witness.alternate_selection)]
+    if (primary_instance==alternate_instance or primary_profile["providerId"]==alternate_profile["providerId"]
+            or primary_profile["port"]==alternate_profile["port"]):
+        raise AssertionError("seed 8017 requires distinct installed native instances and physical model receivers")
+    selections=["t3."+hashlib.sha256(canonical([row["instanceId"],row["selection"]])).hexdigest()
+                for row in (primary_profile,alternate_profile)]
+    args.verified.append({"phase":"registered-experiment-routes",
+                          "primary":primary_profile,"alternate":alternate_profile})
     by_op={row["operation"]:row for row in specs}
     by_tool={row["mcpName"]:row for row in specs}
     def domain(kind,op,payload):
@@ -94,7 +104,7 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
     # Use a real registered standard OpenCode instance with its local model catalog.
     from rendezvous import public_rpc
     public_rpc(args,origin,secret,"projects.mutate",{"type":"project.update","commandId":request_id(),
-            "projectId":standard["nativeProject"],"defaultModelSelection":{"instanceId":"opencode","model":witness.selection}})
+            "projectId":standard["nativeProject"],"defaultModelSelection":{"instanceId":primary_instance,"model":witness.selection}})
     study={**scope,"rootId":ids["research"]}
     advisor_order=draft(scope,"Coordinate authorized research fork",ids["advisor"],"Only use the specifically issued Office permissions.")
     pricing=fixture["pricing"]
@@ -328,10 +338,11 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
             read,source_bytes,"b",resumed_wire)
         if next_job["thread"] in (race["source"]["thread"],race["child"]["thread"]) or next_job["model"]!=witness.alternate_selection:
             raise AssertionError("continued experiment reused an old session or the wrong model")
-        wire_prices={"main":main_wire.verify(fixture),
+        wire_prices={"main":main_wire.verify(fixture,expected_instance=primary_instance),
                      "pausedExperiment":alternate_wire.verify(fixture,model_alias="inert-alt",request_count=1,
-                                     allow_unsettled=True,expected_model=witness.alternate_selection),
-                     "resumedExperiment":resumed_wire.verify(fixture,model_alias="inert-alt",expected_model=witness.alternate_selection)}
+                                     allow_unsettled=True,expected_model=witness.alternate_selection,expected_instance=alternate_instance),
+                     "resumedExperiment":resumed_wire.verify(fixture,model_alias="inert-alt",expected_model=witness.alternate_selection,
+                                                              expected_instance=alternate_instance)}
         cumulative=read("resources.get",child)
         if total_limit(cumulative)!=child_limit:
             raise AssertionError("the resumed research received a renewed allowance")

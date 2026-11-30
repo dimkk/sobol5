@@ -37,6 +37,7 @@ def validate_operation(row, world, step):
     req, result = row["request"], row["response"]
     audit = result["audit"]
     variant = world["variant"]
+    require(row.get("durableReceipt") == result, "response differs from the separately read durable receipt")
     require(row["scenarioId"] == world["scenarioId"] and row["surface"] == variant
             and row["worldSha256"] == digest(world), "operation belongs to a different world or surface")
     require(row["operation"] == step["operation"] == audit["operation"]
@@ -58,8 +59,18 @@ def validate_operation(row, world, step):
         require(audit["actorRef"] == "installation-owner", "missing installation-owner identity")
     if variant == "office":
         ui = row["physical"]
-        require(ui["uiRequestId"] == req["requestId"] and all(ui[name] is True for name in ("staged", "confirmed", "visibleReceipt"))
-                and re.fullmatch("[0-9a-f]{64}", ui["renderedSha256"]) is not None, "missing physical UI acknowledgement")
+        require(ui["uiRequestId"] == req["requestId"] and all(ui[name] is True for name in ("staged", "confirmed", "visibleReceipt")),
+                "missing physical UI acknowledgement")
+        visible = ui.get("renderedReceipt", "")
+        require(visible and ui["renderedSha256"] == hashlib.sha256(visible.encode()).hexdigest(), "rendered DOM bytes or hash differs")
+        fields = re.split(r"\s+", visible.strip())
+        expected_fields = ["Операция",result["operationId"],"Запрос",req["requestId"],"Фиксация",str(result["commitSeq"])]
+        if result["phase"]:
+            expected_fields.extend(["Фаза",result["phase"]])
+        expected_fields.extend(["Канал",audit["channel"],"Отпечаток",result["intentDigest"]])
+        if result["resultRef"]:
+            expected_fields.extend(["Результат",result["resultRef"]["id"]])
+        require(fields == expected_fields, "rendered DOM receipt identifies another result")
     else:
         require("physical" not in row, "an API or MCP operation claims a physical UI interaction")
     ref = result.get("resultRef") or {}
@@ -109,18 +120,49 @@ def normalized_terminal(rows, operations):
             "physical or advisor comparison differs from the accepted fixed projection")
     race = final["twoPhysicalBranches"]
     require(race["overlapNs"] > 0 and race["pauseCommitSeq"] == operations["S15"]["commitSeq"], "pause did not split overlapping requests")
+    opened=one(rows,"phase","registered-experiment-routes")
+    profiles={"main":opened["primary"],"pausedExperiment":opened["alternate"],"resumedExperiment":opened["alternate"]}
+    require(opened["primary"]["instanceId"]!=opened["alternate"]["instanceId"] and
+            opened["primary"]["providerId"]!=opened["alternate"]["providerId"], "the installed bound provider profiles were reused")
+    resumed=one(rows,"phase","bounded-experiment-resumed")
+    def producer(source):
+        return {"run":source["runId"],"attempt":source["attemptId"],"order_id":source["workOrderId"],
+                "generation":source["generation"],"native_session":source["nativeSessionId"]}
+    require(all(race["source"][k]==v for k,v in producer(left["producer"]).items()),
+            "the accepted source artifact came from another active order")
+    continued=producer(right["producer"])
+    require(continued["attempt"]==final["resumedAttempt"]==resumed["nativeAttempt"] and
+            continued["run"]==resumed["nativeRun"] and continued["order_id"]==resumed["workOrder"],
+            "the accepted research artifact came from another resumed order")
+    jobs={"main":race["source"],"pausedExperiment":race["child"],"resumedExperiment":continued}
+    require(race["source"]["branch"]==source_id and race["child"]["branch"]==child_id and
+            len({job["native_session"] for job in jobs.values()})==3, "independent jobs or branches reused their execution identity")
     price_record = one(rows, "phase", "measured-branch-physical-costs")
     costs = {}
     endpoints = {}
+    physical_attempts=set()
     require(set(price_record["wireRequests"])=={"main","pausedExperiment","resumedExperiment"}, "incomplete physical request families")
     for slot, family in price_record["wireRequests"].items():
         require(len(family)==(1 if slot=="pausedExperiment" else 2),"unexpected number of physical requests")
         events = []
         ports = set()
+        profile, job=profiles[slot],jobs[slot]
         for event in family:
             require(len(event["committedReserves"]) == 1, "physical request lost its unique previously committed reserve")
             reserve = event["committedReserves"][0]
             require(reserve["body_digest"] == event["bodySha256"], "wire digest changed after reservation")
+            require(reserve["work_order_id"]==job["order_id"] and reserve["turn_attempt"]==job["attempt"]
+                    and reserve["run_id"]==job["run"] and reserve["session_id"]==job["native_session"]
+                    and reserve["generation"]==job["generation"] and reserve["branch"]==(source_id if slot=="main" else child_id)
+                    and reserve["attempt"] not in physical_attempts, "physical attempt belongs to another branch, job, run, session or generation")
+            physical_attempts.add(reserve["attempt"])
+            wire=event["wireEndpoint"]
+            require(reserve["model"]==profile["selection"] and reserve["instance_id"]==profile["instanceId"]
+                    and reserve["model_id"]=="t3."+digest([profile["instanceId"],profile["selection"]])
+                    and reserve["endpoint"]==profile["baseUrl"]+"/chat/completions" and wire["port"]==profile["port"]
+                    and wire["providerId"]==profile["providerId"] and wire["sha256"]==reserve["body_digest"]
+                    and wire["acceptedOrdinal"]==event["ordinal"],
+                    "native instance, model or authorized endpoint differs from the actual receiving socket")
             route = urlsplit(reserve["endpoint"])
             require(route.hostname == "127.0.0.1" and route.port is not None,"physical provider destination is unpinned")
             ports.add(route.port)
@@ -170,6 +212,10 @@ def compare(inputs, fixture, *, runtime_sha256=None, generation=None):
         for step_id, row in ops.items():
             require(step_id in required,"unexpected owner operation")
             item["observedSteps"][step_id] = validate_operation(row,world,required[step_id])
+        if "S02" in ops:
+            witnessed = one(rows,"phase","research-portable-checkpoint")
+            require(witnessed["receipt"] == ops["S02"]["response"] and witnessed["readPoint"] ==
+                    ops["S02"]["request"]["args"]["fromReadPoint"], "research checkpoint points to another cut or publication")
         item["pendingOwnerSteps"] = sorted(required.keys()-ops.keys())
         if "S02" in ops:
             scope_ids[variant] = digest(ops["S02"]["request"]["scope"])

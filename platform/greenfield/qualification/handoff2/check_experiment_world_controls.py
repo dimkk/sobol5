@@ -35,10 +35,12 @@ def run_controls(sources, fixture):
     def relabel_actor(doc):
         rec=first(doc)
         rec["actorRef"]=rec["response"]["audit"]["actorRef"]="installation-owner"
+        rec["durableReceipt"]=copy.deepcopy(rec["response"])
         rec["responseSha256"]=digest(rec["response"])
     def swap_result(doc):
         rec=first(doc)
         rec["response"]=copy.deepcopy(first(original["api"])["response"])
+        rec["durableReceipt"]=copy.deepcopy(rec["response"])
         rec["responseSha256"]=digest(rec["response"])
     def report_ui_only(doc):
         first(doc)["physical"]["visibleReceipt"]=False
@@ -46,6 +48,22 @@ def run_controls(sources, fixture):
         first(doc)["physical"]["uiRequestId"]=first(original["api"])["requestId"]
     def duplicate(doc):
         rows(doc).append(copy.deepcopy(first(doc)))
+    def replace_native_field(name, also_replace_journal=False):
+        def change(doc):
+            rec=first(doc)
+            result=rec["response"]
+            target = result["resultRef"] if name in ("id","digest") else result
+            target[name] = "sha256:"+"e"*64 if name=="digest" else "different-native-publication"
+            rec["responseSha256"]=digest(result)
+            if also_replace_journal:
+                rec["durableReceipt"]=copy.deepcopy(result)
+        return change
+    def replace_rendered_digest(doc):
+        first(doc)["physical"]["renderedSha256"]="f"*64
+    def reseal_other_rendered_text(doc):
+        ui=first(doc)["physical"]
+        ui["renderedReceipt"]=ui["renderedReceipt"].replace(ui["uiRequestId"],first(original["api"])["requestId"])
+        ui["renderedSha256"]=hashlib.sha256(ui["renderedReceipt"].encode()).hexdigest()
     controls=[
         ("copied-installation","mcp",reused_install,"variants reuse an installation"),
         ("different-runtime","office",other_runtime,"worlds use different installations"),
@@ -56,6 +74,12 @@ def run_controls(sources, fixture):
         ("ui-without-visible-receipt","office",report_ui_only,"missing physical UI acknowledgement"),
         ("ui-with-other-request","office",false_ui_id,"missing physical UI acknowledgement"),
         ("duplicate-step","api",duplicate,"duplicate owner step"),
+        ("substituted-result-id","office",replace_native_field("id"),"separately read durable receipt"),
+        ("substituted-result-digest","office",replace_native_field("digest"),"separately read durable receipt"),
+        ("substituted-operation-id","office",replace_native_field("operationId"),"separately read durable receipt"),
+        ("substituted-result-and-journal","mcp",replace_native_field("digest",True),"another cut or publication"),
+        ("substituted-visible-digest","office",replace_rendered_digest,"rendered DOM bytes or hash differs"),
+        ("resealed-other-rendered-receipt","office",reseal_other_rendered_text,"rendered DOM receipt identifies another result"),
     ]
     baseline = compare(sources,fixture)
     results = []

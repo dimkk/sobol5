@@ -3,8 +3,10 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import sqlite3
 import subprocess
 import urllib.parse
+from contextlib import closing
 
 from handoff_host import canonical, machine
 from native_mcp import ProtocolFailure
@@ -125,6 +127,16 @@ class ScenarioSurface:
             observation["commitSeq"] = result["commitSeq"]
             observation["auditChannel"] = result["audit"]["channel"]
             observation["actorRef"] = result["audit"]["actorRef"]
+            with closing(sqlite3.connect(self.database.as_uri()+"?mode=ro",uri=True)) as reader:
+                stored = reader.execute(
+                    "SELECT receipt FROM sobol_control_commits WHERE seq=? AND request=? AND operation_id=? AND operation=?",
+                    (result["commitSeq"], result["requestId"], result["operationId"], operation)).fetchall()
+            if len(stored)!=1 or not stored[0][0]:
+                raise AssertionError("the native writer has no unique durable receipt for the observed request")
+            durable = json.loads(stored[0][0])
+            if durable != result:
+                raise AssertionError("the observed response differs from the independent durable writer receipt")
+            observation["durableReceipt"] = durable
         self.observations.append(observation)
         self.args.verified.append(observation)
         return result

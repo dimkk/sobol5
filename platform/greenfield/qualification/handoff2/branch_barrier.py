@@ -11,8 +11,9 @@ from execution_scenario import observe_settlement
 
 
 def native_attempt(database, order, operation):
-    query = """SELECT j.thread,j.run,j.attempt,j.native_session,j.provider_session,j.model,j.tree_oid
-               FROM sobol_control_native_orders j
+    query = """SELECT j.thread,j.run,j.attempt,j.native_session,j.provider_session,j.model,j.tree_oid,
+                      j.order_id,j.instance,a.branch,a.generation+1 AS generation
+               FROM sobol_control_native_orders j JOIN sobol_control_activations a ON a.id=j.activation
                WHERE j.activation=? AND j.order_id=? AND j.native_session IS NOT NULL"""
     with contextlib.closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db:
         db.row_factory=sqlite3.Row
@@ -69,6 +70,9 @@ def overlap_and_pause(witness, database, main, experiment, launch_main, launch_e
                     raise AssertionError("; ".join(problems))
                 source_identity=native_attempt(database,main,a["operationId"])
                 fork_identity=native_attempt(database,experiment,b["operationId"])
+                if (source_identity["instance"] != witness.instance_id or fork_identity["instance"] != witness.alternate_instance_id
+                        or source_identity["instance"] == fork_identity["instance"]):
+                    raise AssertionError("both active jobs must use their separately authorized native provider instances")
                 if any(source_identity[k]==fork_identity[k] for k in ("thread","run","attempt","native_session","provider_session")):
                     raise AssertionError("independent branches shared a live execution identity")
                 if source_identity["model"]!=witness.selection or fork_identity["model"]!=witness.alternate_selection:
