@@ -733,6 +733,7 @@ function Board({
                   <label>
                     Операция
                     <select
+                      aria-label="Операция"
                       value={operation}
                       onChange={(e) => choose(e.target.value as SobolOperation)}
                     >
