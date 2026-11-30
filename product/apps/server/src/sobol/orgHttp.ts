@@ -1,3 +1,6 @@
+import * as Context from "effect/Context";
+import {ProviderRegistry} from "../provider/ProviderRegistry.ts";
+import {nativeSelectionCatalog} from "./nativeModelSelection.ts";
 import {provisionDelegation} from "./officeDelegation.ts";
 import {openOfficeBudget} from "./officeBudget.ts";
 import { submitReattestation } from "./reviewReattest.ts";
@@ -65,7 +68,11 @@ export const layer = HttpRouter.add(
           : isRecord(body) && body.op==="control.fund"
           ? sql.withTransaction(execute(sql,openOfficeBudget(sessionId,body)))
           : isRecord(body) && (body.op === "control.grant" || body.op === "control.revoke")
-          ? sql.withTransaction(execute(sql,provisionProgram(sessionId,body)))
+          ? Effect.gen(function*(){
+              const needsCatalog=body.op==="control.grant"&&Array.isArray(body.permissions)&&body.permissions.some(p=>typeof p==="string"&&p.startsWith("sobol:model:select:"));
+              const providers=needsCatalog?yield* Effect.withFiber(f=>Context.getOrUndefined(f.context,ProviderRegistry)?.getProviders??Effect.succeed([])):[];
+              return yield* sql.withTransaction(execute(sql,provisionProgram(sessionId,body,new Set(nativeSelectionCatalog(providers).keys()))));
+            })
           : isRecord(body) && body.op === "review.reattest"
           ? submitReattestation(sql, body)
           : isRecord(body) && body.op === "review.submit"

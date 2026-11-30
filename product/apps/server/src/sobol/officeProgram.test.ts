@@ -14,6 +14,7 @@ import {officeDelegationSchema} from "./officeDelegationSchema.ts";
 import {officeUsageSchema} from "./officeUsageSchema.ts";
 import {officeBudgetSchema} from "./officeBudgetSchema.ts";
 import {chargeOfficeAttempt,openOfficeBudget} from "./officeBudget.ts";
+import {nativeSelectionId} from "./nativeModelSelection.ts";
 import {provisionProgram} from "./officeProvision.ts";
 import {officeSchema} from "./officeSchema.ts";
 import {observeOfficeFrames,readOfficeFrame} from "./officeStream.ts";
@@ -313,5 +314,26 @@ test("an organization wallet pays a specific worker and preserves its true charg
     const retained=call(db,owner,"resources.get",{scope,readPoint:{mode:"at",branchId:scope.branchId,commitSeq:pending.readPoint.commitSeq},args:{groupBy:"workOrder"}});
     assert.equal(retained.data.groups[0].metrics.spent.minorUnits,0);assert.equal(retained.data.total.reserved.minorUnits,100);
     assert.throws(()=>db.exec("UPDATE sobol_control_charge_evidence SET amount='{}'"),/immutable scoped usage evidence/);
+  }finally{db.close();}
+});
+
+test("owner selection grants require an exact native instance and model, survive acknowledgement loss and revoke offline",()=>{
+  const db=install();
+  try{
+    db.prepare("UPDATE auth_sessions SET subject=?,scopes=? WHERE session_id='paired'").run("mcp-client",'["orchestration:read","orchestration:operate"]');
+    const created=call(db,owner,"organization.create",create()),scope=created.resultRef.scope;
+    const selected=nativeSelectionId({instanceId:"dispatch-a",model:"runtime/model-1"}),other=nativeSelectionId({instanceId:"dispatch-b",model:"runtime/model-1"});
+    const req={op:"control.grant",requestId:randomUUID(),scope,expected:{policyRevision:1},target:{sessionId:"paired"},permissions:["sobol:model:select:"+selected]};
+    function provision(cmd:unknown,catalog:ReadonlySet<string>){
+      db.exec("BEGIN IMMEDIATE");try{const out=runOrg(db,null,provisionProgram("owner",cmd,catalog));db.exec("COMMIT");return JSON.parse(JSON.stringify(out));}
+      catch(e){db.exec("ROLLBACK");throw e;}
+    }
+    assert.throws(()=>provision(req,new Set([other])),/selected native model is unavailable/);
+    assert.throws(()=>provision({...req,permissions:["sobol:model:select:runtime/model-1"]},new Set([selected])),/Invalid explicit/);
+    const first=provision(req,new Set([selected,other]));
+    assert.deepEqual(provision(req,new Set()),first);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM sobol_control_grants WHERE permission=?").get("sobol:model:select:"+selected)?.count,1);
+    provision({...req,op:"control.revoke",requestId:randomUUID(),expected:{policyRevision:first.policyRevision}},new Set());
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM sobol_control_grants WHERE permission=?").get("sobol:model:select:"+selected)?.count,0);
   }finally{db.close();}
 });
