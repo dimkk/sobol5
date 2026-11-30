@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'platform/greenfield/qualification/handoff2/independent/concurrent*'
+      - 'platform/greenfield/qualification/handoff2/independent/reviewer_race_observations.py'
+      - 'product/apps/server/src/sobol/officeManagedReview.native.test.ts'
       - 'product/apps/server/src/sobol/officeProgram.ts'
       - 'product/apps/server/src/sobol/officeStream.ts'
       - 'product/apps/server/src/sobol/officeBudget.ts'
@@ -48,4 +50,39 @@ jobs:
         with:
           name: concurrent-office-${{ env.SOURCE_SHA }}
           path: observations/
+          if-no-files-found: error
+
+  reviewer-histories:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/prepare-review-runtime
+            platform/greenfield
+            product
+      - uses: ./.github/actions/prepare-review-runtime
+      - name: Race stamped finalization and a separate installation-owner command on the same native signed review
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          mkdir -p product/node_modules/@t3tools
+          ln -s ../../packages/contracts product/node_modules/@t3tools/contracts
+          ln -s ../../packages/shared product/node_modules/@t3tools/shared
+          suite=platform/greenfield/qualification/handoff2/independent
+          export SOBOL_H2_REVIEW_FIXTURE="$RUNNER_TEMP/source/t3/apps/server/src/sobol/officeManagedReview.native.test.ts"
+          node "$suite/concurrent-reviewer.mjs" "$RUNNER_TEMP/reviewer-histories"
+          python3 "$suite/reviewer_race_observations.py" "$RUNNER_TEMP/reviewer-histories/reviewer-races.json" \
+            --fixture-tap "$RUNNER_TEMP/reviewer-histories/fixture.tap" --source "$SOURCE" --node "$(command -v node)" \
+            --output "$RUNNER_TEMP/reviewer-histories/review.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: concurrent-reviewer-${{ env.SOURCE }}
+          path: ${{ runner.temp }}/reviewer-histories/
           if-no-files-found: error
