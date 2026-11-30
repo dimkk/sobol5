@@ -1,0 +1,49 @@
+name: Integrated product TypeScript validation
+on:
+  pull_request:
+    branches: [work/h2-control-facade]
+  push:
+    branches: [qualification/h2-facade-native]
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Fetch the integrated candidate Git tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: 2dcb17ac6f6bd21cd059fbdf17cf6ce42eb87e7e
+        run: |
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git -c submodule.recurse=false fetch --no-tags --depth=1 origin "$SOURCE_SHA"
+          git -c submodule.recurse=false checkout -q --detach "$SOURCE_SHA"
+      - name: Install pinned engineering runtime
+        run: |
+          dir="$RUNNER_TEMP/h2-tools"
+          mkdir "$dir"
+          cp platform/greenfield/ops/demo-tools/package*.json "$dir/"
+          npm ci --prefix "$dir" --include=optional --ignore-scripts --no-audit --no-fund
+          echo "$dir/node_modules/node-linux-x64/bin" >> "$GITHUB_PATH"
+          echo "$dir/node_modules/@pnpm/exe.linux-x64" >> "$GITHUB_PATH"
+      - name: Install locked T3 dependencies
+        working-directory: product
+        run: |
+          test "$(node --version)" = v26.13.1
+          test "$(pnpm --version)" = 12.14.0
+          pnpm --filter 't3...' --filter '@t3tools/web...' install --frozen-lockfile --reporter=append-only
+      - name: Typecheck the integrated contracts, T3 server and Office renderer
+        working-directory: product
+        run: |
+          status=0
+          for project in packages/contracts/tsconfig.json apps/server/tsconfig.json apps/web/tsconfig.json; do
+            echo "::group::$project"
+            pnpm exec effect-tsgo tsrs --noEmit -p "$project" || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"
