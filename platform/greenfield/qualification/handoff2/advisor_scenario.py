@@ -19,6 +19,7 @@ from rendezvous import owner_rpc
 
 # Only the frozen organizational vocabulary used by the actual advisor trials.
 TOOLS = {
+    "acceptance.request": ("sobol_acceptance_request", "sobol:acceptance:request"),
     "acceptance.record": ("sobol_acceptance_record", "sobol:acceptance:record"),
     "workOrder.delegate": ("sobol_work_order_delegate", "sobol:work:delegate"),
     "events.read": ("sobol_events_read", "sobol:history:read"),
@@ -35,7 +36,7 @@ TOOLS = {
     "branches.list": ("sobol_branches_list", "sobol:history:read"),
     "resources.get": ("sobol_resources_get", "sobol:resources:read"),
 }
-MUTATIONS = {"acceptance.record", "workOrder.delegate", "branch.fork", "branch.configure", "budget.allocate", "scope.resume", "plan.set", "workOrder.update"}
+MUTATIONS = {"acceptance.request", "acceptance.record", "workOrder.delegate", "branch.fork", "branch.configure", "budget.allocate", "scope.resume", "plan.set", "workOrder.update"}
 
 
 def wire_value(content, mutation):
