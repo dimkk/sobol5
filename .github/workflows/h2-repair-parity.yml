@@ -1,0 +1,82 @@
+name: Independent installed repair parity
+on:
+  workflow_call:
+    inputs:
+      source: {type: string, required: true}
+      generation: {type: string, required: true}
+      runtime_sha256: {type: string, required: true}
+      worker_sha256: {type: string, required: true}
+    outputs:
+      parity_artifact:
+        value: ${{ jobs.parity.outputs.parity_artifact }}
+      parity_sha256:
+        value: ${{ jobs.parity.outputs.parity_sha256 }}
+      disposition:
+        value: ${{ jobs.parity.outputs.disposition }}
+permissions:
+  contents: read
+  actions: read
+jobs:
+  parity:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      parity_artifact: ${{ steps.digest.outputs.artifact }}
+      parity_sha256: ${{ steps.digest.outputs.sha }}
+      disposition: ${{ steps.digest.outputs.disposition }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.source }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        continue-on-error: true
+        with:
+          name: h2-installed-repair-api-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/repair-input/api
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        continue-on-error: true
+        with:
+          name: h2-installed-repair-mcp-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/repair-input/mcp
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        continue-on-error: true
+        with:
+          name: h2-installed-repair-office-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/repair-input/office
+      - name: Compile original receiving observations and retain content-addressed public bytes
+        env:
+          SOURCE: ${{ inputs.source }}
+          RUN_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          GENERATION: ${{ inputs.generation }}
+          RUNTIME: ${{ inputs.runtime_sha256 }}
+          WORKER: ${{ inputs.worker_sha256 }}
+        run: |
+          set -euo pipefail
+          test "$SOURCE" = "$RUN_SHA"
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          python3 -B platform/greenfield/qualification/handoff2/independent/compare_repair_worlds.py \
+            --input "$RUNNER_TEMP/repair-input" --output "$RUNNER_TEMP/repair-parity" \
+            --source "$SOURCE" --generation "$GENERATION" --runtime "$RUNTIME" --worker "$WORKER"
+      - id: digest
+        name: Publish exact parity disposition
+        if: always()
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/repair-parity/parity.json"
+          test -s "$report"
+          echo "sha=$(sha256sum "$report" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "artifact=h2-installed-repair-parity-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          echo "disposition=$(jq -er .disposition "$report")" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: h2-installed-repair-parity-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/repair-parity
+          if-no-files-found: error
+          retention-days: 30
+      - name: Require cross-install parity of all three frozen worlds
+        if: always()
+        env:
+          DISPOSITION: ${{ steps.digest.outputs.disposition }}
+        run: test "$DISPOSITION" = "pass"

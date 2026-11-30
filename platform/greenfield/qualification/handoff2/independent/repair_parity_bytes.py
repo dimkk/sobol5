@@ -148,6 +148,19 @@ def verify_ed25519(pem, body, signature):
         return sha(der)
 
 
+def normalized_screenshot(evidence, raw):
+    png(raw, (640, 360))
+    ids = evidence["clientIds"]
+    require(len(ids) == len(set(ids)) == 2 and all(re.fullmatch(
+        r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}", x) for x in ids),
+        "two actual different browser client UUIDs are required")
+    suffix = " | Players 2 | Hits " + str(evidence["beforeRestart"][0])
+    require(evidence["displayedStatus"] == "Player " + ids[0] + suffix and
+            evidence["normalizedStatus"] == "Player 00000000-0000-4000-8000-000000000001" + suffix and
+            evidence["normalizedViewportSha256"] == sha(raw), "displayed client identity normalization differs")
+    return sha(raw)
+
+
 def grade(store, slot, award, phase, clean):
     verdict = {"a": "repair", "b": "accepted"}[slot]
     folder = "public/grading-" + slot + "/"
@@ -155,6 +168,7 @@ def grade(store, slot, award, phase, clean):
     screenshot = store.read(folder + "tally.png")
     artifact = store.read(folder + "artifact.mjs")
     browser_outcome(observed, screenshot, artifact, clean, verdict)
+    visual = normalized_screenshot(observed["evidence"], store.read(folder + "tally-normalized.png"))
     require(artifact == store.retained(award["retainedArtifact"]) and phase["retainedArtifact"] == award["retainedArtifact"],
             "product Git artifact differs from separate grader input")
     spec = store.json(folder + "input.json")
@@ -203,4 +217,4 @@ def grade(store, slot, award, phase, clean):
         require(asset["digest"] == "sha256:" + sha(screenshot) and asset["mediaType"] == "image/png",
                 "repair did not receive the original signed screenshot")
     return {"key":key, "evidence":ref, "artifact":sha(artifact), "png":sha(screenshot),
-            "producer":award["producer"], "reviewer":award["reviewer"], "commit":publication["commitSeq"]}
+            "producer":award["producer"], "reviewer":award["reviewer"], "commit":publication["commitSeq"], "normalizedPng":visual}
