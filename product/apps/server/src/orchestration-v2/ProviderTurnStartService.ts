@@ -1,3 +1,4 @@
+import { sessionForIssuedTurn } from "./IssuedProviderTurn.ts";
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
@@ -2440,6 +2441,9 @@ export const layer: Layer.Layer<
       if (!runningWrite.committed) {
         return;
       }
+      const dispatchSession = runningWrite.sobolPhysicalGrant === undefined
+        ? session
+        : sessionForIssuedTurn(session, runningWrite.sobolPhysicalGrant, nativeTurn);
       // Delegated (app_owned) children run their own runs; routing them here ingests their items twice.
       const routableSubagents = projection.subagents.filter(
         (subagent) =>
@@ -2498,7 +2502,7 @@ export const layer: Layer.Layer<
             persist: persistHandoff,
           });
           if (!(yield* isCurrentAttemptInStatus("running"))) return;
-          const start = compact ? session.compactThread! : session.startTurn;
+          const start = compact ? dispatchSession.compactThread! : dispatchSession.startTurn;
           // Like history, the side chat context waits for a turn that sends a prompt.
           const sideChatContext =
             sideChatHandoff === undefined || compact || slashCommand
@@ -2535,7 +2539,7 @@ export const layer: Layer.Layer<
           const text = slashCommand ? userText : withInlineContext(context, requestText);
           const operation =
             turnInput.resume && !prompted
-              ? (session.resumeTurn?.({ ...resumeInput, messageId: resumeMessage.messageId }) ??
+              ? (dispatchSession.resumeTurn?.({ ...resumeInput, messageId: resumeMessage.messageId }) ??
                 Effect.fail(
                   new ProviderAdapter.ProviderResumeUnsupportedError({
                     driver: session.driver,
@@ -2729,8 +2733,8 @@ export const layer: Layer.Layer<
         ),
       );
       const deliverySession = carriesPendingContext
-        ? makeDeliverySession(session, startWithHandoffs)
-        : session;
+        ? makeDeliverySession(dispatchSession, startWithHandoffs)
+        : dispatchSession;
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,

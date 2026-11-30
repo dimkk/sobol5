@@ -2974,6 +2974,40 @@ effectIt.effect("passes an issued physical grant into a fresh root run without a
   }),
 );
 
+for (const handoff of [false, true]) {
+  effectIt.effect(`refuses missing and foreign physical grants before provider send (handoff=${handoff})`, () =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "Continue",
+        ...(handoff ? { sideChat: { contextRun: "current" as const } } : { failReadsAfterRunning: true }),
+      });
+      const write = harness.writeIfRunCurrent.getMockImplementation()!;
+      const grant = { bearer: "synthetic-issued", workOrderId: "work-fixture", generation: 4 };
+      harness.writeIfRunCurrent.mockImplementation((input) =>
+        write(input).pipe(Effect.map((result) =>
+          result.committed && input.ordinaryNativeTurn ? { ...result, sobolPhysicalGrant: grant } : result)),
+      );
+      let refusals = 0;
+      harness.startRootRun.mockImplementation((run) => Effect.gen(function* () {
+        for (const replacement of [undefined, { ...grant, bearer: "foreign-fixture" }]) {
+          const turn = {
+            ...run, threadId: run.run.threadId, runId: run.run.id, runOrdinal: run.run.ordinal,
+            sobolPhysicalGrant: replacement,
+          } as ProviderAdapter.ProviderAdapterV2TurnInput;
+          // The handoff wrapper consumes its buffered context once. Both its first and following
+          // starts still pass the unmodified private input through the same issued-session guard.
+          const refusal = yield* run.session.startTurn(turn).pipe(Effect.flip);
+          expect(refusal).toMatchObject({ _tag: "ProviderAdapterTurnStartError", refusedBeforePrompt: true });
+          refusals++;
+        }
+      }).pipe(Effect.orDie));
+      yield* harness.start;
+      expect(refusals).toBe(2);
+      expect(harness.startTurn).not.toHaveBeenCalled();
+    }),
+  );
+}
+
 effectIt.effect("does not start another turn when abandoned-turn cleanup fails", () =>
   Effect.gen(function* () {
     const harness = makeLocalCommandHarness({
