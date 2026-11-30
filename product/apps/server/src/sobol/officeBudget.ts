@@ -135,7 +135,7 @@ function fields(v:unknown,keys:string[]):v is Record<string,unknown>{
   return record(v)&&keys.length===Object.keys(v).length&&keys.every(k=>Object.hasOwn(v,k));
 }
 function unit(x:unknown):x is number{return typeof x==="number"&&Number.isSafeInteger(x)&&x>=0;}
-function validAmount(v:unknown):v is Amount{
+export function validAmount(v:unknown):v is Amount{
   return fields(v,["money","tokens","wallTimeMs"])&&(v.tokens===null||unit(v.tokens))&&(v.wallTimeMs===null||unit(v.wallTimeMs))&&
     (v.money===null||(fields(v.money,["currency","minorUnits"])&&/^[A-Z]{3}$/.test(String(v.money.currency))&&unit(v.money.minorUnits)))&&
     (v.money!==null||v.tokens!==null||v.wallTimeMs!==null);

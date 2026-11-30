@@ -3,6 +3,7 @@ import {authorizeResume} from "./officeKeeperRepair.ts";
 import {delegatedKeeperChild} from "./officeKeeperReview.ts";
 import {designatedFinalizer,emptyNativeToolEscrow,reviewFinalizationPath} from "./officeReviewFinalizer.ts";
 import { checkDelegatedOrder } from "./delegation.ts";
+import { finishMeasuredInterruption } from "./officeInterruptedUsage.ts";
 import { observeNativeOrder } from "./officeOrderHistory.ts";
 import { assertOfficeHostCanRun } from "./officeHostAuthority.ts";
 import { historicalOrgGraph, orgAdmissionProgram, officeFileKey, recordNativeOrderWorkspace } from "./orgTime.ts";
@@ -176,6 +177,7 @@ export function* settleOfficeNativeUsage(thread:string):Program<{operation:strin
     JOIN orchestration_v2_projection_runs r ON r.run_id=j.run AND r.thread_id=j.thread AND r.status IN ('completed','failed','interrupted','cancelled')
     WHERE j.thread=? AND j.attempt IS NOT NULL AND j.settled=0`,thread);
   if(!job)return;
+  if ((job.status==="interrupted" || job.status==="cancelled") && (yield* finishMeasuredInterruption(thread))) return;
   const turns=yield* rows(`SELECT status,json_extract(payload_json,'$.turnTokenUsage') AS usage
     FROM orchestration_v2_projection_provider_turns WHERE run_attempt_id=? AND thread_id=?`,String(job.attempt),thread);
   // tokenUsage describes only the last context window/step. Billing must use

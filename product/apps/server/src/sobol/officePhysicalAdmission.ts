@@ -6,6 +6,7 @@ import { validAttemptId, validDigest, validRequestKind, validUsage } from "./fix
 import { rows, type Program } from "./officeAuthority.ts";
 import { historicalOrgGraph } from "./orgTime.ts";
 import { chargeOfficeAttempt, dispatchAccount } from "./officeBudget.ts";
+import { finishMeasuredInterruption } from "./officeInterruptedUsage.ts";
 import { nativeOfficePhysicalActor } from "./officeNativeAdmission.ts";
 import { execute } from "./orgRuntime.ts";
 
@@ -79,6 +80,8 @@ export function* physicalAdmission(bearer: string, body: Record<string, unknown>
     Number(job.generation),logicalID,sessionID,model,endpoint,requestKind,bodyDigest,maxInputTokens,maxOutputTokens,maxWallMs);
   if (!prior) return denied;
   yield* chargeOfficeAttempt(String(job.order_id),attemptID,"settle",body.inputTokens,body.outputTokens);
+  // The provider can deliver its measured usage after T3 has published the interruption.
+  yield* finishMeasuredInterruption(String(job.thread));
   return receipt;
 }
 
