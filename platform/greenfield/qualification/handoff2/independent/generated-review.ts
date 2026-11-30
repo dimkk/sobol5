@@ -189,10 +189,16 @@ for(let ordinal=0;ordinal<count;ordinal++){
       assert.equal(original.data.decision.reviewerIdentityRef,shaBytes("workerR"));
       assert.deepEqual(original.data.decision.artifactRef,artifactRef);
       yield* put("result","artifact","producer",{refs:[{kind:"artifact",oid:blob("new bytes "+ordinal)}]});
-      yield* call("organization.get",{});
+      const amendedHead=yield* call("organization.get",{});
       const update=yield* parity("acceptance.get",{...pinned,readPoint:{mode:"live"}},"live-amended-"+ordinal);
       assert.equal(update.data.decision.validForReadPoint,false);
-      assert.deepEqual(yield* parity("acceptance.get",pinned,"pinned-after-"+ordinal),original);
+      const historical=yield* parity("acceptance.get",pinned,"pinned-after-"+ordinal);
+      assert.deepEqual(historical.data,original.data);
+      assert.deepEqual(historical.readPoint,original.readPoint);
+      // The available history grows independently of the requested historical cut.
+      assert.equal(historical.coverage.history.lastCommitSeq,amendedHead.readPoint.commitSeq);
+      assert.ok(historical.coverage.history.lastCommitSeq>original.coverage.history.lastCommitSeq);
+      assert.deepEqual(historical.coverage,{...original.coverage,history:{...original.coverage.history,lastCommitSeq:amendedHead.readPoint.commitSeq}});
       receipts.push({ordinal,schedule,accepted:acceptanceId,artifactRef,criteriaRef,fixedCommit:final.commitSeq,amendmentInvalidatedLiveOnly:true});
     }).pipe(Effect.scoped,Effect.provide(NodeSqlite.layer({filename:join(dir,"state.sqlite")}))));
   }finally{

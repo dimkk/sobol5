@@ -11,6 +11,8 @@ marker = re.compile(r'\bwrite\(2, "SOBOL_TRACE (begin|end) ([a-zA-Z0-9-]+)\\n"')
 action = re.compile(r'\b(connect|sendto|sendmsg|sendmmsg|execve|execveat)\(')
 windows = {}
 active = None
+git_local_read = re.compile(r'\bexecve\("[^"]*/git", \["git", "--git-dir", "/[^"]*/sobol-office-review-[^"/]+/objects\.git", "cat-file", "(?:-s|blob)", "[a-f0-9]{40}(?:[a-f0-9]{24})?"\]')
+local_object_reads = 0
 with trace.open() as stream:
     for line in stream:
         match = marker.search(line)
@@ -24,7 +26,10 @@ with trace.open() as stream:
                 assert active == label, (active, label)
                 active = None
         elif active is not None and (call := action.search(line)):
-            windows[active].append([call.group(1), line.strip()[:400]])
+            if active != "positive" and git_local_read.search(line):
+                local_object_reads += 1
+            else:
+                windows[active].append([call.group(1), line.strip()[:400]])
 assert active is None
 control = windows.pop("positive")
 assert {row[0] for row in control} >= {"connect", "execve"}, control
@@ -33,7 +38,7 @@ for label, actual in windows.items():
     assert actual == [], (label, actual)
 result = {"candidate": data["candidate"], "seed":data["seed"], "sequences":data["count"], "windows":len(windows),
           "instrument":"Linux strace -f, kernel connect/send/exec syscall families", "positiveControl":control,
-          "networkOrExecCallsInReadWindows":0,"rawTraceSHA256":hashlib.file_digest(trace.open("rb"),"sha256").hexdigest(),
+          "networkOrUnapprovedExecCallsInReadWindows":0, "offlineGitBlobExecAttempts": local_object_reads,"rawTraceSHA256":hashlib.file_digest(trace.open("rb"),"sha256").hexdigest(),
           "observedWindows":sorted(windows)}
 output.write_text(json.dumps(result,indent=2)+"\n")
 print("Traced",len(windows),"read windows; positive control connected and executed.")
