@@ -818,7 +818,7 @@ test("a bound module keeper delegates from its own order with a narrowed escrow 
       command_id TEXT, causation_event_id TEXT, correlation_id TEXT, actor_kind TEXT NOT NULL,
       payload_json TEXT NOT NULL, metadata_json TEXT NOT NULL, application_event_version INTEGER NOT NULL DEFAULT 1,
       UNIQUE(aggregate_kind,stream_id,stream_version))`);
-    const tool=(command:string,invocation:string,kind="office.tool.check",extra:Record<string,unknown>={})=>
+    const tool=(command:string,invocation:string,kind="office.tool.check",extra:Record<string,unknown>={}):{allowed:boolean;phase?:string;error?:string}=>
       tx(nativeToolAdmission(grant.bearer,{...identity,kind,context:"assistant-two",invocation,tool:"shell",input:{command},...extra}));
     assert.deepEqual(tool("cat app.mjs","old-post","office.tool.check",{context:"assistant-one"}),{allowed:false});
     assert.deepEqual(tool("cat app.mjs","wrong-actor","office.tool.check",{sessionID:"other"}),{allowed:false});
