@@ -275,3 +275,13 @@ export function* orderEvidence(g:Graph,s:Scope,e:Entity,visible:Set<string>) {
   }
   return {resultRefs,acceptanceState};
 }
+
+/** Resolve a resource descriptor at its already selected cut on the same connection. */
+export function* resolveArtifactResource(actor:Actor,scope:Scope,graph:Graph,subjectId:string):Program<Ref>{
+  const [branch]=yield* rows("SELECT * FROM sobol_control_branches WHERE branch=? AND org=?",scope.branchId,scope.organizationId);
+  if(!branch || scope.branchId!==graph.branch)return fail("FORBIDDEN","Artifact scope is unavailable.");
+  yield* authorize(actor,branch,scope,"sobol:evidence:read",yield* historicalOrgGraph(scope.branchId));
+  yield* authorize(actor,branch,scope,"sobol:evidence:read",graph);
+  const entity=selected(graph,scope,subjectId,"artifact");
+  return {id:id(graph,entity),digest:reviewObject(oid(entity,"artifact"),12*1024*1024,true).digest};
+}

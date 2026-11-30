@@ -15,7 +15,7 @@ import {orgSchema} from "./orgSchema.ts";
 import {officeSchema} from "./officeSchema.ts";
 import {nativeHistorySchema} from "./officeNativeHistory.ts";
 import {officeAcceptanceSchema} from "./officeAcceptanceSchema.ts";
-import {resolveAcceptedResult} from "./officeAcceptance.ts";
+import {resolveArtifactResource,resolveAcceptedResult} from "./officeAcceptance.ts";
 import {rows,type Scope} from "./officeAuthority.ts";
 import {historicalOrgGraph,parseInstanceId} from "./orgTime.ts";
 import {execute,organizationCommand} from "./orgRuntime.ts";
@@ -121,6 +121,8 @@ for (const verdict of ["accepted","rejected"] as const) test("H2 "+verdict+" ver
       assert.deepEqual(work.resultRefs,[artifactRef]);assert.equal(work.acceptanceState,verdict==="accepted"?"independently_accepted":"rejected");
       const actor={principal:"installation-owner",owner:true,epoch:0,write:true};
       const graph=yield* execute(sql,historicalOrgGraph(branch));
+      assert.deepEqual(yield* execute(sql,resolveArtifactResource(actor,scope,graph,artifactRef.id)),artifactRef);
+      assert.ok(yield* Effect.isFailure(execute(sql,resolveArtifactResource(actor,{...scope,rootId:reviewerId,extent:"self"},graph,artifactRef.id))));
       const frozen={artifactRef,criteriaRef,acceptanceRef:{id:decision.resultRef.id,digest:decision.resultRef.digest}};
       if(verdict==="accepted"){
         const resolved=yield* execute(sql,resolveAcceptedResult(actor,scope,graph,frozen));
