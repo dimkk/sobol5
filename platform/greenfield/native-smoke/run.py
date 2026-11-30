@@ -156,7 +156,8 @@ def check(args):
             require(os.access(cli, os.X_OK), "packaged OpenCode must be executable")
             oc_kind, oc_entry = "compiled-binary", cli
         else:
-            cli = control / "opencode"
+            (control / "bin").mkdir()
+            cli = control / "bin" / "opencode"
             cli_dir = oc / "packages" / "cli"
             # The release build defines this value from the package version. Source otherwise reports "local".
             cli.write_text("#!/bin/sh\nunset SOBOL_A1_INTENT\nexec " + shlex.quote(bun) + " run --cwd " +
@@ -180,7 +181,8 @@ def check(args):
                 "models": {"inert": {"name": "Inert", "limit": {"context": 128000, "output": 2048},
                                     "capabilities": {"tools": True, "input": ["text", "image"], "output": ["text"]}}}}}
         }
-        env = {"PATH": os.environ["PATH"], "HOME": str(home), "TMPDIR": str(control),
+        (control / "tmp").mkdir()
+        env = {"PATH": os.environ["PATH"], "HOME": str(home), "TMPDIR": str(control / "tmp"),
                "XDG_CONFIG_HOME": str(home / ".config"), "XDG_DATA_HOME": str(home / ".local/share"),
                "T3CODE_HOME": str(base), "CI": "1", "LANG": "C.UTF-8", "NO_PROXY": "127.0.0.1,localhost",
                "OPENCODE_DISABLE_MODELS_FETCH": "1", "OPENCODE_DISABLE_AUTOUPDATE": "1",
@@ -197,7 +199,9 @@ def check(args):
         require(t3_entry.is_file(), "T3 CLI entrypoint missing")
         t3_cli = [node, str(t3_entry)]
         version = subprocess.run([str(cli), "--version"], cwd=control, env=env, text=True, capture_output=True,
-                                 check=True, timeout=30).stdout.strip()
+                                 timeout=30)
+        require(version.returncode == 0, "OpenCode version probe failed: " + safe_error(version.stderr.encode()))
+        version = version.stdout.strip()
         require(version in ("2.4.3", "opencode v2.4.3"), "OpenCode package version mismatch")
         threading.Thread(target=model.serve_forever, daemon=True).start()
         # Supply one private bootstrap credential to the native server; only the server writes the auth DB.
@@ -277,7 +281,7 @@ def check(args):
 def safe_error(data):
     # Whitelist known diagnostic categories: SDK errors may embed prompts, auth headers, or pairing URLs.
     text = data.decode(errors="replace")
-    return next((marker for marker in ("ERR_SQLITE_ERROR", "ERR_DLOPEN_FAILED", "ERR_UNKNOWN_BUILTIN_MODULE", "SQLITE_BUSY", "ERR_MODULE_NOT_FOUND", "ERR_UNKNOWN_FILE_EXTENSION",
+    return next((marker for marker in ("EEXIST", "ENOENT", "EACCES", "Cannot find module", "Module not found", "ERR_SQLITE_ERROR", "ERR_DLOPEN_FAILED", "ERR_UNKNOWN_BUILTIN_MODULE", "SQLITE_BUSY", "ERR_MODULE_NOT_FOUND", "ERR_UNKNOWN_FILE_EXTENSION",
                  "T3 run ended with failed", "T3 native turn timed out", "completed T3 projection lacks",
                  "HTTP 401", "HTTP 403", "HTTP 404", "HTTP 500", "ECONNREFUSED") if marker in text),
                 "see native runtime on a private runner")
