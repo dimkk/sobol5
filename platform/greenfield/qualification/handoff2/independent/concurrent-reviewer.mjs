@@ -23,17 +23,21 @@ function witnesses(dir, db, input){
   const nativeEvent=db.prepare("SELECT event_id,event_type,correlation_id,payload_json FROM orchestration_events WHERE event_id=?").get(input.original);
   const record=JSON.parse(nativeEvent.payload_json).record;
   const args=input.command.args;
+  const signedGraph=runOrg(db,null,historicalOrgGraph(record.command.branch,record.command.expected+1));
+  const decision=signedGraph.nodes.get(record.command.key);
+  assert(decision && decision.origin,"signed native decision is absent from its original commit");
+  const originalDecision={branch:signedGraph.branch,at:signedGraph.at,namespace:signedGraph.namespace,node:decision};
   const workers=[args.producerWorkOrderId,args.reviewWorkOrderId].map(id=>{
     const order=graph.nodes.get(parseInstanceId(id).key);
     const signedWorker=order.links.find(link=>link.rel==="assigned");
-    const actual=db.prepare("SELECT order_id,thread,run,attempt,native_session FROM sobol_control_native_orders WHERE order_id=?").get(id);
+    const actual=db.prepare("SELECT n.order_id,n.thread,n.run,n.attempt,n.native_session,a.generation FROM sobol_control_native_orders n JOIN sobol_control_activations a ON a.id=n.activation WHERE n.order_id=?").get(id);
     return {id,assigned:instanceId(graph.namespace,signedWorker.to),actual};
   });
   const blobs={};
   for(const name of ["receiptOid","artifactOid","criteriaOid","inputOid"]){
     blobs[name]=execFileSync("git",["--git-dir",join(dir,"objects.git"),"cat-file","blob",record.command[name]]).toString("base64");
   }
-  return {event:{id:nativeEvent.event_id,type:nativeEvent.event_type,correlation:nativeEvent.correlation_id,record},workers,blobs};
+  return {event:{id:nativeEvent.event_id,type:nativeEvent.event_type,correlation:nativeEvent.correlation_id,record},originalDecision,workers,blobs};
 }
 
 function sample(db,ids){
