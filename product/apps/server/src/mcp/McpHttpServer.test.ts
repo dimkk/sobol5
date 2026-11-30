@@ -1,3 +1,4 @@
+import { encodeSobolResource, type Scope } from "@t3tools/contracts/sobol-office";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -2690,7 +2691,7 @@ it.effect("a privately provisioned MCP client reads the Office cut and loses acc
     const created = (yield* dispatchOfficeRpc(sql, owner.sessionId, "mutation", {
       operation: "organization.create", input: { requestId: randomUUID(), expected: { policyRevision: 1 },
         args: { name: "Transport test", initialState: "paused", advisorDefinitionRef: { id: "advisor", digest: "sha256:" + "a".repeat(64) } } },
-    })) as { status: string; resultRef: {scope: unknown} };
+    })) as { status: string; resultRef: {scope: Scope} };
     expect(created.status).toBe("succeeded");
     const scope = created.resultRef.scope;
     const provision = (op: string, policyRevision: number) => sql.withTransaction(execute(sql, provisionProgram(owner.sessionId, {
@@ -2731,10 +2732,25 @@ it.effect("a privately provisioned MCP client reads the Office cut and loses acc
       expect(packet.error).toBeUndefined();
       expect(packet.result.structuredContent).toEqual(expected);
     }
+    const uri=encodeSobolResource({kind:"state",scope,readPoint:{mode:"live"},subjectId:null});
+    const fetchResource = () => http.post("/mcp", {
+      headers:{...headers,"mcp-session-id":start.headers["mcp-session-id"]!,"mcp-protocol-version":"2025-06-18"},
+      body:HttpBody.text(JSON.stringify({jsonrpc:"2.0",id:8,method:"resources/read",params:{uri}}),"application/json"),
+    }).pipe(Effect.flatMap(r=>r.text));
+    const resourceText=yield* fetchResource();
+    const event=resourceText.split("\n").find(line=>line.startsWith("data:"));
+    const resource=JSON.parse(event?event.slice(5):resourceText);
+    expect(JSON.parse(resource.result.contents[0].text).snapshot).toEqual(expected);
+    const duplicate=yield* http.post("/mcp",{
+      headers:{...headers,"mcp-session-id":start.headers["mcp-session-id"]!,"mcp-protocol-version":"2025-06-18"},
+      body:HttpBody.text('{"jsonrpc":"2.0","id":8,"method":"resources/read","params":{"uri":"ignored","uri":'+JSON.stringify(uri)+'}}',"application/json"),
+    });
+    expect(duplicate.status).toBe(400);
     yield* provision("control.revoke", grant.policyRevision);
     const denied = (yield* read(false)).packet;
     expect(denied.error || denied.result?.isError).toBeTruthy();
     expect(JSON.stringify(denied)).not.toContain("Transport test");
+    expect(yield* fetchResource()).not.toContain("Transport test");
     yield* auth.revokeSession(oauth.sessionId);
     expect((yield* read(true)).status).toBe(401);
   })).pipe(Effect.provide(layerNativeClientAuth.pipe(Layer.provideMerge(NodeHttpServer.layerTest)))),

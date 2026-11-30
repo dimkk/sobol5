@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import { McpSchema } from "effect/ai";
 import type * as SqlClient from "effect/sql/SqlClient";
 import {
-  decodeSobolResource, parseSobolWire, type SobolOperation,
+  decodeSobolResource, parseSobolResourcePayload, type SobolOperation,
 } from "@t3tools/contracts/sobol-office";
 import * as Invocation from "../mcp/McpInvocationContext.ts";
 import { officeTransportFailure } from "./officeIngress.ts";
@@ -80,7 +80,7 @@ export const readSobolResource = (sql: SqlClient.SqlClient, operation: SobolOper
     if (!record(snapshot) || snapshot.error != null) return yield* invalid("RESOURCE_UNAVAILABLE");
     const payload = { descriptor, kind: descriptor.kind, snapshot };
     yield* Effect.try({
-      try: () => parseSobolWire("ResourcePayload", payload),
+      try: () => parseSobolResourcePayload(payload),
       catch: () => internal("INVALID_RESOURCE"),
     });
     const response = McpSchema.ReadResourceResult.make({

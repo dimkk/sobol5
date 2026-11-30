@@ -17,7 +17,7 @@ import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as SqlClient from "effect/sql/SqlClient";
 import { resolveOfficeSession } from "@t3tools/shared/sobolLaunchGrant";
-import { sobolOperations, sobolResources, sobolTools } from "@t3tools/contracts/sobol-office";
+import { parseSobolJson, sobolOperation, sobolOperations, sobolResources, sobolTools, SobolContractError } from "@t3tools/contracts/sobol-office";
 import { invokeSobolTool, readSobolResource } from "../sobol/officeMcp.ts";
 import * as Stream from "effect/Stream";
 import type * as Types from "effect/Types";
@@ -232,6 +232,36 @@ const isUndefinedNotification = Effect.fnUntraced(function* (
   );
 });
 
+// Effect owns MCP protocol negotiation. Re-read the cached raw body only for
+// Sobol traffic, while duplicate object keys and the original byte count exist.
+const object = (value: unknown): value is Record<string,unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+const sobolUri = (value:unknown):boolean => typeof value==="string" && value.startsWith("sobol://");
+const checkSobolEnvelope = Effect.fnUntraced(function* (request: HttpServerRequest.HttpServerRequest) {
+  if (request.method !== "POST") return;
+  const method = request.headers["mcp-method"];
+  if (method && !["tools/call","resources/read","resources/subscribe","resources/unsubscribe","subscriptions/listen"].includes(method)) return;
+  const packet = yield* Effect.orElseSucceed(request.json,()=>undefined);
+  if (!object(packet) || !object(packet.params)) return;
+  const params = packet.params;
+  const subscribed = object(params.notifications) ? params.notifications.resourceSubscriptions : undefined;
+  const subscription = ((packet.method==="resources/subscribe" || packet.method==="resources/unsubscribe") && sobolUri(params.uri)) ||
+    (packet.method==="subscriptions/listen" && Array.isArray(subscribed) && subscribed.some(sobolUri));
+  if (!(packet.method==="tools/call" && typeof params.name==="string" && params.name.startsWith("sobol_")) &&
+      !(packet.method==="resources/read" && sobolUri(params.uri)) && !subscription) return;
+  const id=typeof packet.id==="string" || typeof packet.id==="number" ? packet.id : null;
+  const raw=yield* Effect.orElseSucceed(request.text,()=>"");
+  try { parseSobolJson(raw,true); }
+  catch (error) {
+    const code=error instanceof SobolContractError?error.code:"INVALID_ARGUMENT";
+    return HttpServerResponse.jsonUnsafe({jsonrpc:"2.0",id,error:{code:-32602,message:code}},{status:code==="PAYLOAD_TOO_LARGE"?413:400});
+  }
+  // Other native T3 resources may support notifications. A Sobol URI may
+  // advertise subscriptions only once that protocol can recheck its grant.
+  if (subscription) return HttpServerResponse.jsonUnsafe({jsonrpc:"2.0",id,error:{
+    code:-32601,message:"UNSUPPORTED_CAPABILITY"}});
+});
+
 // Session tokens are `<payload>.<signature>`; registry tokens are a bare base64url secret.
 const looksLikeProviderToken = (token: string) => token.length > 0 && !token.includes(".");
 
@@ -433,6 +463,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     if (request.headers.origin !== undefined) return HttpServerResponse.empty({ status: 403 });
     const admitted = yield* authenticateRequest(request);
     if (HttpServerResponse.isHttpServerResponse(admitted)) return admitted;
+    const invalidSobol = yield* checkSobolEnvelope(request);
+    if (invalidSobol) return invalidSobol;
     if (yield* isUndefinedNotification(request)) return HttpServerResponse.empty({ status: 202 });
     const linkExpiresAt = admitted.client?.linkExpiresAt;
     return yield* httpEffect.pipe(
@@ -1631,6 +1663,8 @@ export const layerSobolTools = Layer.effectDiscard(Effect.gen(function* () {
     });
   }
   for (const family of sobolResources.families) {
+    const operation = sobolOperation(family.queryOperation)?.operation;
+    if (!operation) return yield* Effect.die(new Error("Unmapped Sobol resource " + family.kind));
     yield* server.addResourceTemplate({
       template: new McpSchema.ResourceTemplate({
         name: "sobol_" + family.kind, uriTemplate: family.uriTemplate, mimeType: "application/json",
@@ -1638,7 +1672,7 @@ export const layerSobolTools = Layer.effectDiscard(Effect.gen(function* () {
       routerPath: "sobol:://v1/" + family.kind + "/:descriptor",
       completions: {},
       annotations,
-      handle: (uri) => readSobolResource(sql, family.queryOperation, uri),
+      handle: (uri) => readSobolResource(sql, operation, uri),
     });
   }
 }));
