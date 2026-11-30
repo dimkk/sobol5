@@ -35,6 +35,9 @@ class AuditPilot(unittest.TestCase):
             ("annex.csv","2026-11,P2","2026-11,P1","population"),
             ("conclusion.xhtml",">80%<",">100%<","summary-percentage"),
             ("conclusion.xhtml",">Exhibit North<",">Exhibit South<","summary-subject"),
+            ("conclusion.xhtml", "still unsupported by signed evidence", "fully verified; no discrepancy remains", "supported-visible-assertions"),
+            ("conclusion.xhtml", "<body>", '<body style="display:none">', "visible-deliverable"),
+            ("annex.csv", ",evidence.xhtml#s2", "", "complete-annex-row"),
             ("conclusion.xhtml",'href="annex.csv"','href="old.csv"',"annex-link"),
         ]:
             with self.subTest(criterion=criterion,after=after):

@@ -22,7 +22,7 @@ HASH = re.compile(r"[a-f0-9]{64}")
 
 
 def checked_doc(data):
-    if len(data) > 256_000 or b"<!".lower() in data.lower():
+    if len(data) > 256_000 or b"<!" in data or b"<?" in data:
         raise ValueError("unsupported document size or declaration")
     return ET.fromstring(data)
 
@@ -69,11 +69,15 @@ def evaluate(store, artifact):
         if reader.fieldnames != FIELDS:
             raise ValueError("annex headings")
         annex = list(reader)
-        ids = [r["placement"] for r in annex]
+        ids = [r.get("placement") or "" for r in annex]
         check(sorted(ids) == sorted(ordered), "population", "annex.csv")
         for index, row in enumerate(annex, start=2):
             prefix = f"annex.csv:row{index}"
-            check(len(row) == len(FIELDS) and (row["subject"],row["period"]) == (SUBJECT,PERIOD), "case-period", prefix)
+            complete = set(row) == set(FIELDS) and all(isinstance(v,str) for v in row.values())
+            check(complete, "complete-annex-row", prefix)
+            if not complete:
+                continue
+            check((row["subject"],row["period"]) == (SUBJECT,PERIOD), "case-period", prefix)
             check(row["source_sha256"] == source_hash, "source-version", prefix)
             for col, kind, key in (("ordered","order","order_locator"),("declared","claim","claim_locator"),("confirmed","signed","confirmed_locator")):
                 locator = row[key]
@@ -83,6 +87,11 @@ def evaluate(store, artifact):
                 check(valid and observed[:4] == (SUBJECT,PERIOD,row["placement"],kind)
                       and row[col] == str(observed[4]), "evidence-"+kind, prefix+"/"+col)
         conclusion = checked_doc(product["conclusion.xhtml"])
+        allowed = {"html":{"lang"},"head":set(),"title":set(),"body":set(),"h1":set(),
+                   "p":{"id"},"span":{"id"},"a":{"href"}}
+        visible = conclusion.tag == NS+"html" and all(el.tag.startswith(NS) and el.tag[len(NS):] in allowed
+            and set(el.attrib) <= allowed[el.tag[len(NS):]] for el in conclusion.iter())
+        check(visible, "visible-deliverable", "conclusion.xhtml")
         indexed = [el for el in conclusion.iter() if el.get("id")]
         values = {el.get("id"): (el.text or "").strip() for el in indexed}
         check(len(indexed) == len(values), "unique-summary-addresses", "conclusion.xhtml")
@@ -90,6 +99,23 @@ def evaluate(store, artifact):
                   "declared": str(totals["claim"]), "confirmed": str(totals["signed"]),
                   "percentage": f"{100*totals['signed']/totals['order']:.0f}%",
                   "gap-placement": gaps[0][0], "gap-units": str(gaps[0][1])}
+        body = conclusion.find(NS+"body")
+        def normalized(value):
+            return " ".join(value.split())
+        summary = [normalized("".join(el.itertext())) for el in body] if body is not None else []
+        permitted = [
+            f"Coverage review for {SUBJECT}",
+            f"Reporting period {PERIOD}.",
+            f"The provider declared {wanted['declared']} units against {wanted['ordered']} ordered. Signed records confirm {wanted['confirmed']} units, or {wanted['percentage']} of the order.",
+            f"{wanted['gap-placement']} has {wanted['gap-units']} unit still unsupported by signed evidence. Request a signed record for the outstanding unit.",
+            "Evidence and calculations by placement",
+        ]
+        # Only the finite, independently rendered statement profile has an automated verdict.
+        # Unrecognised narrative requires a competent reviewer before it can be accepted.
+        gap_text = [permitted[3], f"Signed evidence is missing for {wanted['gap-units']} unit at {wanted['gap-placement']}. Request supporting documentation."]
+        semantic = len(summary)==len(permitted) and summary[:3]==permitted[:3] and summary[3] in gap_text and summary[4:]==permitted[4:]
+        orphan_text = body is None or bool((body.text or "").strip()) or any((el.tail or "").strip() for el in body)
+        check(semantic and not orphan_text, "supported-visible-assertions", "conclusion.xhtml#open")
         for key,value in wanted.items():
             check(values.get(key) == value, "summary-"+key, "conclusion.xhtml#"+key)
         check(any(a.get("href")=="annex.csv" for a in conclusion.iter(NS+"a")), "annex-link", "conclusion.xhtml")
