@@ -13,7 +13,8 @@ import migration128 from "../persistence/Migrations/128_SobolDelegation.ts";
 import {orgSchema} from "./orgSchema.ts";
 import {officeSchema} from "./officeSchema.ts";
 import {nativeHistorySchema} from "./officeNativeHistory.ts";
-import {officeAcceptanceSchema} from "./officeAcceptanceSchema.ts";
+import migration150 from "../persistence/Migrations/150_SobolManagedReview.ts";
+import {managedReviewSchema,officeAcceptanceSchema} from "./officeAcceptanceSchema.ts";
 import {resolveArtifactResource,resolveAcceptedResult} from "./officeAcceptance.ts";
 import {officeReviewerContext} from "./officeManagedReview.ts";
 import {rows,type Scope} from "./officeAuthority.ts";
@@ -41,7 +42,11 @@ test("native managed submission requires terminal producer + reviewer T3 project
   try{
     await Effect.runPromise(Effect.gen(function*(){
       const sql=yield* setup;
-      for(const stmt of [...orgSchema,...officeSchema,...nativeHistorySchema,...officeActivationSchema,...officeAcceptanceSchema])yield* sql.unsafe(stmt);
+      for(const stmt of [...orgSchema,...officeSchema,...nativeHistorySchema,...officeActivationSchema,...officeAcceptanceSchema.filter(sql=>!managedReviewSchema.some(m=>sql===m))])yield* sql.unsafe(stmt);
+      // Open an original 144 database, then repeat the managed upgrade without rewriting old receipts.
+      assert.equal((yield* sql`SELECT 1 FROM sqlite_schema WHERE name='sobol_office_managed_review'`).length,0);
+      yield* migration150;yield* migration150;
+      assert.equal((yield* sql`SELECT 1 FROM sqlite_schema WHERE name='sobol_office_managed_review'`).length,1);
       yield* migration127;yield* migration128;
       yield* sql.unsafe("CREATE TABLE auth_sessions(session_id TEXT PRIMARY KEY,subject TEXT,scopes TEXT,expires_at TEXT,revoked_at TEXT)");
       yield* sql.unsafe(`INSERT INTO auth_sessions VALUES ('owner','desktop-bootstrap','["access:write"]','2100-01-01',NULL)`);
@@ -97,6 +102,8 @@ test("native managed submission requires terminal producer + reviewer T3 project
       assert.ok(yield* Effect.isFailure(submitReview(sql,{...cmd,expectedPlanRevision:2},git,pem)),"invalid plan revision must fail");
       const stored=yield* submitReview(sql,cmd,git,pem);
       assert.ok("eventId" in stored);assert.deepEqual(yield* submitReview(sql,cmd,git,pem),stored);
+      assert.ok(yield* Effect.isFailure(sql.unsafe("UPDATE orchestration_events SET correlation_id=\'changed\' WHERE event_id=?",[String(stored.eventId)])));
+      assert.ok(yield* Effect.isFailure(sql.unsafe("DELETE FROM orchestration_events WHERE event_id=?",[String(stored.eventId)])));
       const claimed=yield* call("acceptance.record",{...subject,reviewWorkOrderId:review,verdict:"accepted",signedEvidenceRef:{id:stored.eventId,digest:stored.receiptRef}},true);
       assert.equal(claimed.status,"succeeded",JSON.stringify(claimed));
       const read=yield* call("acceptance.get",{acceptanceId:claimed.resultRef.id});

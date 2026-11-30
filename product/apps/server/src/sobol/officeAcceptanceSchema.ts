@@ -1,7 +1,11 @@
+export const managedReviewSchema=[
+  "CREATE INDEX IF NOT EXISTS sobol_office_managed_review ON orchestration_events(correlation_id,sequence DESC) WHERE aggregate_kind='sobol-office-review' AND event_type='sobol.review.recorded'",
+  "CREATE TRIGGER IF NOT EXISTS sobol_managed_review_no_UPDATE BEFORE UPDATE ON orchestration_events WHEN OLD.aggregate_kind='sobol-office-review' OR NEW.aggregate_kind='sobol-office-review' BEGIN SELECT RAISE(ABORT,'immutable managed review'); END",
+  "CREATE TRIGGER IF NOT EXISTS sobol_managed_review_no_DELETE BEFORE DELETE ON orchestration_events WHEN OLD.aggregate_kind='sobol-office-review' BEGIN SELECT RAISE(ABORT,'immutable managed review'); END",
+  "CREATE TRIGGER IF NOT EXISTS sobol_managed_review_no_replace BEFORE INSERT ON orchestration_events WHEN EXISTS(SELECT 1 FROM orchestration_events WHERE aggregate_kind='sobol-office-review' AND (event_id=NEW.event_id OR sequence=NEW.sequence OR (NEW.aggregate_kind='sobol-office-review' AND stream_id=NEW.stream_id AND stream_version=NEW.stream_version))) BEGIN SELECT RAISE(ABORT,'immutable managed review'); END",
+] as const;
 export const officeAcceptanceSchema=[
-  "CREATE INDEX sobol_office_managed_review ON orchestration_events(correlation_id,sequence DESC) WHERE aggregate_kind='sobol-office-review' AND event_type='sobol.review.recorded'",
-  ...["UPDATE","DELETE"].map(op=>"CREATE TRIGGER sobol_managed_review_no_"+op+" BEFORE "+op+" ON orchestration_events WHEN OLD.aggregate_kind='sobol-office-review' BEGIN SELECT RAISE(ABORT,'immutable managed review'); END"),
-  "CREATE TRIGGER sobol_managed_review_no_replace BEFORE INSERT ON orchestration_events WHEN EXISTS(SELECT 1 FROM orchestration_events WHERE aggregate_kind='sobol-office-review' AND (event_id=NEW.event_id OR sequence=NEW.sequence OR (NEW.aggregate_kind='sobol-office-review' AND stream_id=NEW.stream_id AND stream_version=NEW.stream_version))) BEGIN SELECT RAISE(ABORT,'immutable managed review'); END",
+  ...managedReviewSchema,
   `CREATE TABLE sobol_office_review_requests (
     review_origin TEXT PRIMARY KEY, producer_origin TEXT NOT NULL, artifact_origin TEXT NOT NULL, criteria_origin TEXT NOT NULL,
     artifact_digest TEXT NOT NULL, criteria_digest TEXT NOT NULL, criteria_revision INTEGER NOT NULL
