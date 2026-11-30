@@ -216,11 +216,11 @@ for (const {verdict,generated} of cases) test("H2 "+verdict+(generated?" "+gener
         const output=process.env.SOBOL_ACCEPTANCE_REPORTS!;
         writeFileSync(join(output,generated.seed+"-"+generated.sequence+".json"),JSON.stringify({
           generated,artifact,criterion,input,artifactOid,criteriaOid,inputOid,plan,publicKey:keys.publicKey.export({type:"spki",format:"pem"}),
-          signedBody,signature,real,producerId,reviewerId,frozenIds,pages,retries,
+          signedBody,signature,real,producerId,reviewerId,artifactRef,criteriaRef,frozenIds,pages,retries,
           ...(verdict==="rejected"?{repairPng:png.toString("base64")} : {}),
           decision:{request:decision.requestId,operation:decision.operationId,commit:decision.commitSeq,ref:decision.resultRef},
-          historical:{independence:historic.independence,reviewer:historic.reviewerIdentityRef,valid:historic.validForReadPoint,artifact:historic.artifactRef},
-          current:{valid:current.validForReadPoint},verdict
+          historical:historic,
+          current:{id:current.id,valid:current.validForReadPoint},verdict
         })+"\n");
       }
     }).pipe(Effect.scoped,Effect.provide(NodeSqlite.layer({filename:join(dir,"state.sqlite")}))));

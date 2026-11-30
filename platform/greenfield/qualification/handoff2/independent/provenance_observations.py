@@ -55,12 +55,21 @@ def verify_case(r, case, scratch):
     body=r["signedBody"]
     require(body["format"]=="sobol.verdict.v1" and body["decision"]==("accepted" if r["verdict"]=="accepted" else "repair"),"different native signed verdict")
     require(body["binding"]["workOrderId"]==r["producerId"] and body["binding"]["generation"]==1 and body["binding"]["plan"]==r["plan"],"changed signed binding")
-    require(r["historical"]["independence"]=="verified" and r["historical"]["valid"] is True and r["current"]["valid"] is False,"wrong retained acceptance state")
+    historical=r["historical"]
+    require(historical["independence"]=="verified" and historical["mode"]=="independent" and
+            historical["validForReadPoint"] is True and r["current"]["valid"] is False,"wrong retained acceptance state")
+    bound={"id":decision["ref"]["id"],"producerWorkOrderId":r["producerId"],"reviewWorkOrderId":r["reviewerId"],
+           "artifactRef":r["artifactRef"],"criteriaRef":r["criteriaRef"],"evidenceRef":r["real"],"decision":r["verdict"]}
+    require(all(historical[k]==value for k,value in bound.items()) and r["current"]["id"]==bound["id"],
+            "different native decision or evidence event")
+    require(entity_key(r["artifactRef"]["id"])=="result" and entity_key(r["criteriaRef"]["id"])=="criteria" and
+            type(r["criteriaRef"]["revision"]) is int and r["criteriaRef"]["revision"]>0 and
+            r["criteriaRef"]["digest"]=="sha256:"+body["binding"]["criteria"],"different retained criteria identity")
     for text,oid,field in (("artifact","artifactOid","artifact"),("criterion","criteriaOid","criteria"),("input","inputOid","input")):
         raw=r[text].encode()
         git=b"blob "+str(len(raw)).encode()+b"\0"+raw
         require(r[oid] in (hashlib.sha1(git).hexdigest(),digest(git)) and body["binding"][field]==digest(raw),"changed bound Git bytes")
-    require(r["historical"]["artifact"]["digest"]=="sha256:"+body["binding"]["artifact"],"wrong historical artifact")
+    require(historical["artifactRef"]["digest"]=="sha256:"+body["binding"]["artifact"],"wrong historical artifact")
     pair=body["evidence"]
     require(pair["producer"]["workOrderId"]==r["producerId"] and pair["reviewer"]["workOrderId"]==r["reviewerId"] and
             all(pair["producer"][k]!=pair["reviewer"][k] for k in ("workOrderId","runId","attemptId","threadId","nativeSessionId")),"overlapping review identity")
@@ -70,7 +79,7 @@ def verify_case(r, case, scratch):
         git=b"blob "+str(len(png)).encode()+b"\0"+png
         require(png.startswith(b"\x89PNG\r\n\x1a\n") and len(assets)==1 and assets[0]["digest"]=="sha256:"+digest(png)
                 and assets[0]["oid"] in (hashlib.sha1(git).hexdigest(),digest(git)), "changed rejection image bytes")
-    require(r["historical"]["reviewer"]==digest(b"workerR"),"changed reviewer identity")
+    require(historical["reviewerIdentityRef"]==digest(b"workerR"),"changed reviewer identity")
     pub=scratch/"key.pem"
     pub.write_text(r["publicKey"])
     msg=scratch/"body"
@@ -100,6 +109,9 @@ def validate_provenance(repo, source, report):
             ("page",lambda v:v["pages"][0]["ids"].pop()),
             ("retry",lambda v:v["retries"][0].update(commit=-1)),
             ("key",lambda v:v.update(publicKey=records[1]["publicKey"])),
+            ("event",lambda v:v["real"].update(id="unrelated-event")),
+            ("decision",lambda v:v["decision"]["ref"].update(id="unrelated-decision")),
+            ("criteria",lambda v:v["criteriaRef"].update(revision=-1)),
             ("bytes",lambda v:v.update(artifact="different bytes")),
             ("current",lambda v:v["current"].update(valid=True))):
             changed=copy.deepcopy(records[0])
