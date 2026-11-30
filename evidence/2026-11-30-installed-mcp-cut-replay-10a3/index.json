@@ -1,0 +1,133 @@
+{
+  "cases": {
+    "MC-01": {
+      "evidence": "MC-01.json.gz",
+      "observations": 6,
+      "sha256": "d1afabdea28fde7d7188a1cfd6efebbc7f9c16e8e6fb8230ecb699728338ceb7",
+      "status": "PASS"
+    },
+    "MC-02": {
+      "status": "NOT_RUN"
+    },
+    "MC-03": {
+      "status": "NOT_RUN"
+    },
+    "MC-04": {
+      "status": "NOT_RUN"
+    },
+    "MC-05": {
+      "status": "NOT_RUN"
+    },
+    "MC-06": {
+      "status": "NOT_RUN"
+    },
+    "MC-07": {
+      "evidence": "MC-07.json.gz",
+      "observations": 4,
+      "remaining": "Advisor, keeper and executor identities and filtered counts/links remain unmeasured.",
+      "sha256": "465d78884ad17c5c0dd690cfd6cd42e539448e5bbdf79e821723dc43a05f7978",
+      "status": "PARTIAL"
+    },
+    "MC-08": {
+      "status": "NOT_RUN"
+    },
+    "MC-09": {
+      "evidence": "MC-09.json.gz",
+      "observations": 55,
+      "sha256": "fb63ff7a0c5948cfc97c5e9fe57a742fe7a4b640a8a26e542035c6eb654da873",
+      "status": "PASS"
+    },
+    "MC-10": {
+      "evidence": "MC-10.json.gz",
+      "observations": 38,
+      "sha256": "9589142e597f7cc74a754af5c473cf2e9398bd7dbfc13450bd817dffa04b9239",
+      "status": "PASS"
+    },
+    "MC-11": {
+      "status": "NOT_RUN"
+    },
+    "MC-12": {
+      "status": "NOT_RUN"
+    },
+    "MC-13": {
+      "status": "NOT_RUN"
+    },
+    "MC-14": {
+      "status": "NOT_RUN"
+    },
+    "MC-15": {
+      "status": "NOT_RUN"
+    },
+    "MC-16": {
+      "status": "NOT_RUN"
+    },
+    "MC-17": {
+      "status": "NOT_RUN"
+    },
+    "MC-18": {
+      "status": "NOT_RUN"
+    },
+    "MC-19": {
+      "status": "NOT_RUN"
+    },
+    "MC-20": {
+      "status": "NOT_RUN"
+    },
+    "MC-21": {
+      "status": "NOT_RUN"
+    },
+    "MC-22": {
+      "status": "NOT_RUN"
+    },
+    "MC-23": {
+      "status": "NOT_RUN"
+    },
+    "MC-24": {
+      "status": "NOT_RUN"
+    },
+    "MC-25": {
+      "status": "NOT_RUN"
+    },
+    "MC-26": {
+      "status": "NOT_RUN"
+    },
+    "MC-27": {
+      "status": "NOT_RUN"
+    },
+    "MC-28": {
+      "evidence": "MC-28.json.gz",
+      "observations": 8,
+      "sha256": "0c634d6b5d56a0e8ee5e1198143aeda39524a0122dbfc2b82f78c863f733c3e6",
+      "status": "PASS"
+    },
+    "MC-29": {
+      "status": "NOT_RUN"
+    },
+    "MC-30": {
+      "status": "NOT_RUN"
+    }
+  },
+  "disposition": "HOLD",
+  "receiverError": null,
+  "schema": "sobol.installed-mcp-cases.v1",
+  "subject": {
+    "generation": "9eb3ce1cdbed4725cbde268484427e62b0e320f823360169cb0d08aa4eda95b5",
+    "runtimeSha256": "59f7729ca8b8d253837a217fcc601dbba001f1181939d9d6ee886310740c8015"
+  },
+  "verifierFiles": {
+    "MCP_ACCEPTANCE.md": "09f52f62c9fce4661bcb1cb0818c1da3d995001624853b8b5c3fa2241bb7d846",
+    "contracts/fixtures/requests.valid.json": "52ba844e76562267d5a4733f99afb5a64d31be8653314528eb2f4a323182ac04",
+    "contracts/mcp-tool-catalog.v1.json": "c6166130d99baf97b7536953d2065e2f744d008b0fde091e0163714ca216ae67",
+    "contracts/mcp-tools.v1.json": "3006da7086871114988701b7fab75973437e1a7c3bedb1d1e0b578ca212be64f",
+    "installed.py": "9dbc2fc879830158a3f4255a284d67f84a54f7da4e83628200de33a73a27d701",
+    "installed_mcp_cases.py": "39c049460b7b401ad78a33e64fbe8e3a15d2c7c32974ba66a3a8e366c6d878e5",
+    "mcp_receiver_branches.py": "c37e9c4a8c91ddebb2211617449d447c0d59cec314da81357a716b63ef762b7a",
+    "mcp_receiver_evidence.py": "941e4759806f91d5641a8ffc71803f662f8373f0a905240db809130d7a2b959d",
+    "mcp_receiver_office.mjs": "c7d62d688e316d305a1733c73068d4a2168267574e8ab2c476db158e29cd9151",
+    "mcp_receiver_owner.mjs": "c5b7d8a74fb19ae22ed86bc88e12934c5d6833bf928a68189bcea8f55878d982",
+    "mcp_receiver_push.py": "ec1211ba6cfe7a2088b803bd994457ab212743eed8a562f2af5ba459e4b0e5fe",
+    "native_mcp.py": "6bdb58d4a6c55a4bd50ec7a5ae05f90e2b5ac41b366b8befd89861f2b646a09b",
+    "office_mcp_scenario.py": "dc531c4e8db21411d9c00f52eaff8855768c753281e8390bfcfc80a79f7a6dcf",
+    "resource_scenario.py": "12a74eafb382fb5e7d3f4a786b73d468b9455967adfe44b102ecd294b508ac0b"
+  }
+}
