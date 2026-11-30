@@ -27,7 +27,10 @@ def receive(browser):
     line = browser.stdout.readline()
     if not line:
         raise RuntimeError(f"Installed Office browser exited early ({browser.poll()})")
-    return json.loads(line)
+    message = json.loads(line)
+    if "fault" in message:
+        raise AssertionError(f"Installed Office phase {message['fault']} failed ({message['errorType']})")
+    return message
 
 
 @contextlib.contextmanager
