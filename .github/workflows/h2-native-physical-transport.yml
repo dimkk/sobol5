@@ -23,6 +23,12 @@ jobs:
           ref: 7badd5f1ff817201dc1f46e6fe59b90d72dea32b
           path: upstream
           persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 724b1d6f6ef035a9ce1ed1a3d963bd0170910a23
+          path: independent-receiver
+          persist-credentials: false
+          sparse-checkout: platform/greenfield/ops/recovery
       - name: Verify the unmodified upstream tree and apply the physical request boundary
         run: |
           test "$(git -C upstream rev-parse 'HEAD^{tree}')" = 0106f6a56ceeb8774a06bf78d33b85a0592cfedd
@@ -50,6 +56,16 @@ jobs:
           env -u SOBOL_NATIVE_ADMISSION_DIR -u SOBOL_NATIVE_ADMISSION_PUBLIC_KEY python3 -B "$GITHUB_WORKSPACE/platform/greenfield/ops/recovery/native_inference.py" "$binary" > "$RUNNER_TEMP/ordinary.json"
           sha256sum "$binary" > "$RUNNER_TEMP/elf.sha256"
           echo "$PRODUCT_TREE" > "$RUNNER_TEMP/product-tree"
+      - name: Preserve the exact compiled ELF for independent cross-checking
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: stock-physical-opencode-elf
+          path: ${{ runner.temp }}/native/cli-linux-x64/bin/opencode
+          if-no-files-found: error
+          retention-days: 14
+      - name: Exercise all twelve physical admission cases through the compiled server
+        run: |
+          python3 -B independent-receiver/platform/greenfield/ops/recovery/native_admission_smoke.py "$RUNNER_TEMP/native/cli-linux-x64/bin/opencode" > "$RUNNER_TEMP/physical-elf.json"
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -57,5 +73,6 @@ jobs:
           path: |
             ${{ runner.temp }}/physical.tap
             ${{ runner.temp }}/ordinary.json
+            ${{ runner.temp }}/physical-elf.json
             ${{ runner.temp }}/elf.sha256
             ${{ runner.temp }}/product-tree

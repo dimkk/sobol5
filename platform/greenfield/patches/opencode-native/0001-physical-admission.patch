@@ -1,5 +1,5 @@
 diff --git a/packages/ai/src/route/client.ts b/packages/ai/src/route/client.ts
-index e4966fb..a845775 100644
+index e4966fbf..e373dcf9 100644
 --- a/packages/ai/src/route/client.ts
 +++ b/packages/ai/src/route/client.ts
 @@ -144,6 +144,9 @@ export interface Interface {
@@ -64,16 +64,21 @@ index e4966fb..a845775 100644
    const route = resolved.model.route
  
    const body = yield* route.body.from(resolved)
-@@ -675,10 +685,13 @@ export const layer: Layer.Layer<Service, never, RequestExecutor.Service> = Layer
+@@ -675,10 +685,17 @@ export const layer: Layer.Layer<Service, never, RequestExecutor.Service> = Layer
      ): Effect.Effect<CompactionResponse, AIError>
      function compact(request: LLMRequest, options?: EndpointCompactOptions | TriggerCompactOptions) {
        return Effect.suspend((): Effect.Effect<CompactionResponse | CompactionCheckpointResponse, AIError> => {
+-        if (options?.mechanism === "trigger" && canCompact(request, options))
+-          return request.model.route.compact.trigger(prepareRequest(request), executor, options)
 +        const resolved = prepareRequest(request)
 +        if (options?.physical && (resolved.fetch || resolved.http?.tls || resolved.model.route.transport.id !== "http-json"))
 +          return ProviderShared.invalidRequest("Managed native compaction transport does not support this custom sender")
-         if (options?.mechanism === "trigger" && canCompact(request, options))
--          return request.model.route.compact.trigger(prepareRequest(request), executor, options)
-+          return request.model.route.compact.trigger(resolved, executor, options)
++        if (options?.mechanism === "trigger" && canCompact(request, options)) {
++          // The checkpoint stream emits a finish without usage. Its caller settles once from
++          // the decoded checkpoint response. The final HTTP middleware remains attached.
++          const inner = options.physical ? { mechanism: "trigger" as const, http: options.http, webSocket: options.webSocket } : options
++          return request.model.route.compact.trigger(resolved, executor, inner)
++        }
          if ((options?.mechanism === undefined || options.mechanism === "endpoint") && canCompact(request))
 -          return request.model.route.compact.endpoint(prepareRequest(request), executor, options)
 +          return request.model.route.compact.endpoint(resolved, executor, options)
@@ -81,7 +86,7 @@ index e4966fb..a845775 100644
        })
      }
 diff --git a/packages/cli/src/server-process.ts b/packages/cli/src/server-process.ts
-index 131b23f..9d495b9 100644
+index 131b23fd..9d495b95 100644
 --- a/packages/cli/src/server-process.ts
 +++ b/packages/cli/src/server-process.ts
 @@ -1,4 +1,5 @@
@@ -99,7 +104,7 @@ index 131b23f..9d495b9 100644
      Effect.provide(
        LayerNode.compile(LayerNode.group([Global.node, AppProcess.node]), {
 diff --git a/packages/core/src/session/compaction.ts b/packages/core/src/session/compaction.ts
-index eac9415..e6c94f2 100644
+index eac94152..e6c94f2a 100644
 --- a/packages/core/src/session/compaction.ts
 +++ b/packages/core/src/session/compaction.ts
 @@ -618,13 +618,16 @@ export const layer = Layer.effect(
@@ -122,7 +127,7 @@ index eac9415..e6c94f2 100644
          return unsupported(`Native compaction is not supported for ${request.model.provider}/${request.model.route.id}`)
        }
 diff --git a/packages/core/src/session/model-request.ts b/packages/core/src/session/model-request.ts
-index 1258fc5..e54c57e 100644
+index 1258fc54..e54c57eb 100644
 --- a/packages/core/src/session/model-request.ts
 +++ b/packages/core/src/session/model-request.ts
 @@ -39,6 +39,8 @@ import { Permission } from "../permission.js"
@@ -209,7 +214,7 @@ index 1258fc5..e54c57e 100644
  })
 diff --git a/packages/core/src/session/native-physical.ts b/packages/core/src/session/native-physical.ts
 new file mode 100644
-index 0000000..0fd4832
+index 00000000..a8977b58
 --- /dev/null
 +++ b/packages/core/src/session/native-physical.ts
 @@ -0,0 +1,121 @@
@@ -262,7 +267,7 @@ index 0000000..0fd4832
 +  if (value.mode!=="managed" || ![value.turnAttempt,value.workOrderId,value.model].every(v=>typeof v==="string" && v.length>0) ||
 +      !Number.isSafeInteger(value.generation) || value.generation<0 || !/^[a-f0-9]{64}$/.test(value.bearer)) return stop("incomplete managed scope")
 +  const endpoint=new URL(value.endpoint)
-+  if (endpoint.protocol!=="http:" || endpoint.hostname!=="127.0.0.1" || !endpoint.port ||
++  if (endpoint.protocol!=="http:" || !["127.0.0.1","[::1]"].includes(endpoint.hostname) || !endpoint.port ||
 +      endpoint.pathname!=="/api/sobol/v1/admit" || endpoint.search || endpoint.hash || endpoint.username || endpoint.password) return stop("invalid admission endpoint")
 +  return value
 +}
