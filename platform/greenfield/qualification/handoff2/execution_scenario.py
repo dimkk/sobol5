@@ -349,7 +349,9 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
     else:
         from repair_scenario import authenticate, start_and_import
         policy,grant=authenticate(args,origin,bootstrap,owner,http,mcp,session_id,specs,database)
-    definition = {"id": "native-qualification-advisor", "digest": "sha256:" + hashlib.sha256(b"advisor 4387").hexdigest()}
+    from repair_scenario import read_advisor_definition, import_definition, graph_counts, check_advisor_creation
+    signed_definition=read_advisor_definition(args,database,fixture)
+    definition=signed_definition[1]
     request={"requestId":request_id(),"expected":{"policyRevision":policy},
              "args":{"name":fixture["organization"]["name"],"initialState":"paused","advisorDefinitionRef":definition}}
     consent=None
@@ -365,14 +367,25 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
     if fresh is not None:
         fresh["grant"]=grant
         fresh["surface"]=surface
-        fresh["profiles"],fresh["assets"]=start_and_import(args,origin,owner,http,database,fresh["providers"],files)
+        fresh["profiles"],fresh["assets"]=start_and_import(args,origin,owner,http,database,fresh["providers"],files,signed_definition)
         if not mcp.protocol:
             mcp.initialize()
+        advisor=fresh["assets"]["advisorDefinition"]
+    else:
+        advisor=import_definition(args,origin,owner,http,database,signed_definition)
     model = {"instanceId": "opencode", "model": witness.selection}
     project = public_rpc(args, origin, bootstrap, "projects.mutate", {"type": "project.update",
             "commandId": request_id(), "projectId": standard["nativeProject"], "defaultModelSelection": model})
     if project["id"] != standard["nativeProject"] or project["defaultModelSelection"] != model:
         raise AssertionError("native project did not retain the selected registered model")
+    digest=definition["digest"].removeprefix("sha256:")
+    changed="sha256:"+("0" if digest[0]!="0" else "1")+digest[1:]
+    invalid={**request,"requestId":request_id(),"args":{**request["args"],"advisorDefinitionRef":{**definition,"digest":changed}}}
+    before=graph_counts(database)
+    denied=owner_op("Command","organization.create",invalid)
+    if (denied["status"]!="rejected" or denied["error"]["code"]!="EVIDENCE_INVALID" or denied["commitSeq"]!=0 or
+        denied["audit"]["actorRef"]!="installation-owner" or graph_counts(database)!=before):
+        raise AssertionError("a substituted advisor digest did not cleanly fail under the actual owner")
     surface.prepare("S05","organization.create",None)
     created=surface.invoke("S05","organization.create",request)
     if created["status"]!="succeeded" or created["audit"]["actorRef"]!=actor:
@@ -380,7 +393,8 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
     if consent:
         if mcp.call(here("organization.create"),request)!=created:
             raise AssertionError("lost bootstrap acknowledgement created a second organization")
-    args.verified.append({"phase":"E2E-01.S05","variant":surface.variant,"receipt":created,"bootstrapApproval":consent})
+    args.verified.append({"phase":"E2E-01.S05","variant":surface.variant,"receipt":created,"bootstrapApproval":consent,
+                          "advisor":check_advisor_creation(database,created,advisor),"wrongDigest":denied})
     scope = created["resultRef"]["scope"]
     model_id = "t3." + hashlib.sha256(canonical(["opencode", witness.selection])).hexdigest()
     owner_cap = owner_op("Query", "capabilities.get", {"scope": scope, "args": {}, "readPoint": {"mode": "live"}})["data"]

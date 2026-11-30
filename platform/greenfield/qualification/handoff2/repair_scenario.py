@@ -107,7 +107,70 @@ def authenticate(args, origin, bootstrap, owner, http, mcp, session_id, specs, d
     return policy,grant
 
 
-def start_and_import(args, origin, owner, http, database, provider_start, files):
+def read_advisor_definition(args, database, fixture):
+    raw = Path(__file__).with_name("advisor-definition.signed.json").read_bytes()
+    original = Path(__file__).with_name("organization.fixture.v1.json").read_bytes()
+    expected = {
+        "schema": "sobol.advisor-definition.v1", "role": "advisor",
+        "authorityProfile": fixture["authorityProfiles"]["advisor"],
+        "node": next(n for n in fixture["organization"]["nodes"] if n["alias"] == "advisor"),
+        "source": {"fixtureId": fixture["fixtureId"], "schemaVersion": fixture["schemaVersion"],
+                   "seed": fixture["seed"]["default"], "fixtureSha256": hashlib.sha256(original).hexdigest()},
+    }
+    if json.loads(raw)["body"] != expected:
+        raise AssertionError("signed advisor differs from the frozen role, seed or authority profile")
+    signer = subprocess.check_output([args.kit/"generation/bin/node", Path(__file__).with_name("check_advisor_definition.mjs")],
+                                     input=raw).decode()
+    oid = subprocess.check_output(["git", "--git-dir", database.parents[2]/"artifacts.git", "hash-object", "--stdin"],
+                                  input=raw).decode().strip()
+    ref = {"id":"sobol.definition.git."+oid, "digest":"sha256:"+hashlib.sha256(raw).hexdigest()}
+    return raw, ref, signer
+
+
+def import_definition(args, origin, owner, http, database, definition):
+    from office_mcp_scenario import owner_command
+    raw, ref, signer = definition
+    command = {"op":"control.importAssets", "files":[{"path":"advisor-definition.json", "executable":False,
+               "contentBase64":base64.b64encode(raw).decode()}]}
+    receipt = owner_command(origin, owner, http, command)
+    [item] = receipt["inputs"]
+    store = database.parents[2]/"artifacts.git"
+    if (receipt["schemaVersion"] != "sobol.installation.assets.v1" or item["path"] != "advisor-definition.json" or
+        ref != {"id":"sobol.definition.git."+item["oid"], "digest":item["digest"]} or item["size"] != len(raw) or
+        subprocess.check_output(["git", "--git-dir", store, "show", "refs/sobol/assets/"+receipt["tree"]+":"+item["path"]]) != raw or
+        owner_command(origin, owner, http, command) != receipt):
+        raise AssertionError("installation failed to retain the signed advisor definition")
+    return {"ref":ref,"signerSha256":signer,"tree":receipt["tree"],"blob":retain_bytes(args,raw,"json",item["oid"])}
+
+
+def graph_counts(database):
+    tables = ("sobol_org_branches", "sobol_org_events", "sobol_control_branches", "sobol_control_commits",
+              "sobol_control_grants", "sobol_control_native_orders", "sobol_control_activations")
+    with closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db:
+        return {name:db.execute("SELECT count(*) FROM "+name).fetchone()[0] for name in tables}
+
+
+def check_advisor_creation(database, created, definition):
+    scope = created["resultRef"]["scope"]
+    with closing(sqlite3.connect(database.as_uri()+"?mode=ro", uri=True)) as db:
+        creator, advisor = db.execute("SELECT creator,advisor FROM sobol_control_branches WHERE branch=? AND org=?",
+                                     (scope["branchId"], scope["organizationId"])).fetchone()
+        [row] = db.execute("""SELECT v.body FROM sobol_org_events e JOIN sobol_org_versions v ON v.digest=e.value
+                WHERE e.branch=? AND e.subject=? AND e.kind='put' AND e.rev<=? ORDER BY e.rev""",
+                (scope["branchId"], advisor, created["branchRevision"])).fetchall()
+        grants = db.execute("SELECT count(*) FROM sobol_control_grants WHERE branch=?", (scope["branchId"],)).fetchone()[0]
+    value = json.loads(row[0])
+    metadata = json.loads(value["text"])["officeV1"]
+    if (created["phase"] != "paused" or creator != "installation-owner" or grants or
+        value["key"] != advisor or value["parent"] != scope["organizationId"] or metadata.get("role") != "advisor" or
+        metadata.get("definitionRef") != definition["ref"] or
+        {"kind":"advisor-definition","oid":definition["blob"]["gitOid"]} not in value["refs"]):
+        raise AssertionError("bootstrap did not retain the owner-authorized advisor in the paused organization")
+    return {"advisorKey":advisor, "actualCreator":creator, "definitionRef":metadata["definitionRef"],
+            "retainedBlob":definition["blob"], "signerSha256":definition["signerSha256"], "grantsAtBootstrap":grants}
+
+
+def start_and_import(args, origin, owner, http, database, provider_start, files, definition):
     from office_mcp_scenario import owner_command
     profiles=provider_start()
     if len(profiles)!=2 or len({p["port"] for p in profiles})!=2 or len({p["instanceId"] for p in profiles})!=2:
@@ -122,13 +185,10 @@ def start_and_import(args, origin, owner, http, database, provider_start, files)
     args.verified.append({"phase":"E2E-01.S03","profiles":profiles,"fixtureScriptVersion":"1"})
     command={"op":"control.importAssets","files":[{"path":name,"contentBase64":base64.b64encode(body).decode(),
         "executable":False} for name,body in files.items()]}
-    def counts():
-        with closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db:
-            return {k:db.execute("SELECT count(*) FROM "+k).fetchone()[0]
-                    for k in ("sobol_org_branches","sobol_org_events","sobol_control_branches","sobol_control_commits")}
-    before=counts()
+    before=graph_counts(database)
     receipt=owner_command(origin,owner,http,command)
-    after=counts()
+    advisor=import_definition(args,origin,owner,http,database,definition)
+    after=graph_counts(database)
     if any(before.values()) or after!=before or receipt["schemaVersion"]!="sobol.installation.assets.v1" or len(receipt["inputs"])!=len(files):
         raise AssertionError("pre-organization content import changed the native graph or lost an asset")
     store=database.parents[2]/"artifacts.git"
@@ -144,7 +204,7 @@ def start_and_import(args, origin, owner, http, database, provider_start, files)
                 or item["digest"]!="sha256:"+hashlib.sha256(body).hexdigest() or item["size"]!=len(body)):
             raise AssertionError("imported asset reference did not read back the actual frozen bytes")
         public_assets[item["path"]]=retain_bytes(args,body,Path(item["path"]).suffix[1:],item["oid"])
-    receipt={**receipt,"retained":public_assets}
+    receipt={**receipt,"retained":public_assets,"advisorDefinition":advisor}
     args.verified.append({"phase":"E2E-01.S04","assets":receipt,"graphBefore":before,"graphAfter":after})
     return profiles,receipt
 
