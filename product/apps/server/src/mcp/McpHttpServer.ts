@@ -1669,7 +1669,9 @@ export const layerSobolTools = Layer.effectDiscard(Effect.gen(function* () {
       template: new McpSchema.ResourceTemplate({
         name: "sobol_" + family.kind, uriTemplate: family.uriTemplate, mimeType: "application/json",
       }),
-      routerPath: "sobol:://v1/" + family.kind + "/:descriptor",
+      // Named FindMyWay params use a short URL segment limit. The contract
+      // separately bounds and validates the complete canonical descriptor.
+      routerPath: "sobol:://v1/" + family.kind + "/*",
       completions: {},
       annotations,
       handle: (uri) => readSobolResource(sql, operation, uri),

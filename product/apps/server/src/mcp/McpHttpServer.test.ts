@@ -2747,11 +2747,13 @@ it.effect("a privately provisioned MCP client reads the Office cut and loses acc
     const resourceText=yield* fetchResource();
     const event=resourceText.split("\n").find(line=>line.startsWith("data:"));
     const resource=JSON.parse(event?event.slice(5):resourceText);
+    expect(resource.error).toBeUndefined();
     expect(JSON.parse(resource.result.contents[0].text).snapshot).toEqual(expected);
     const pointUri=encodeSobolResource({kind:"checkpoint",scope,readPoint:{mode:"live"},subjectId:checkpoint.resultRef.id});
     const pointText=yield* fetchResource(pointUri);
     const pointEvent=pointText.split("\n").find(line=>line.startsWith("data:"));
     const pointReply=JSON.parse(pointEvent?pointEvent.slice(5):pointText);
+    expect(pointReply.error).toBeUndefined();
     const pointPayload=JSON.parse(pointReply.result.contents[0].text);
     expect(pointPayload.snapshot.data.checkpoint.digest).toEqual(checkpoint.resultRef.digest);
     const duplicate=yield* http.post("/mcp",{
