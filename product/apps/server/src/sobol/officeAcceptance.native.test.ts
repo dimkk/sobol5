@@ -87,7 +87,7 @@ test("H2 acceptance binds a separate native reviewer and exact Git bytes across 
       yield* sql.withTransaction(handlePlan(sql,nativeScope,{kind:"plan.record",contextKey:"first",invocationId:"plan",expectedRevision:0,plan:workflow,digest:plan}));
       const attest=(key:string,witness:Record<string,unknown>)=>Effect.gen(function*(){
         const body={format:"sobol.verdict.v1",decision:"accepted",binding:{workOrderId:producerId,generation:1,input:shaBytes(input),criteria:shaBytes(criterion),plan,artifact:shaBytes(artifact)},
-          evidence:{reviewer:witness,observation:"Pinned bytes match the declared criterion"}};
+          evidence:{reviewer:witness,producer:{workOrderId:producerId,generation:1,threadId:"thread",runId:"run",attemptId:"attempt",nativeSessionId:"native"},observation:"Pinned bytes match the declared criterion "+key}};
         const receipt={body,signature:sign(null,Buffer.from(canonical(body)),keys.privateKey).toString("base64")};
         const cmd={op:"review.submit",branch,request:key,expected:yield* at(),order:"producer",result:"result",criteria:"criteria",key,generation:1,expectedPlanRevision:1,artifactOid,criteriaOid,inputOid,receiptOid:blob(canonical(receipt))};
         const submitted=yield* submitReview(sql,cmd,git,pem);
@@ -98,6 +98,10 @@ test("H2 acceptance binds a separate native reviewer and exact Git bytes across 
       const self=yield* attest("self",{...witness,workOrderId:producerId});
       const record=(signedEvidenceRef:unknown)=>call("acceptance.record",{...subject,reviewWorkOrderId:reviewerId,signedEvidenceRef,verdict:"accepted"},true);
       assert.equal((yield* record(self)).error.code,"SELF_ACCEPTANCE_FORBIDDEN");
+      yield* put("reviewer-agent","matryoshka","producer-agent");
+      const descendant=yield* attest("descendant",witness);
+      yield* put("reviewer-agent","matryoshka","org");
+      assert.equal((yield* record(descendant)).error.code,"LINEAGE_ACCEPTANCE_FORBIDDEN");
       const real=yield* attest("signed",witness);
       assert.equal((yield* record({...real,digest:"sha256:"+"0".repeat(64)})).error.code,"EVIDENCE_INVALID");
       const decision=yield* record(real);

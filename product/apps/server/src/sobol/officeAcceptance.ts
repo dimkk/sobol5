@@ -73,7 +73,7 @@ function owner(g:Graph,e:Entity):Entity|undefined{
 function* independent(g:Graph,producer:Entity,reviewer:Entity,record:ReviewFact) {
   const {proof}=fact(record);
   if(!isRecord(proof.evidence)||!isRecord(proof.evidence.reviewer))return fail("EVIDENCE_INVALID","The signed verdict lacks an independent native reviewer binding.");
-  const witness=proof.evidence.reviewer;
+  const witness=proof.evidence.reviewer,producingRun=proof.evidence.producer;
   const producerId=id(g,producer),reviewerId=id(g,reviewer);
   if(producerId===reviewerId||witness.workOrderId===producerId)return fail("SELF_ACCEPTANCE_FORBIDDEN","The producer cannot review its own result.");
   if(witness.workOrderId!==reviewerId || proof.workOrderId!==producerId)return fail("EVIDENCE_INVALID","The signed work order identities differ.");
@@ -84,7 +84,10 @@ function* independent(g:Graph,producer:Entity,reviewer:Entity,record:ReviewFact)
   const bindings=yield* rows(`SELECT work_order_id,generation,worker_id,thread_id,run_id,attempt_id,native_session_id,provider_thread_id,
     provider_instance_id FROM sobol_bindings WHERE work_order_id IN (?,?)`,producerId,reviewerId);
   const a=bindings.find(x=>x.work_order_id===producerId),b=bindings.find(x=>x.work_order_id===reviewerId);
-  if(!a||!b||a.generation!==proof.generation||b.generation!==witness.generation||b.run_id!==witness.runId||
+  if(!isRecord(producingRun)||!a||producingRun.workOrderId!==producerId||producingRun.generation!==proof.generation ||
+    producingRun.runId!==a.run_id||producingRun.attemptId!==a.attempt_id||producingRun.threadId!==a.thread_id||producingRun.nativeSessionId!==a.native_session_id)
+    return fail("EVIDENCE_INVALID","The signed producer run does not match native admission.");
+  if(!b||a.generation!==proof.generation||b.generation!==witness.generation||b.run_id!==witness.runId||
     b.thread_id!==witness.threadId||b.attempt_id!==witness.attemptId||b.native_session_id!==witness.nativeSessionId)
     return fail("EVIDENCE_INVALID","The signed reviewer run does not match native admission.");
   if(["worker_id","thread_id","run_id","attempt_id","provider_thread_id"].some(k=>a[k]===b[k]) ||
@@ -242,7 +245,7 @@ export function* artifactView(g:Graph,s:Scope,args:Args<"artifact.get">,visible:
 export function* orderEvidence(g:Graph,s:Scope,e:Entity,visible:Set<string>) {
   const resultRefs:Ref[]=[];
   let acceptanceState:Extract<SobolOutput<"workOrders.list">,{data:unknown}>["data"]["items"][number]["acceptanceState"]="none";
-  const artifacts=[...g.nodes.values()].filter(i=>i.kind==="artifact"&&visible.has(i.key)&&contains(g,e.key,i.key)&&owningOrder(g,i).key===e.key);
+  const artifacts=[...g.nodes.values()].filter(i=>i.kind==="artifact" && !(i.key.startsWith("n.")&&!i.refs.some(ref=>ref.kind==="artifact")) && visible.has(i.key)&&contains(g,e.key,i.key)&&owningOrder(g,i).key===e.key);
   if(artifacts.length>20)return fail("PAYLOAD_TOO_LARGE","A work order exceeds this contract's artifact count.");
   for(const item of artifacts){
     try{
