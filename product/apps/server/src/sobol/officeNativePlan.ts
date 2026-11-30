@@ -12,6 +12,7 @@ import {isRecord} from "./intent.ts";
 
 const digest=(text:string)=>createHash("sha256").update(text).digest("hex");
 const denied={allowed:false} as const;
+const opaqueAttempt=(v:unknown):v is string=>typeof v==="string" && v.length>0 && v.length<=512 && !/[\x00-\x20\x7f]/.test(v);
 type Snapshot={revision:number;digest:string|null;body:string|null};
 const empty:Snapshot={revision:0,digest:null,body:null};
 const snapshot=(r:OrgRow):Snapshot=>({revision:Number(r.revision),digest:r.digest===null?null:String(r.digest),body:r.body===null?null:String(r.body)});
@@ -66,7 +67,7 @@ export function* recordManagedPlanPost(job:OrgRow,attempt:string,session:string,
 
 export function* nativeWorkPlan(bearer:string,b:Record<string,unknown>){
   if(!/^[0-9a-f]{64}$/.test(bearer)|| !planIdentifier(b.context)||!planIdentifier(b.rootSession)||
-     b.sessionID!==b.rootSession || !planIdentifier(b.turnAttempt) || typeof b.model!=="string")return denied;
+     b.sessionID!==b.rootSession || !opaqueAttempt(b.turnAttempt) || typeof b.model!=="string")return denied;
   const [job]=yield* rows(`SELECT j.*,a.branch,a.org,a.generation+1 AS generation FROM sobol_control_native_grants n
     JOIN sobol_control_native_orders j ON j.thread=n.thread AND j.attempt=n.turn_attempt
     JOIN sobol_control_activations a ON a.id=j.activation WHERE n.bearer_sha=? AND n.turn_attempt=?
