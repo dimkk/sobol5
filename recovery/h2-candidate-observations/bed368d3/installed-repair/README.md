@@ -61,3 +61,28 @@ Because no `installed-wire-reservation` was appended, the remaining fault is ins
 - Office artifact 15431819529: 31512 B, Actions ZIP SHA-256 `1cc8a970960101e35437cf919183a3de73dc179c28c83214b930c135dedcf2e3`
 
 All three retain the unchanged subject SHA bed368d3b0e9411063b9be852f4e477c88bb5327 and identical native failure SHA-256 `153c48a4141df9a4018a2c3cea71a08b155241385b222f193ed3aef162d7c839`.
+
+
+## S10 production boundary and exact originals
+
+Exact-subject reuse run 46535598649 at verifier b62a570ac86262949bac7128aee2b7022bdcf7ef separates pre-S10 keeper traffic from the managed S10 attempt. All three installations report:
+
+- physicalRequestsBeforeActivation: 3
+- postActivationPhysicalRequests: 0
+- managedPlanInput: true
+- producerBound: true
+- nativeGrantRows: 1
+- planSnapshots: 0
+- planPosts: 0
+- failure: provider_error / Native plan admission refused
+- failure SHA-256: `153c48a4141df9a4018a2c3cea71a08b155241385b222f193ed3aef162d7c839`
+
+This proves the production failure is before any S10 provider request. The three earlier POSTs and route decisions belong to keeper-turn setup traffic, so earlier parser/callback diagnoses are superseded.
+
+Production source then identified the exact fail-closed cause: `officeNativePlan.nativeWorkPlan` validates the canonical T3 `turnAttempt` with `planIdentifier`, whose character class rejects percent-encoded `%`. OpenCode passes the canonical run-attempt identity verbatim. Draft PR #119 changes only that boundary to a bounded opaque attempt identity and adds a real encoded-ID regression. Installed rebuilt qualification remains required.
+
+- API artifact 15435245478: 28925 B, Actions ZIP SHA-256 `d462c0e15a360f41deb7e01f75ee5e841f92c2bb749a8b5c5ea9e55f266815b8`
+- MCP artifact 15435050866: 29107 B, Actions ZIP SHA-256 `1ceda837c2779f91e8c3599ee3486997d5686ba5f005ffc644b71ee0031ba967`
+- Office artifact 15433812444: 31599 B, Actions ZIP SHA-256 `c00e2767884a06f8f2be4e357f5e9ab36e76356c9f1f7b0b2e07c33a76ebc42c`
+
+These ZIPs are unmodified Actions originals for the unchanged product subject `bed368d3b0e9411063b9be852f4e477c88bb5327`.
