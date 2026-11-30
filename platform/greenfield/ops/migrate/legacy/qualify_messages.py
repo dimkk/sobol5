@@ -130,7 +130,7 @@ def qualify(cli, *, upstream=None):
         conversation_links=[]
 
         for node in view["entities"]:
-            assert node["kind"]=="message" and not any(k in node for k in ("model","text"))
+            assert node["kind"]=="message" and node["key"].startswith("b.") and not any(k in node for k in ("model","text"))
             refs={r["kind"]:r["oid"] for r in node["refs"]}
             if "message-provenance" in refs:
                 provenance=m.load(store.git("cat-file","blob",refs["message-provenance"]))

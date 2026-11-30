@@ -127,10 +127,14 @@ def capture(repo, first, tip, prefix, store, allowed, signer):
     return data,statuses
 
 
-def facts(dataset, observations, store):
+def facts(dataset, observations, store, existing_keys=frozenset()):
     nodes, history, counts = {}, {}, Counter()
     def key(role,*parts):
-        return "m."+ident("sobol.legacy-message/"+role,dataset,*parts)[:38]
+        suffix=ident("sobol.legacy-message/"+role,dataset,*parts)[:38]
+        # Pre-release stages on older T3 versions used the native message namespace.
+        # Keep their acknowledged identities, and allocate new archival evidence separately.
+        legacy="m."+suffix
+        return legacy if legacy in existing_keys else "b."+suffix
     for _, batch in groupby(observations,key=lambda entry:entry[1]["commit"]):
         cut=list(batch)
         # Every message identity in this cut is visible regardless of Git path sort order.
@@ -205,7 +209,6 @@ def run(repo,first,tip,prefix,dataset,stage,cli,allowed=None,signer=None):
             allowed=stage/("archive-signers-"+trust)
         store = Store(stage)
         observations,statuses = capture(repo,first,tip,prefix,store,allowed,signer)
-        nodes,gaps = facts(dataset,observations,store)
         put(stage,"source.json",canonical({"dataset":dataset,"first":first,"prefix":prefix,"codec":CODEC,
                                            "trustedArchiveSigner":signer,"trustedFileSha256":trust}))
         db = stage/"message-history.sqlite"
@@ -215,6 +218,7 @@ def run(repo,first,tip,prefix,dataset,stage,cli,allowed=None,signer=None):
         view = lambda: native(cli,db,{"op":"view","branch":branch})
         old = view()
         existing = {n["key"]:n for n in old["entities"]}
+        nodes,gaps = facts(dataset,observations,store,existing.keys())
         require(all(k in nodes and equal(e,nodes[k]) for k,e in existing.items()),"staging history or source projection differs")
         at = old["at"]
         for k,e in nodes.items():
