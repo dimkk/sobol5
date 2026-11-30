@@ -1,6 +1,6 @@
-import { randomUUID } from "node:crypto";
+import { newOfficeId } from "./officePlatform.ts";
 import { historicalOrgGraph } from "./orgTime.ts";
-import { hash, rows, type Program } from "./officeAuthority.ts";
+import {officeRecordedAt, hash, rows, type Program } from "./officeAuthority.ts";
 
 type State="ready"|"running"|"completed"|"failed"|"paused"|"unknown";
 export type OrderObservation={
@@ -20,10 +20,10 @@ export function* observeNativeOrder(thread:string,state:State,tokens:number|null
   const digest="sha256:"+hash(body),branch=String(job.branch),key=String(job.order_key);
   const [old]=yield* rows("SELECT digest FROM sobol_control_native_observations WHERE thread=? ORDER BY seq DESC LIMIT 1",thread);
   if(old?.digest===digest)return;
-  const g=yield* historicalOrgGraph(branch), id=randomUUID();
+  const g=yield* historicalOrgGraph(branch), id=newOfficeId();
   const [commit]=yield* rows(`INSERT INTO sobol_control_commits(branch,rev,generation,policy,recorded,principal,request,operation_id,digest,operation,subject,event_type)
     VALUES(?,?,?,?,?,'native-writer',?,?,?,'native.order',?,'workOrder.changed') RETURNING seq`,
-    branch,g.at,Number(job.generation),Number(job.policy),new Date().toISOString(),id,id,digest,key);
+    branch,g.at,Number(job.generation),Number(job.policy),(yield* officeRecordedAt()),id,id,digest,key);
   yield* rows("INSERT INTO sobol_control_native_observations VALUES(?,?,?,?,?,?)",
     Number(commit!.seq),thread,branch,key,digest,JSON.stringify(body));
 }

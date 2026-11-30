@@ -5,7 +5,7 @@ import { ServerConfig } from "../config.ts";
 import { EffectOutboxV2 } from "../orchestration-v2/EffectOutbox.ts";
 import { CommandId, ThreadId } from "@t3tools/contracts";
 import {notifyOfficeCommit} from "./officeSignal.ts";
-import {parseSobolOutput,sobolOperation} from "@t3tools/contracts/sobol-office";
+import {parseSobolOutput,sobolOperation,SobolContractError} from "@t3tools/contracts/sobol-office";
 export {officeObserve,type OfficeObserveInput} from "./officeObserve.ts";
 import * as Effect from "effect/Effect";
 import {officeClosurePlan, verifyOfficeRoots} from "./officeBranches.ts";
@@ -16,9 +16,19 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import type { SobolOperation } from "@t3tools/contracts/sobol-office";
 import { execute } from "./orgRuntime.ts";
 import { officeProgram } from "./officeProgram.ts";
-import type { OfficeCaller } from "./officeAuthority.ts";
+import { OfficeFault, type OfficeCaller, type Program } from "./officeAuthority.ts";
 
 export type { OfficeCaller };
+// Only public validation and authorization errors can be deferred to the
+// authoritative writer receipt. Driver failures must abort the transaction.
+function* prepareOfficeProof<A>(plan:Program<A>, fallback:A):Program<A> {
+  try {
+    return yield* plan;
+  } catch (error) {
+    if (error instanceof OfficeFault || error instanceof SobolContractError) return fallback;
+    throw error;
+  }
+}
 export function officeRequest(sql:SqlClient.SqlClient, caller:OfficeCaller, operation:SobolOperation, input:unknown) {
   const response = Effect.gen(function* () {
     const providers = operation === "capabilities.get" || operation === "branch.configure" || operation === "scope.resume"
@@ -27,17 +37,19 @@ export function officeRequest(sql:SqlClient.SqlClient, caller:OfficeCaller, oper
     let verified: ReadonlySet<string> = new Set();
     if (operation === "checkpoint.create" || operation === "branch.fork" || operation === "result.transfer") {
       const closure = operation === "result.transfer" ? transferClosurePlan(caller,input) : officeClosurePlan(caller,operation,input);
-      const refs = yield* sql.withTransaction(execute(sql,closure)).pipe(
-        Effect.catch(() => Effect.succeed([])),
-      );
-      verified = yield* Effect.tryPromise(() => verifyOfficeRoots(refs));
+      const refs = yield* sql.withTransaction(execute(sql,prepareOfficeProof(closure,[])));
+      verified = yield* Effect.tryPromise({
+        try: () => verifyOfficeRoots(refs),
+        catch: () => new OfficeFault("ASSET_CLOSURE_INCOMPLETE","The fixed Git roots could not be verified."),
+      });
     }
     let proof:TransferProof|undefined;
     if (operation==="state.export" || operation==="state.restore") {
-      const plan=yield* sql.withTransaction(execute(sql,planTransfer(caller,operation,input))).pipe(
-        Effect.catch(()=>Effect.succeed(null)),
-      );
-      if (plan) proof=yield* Effect.tryPromise(()=>verifyTransfer(plan));
+      const plan=yield* sql.withTransaction(execute(sql,prepareOfficeProof(planTransfer(caller,operation,input),null)));
+      if(plan)proof=yield* Effect.tryPromise({
+        try: ()=>verifyTransfer(plan),
+        catch: ()=>new OfficeFault(plan.kind==="export"?"ASSET_CLOSURE_INCOMPLETE":"MANIFEST_INVALID","The portable proof could not be verified."),
+      });
     }
     const cwd = yield* Effect.withFiber(f => Effect.succeed(Context.getOrUndefined(f.context,ServerConfig)?.cwd));
     const outbox = yield* Effect.withFiber(f => Effect.succeed(Context.getOrUndefined(f.context,EffectOutboxV2)));

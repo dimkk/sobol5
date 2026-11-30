@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { officeDigestHex } from "./officePlatform.ts";
 import type { ServerProvider } from "@t3tools/contracts";
 
 export type NativeSelection = { readonly instanceId: string; readonly model: string };
@@ -8,7 +8,7 @@ type Inventory = Pick<ServerProvider, "instanceId" | "enabled" | "installed" | "
 // or a model slug containing slash, whitespace or Unicode. Dispatch retains the real
 // selection from T3; user-supplied text is never decoded into a provider target.
 export function nativeSelectionId(selection: NativeSelection): string {
-  return "t3." + createHash("sha256").update(JSON.stringify([selection.instanceId, selection.model])).digest("hex");
+  return "t3." + officeDigestHex(JSON.stringify([selection.instanceId, selection.model]));
 }
 
 export function nativeSelectionCatalog(providers: readonly Inventory[]) {

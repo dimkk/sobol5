@@ -7,7 +7,7 @@ import {acceptanceView,artifactView,orderEvidence,criteriaVersion} from "./offic
 import {editOperations} from "./officeEdits.ts";
 import { permittedModelIds, requireFreshPausedFork, type ModelCatalog } from "./officeModels.ts";
 import {compareOffice} from "./officeCompare.ts";
-import {createHmac,randomBytes,randomUUID,timingSafeEqual} from "node:crypto";
+import { newOfficeId, signOfficeCursor, validOfficeCursor } from "./officePlatform.ts";
 import {sobolOperations,sobolOperation,type SobolOperation,type SobolInput,type SobolOutput} from "@t3tools/contracts/sobol-office";
 import {visibleBranches,visiblePoints} from "./officeBranches.ts";
 import {historicalOrgGraph,instanceId,officeEntityModel,pausedOrgMembers,type Graph,type OrgRow} from "./orgTime.ts";
@@ -21,24 +21,23 @@ export const available=new Set<SobolOperation>([
   "workOrder.delegate", "acceptance.request", "acceptance.record", "acceptance.get", "artifact.get",
   "result.transfer", "state.export", "state.restore"
 ]);
-export const officeServerEpoch=randomUUID();
-const epoch=officeServerEpoch, secret=randomBytes(32);
+export const officeServerEpoch=newOfficeId();
+const epoch=officeServerEpoch;
 type Point={mode:"live"}|{mode:"at";branchId:string;commitSeq:number}|{mode:"time";branchId:string;recordedAt:string};
 export type ReadInput={scope:Scope;readPoint:Point;page?:{cursor?:string;limit?:number};args:Record<string,unknown>};
 type Entity=Graph["nodes"] extends Map<string,infer T>?T:never;
 
 function encode(key:string,index:number,seq:number){
-  const data=Buffer.from(JSON.stringify([key,index,seq,Date.now()+300000])).toString("base64url");
-  return data+"."+createHmac("sha256",secret).update(data).digest("base64url");
+  const data=Buffer.from(JSON.stringify([key,index,seq,performance.now()+300000])).toString("base64url");
+  return data+"."+signOfficeCursor(data);
 }
 function decode(token:string,key:string):{index:number;seq:number}{
   const [data,mac,...extra]=token.split(".");
   if(!data||!mac||extra.length) return fail("CURSOR_EXPIRED","Request a new first page.");
-  const expected=createHmac("sha256",secret).update(data).digest("base64url");
-  if(mac.length!==expected.length||!timingSafeEqual(Buffer.from(mac,"ascii"),Buffer.from(expected)))
+  if(!validOfficeCursor(data,mac))
     return fail("CURSOR_EXPIRED","Request a new first page.");
   const [context,index,seq,expires]=JSON.parse(Buffer.from(data,"base64url").toString("utf8"));
-  if(context!==key||Date.now()>expires)return fail("CURSOR_EXPIRED","Request a new first page.");
+  if(context!==key||performance.now()>expires)return fail("CURSOR_EXPIRED","Request a new first page.");
   return {index,seq};
 }
 function makePage<T>(all:T[],index:number,limit:number,key:string,cut:number){

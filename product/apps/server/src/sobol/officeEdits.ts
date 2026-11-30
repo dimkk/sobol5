@@ -1,4 +1,4 @@
-import {randomUUID} from "node:crypto";
+import { newOfficeId } from "./officePlatform.ts";
 import type {SobolInput,SobolOperation} from "@t3tools/contracts/sobol-office";
 import {canonical,historicalOrgGraph,instanceId,orgProgram,writeOfficeDefinition,type Graph} from "./orgTime.ts";
 import {contains,fail,hash,keyOf,rows,type Program,type Scope} from "./officeAuthority.ts";
@@ -47,9 +47,9 @@ export function* editOffice(op:SobolOperation,input:unknown,g:Graph,scope:Scope)
       const parent=selected(g,scope,a.parentId);
       if(parent.kind!=="organization"&&parent.kind!=="matryoshka")fail("INVALID_ARGUMENT","Select an organization or module parent.");
       entity=a.action==="create_module"
-        ?{...newDefinition(randomUUID(),parent.key,"organization",{title:a.name,module:true}),
+        ?{...newDefinition(newOfficeId(),parent.key,"organization",{title:a.name,module:true}),
           links:[{rel:"guardian",to:selected(g,scope,a.guardianId,"matryoshka").key}]}
-        :newDefinition(randomUUID(),parent.key,"matryoshka",{title:a.name,role:"worker",definitionRef:a.definitionRef});
+        :newDefinition(newOfficeId(),parent.key,"matryoshka",{title:a.name,role:"worker",definitionRef:a.definitionRef});
     }else if(a.action==="set_guardian"){
       const module=selected(g,scope,a.moduleRootId,"organization"), guardian=selected(g,scope,a.guardianId,"matryoshka");
       if(!metadata(module).module)fail("INVALID_ARGUMENT","Select a module.");
@@ -75,7 +75,7 @@ export function* editOffice(op:SobolOperation,input:unknown,g:Graph,scope:Scope)
         if(e.kind==="order")yield* mutableOrder(g,e);
       }
       const record=yield* writeOfficeDefinition(g,{...member,text:content({...metadata(member),inactive:true,reason:a.reason})});
-      const result=yield* orgProgram({op:"pause",root:member.key,scope:"subtree",branch:g.branch,expected:record.at,request:"control."+randomUUID()});
+      const result=yield* orgProgram({op:"pause",root:member.key,scope:"subtree",branch:g.branch,expected:record.at,request:"control."+newOfficeId()});
       if(Number(result.at)!==record.at) yield* rows("UPDATE sobol_control_branches SET generation=generation+1 WHERE branch=?",g.branch);
       const out=saved(scope,record,"entity","entity.changed");out.rev=Number(result.at);return out;
     }
@@ -100,7 +100,7 @@ export function* editOffice(op:SobolOperation,input:unknown,g:Graph,scope:Scope)
     const version=prior?Number(metadata(prior).version):null;
     if(version!==a.basedOnPlanVersion)fail("STALE_REVISION","Plan version changed.");
     const data={title:"Work plan",version:(version??0)+1,steps:a.steps};
-    const plan=prior?{...prior,text:content(data)}:newDefinition(randomUUID(),order.key,"plan",data);
+    const plan=prior?{...prior,text:content(data)}:newDefinition(newOfficeId(),order.key,"plan",data);
     return saved(scope,yield* writeOfficeDefinition(g,plan),"plan","plan.changed");
   }
   const a=input as SobolInput<"workOrder.update">["args"]|SobolInput<"workOrder.assign">["args"];
@@ -133,7 +133,7 @@ export function* editOffice(op:SobolOperation,input:unknown,g:Graph,scope:Scope)
       ref={...a.criteria.ref,id:observed.id};
     }else{
       if(new Set(a.criteria.draft.items.map(i=>i.id)).size!==a.criteria.draft.items.length)fail("INVALID_ARGUMENT","Duplicate criterion ID.");
-      const key=randomUUID(),prior=data.criteriaRef as {revision:number};
+      const key=newOfficeId(),prior=data.criteriaRef as {revision:number};
       ref={id:instanceId(g.namespace,key),digest:"sha256:"+hash(a.criteria.draft),revision:prior.revision+1};
       const added=yield* writeOfficeDefinition(g,newDefinition(key,order.key,"criteria",{title:"Acceptance criteria",criteriaRef:ref,draft:a.criteria.draft}));
       g=yield* historicalOrgGraph(g.branch,added.at);

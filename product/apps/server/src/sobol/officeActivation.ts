@@ -1,9 +1,9 @@
 import { observeNativeOrder } from "./officeOrderHistory.ts";
 import { assertOfficeHostCanRun } from "./officeHostAuthority.ts";
-import { randomUUID } from "node:crypto";
+import { newOfficeId } from "./officePlatform.ts";
 import { sobolOperation } from "@t3tools/contracts/sobol-office";
 import { historicalOrgGraph, instanceId, officeConfiguration, officeEntityModel, orgAdmissionProgram, orgProgram, type Graph, type OrgRow } from "./orgTime.ts";
-import { authorize, contains, fail, hash, identify, keyOf, rows, type Actor, type OfficeCaller, type Program, type Scope } from "./officeAuthority.ts";
+import {officeRecordedAt, authorize, contains, fail, hash, identify, keyOf, rows, type Actor, type OfficeCaller, type Program, type Scope } from "./officeAuthority.ts";
 import { nativeSelectionId } from "./nativeModelSelection.ts";
 import { permittedModelIds, type ModelCatalog } from "./officeModels.ts";
 import { officeBudgetReady } from "./officeBudget.ts";
@@ -68,8 +68,8 @@ export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{request
       criteria:{...fields.criteriaRef,id:instanceId(g.namespace,criterion.key),draft:JSON.parse(criterion.text!).officeV1.draft},
       ...(strategy?{strategy}:{})});
     yield* rows(`INSERT INTO sobol_control_native_orders(thread,activation,order_id,order_key,project,model_id,instance,model,title,prompt,create_id,dispatch_id,message,stop_id,tree_oid,workspace_key)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,randomUUID(),operationId,physical,e.key,String(project.project_id),modelId,
-      selection.instanceId,selection.model,String(fields.title),prompt,randomUUID(),randomUUID(),randomUUID(),randomUUID(),roots[0]?.oid??null,workspaces[0]?.key??randomUUID());
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,newOfficeId(),operationId,physical,e.key,String(project.project_id),modelId,
+      selection.instanceId,selection.model,String(fields.title),prompt,newOfficeId(),newOfficeId(),newOfficeId(),newOfficeId(),roots[0]?.oid??null,workspaces[0]?.key??newOfficeId());
     queued++;
   }
   if(!queued)fail("INVALID_ARGUMENT","The scope contains no pending native work orders.");
@@ -121,7 +121,7 @@ export function* recordActivation(a:OrgRow,status:"ready"|"running"|"failed"|"ca
   if (!base?.receipt) throw new Error("Missing activation intent receipt");
   const [branch]=yield* rows("SELECT generation FROM sobol_control_branches WHERE branch=?",String(a.branch));
   const g=yield* historicalOrgGraph(String(a.branch)), scope=activationScope(a,g);
-  const initial=JSON.parse(String(base.receipt)),event=randomUUID(),stamp=new Date().toISOString();
+  const initial=JSON.parse(String(base.receipt)),event=newOfficeId(),stamp=(yield* officeRecordedAt());
   const [ins]=yield* rows(`INSERT INTO sobol_control_commits(branch,rev,generation,policy,recorded,principal,request,operation_id,digest,operation,subject,event_type)
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?) RETURNING seq`,g.branch,g.at,Number(branch!.generation),Number(base.policy),stamp,String(a.principal),
     event,event,String(base.digest),"scope.resume",a.root===null?null:String(a.root),status==="running"?"scope.resumed":"operation.changed");

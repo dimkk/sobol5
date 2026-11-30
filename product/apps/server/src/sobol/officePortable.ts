@@ -1,4 +1,4 @@
-import {randomUUID} from "node:crypto";
+import { newOfficeId } from "./officePlatform.ts";
 import {parseSobolInput,sobolOperation,type SobolInput} from "@t3tools/contracts/sobol-office";
 import {historicalOrgGraph,orgProgram,type OrgRow,type Graph} from "./orgTime.ts";
 import {identify,authorize,contains,keyOf,rows,fail,type Scope,type Actor,type OfficeCaller} from "./officeAuthority.ts";
@@ -93,7 +93,7 @@ export function* commitTransfer(actor:Actor, op:TransferOp, input:unknown, branc
   const digest=manifestDigest(req);
   if (proof?.kind!=="restore" || proof.digest!==digest || !sameScope(proof.scope,req.scope))
     fail("MANIFEST_INVALID","No matching verified manifest is available.");
-  const child=randomUUID();
+  const child=newOfficeId();
   yield* orgProgram({op:"restore",branch:child,request:"office.restore."+operationId,snapshot:proof.snapshot});
   const paused=yield* orgProgram({op:"pause",branch:child,root:null,scope:"subtree",expected:0,request:"office.restore-fence."+operationId});
   const restored=yield* historicalOrgGraph(child);

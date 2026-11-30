@@ -8,10 +8,10 @@ import {transferBudget} from "./officeBudget.ts";
 import {editOffice,editOperations} from "./officeEdits.ts";
 import {transferOfficeResult} from "./officeTransfer.ts";
 import {publishNative} from "./officeNativeHistory.ts";
-import {createHash,randomUUID} from "node:crypto";
+import { newOfficeId, officeDigestHex } from "./officePlatform.ts";
 import {parseSobolInput,parseSobolOutput,canonicalSobolIntent,sobolOperation,type SobolOperation,type SobolInput} from "@t3tools/contracts/sobol-office";
 import {authorOfficeDraft,canonical,historicalOrgGraph,instanceId,orgProgram,type Graph,type OrgRow} from "./orgTime.ts";
-import {identify,authorize,hash,rows,contains,keyOf,fail,OfficeFault,type OfficeCaller,type Actor,type Scope,type Program} from "./officeAuthority.ts";
+import {officeRecordedAt, identify,authorize,hash,rows,contains,keyOf,fail,OfficeFault,type OfficeCaller,type Actor,type Scope,type Program} from "./officeAuthority.ts";
 import {createOfficePoint,forkOfficePoint} from "./officeBranches.ts";
 import {officeRead,available,type ReadInput} from "./officeRead.ts";
 
@@ -43,7 +43,7 @@ function* branchFor(s:Scope):Program<OrgRow>{
 }
 function* bootstrap(actor:Actor,intent:Intent):Program<Change>{
   const args=intent.args as SobolInput<"organization.create">["args"];
-  const org=randomUUID(),branch=randomUUID(),advisor=randomUUID(),base="control."+randomUUID();
+  const org=newOfficeId(),branch=newOfficeId(),advisor=newOfficeId(),base="control."+newOfficeId();
   yield* orgProgram({op:"init",branch});
   yield* rows("INSERT INTO sobol_control_branches(branch,org,name,creator,advisor) VALUES(?,?,?,?,?)",branch,org,args.name,actor.principal,advisor);
   const put=(expected:number,key:string,entity:unknown)=>orgProgram({op:"put",branch,expected,request:base+"."+key,entity});
@@ -63,7 +63,7 @@ function* mutate(op:SobolOperation,intent:Intent,g:Graph,scope:Scope,actor:Actor
   const root=keyOf(g,scope.rootId);
   if(op==="scope.pause"){
     yield* cancelOfficeActivations(g,scope);
-    const pause=yield* orgProgram({op:"pause",branch:g.branch,root,scope:scope.extent,expected:g.at,request:"control."+randomUUID()});
+    const pause=yield* orgProgram({op:"pause",branch:g.branch,root,scope:scope.extent,expected:g.at,request:"control."+newOfficeId()});
     if(Number(pause.at)!==g.at)yield* rows("UPDATE sobol_control_branches SET generation=generation+1 WHERE branch=?",g.branch);
     return {scope,rev:Number(pause.at),kind:"scope",id:scope.rootId??g.branch,key:root,digest:null,event:"scope.paused",phase:"paused"};
   }
@@ -80,7 +80,7 @@ function* mutate(op:SobolOperation,intent:Intent,g:Graph,scope:Scope,actor:Actor
     const roots=[...g.nodes.values()].filter(entity=>entity.parent===null);
     const parent=assignee??parentOrder??root??(roots.length===1?roots[0]!.key:null);
     if (!parent) fail("SCOPE_MISMATCH","Choose an explicit parent within this scope.");
-    const order=randomUUID(),criteria=randomUUID(),orderId=instanceId(g.namespace,order);
+    const order=newOfficeId(),criteria=newOfficeId(),orderId=instanceId(g.namespace,order);
     let criteriaRef;
     if(args.criteria.kind==="draft"){
       if(new Set(args.criteria.draft.items.map(i=>i.id)).size!==args.criteria.draft.items.length)fail("INVALID_ARGUMENT","Duplicate criterion ID.");
@@ -133,10 +133,10 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
     catch(e){if(!(e instanceof OfficeFault))throw e;out={schemaVersion,error:errorDetail(e),nextAction:null};}
     return validated(op,out);
   }
-  const digest="sha256:"+createHash("sha256").update(canonicalSobolIntent(op,parsed)).digest("hex");
+  const digest="sha256:"+officeDigestHex(canonicalSobolIntent(op,parsed));
   const [prior]=yield* rows("SELECT receipt,digest FROM sobol_control_commits WHERE principal=? AND request=?",actor.principal,intent.requestId);
   if(prior?.digest===digest)return validated(op,yield* activationReceipt(String(prior.receipt)));
-  const operationId=randomUUID(),recordedAt=new Date().toISOString();
+  const operationId=newOfficeId(),recordedAt=(yield* officeRecordedAt());
   const current=g&&branch?{policyRevision:policy,branchRevision:g.at,activationGeneration:Number(branch.generation)}:null;
   const audit={actorRef:actor.principal,channel:caller.channel,causationRequestId:intent.requestId,operation:op,
     expected:intent.expected,actual:current,recordedAt};
