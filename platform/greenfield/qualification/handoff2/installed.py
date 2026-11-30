@@ -27,6 +27,17 @@ def routed_reply(routes, request, ordinal, observations=None):
              "managedCapsuleIds": [], "legacyCapsuleIds": [], "textRouteMatches": []}
     if observations is not None:
         observations.append(trace)
+    def invoke(order, route, decision):
+        trace.update(decision=decision, selectedRouteId=order)
+        try:
+            result = route(request, ordinal)
+        except Exception as error:
+            message = str(error)
+            trace.update(routeExceptionType=type(error).__name__, routeExceptionMessage=message[:400],
+                         routeExceptionSha256=hashlib.sha256(message.encode()).hexdigest())
+            raise
+        trace["routeResultType"] = type(result).__name__
+        return result
     # Office tool results often contain other active order IDs. Only the original
     # T3 user capsule identifies the producer of the current physical request.
     for message in reversed(request.get("messages", [])):
@@ -49,8 +60,7 @@ def routed_reply(routes, request, ordinal, observations=None):
                 trace["managedCapsuleIds"].append(envelope["workOrderId"])
                 route = routes.get(envelope["workOrderId"])
                 if route:
-                    trace.update(decision="managed-capsule", selectedRouteId=envelope["workOrderId"])
-                    return route(request, ordinal)
+                    return invoke(envelope["workOrderId"], route, "managed-capsule")
             # Advisor/coordinator capsules from the same stock runtime predate the
             # explicit prefix but still begin their private envelope at the plan key.
             for marker in re.finditer(r'\\{\\s*"plan"\\s*:', text):
@@ -63,22 +73,19 @@ def routed_reply(routes, request, ordinal, observations=None):
                 trace["legacyCapsuleIds"].append(envelope["workOrderId"])
                 route = routes.get(envelope["workOrderId"])
                 if route:
-                    trace.update(decision="legacy-capsule", selectedRouteId=envelope["workOrderId"])
-                    return route(request, ordinal)
+                    return invoke(envelope["workOrderId"], route, "legacy-capsule")
             matches = [(order, route) for order, route in routes.items() if order in text]
             trace["textRouteMatches"].extend(order for order, _ in matches)
             if len(matches) > 1:
                 raise AssertionError("one native user capsule names multiple active work orders")
             if matches:
-                trace.update(decision="literal-order", selectedRouteId=matches[0][0])
-                return matches[0][1](request, ordinal)
+                return invoke(matches[0][0], matches[0][1], "literal-order")
     # The deterministic receiver already rejected any request without its unique
     # seeded prompt. With one active native order, that prompt is the final bound
     # routing identity even when stock T3 emits only the public plan-state capsule.
     if len(routes) == 1:
         order, route = next(iter(routes.items()))
-        trace.update(decision="sole-seeded-route", selectedRouteId=order)
-        return route(request, ordinal)
+        return invoke(order, route, "sole-seeded-route")
     trace["decision"] = "unrouted-no-route" if not routes else "unrouted-multiple-routes"
     return None
 
