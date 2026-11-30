@@ -1,0 +1,22 @@
+{
+  "checks": {
+    "explicit native migration refusal": true,
+    "idempotent restart": true,
+    "older shipping bytes": true,
+    "one formerly acknowledged event": true,
+    "one incompatible ledger entry": true,
+    "strict migration extension": true,
+    "unchanged replay in same database": true
+  },
+  "criterion": "LIFE-02",
+  "outcome": "pass",
+  "rejectedAlterations": [
+    "migration.oldGeneration",
+    "migration.rejection.exit",
+    "migration.afterProjectionSha256"
+  ],
+  "retainedSha256": "eec50d484cb9057a8bd05a070b0ee4f2c8fdceb46435afd297472183d4f99ed9",
+  "scope": "chart of independent reviewer predicates over supplemental installed evidence; no release signature",
+  "source": "10a3b9b3f0e401ea8000680b245389da206618ef",
+  "subject": "40fdb9d4dcdaf1305f21febebad3fec9226ee6e3b301e9088d59ad9c0d531156"
+}
