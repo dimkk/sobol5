@@ -14,6 +14,7 @@ import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts"
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
 import { execute } from "./orgRuntime.ts";
+import { retireCapturedWorker } from "./officeWorkerCapture.ts";
 import { OfficeFault, rows, type Program } from "./officeAuthority.ts";
 import { readActivation, releasePreparedActivation, failPendingActivation } from "./officeActivation.ts";
 import { nativeSelectionCatalog } from "./nativeModelSelection.ts";
@@ -85,6 +86,7 @@ export const activationWorkerLayer=Layer.effect(OfficeActivationWorker,Effect.ge
   const seal = Effect.fn("sobol.sealNativeOrder")(function*(thread:string){
     const current=yield* tx(terminalWorkspace(thread));
     if(!current)return;
+    yield* retireCapturedWorker(sql,thread);
     const snapshot=yield* officeHostIO("seal work-order workspace",()=>sealOfficeWorktree(thread,current.tree));
     yield* tx(attachNativeWorkspace(thread,snapshot));
     yield* Effect.sync(notifyOfficeCommit);

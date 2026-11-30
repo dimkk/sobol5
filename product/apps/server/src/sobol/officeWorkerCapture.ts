@@ -76,7 +76,7 @@ function* begin(bearer:string,body:Record<string,unknown>) {
   return {binding,fingerprint,status:seen?String(seen.status):"new"};
 }
 
-function workerIO(binding:Binding,fingerprint:string,recover:boolean):Promise<Record<string,unknown>> {
+function workerIO(request:Record<string,unknown>):Promise<Record<string,unknown>> {
   const cli=process.env.SOBOL_WORKER_CLI, store=process.env.SOBOL_ORG_GIT_DIR;
   if(!cli || !isAbsolute(cli) || !store || !isAbsolute(store))return Promise.reject(Error("Worker not provisioned"));
   const env:NodeJS.ProcessEnv={PATH:"/usr/local/bin:/usr/bin:/bin",LANG:"C.UTF-8"};
@@ -98,7 +98,7 @@ function workerIO(binding:Binding,fingerprint:string,recover:boolean):Promise<Re
         resolve(result);
       }catch(err){rejectIO(err);}
     });
-    proc.stdin.end(JSON.stringify({...binding,binding:fingerprint,recover}));
+    proc.stdin.end(JSON.stringify(request));
   });
 }
 
@@ -141,10 +141,19 @@ export const admitWorkerCapture=(sql:SqlClient.SqlClient,auth:string,body:Record
   const bearer=auth.slice(7);
   const start=yield* sql.withTransaction(execute(sql,begin(bearer,body)));
   const observation=start.status==="complete"?undefined:yield* Effect.tryPromise(()=>
-    workerIO(start.binding,start.fingerprint,start.status==="pending"));
+    workerIO({...start.binding,binding:start.fingerprint,recover:start.status==="pending"}));
   if(observation?.failed===true){
     yield* sql.withTransaction(sql.unsafe("UPDATE sobol_control_worker_captures SET status='failed' WHERE binding=? AND status='pending'",[start.fingerprint]));
     return denied;
   }
   return yield* sql.withTransaction(execute(sql,finish(bearer,body,start.fingerprint,observation)));
 }).pipe(Effect.catchCause(()=>Effect.succeed(denied)));
+
+/** Runs after the native engine has recorded both the terminal attempt and its run. */
+export const retireCapturedWorker=(sql:SqlClient.SqlClient,thread:string)=>Effect.gen(function*() {
+  const captures=yield* sql.unsafe<{generation:number}>("SELECT DISTINCT generation FROM sobol_control_worker_captures WHERE thread=?",[thread]);
+  for(const capture of captures){
+    const receipt=yield* Effect.tryPromise(()=>workerIO({retire:true,thread,generation:capture.generation}));
+    if(receipt.retired!==true)throw Error("The terminal worker was not retired");
+  }
+});
