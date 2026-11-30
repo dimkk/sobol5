@@ -7,10 +7,8 @@ import {
   validRequestKind,
   validUsage,
   validFixtureUrl,
-  fixtureModel,
-  pricingProfile,
-  supportedFixtureModel,
 } from "./fixturePolicyV1.ts";
+import { fixtureModel, pricingProfile, supportedFixtureModel } from "./legacyEngineeringSelection.ts";
 const denied = { allowed: false } as const;
 type Binding = {
   workOrderId: string;
