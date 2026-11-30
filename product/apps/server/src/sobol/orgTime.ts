@@ -921,8 +921,12 @@ function* save(
   input: Entity,
   externalOrigin = false,
   revoking = false,
+  verifiedPublication = false,
 ) {
   const known = g.nodes.get(input.key);
+  if (/^p\.[a-f0-9]{38}$/.test(input.key) && !verifiedPublication &&
+        (input.state === "published" || known?.state === "published"))
+    fail("immutable verified publication");
   const origin =
     known?.origin ??
     (externalOrigin ? input.origin : instanceId(g.namespace, input.key));
@@ -1108,7 +1112,7 @@ export function* publishOfficeArtifact(
     if (canonical({...projected,origin:current.origin})!==canonical(current)) fail("target result conflict");
     return {at:target.at,key,id:instanceId(target.namespace,key),digest:digest(current)};
   }
-  return yield* save(target,parseEntity(projected),false,true);
+  return yield* save(target,parseEntity(projected),false,true,true);
 }
 
 export function* recordParentAgreement(

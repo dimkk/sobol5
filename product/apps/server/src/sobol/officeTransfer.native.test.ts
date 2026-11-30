@@ -36,6 +36,10 @@ test("selective publication preserves the source and copies only signed artifact
     assert.equal(JSON.parse(leaf.text!).sourceOrigin,before.nodes.get("file")!.origin);
     assert.ok(leaf.links.every(link=>link.external===before.namespace));
     assert.equal(target.nodes.size,2);
+    assert.throws(()=>orgTransaction(db,{op:"put",branch:"target",request:"replace.publication",expected:2,
+      entity:{...leaf,state:"draft",refs:[]}}),/immutable verified publication/);
+    assert.throws(()=>orgTransaction(db,{op:"put",branch:"target",request:"forge.publication",expected:2,
+      entity:{kind:"artifact",key:"p."+"9".repeat(38),state:"published",refs:[]}}),/immutable verified publication/);
     assert.equal(graph("source").at,before.at);
     assert.equal(publish("verified").at,2);
     assert.throws(()=>runOrg(db,null,publishOfficeArtifact(target,before,"file","verified","parent",
