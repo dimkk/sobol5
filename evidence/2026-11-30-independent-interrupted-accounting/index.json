@@ -1,0 +1,18 @@
+{
+  "schema": "sobol.h2.partial-token-regression.v1",
+  "source": "aad4731a5bd1d2e9cedd13a5554b6f35e72847d9",
+  "productTree": "fa0a8eea99f3b876314ae58f1872312cde9d8c5e",
+  "cases": {
+    "native-writer-before-after": {
+      "evidence": "native-writer-before-after.json.gz",
+      "sha256": "6a671b63be4e79d0d47c22d403c2c961bb0cccb1a5a230190f5f0f1363a2321f",
+      "rawSha256": "dc245db1aa2ea81309ef953a09e8bdf7321f298d1f5fb8ef91e6a32fcb78b0cb"
+    },
+    "independent-provider-normalizer": {
+      "evidence": "independent-provider-normalizer.json.gz",
+      "sha256": "c2c74fb225ab7f4326300b11fe466a9def4ee22877184c72bb837e198e4e1479",
+      "rawSha256": "74eca1acaeee6f53d81cb1dabc6e1252dd9e6fa778543a4f405621097a965fce"
+    }
+  },
+  "scope": "Native source regression and independent provider-normalizer mutation. Partial main-agent local command telemetry may include a separate model-work ledger. The original 2 input + 3 output physical payment cannot cover 34 input + 10 output reported subordinate usage. Paid main-only local counters may be omitted. Genuine interrupted stock OpenCode telemetry from the historical installation is retained in 886f7437bfdeda6bed07bb05ef92e44888cba9b9."
+}
