@@ -42,6 +42,17 @@ def routed_reply(routes, request, ordinal):
                     continue
                 route = routes.get(envelope["workOrderId"])
                 return route(request, ordinal) if route else None
+            # Advisor/coordinator capsules from the same stock runtime predate the
+            # explicit prefix but still begin their private envelope at the plan key.
+            for marker in re.finditer(r'\\{\\s*"plan"\\s*:', text):
+                try:
+                    envelope, _ = json.JSONDecoder().raw_decode(text[marker.start():])
+                except ValueError:
+                    continue
+                if not {"workOrderId", "workspaceTree", "criteria", "resultDelivery"} <= envelope.keys():
+                    continue
+                route = routes.get(envelope["workOrderId"])
+                return route(request, ordinal) if route else None
     return None
 
 
