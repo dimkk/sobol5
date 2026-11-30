@@ -340,6 +340,7 @@ def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart
                     "receiverSessionFingerprints":recovered["receiverSessionFingerprints"],"refusedSecondTarget":competing,
                     "oldMcpDenied":old_grant,"sourceResumeDenied":stale_resume,"sourceRetargetDenied":retarget,
                     "competingReceiverDenied":acknowledged["competingReceiverRefusal"]})
+            replay_window = replay_effect_window(manifest, acknowledged["receiverReplay"], after)
             from late_tool_scenario import submit_to_closed_request
             delayed = submit_to_closed_request(args,origin,bootstrap,state,scope,effect)
             observe_control(surface,"S21","runtime.await",{"sourceStoredDescriptor":effect["pending"],"receiverFreshWorkspace":recovered,
@@ -347,12 +348,50 @@ def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart
             rendezvous.signal(args.rendezvous,"late-checked.json",{"schema":"sobol.h2.retired-tool-refusal.v1",
                     "generation":args.generation,"runtimeSha256":args.runtime_sha256,"variant":surface.variant,
                     "sealDigest":native["sealDigest"],"businessId":effect["physical"]["operationId"],
-                    "observation":delayed,
+                    "observation":delayed,"replayEffectWindow":replay_window,
                     "observationSha256":hashlib.sha256(canonical(delayed)).hexdigest()})
         pins.update({"retiredAfterSecondRestart": True, "retiredDonorRestart":retired_restart,
                      "resumeRefused": True, "secondTargetRefused": True,
                      "witnessAfterReceiverResume":after})
     return pins
+
+
+def replay_effect_window(manifest, replay, ledger_after):
+    """Bind the receiver's actual replay to two append-only donor witness observations."""
+    ledger_before = manifest["externalEffect"]["physical"]
+    entry, = ledger_before["entries"]
+    business, = ledger_before["businessReceipts"]
+    ledger_sha = hashlib.sha256(canonical(entry) + b"\n").hexdigest()
+    if (ledger_before != ledger_after or ledger_before["deliveries"] != 1 or ledger_before["uniqueEffects"] != 1
+            or ledger_before["ledgerSha256"] != ledger_sha or ledger_before["entry"] != entry
+            or entry["applied"] is not True or entry["method"] != "POST" or business["applied"] is not True
+            or business["businessId"] != entry["operationId"] or entry["operationId"] != ledger_before["operationId"]
+            or business["actionDigest"] != ledger_before["actionDigest"]):
+        raise AssertionError("cold replay changed the independent business ledger")
+    distinct_runners(manifest["producerRunner"],replay["receiverRunner"],manifest["scenarioVariant"])
+    if any(not re.fullmatch(r"[a-f0-9]{64}",replay["receiver"][k]) for k in ("installationSha256","bootSha256")):
+        raise AssertionError("replay receiver has no measured native installation or boot")
+    if (replay["bundleSha256"] != manifest["bundleSha256"] or replay["verifiedSourceGraphSha256"] != manifest["semanticSha256"]
+            or replay["sealDigest"] != manifest["nativeCutover"]["sealDigest"]
+            or replay["variant"] != manifest["scenarioVariant"]
+            or replay["receiver"]["installationSha256"] == manifest["producer"]["installationSha256"]
+            or replay["receiver"]["bootSha256"] == manifest["producer"]["bootSha256"]):
+        raise AssertionError("replay was not tied to this donor and distinct receiving installation")
+    views = replay["views"]
+    if ([v["repeat"] for v in views] != [1, 2] or len({v["tableRowsSha256"] for v in views}) != 1
+            or any(v["readPoint"] != replay["restoreCommitSeq"] or v["renderedRows"] != manifest["entityCount"]
+                   or v["realWebGl"] is not True for v in views)):
+        raise AssertionError("cold replay did not retain both actual views at the restored cut")
+    for v in views:
+        if any(not re.fullmatch(r"[a-f0-9]{64}",v[key]) for key in ("tableRowsSha256","spacePngSha256","tablePngSha256")):
+            raise AssertionError("receiver replay lacks its measured rows or images")
+    allowance = replay["admissionsBefore"]
+    if (allowance != replay["admissionsAfter"] or type(allowance["nativeAttempts"]) is not int
+            or allowance["nativeAttempts"] < 0 or not isinstance(allowance["physicalRequestDigests"], list)
+            or any(not re.fullmatch(r"[a-f0-9]{64}",d) for d in allowance["physicalRequestDigests"])):
+        raise AssertionError("replay changed physical requests or authorized native attempts")
+    return {"schema":"sobol.h2.receiver-replay-effect-window.v1","receiverReplaySha256":hashlib.sha256(canonical(replay)).hexdigest(),
+            "beforeSignedSourcePublication":ledger_before,"afterReceiverActivationAcknowledgement":ledger_after}
 
 
 def verify_transport(directory, manifest_sha, signer_sha, args, origin):
@@ -411,6 +450,13 @@ def accept_export(args, origin, secret, session_id, mcp, state, specs):
     replay = {"scope": target, "commitSeq": received["commitSeq"],
               "entities": [{"id": e["id"], "title": e["title"]} for e in entities]}
     replay_results = []
+    def receiver_admissions():
+        with contextlib.closing(sqlite3.connect(args.receiver_database.as_uri()+"?mode=ro",uri=True)) as db:
+            attempts = db.execute("SELECT COUNT(*) FROM sobol_model_attempts").fetchone()[0]
+        return {"nativeAttempts":attempts,"physicalRequestDigests":list(args.physical_witness.request_digests)}
+
+    if args.rendezvous:
+        prior_replay = receiver_admissions()
     for repeat in range(1,3 if args.rendezvous else 2):
         with owner_browser(args, origin, secret, restored={**replay,"repeat":repeat}) as viewer:
             rendered = receive(viewer)
@@ -422,18 +468,19 @@ def accept_export(args, origin, secret, session_id, mcp, state, specs):
         raise AssertionError("repeated cold replay displayed different rows at the same cut")
     transfer = {}
     if args.rendezvous:
-        import sqlite3
-        import contextlib
-        def model_attempts():
-            with contextlib.closing(sqlite3.connect(args.receiver_database.as_uri()+"?mode=ro",uri=True)) as db:
-                return db.execute("SELECT COUNT(*) FROM sobol_model_attempts").fetchone()[0]
-        before_model=args.receiver_initial_attempts
-        before_physical=args.receiver_initial_requests
-        if len(args.physical_witness.request_digests)!=before_physical or model_attempts()!=before_model:
+        after_replay = receiver_admissions()
+        if (after_replay != prior_replay or after_replay["nativeAttempts"] != args.receiver_initial_attempts
+                or len(after_replay["physicalRequestDigests"]) != args.receiver_initial_requests):
             raise AssertionError("cold receiver replay created a physical or native model attempt")
-        observe_control(surface,"S16","ui.replay",{"verifiedSourceGraphSha256":record["semanticSha256"],
-                 "views":replay_results,"nativeAttemptDelta":0,"physicalRequestDelta":0})
         native = record["nativeCutover"]
+        if surface:
+            receiver_replay = {"variant":surface.variant,"receiver":here,"receiverRunner":assignments["receiver"],
+                               "sealDigest":native["sealDigest"],
+                               "bundleSha256":record["bundleSha256"],"restoreCommitSeq":received["commitSeq"],
+                               "verifiedSourceGraphSha256":record["semanticSha256"],"views":replay_results,
+                               "admissionsBefore":prior_replay,"admissionsAfter":after_replay,
+                               "nativeAttemptDelta":0,"physicalRequestDelta":0}
+            observe_control(surface,"S16","ui.replay",receiver_replay)
         if target_handle != native["target"]:
             raise AssertionError("native donor seal was addressed to a different reservation")
         from effect_scenario import reconcile_receiver
@@ -474,13 +521,15 @@ def accept_export(args, origin, secret, session_id, mcp, state, specs):
                 raise AssertionError("denied competing handover changed receiver authority")
         transfer = {"activated": activated, "competingTarget": competing, "otherReceiverRefused": True,
                     "competingReceiverRefusal":wrong_target,"effectReconciled":reconciled,"archivedAcceptance":rechecked}
-        if model_attempts()!=before_model or len(args.physical_witness.request_digests)!=before_physical:
+        if receiver_admissions() != after_replay:
             raise AssertionError("receiver replay, reconciliation or activation triggered an unexpected model call")
         transfer["checkedIdleModelAttempts"]=0
         from effect_scenario import resume_receiver
         transfer["resumedWork"]=resume_receiver(args,origin,secret,owner,http,mcp,session_id,target,bootstrap_scope,read,
                                                 record,specs,entities)
         args.verified.append(transfer["resumedWork"])
+        if surface:
+            transfer["receiverReplay"] = receiver_replay
         rendezvous.signal(args.rendezvous, "activated.json", transfer)
         if surface:
             peer = rendezvous.await_signal(args.rendezvous,"late-checked.json")
@@ -494,6 +543,12 @@ def accept_export(args, origin, secret, session_id, mcp, state, specs):
             fence = peer["observation"]["sourceAdmissions"]
             if (fence!=record["externalEffect"]["admissionFence"] or fence["runningThreads"] or fence["openReservations"]):
                 raise AssertionError("S22 lacks a matching quiescent source fence for the original delayed response")
+            bracket = peer["replayEffectWindow"]
+            if bracket != replay_effect_window(record,receiver_replay,bracket["afterReceiverActivationAcknowledgement"]):
+                raise AssertionError("donor attestation refers to another receiver replay or pre-transfer ledger")
+            args.verified.append({"phase":"cross-host-replay-witness","scenarioId":"E2E-03","stepId":"S16",
+                                  "role":"receiver","surface":surface.variant,"worldSha256":surface.world_digest,
+                                  "evidence":bracket,"evidenceSha256":hashlib.sha256(canonical(bracket)).hexdigest()})
             args.verified.append({"phase":"peer-retired-response-refusal",**peer})
             surface.prepare("S22","operation.get",bootstrap_scope)
             point = read("organization.get",bootstrap_scope)["readPoint"]
