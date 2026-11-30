@@ -100,3 +100,18 @@
 
 - В [инженерном релизе f0730436](https://github.com/dimkk/sobol5/releases/tag/engineering-offline-46420133150-f0730436a504) доступны runtime, OCI и клиент владельца. Шесть файлов проверены по SHA-256. На отдельной машине версия A приняла решение, B прочитала его и добавила своё вместе с Git-артефактом. Вернувшаяся A прочитала оба, сохранила артефакт и приняла третье. На всех трёх запусках использовался один файл БД. [Подписанная проверка обеих поставок и приложений](docs/qualification/application-upgrade-independent.json).
 - D1 получил ограниченный путь ремонта по подписанному отказу проверки целостности. На синтетическом стенде отдельный исполнитель восстановил контрольную сумму, а независимый проверяющий повторно прочитал полезную нагрузку и остальные файлы. Попытки изменить защищённый файл, повторно взять допуск и использовать чужое поручение были отклонены. [Квитанция](docs/qualification/bounded-checksum-repair-independent.json) · [Операция и область применения](platform/greenfield/ops/health/README.md).
+
+
+## 2026-11-30 — Архитектурный hold T3/OpenCode и восстановление Handoff 2
+
+По новому прямому поручению владельца PR #23 не сливается в main до согласования архитектурного решения. Указание заменяет только source-ownership/AE1 monorepo часть Handoff 2; функциональность и гарантии сохраняются. Порядок: план → согласование → реализация → независимая проверка → сверка с планом.
+
+[Recovery/ADR пакет](docs/decisions/2026-11-30-runtime-boundary/README.md) содержит source audit35 modified upstream files /188 own additions, сравнение stock/minimal patches/thin downstream, весь register17 OpenCode patches, состояние A1–R1/H2-01–08, точные CI ограничения и план миграции. Рекомендуется вариант2; статус PROPOSED, архитектурная реализация не начата.
+
+main baseline afe6b59d5e48b510d474b3236394500fd3eaf281; audit279c8411c5fd767212f4037cd58cad04d28379d4; latest checked integrationbbafb822fcbd2756d78c68d291cc17a37b8d921e. [Recovery ref](https://github.com/dimkk/sobol5/tree/recovery/h2-architecture-hold-20261130) сохраняет последнюю точку. PR22/31/25 уже в integration. В #27 остался unique witness-key fix; большая часть #30 перенесена, повторное полное применение опасно для актуального lock. Current H2 release HOLD: latest Linux native failed on prepared fixture path; required installed jobs skipped.
+
+[Новая директива #11](https://github.com/dimkk/sobol5/issues/11#issuecomment-7281680020); [hold #23](https://github.com/dimkk/sobol5/pull/23#issuecomment-7281681903). Исторические квитанции сохраняют свой SHA/digest. Exact intermediate468eb runtime/OCI ещё находятся только в Actions с expiry7 декабря; durable copy в этой работе не подтверждена после отключения execution environment. Идентификаторы, hashes и дальнейшие действия записаны в preservation.json. Runtime/ветки реализации/данные этой документационной фиксацией не изменялись.
+
+Независимая проверка документационного PR34 уточнила provider-neutral ownership, adoption активного migration cursor (Sobol150 не должен скрыть future upstream121/122), evidence-ссылки outbox и допустимый read-only preflight. Добавлен unmanaged native regression gate; все изменения остаются документационными. [Результат review](docs/decisions/2026-11-30-runtime-boundary/independent-review.md).
+
+Финальная read-only сверка18:08 МСК выявила новые существующие PR32 (independent cold transfer) и33 (staged fixture/host type fix), а также новый head29. Они внесены в [latest-work](docs/decisions/2026-11-30-runtime-boundary/latest-work.md) и recovery.json. PR33 уже проходит native, но exact installed offline/Office/cutover имеют failures; HOLD сохраняется. Исправления33 не начинать повторно. Ветки не сливались.

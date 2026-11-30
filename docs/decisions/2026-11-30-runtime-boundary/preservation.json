@@ -1,0 +1,75 @@
+{
+  "schema": "sobol5.architecture-recovery.preservation.v1",
+  "observedAt": "2026-11-30T14:53:38Z",
+  "snapshot": {
+    "main": "afe6b59d5e48b510d474b3236394500fd3eaf281",
+    "integration": "bbafb822fcbd2756d78c68d291cc17a37b8d921e",
+    "productTree": "ea223c2649979b6127972d14a98e9ab84548e2be",
+    "candidate": "468eb516b0998e78e31df5c73ca5c4ef35243b71",
+    "run": 46436821918,
+    "releaseStatus": "HOLD"
+  },
+  "artifacts": [
+    {
+      "id": 15387319272,
+      "name": "engineering-runtime-linux-x64",
+      "url": "https://github.com/dimkk/sobol5/actions/runs/46436821918/artifacts/15387319272",
+      "zipSha256": "e66938af7e1143b8f4fc5c51ec8547a6ab16d6cb53b7992509b6cf52836afc13",
+      "zipBytes": 530673863,
+      "expiresAt": "2026-12-07T14:23:54Z",
+      "internalTarSha256": "5e8ed9c9579fe1acfab5e46fcb0f73247f2bbe361908a1b7a729d11f8a3de4dc",
+      "internalTarBytes": 530648054,
+      "preservationStatus": "ACTIONS_ARTIFACT_ONLY_NO_DURABLE_COPY_CONFIRMED"
+    },
+    {
+      "id": 15387775554,
+      "name": "engineering-worker-oci-linux-x64",
+      "url": "https://github.com/dimkk/sobol5/actions/runs/46436821918/artifacts/15387775554",
+      "zipSha256": "727755d26b53a0f26090c914a6f5b38f20f5503553a58062ec97de4bff24bad0",
+      "zipBytes": 462953153,
+      "expiresAt": "2026-12-07T14:16:42Z",
+      "internalTarSha256": "cb28864bbfc428ab8a729a7ed2188538931b158eefe311a44d44ae1ba3d7801d",
+      "preservationStatus": "ACTIONS_ARTIFACT_ONLY_NO_DURABLE_COPY_CONFIRMED"
+    },
+    {
+      "id": 15388427261,
+      "name": "candidate-receipts",
+      "url": "https://github.com/dimkk/sobol5/actions/runs/46436821918/artifacts/15388427261",
+      "zipSha256": "613bf5074455dd4d0c734b4ca517bc8cd7cbc9e7047982a3d7cb8279f6d47bda",
+      "zipBytes": 524433,
+      "expiresAt": "2026-12-14T14:25:54Z",
+      "preservationStatus": "CONNECTOR_COPY_CREATED_DURABLE_RETENTION_NOT_CONFIRMED"
+    },
+    {
+      "id": 15387905374,
+      "name": "offline-worker-image",
+      "url": "https://github.com/dimkk/sobol5/actions/runs/46436821918/artifacts/15387905374",
+      "zipSha256": "f3dc9874d1e746d26d18646c194f0530b2d7949d2a51154513cce7ac3708d5b4",
+      "zipBytes": 442,
+      "expiresAt": "2027-02-28T14:14:53Z",
+      "preservationStatus": "CONNECTOR_COPY_CREATED_DURABLE_RETENTION_NOT_CONFIRMED"
+    },
+    {
+      "id": 15389351300,
+      "name": "installed-office-mcp-verdict",
+      "url": "https://github.com/dimkk/sobol5/actions/runs/46436821918/artifacts/15389351300",
+      "zipSha256": "940074867e2bbb37544274334a8967dfd935a70ca512297fc1bd66aca3c42a2b",
+      "zipBytes": 447,
+      "expiresAt": "2027-02-28T14:14:53Z",
+      "preservationStatus": "CONNECTOR_COPY_CREATED_DURABLE_RETENTION_NOT_CONFIRMED"
+    }
+  ],
+  "existingExactRelease": false,
+  "existingReleaseTags": [
+    "engineering-offline-46420133150-f0730436a504",
+    "engineering-offline-46416176371-d57ec37cea58"
+  ],
+  "generation": "67a52e8b60f82676013302d76aa0d2cfee6c5612c35ab4fd65095ead28b6f62e",
+  "digestEvidenceJobs": [
+    141910927070,
+    141910927175,
+    141918244364
+  ],
+  "blocker": "Execution environment became unavailable before archival copy. No large-byte download or new durable binary archive completed.",
+  "instruction": "Retain exact original bytes before Actions expiry. Do not substitute rebuilt outputs or old Releases. Preserve this intermediate engineering artifact as evidence, not as accepted H2. Do not weaken the existing verified-prerelease receiver gate to publish a failed candidate."
+}

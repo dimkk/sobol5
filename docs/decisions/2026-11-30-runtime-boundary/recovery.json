@@ -1,0 +1,328 @@
+{
+  "schema": "sobol5.architecture-recovery.v1",
+  "observedAt": "2026-11-30T14:53:38Z",
+  "displayTimezone": "Europe/Moscow",
+  "repository": "https://github.com/dimkk/sobol5",
+  "programmeIssue": 11,
+  "ownerInstruction": {
+    "status": "ARCHITECTURE_HOLD",
+    "issueComment": "https://github.com/dimkk/sobol5/issues/11#issuecomment-7281680020",
+    "prComment": "https://github.com/dimkk/sobol5/pull/23#issuecomment-7281681903",
+    "supersedes": "Handoff 2 source-ownership/AE1 monorepo requirements only; all functional/transaction/security/history/fork/restore/acceptance requirements remain",
+    "sequence": [
+      "plan",
+      "owner approval",
+      "implementation",
+      "independent verification",
+      "plan/result reconciliation"
+    ]
+  },
+  "approval": {
+    "status": "PENDING",
+    "proposedOption": 2,
+    "architectureImplementationStarted": false,
+    "merge23Authorized": false,
+    "paidInferenceAuthorized": false,
+    "productionCutoverAuthorized": false
+  },
+  "refs": {
+    "main": "afe6b59d5e48b510d474b3236394500fd3eaf281",
+    "audit": "279c8411c5fd767212f4037cd58cad04d28379d4",
+    "integration": "bbafb822fcbd2756d78c68d291cc17a37b8d921e",
+    "recoveryBranch": "recovery/h2-architecture-hold-20261130",
+    "recoveryBranchSha": "bbafb822fcbd2756d78c68d291cc17a37b8d921e",
+    "documentationBranch": "docs/h2-runtime-boundary-audit-20261130",
+    "integrationProductTree": "ea223c2649979b6127972d14a98e9ab84548e2be",
+    "auditProductTree": "f859a83b8663fd3871e18135bb3f66a51278e8a9"
+  },
+  "dependencyPins": {
+    "t3": {
+      "repository": "pingdotgg/t3code",
+      "commit": "c16ad0ce179d46c0ae335e6547e81d1cc3522fda",
+      "upstreamTree": "fe329f16898c330f38fbcddb8a54fcb6cc0e105d",
+      "observedUpstreamMain": "801da69aafe4fbd6f99c25451e00376b4782440a",
+      "currentWorkspacePath": "product",
+      "currentPatchList": [],
+      "note": "This snapshot is not a replacement for candidate.lock.json."
+    },
+    "opencode": {
+      "repository": "anomalyco/opencode",
+      "commit": "7badd5f1ff817201dc1f46e6fe59b90d72dea32b",
+      "stockTree": "0106f6a56ceeb8774a06bf78d33b85a0592cfedd",
+      "engineeringTree": "e55eeecc4bcb39cbe3c24ba0c4808e89063d2134",
+      "engineeringPatchCount": 17
+    }
+  },
+  "handoff": {
+    "document": "https://docs.google.com/document/d/1eETMbtc5eRebK8GGOf7nx5h29R_3OmaWDhThWn6t5os",
+    "archive": "https://drive.google.com/file/d/11bKeMD5L9JY40EDKLUoWA_DZrPLTnc2T/view",
+    "sha256": "9b57a18272a35178933c03186a07af7204769f90ac942047d643ecffd47bd2cf",
+    "bytes": 4211543,
+    "verifiedManifestEntries": 80
+  },
+  "prs": [
+    {
+      "number": 23,
+      "state": "open",
+      "draft": true,
+      "merged": false,
+      "head": "bbafb822fcbd2756d78c68d291cc17a37b8d921e",
+      "base": "main"
+    },
+    {
+      "number": 22,
+      "state": "closed",
+      "merged": true,
+      "merge": "4d1f743309933f741ba3c9d6fcd9bd333f106f7a",
+      "base": "work/h2-product-integration"
+    },
+    {
+      "number": 31,
+      "state": "closed",
+      "merged": true,
+      "head": "369aa3ed60aa7efa5d3bd51d8e27e718c2704207",
+      "base": "work/h2-product-integration"
+    },
+    {
+      "number": 25,
+      "state": "closed",
+      "merged": true,
+      "head": "e67eca9127b2693fe1f99ddee23ead1d66437b17",
+      "base": "work/h2-product-integration"
+    },
+    {
+      "number": 27,
+      "state": "open",
+      "head": "e83196d6bbbc871d79867b8a65a0598a1576701c",
+      "ancestorOfIntegration": false,
+      "remaining": "Installed witness key-set verification and duplicate-public-key negative controls; one unique commit"
+    },
+    {
+      "number": 30,
+      "state": "open",
+      "head": "f45f8e7527e9b63e93f07f78b55476017ac8c1ac",
+      "ancestorOfIntegration": false,
+      "remaining": "Most runtime changes already ported/squashed; compare actual content before cherry-pick; do not regress lock"
+    },
+    {
+      "number": 29,
+      "state": "open",
+      "head": "87f43415060b5274a410f06983044146f4a191b7",
+      "base": "work/h2-control-facade",
+      "scope": "Separate qualification branch",
+      "previousObservedHead": "19d8f8de9a0317bb9aefd9abb06847a165ebc951"
+    },
+    {
+      "number": 32,
+      "state": "open",
+      "merged": false,
+      "head": "cc16478f5b8a999d06823910fdc397a33d7fff6e",
+      "base": "work/h2-product-integration",
+      "scope": "Existing independent installed cold-transfer qualification continuation; do not duplicate"
+    },
+    {
+      "number": 33,
+      "state": "open",
+      "merged": false,
+      "head": "720410be3c638d06517f433a09cd05690a66af2e",
+      "base": "work/h2-product-integration",
+      "scope": "Existing staged-fixture and host-error-type fix; native and retired-host-types now pass on this branch; installed failures remain"
+    }
+  ],
+  "ci": {
+    "linuxRun": 46441232955,
+    "subject": "bbafb822fcbd2756d78c68d291cc17a37b8d921e",
+    "conclusion": "failure",
+    "jobs": [
+      {
+        "id": 141926501230,
+        "name": "native",
+        "status": "completed",
+        "conclusion": "failure",
+        "url": "https://github.com/dimkk/sobol5/actions/runs/46441232955/job/141926501230"
+      },
+      {
+        "id": 141926501720,
+        "name": "worker",
+        "status": "completed",
+        "conclusion": "success",
+        "url": "https://github.com/dimkk/sobol5/actions/runs/46441232955/job/141926501720"
+      },
+      {
+        "id": 141926501911,
+        "name": "opencode",
+        "status": "completed",
+        "conclusion": "success",
+        "url": "https://github.com/dimkk/sobol5/actions/runs/46441232955/job/141926501911"
+      },
+      {
+        "id": 141926502145,
+        "name": "native-business-mutations / mutations",
+        "status": "completed",
+        "conclusion": "success",
+        "url": "https://github.com/dimkk/sobol5/actions/runs/46441232955/job/141926502145"
+      },
+      {
+        "id": 141926502241,
+        "name": "source",
+        "status": "completed",
+        "conclusion": "success",
+        "url": "https://github.com/dimkk/sobol5/actions/runs/46441232955/job/141926502241"
+      },
+      {
+        "id": 141926502245,
+        "name": "office-control / office-control",
+        "status": "completed",
+        "conclusion": "success",
+        "url": "https://github.com/dimkk/sobol5/actions/runs/46441232955/job/141926502245"
+      },
+      {
+        "id": 141927551788,
+        "name": "independent-siblings",
+        "status": "completed",
+        "conclusion": "skipped",
+        "url": "https://github.com/dimkk/sobol5/actions/runs/46441232955/job/141927551788"
+      },
+      {
+        "id": 141927552075,
+        "name": "installed-native-cutover",
+        "status": "completed",
+        "conclusion": "skipped",
+        "url": "https://github.com/dimkk/sobol5/actions/runs/46441232955/job/141927552075"
+      },
+      {
+        "id": 141927552340,
+        "name": "independently-review-audit",
+        "status": "completed",
+        "conclusion": "skipped",
+        "url": "https://github.com/dimkk/sobol5/actions/runs/46441232955/job/141927552340"
+      },
+      {
+        "id": 141927552480,
+        "name": "independent-product",
+        "status": "completed",
+        "conclusion": "skipped",
+        "url": "https://github.com/dimkk/sobol5/actions/runs/46441232955/job/141927552480"
+      },
+      {
+        "id": 141927552786,
+        "name": "independent-restored-workspace",
+        "status": "completed",
+        "conclusion": "skipped",
+        "url": "https://github.com/dimkk/sobol5/actions/runs/46441232955/job/141927552786"
+      },
+      {
+        "id": 141927552816,
+        "name": "installed-office-browser-profile",
+        "status": "completed",
+        "conclusion": "skipped",
+        "url": "https://github.com/dimkk/sobol5/actions/runs/46441232955/job/141927552816"
+      },
+      {
+        "id": 141928433478,
+        "name": "independent-offline-install",
+        "status": "completed",
+        "conclusion": "skipped",
+        "url": "https://github.com/dimkk/sobol5/actions/runs/46441232955/job/141928433478"
+      },
+      {
+        "id": 141928435752,
+        "name": "independent-recover-installed",
+        "status": "completed",
+        "conclusion": "skipped",
+        "url": "https://github.com/dimkk/sobol5/actions/runs/46441232955/job/141928435752"
+      }
+    ],
+    "cutoverRun": 46441233000,
+    "cutover": {
+      "hostFencing": "success",
+      "retiredHostTypes": "failure"
+    },
+    "releaseVerdict": "HOLD",
+    "currentRequiredCriteria": 146,
+    "historicalTrace": {
+      "subject": "b754323900d5e867b1a3f5cb5898dbcf773c9db9",
+      "total": 80,
+      "observed": 3,
+      "partial": 45,
+      "open": 27,
+      "hold": 5,
+      "notCurrentReadinessPercentage": true
+    }
+  },
+  "immediateAllowedWork": [
+    "Preserve exact intermediate artifacts before retention expiry",
+    "Review/reuse existing PR33 for prepared fixture packaging and host type repair; do not reimplement",
+    "Continue existing PR32 independent cold-transfer acceptance and diagnose exact installed failures",
+    "Review unique PR27 witness-key fix",
+    "Keep all new receipts bound to their actual branch/artifact"
+  ],
+  "afterApproval": [
+    "Prove native extension adequacy per seam",
+    "Extract own modules mechanically with same SQL semantics",
+    "Build versioned dependency with registered patches",
+    "Reduce generic patch delta and submit universal upstream changes",
+    "Run full migration/rollback/negative/E2E contracts",
+    "Independent exact-byte acceptance",
+    "Reconcile results with approved plan"
+  ],
+  "immutableRules": [
+    "No merge of PR23 before owner approval",
+    "No second agent loop or dual writer",
+    "No remote split transaction replacing current shared transaction",
+    "No old-to-new relabeling of receipts",
+    "No history rewrite or deletion of current branches/artifacts",
+    "No schema-ID renumbering or weakening durability/security",
+    "No model-specific domain rules in target packages"
+  ],
+  "executionLimitations": [
+    "Source audit and historical evidence review, not new complete E2E run",
+    "Execution environment became unavailable during documentation; GitHub operations continued",
+    "No durable new copy of large intermediate runtime/OCI artifacts confirmed; see preservation.json"
+  ],
+  "resumeOrder": [
+    "Read README.md and ADR.md in this documentation directory",
+    "Read issue11 and PR23 newer comments, then compare live heads to refs here",
+    "Check actual diff/ancestry of open27/29/30 before repeating work",
+    "Check preservation.json and preserve exact bytes before expiry",
+    "Wait for explicit owner decision before architecture implementation",
+    "Keep evidence on exact subject SHA/digest and update WORKLOG/checkpoint after every material increment"
+  ],
+  "documentationReview": {
+    "reviewedCommit": "2a2852507b294961428a6f8688df68da59674f9b",
+    "independentTracks": 3,
+    "runtimeAcceptance": false,
+    "ownerApproval": false,
+    "correctedFindings": [
+      "PROPOSED ADR authority vs owner's binding instruction",
+      "PR27 duplicate public key not duplicate signature",
+      "provider-neutral inventory/loop ownership",
+      "native migration MAX cursor namespace adoption test",
+      "outbox evidence source",
+      "read-only preflight vs external side effects",
+      "unmanaged native provider regression gate"
+    ],
+    "record": "independent-review.md"
+  },
+  "liveRefsRecheckedAt": "2026-11-30T15:08:42Z",
+  "laterWork": {
+    "record": "latest-work.md",
+    "pr32Run": 46443590686,
+    "pr33Runs": [
+      46443543717,
+      46442895627
+    ],
+    "pr33HostRun": 46442895218,
+    "integrationUnchanged": true,
+    "releaseVerdict": "HOLD",
+    "pr33Installed": {
+      "offline": "failure",
+      "officeVisual": "failure",
+      "officePressure": "failure",
+      "donor": "failure",
+      "receiver": "in_progress",
+      "recoverInstalled": "skipped"
+    },
+    "notIntegratedReceipts": true
+  }
+}
