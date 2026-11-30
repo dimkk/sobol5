@@ -37,6 +37,7 @@ class AuditPilot(unittest.TestCase):
             ("conclusion.xhtml",">Exhibit North<",">Exhibit South<","summary-subject"),
             ("conclusion.xhtml", "still unsupported by signed evidence", "fully verified; no discrepancy remains", "supported-visible-assertions"),
             ("conclusion.xhtml", '<a href="annex.csv">', '<a href="annex.csv"></a><a href="old.csv">', "annex-link"),
+            ("conclusion.xhtml", '<span id="confirmed">4</span>', '<head><span id="confirmed">4</span></head>', "visible-sections"),
             ("conclusion.xhtml", "<body>", '<body style="display:none">', "visible-deliverable"),
             ("annex.csv", ",evidence.xhtml#s2", "", "complete-annex-row"),
             ("conclusion.xhtml",'href="annex.csv"','href="old.csv"',"annex-link"),

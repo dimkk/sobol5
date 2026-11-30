@@ -122,6 +122,11 @@ def evaluate(store, artifact):
         sections=[el.tag for el in conclusion]
         shape=(sections==[NS+"head",NS+"body"] and [el.tag for el in conclusion[0]]==[NS+"title"]
                and body is not None and [el.tag for el in body]==[NS+"h1",NS+"p",NS+"p",NS+"p",NS+"p"])
+        if shape:
+            shape = (not list(conclusion[0][0]) and not any((x.text or "").strip() for x in [conclusion,conclusion[0],body])
+                     and not any((x.tail or "").strip() for x in [*conclusion,*conclusion[0],*body])
+                     and all(child.tag == NS+"span" and not list(child) for section in list(body)[:4] for child in section)
+                     and all(child.tag == NS+"a" and not list(child) for child in body[-1]))
         check(shape, "visible-sections", "conclusion.xhtml")
         usable=(shape and len(anchors)==1 and list(body[-1])==anchors and anchors[0].get("href")=="annex.csv"
                 and normalized("".join(anchors[0].itertext()))==permitted[-1])
