@@ -1,0 +1,233 @@
+{
+  "schema": "sobol5.runtime-source-audit.v1",
+  "method": "git ls-tree -r: path + mode + type + object identity comparison; no generated installed dependencies included",
+  "subject": "279c8411c5fd767212f4037cd58cad04d28379d4",
+  "t3": "c16ad0ce179d46c0ae335e6547e81d1cc3522fda",
+  "upstreamTree": "fe329f16898c330f38fbcddb8a54fcb6cc0e105d",
+  "productTree": "f859a83b8663fd3871e18135bb3f66a51278e8a9",
+  "counts": {
+    "upstream": 33846,
+    "product": 34034,
+    "identical": 33811,
+    "added": 188,
+    "modified": 35,
+    "deleted": 0,
+    "gitlinks": 2,
+    "symlinks": 18
+  },
+  "lines": {
+    "modifiedUpstreamAdded": 608,
+    "modifiedUpstreamDeleted": 27,
+    "newFilesLines": 66805,
+    "note": "At 279c; includes historical changes predating PR23 and test/generated content; not a future minimal-patch size estimate"
+  },
+  "addedGroups": {
+    "apps/server/src/sobol": 117,
+    "sobolMigrations": 23,
+    "apps/web/src/office": 26,
+    "packages/contracts/src/sobol-office": 11,
+    "otherOwnFiles": 11
+  },
+  "copiedUnrelatedGroups": {
+    ".repos/alchemy-effect": 21119,
+    ".repos/effect": 3385,
+    "apps/marketing": 106,
+    "infra": 207,
+    "apps/mobile": 1984
+  },
+  "ordinaryNodeModulesTree": false,
+  "nodeModulesFixturePaths": 9,
+  "modified": [
+    {
+      "path": "apps/desktop/src/ipc/DesktopIpcHandlers.ts",
+      "classification": "C",
+      "proposedDisposition": "Регистрация sobolOrganization. Собственный desktop composition module. Для web Office не требуется; для Electron остаётся только registration seam."
+    },
+    {
+      "path": "apps/desktop/src/ipc/channels.ts",
+      "classification": "C",
+      "proposedDisposition": "Имя канала — собственный IPC contract, не изменение runtime алгоритма."
+    },
+    {
+      "path": "apps/desktop/src/preload.ts",
+      "classification": "C",
+      "proposedDisposition": "Sobol bridge — свой preload adapter с native isolation и IPC validation."
+    },
+    {
+      "path": "apps/server/src/mcp/McpHttpServer.test.ts",
+      "classification": "T",
+      "proposedDisposition": "Auth/read/revoke/resource subscription tests сохраняются и исполняются против настоящего native transport."
+    },
+    {
+      "path": "apps/server/src/mcp/McpHttpServer.ts",
+      "classification": "C/G/E",
+      "proposedDisposition": "Tools/resources регистрируются штатными layerMcpTransport/McpServer; вынести domain registrations. Raw-before-decode validation, protocol parameter и re-authorization notifications требуют отдельной проверки middleware/composition seam. Engineering proof отделить."
+    },
+    {
+      "path": "apps/server/src/mcp/McpInvocationContext.ts",
+      "classification": "C/E",
+      "proposedDisposition": "Именованное sobolOffice поле заменить Sobol Context service либо generic scoped metadata. Native caller/session/thread уже существуют. Ordinary route использует native credential id; extra proof относится к engineering profile."
+    },
+    {
+      "path": "apps/server/src/observability/RpcInstrumentation.ts",
+      "classification": "C",
+      "proposedDisposition": "Три Sobol RPC tags — своя metadata registration, не business logic T3."
+    },
+    {
+      "path": "apps/server/src/orchestration-v2/EffectOutbox.ts",
+      "classification": "G",
+      "proposedDisposition": "Три effect schemas и replay-safe classification. Generic namespaced registration в существующем outbox; каждая replay-safe декларация требует crash/idempotency proof."
+    },
+    {
+      "path": "apps/server/src/orchestration-v2/EffectWorker.ts",
+      "classification": "G",
+      "proposedDisposition": "Dispatch в OfficeActivationWorker. Handler registration в существующем worker. Отсутствующее расширение закрывает admission; второй scheduler не создаётся."
+    },
+    {
+      "path": "apps/server/src/orchestration-v2/EventSink.ts",
+      "classification": "G/E",
+      "proposedDisposition": "Admission/binding, semantic capture, usage settlement и outbox в одной native transaction. Generic transactional participant на том же SqlClient + корректная post-commit publication. A1 intent/context остаётся отдельным compatibility adapter."
+    },
+    {
+      "path": "apps/server/src/orchestration-v2/ProjectionMaintenance.test.ts",
+      "classification": "T",
+      "proposedDisposition": "Сохранение semantic history/receipt после native pruning/purge. Тест переносится с provenance."
+    },
+    {
+      "path": "apps/server/src/orchestration-v2/ProjectionMaintenance.ts",
+      "classification": "G",
+      "proposedDisposition": "Исключение aggregate_kind=sobol из pruning. Заменить generic retention class/pinning либо durable domain tables под тем же writer; не снимать защиту до эквивалентного proof."
+    },
+    {
+      "path": "apps/server/src/orchestration-v2/ProviderSessionManager.ts",
+      "classification": "G/C",
+      "proposedDisposition": "currentMcpCredential даёт id/fingerprint. Opaque trusted-binding accessor без raw secret; необходимость fingerprint сверх sessionId проверить раздельно по profiles."
+    },
+    {
+      "path": "apps/server/src/orchestration-v2/ProviderTurnStartService.ts",
+      "classification": "G/E",
+      "proposedDisposition": "Native binding/model evidence, A1 intent и portable context. Generic pre-dispatch data для transactional admission; s5/readTurnIntent/portablePrompt не должны стать универсальными runtime понятиями."
+    },
+    {
+      "path": "apps/server/src/orchestration-v2/runtimeLayer.ts",
+      "classification": "C",
+      "proposedDisposition": "Activation worker/outbox wiring переносится в собственный bootstrap через существующую Effect Layer composition. Один lifecycle и outbox."
+    },
+    {
+      "path": "apps/server/src/persistence/Migrations.ts",
+      "classification": "G",
+      "proposedDisposition": "23 domain migrations встроены в глобальную очередь. Namespaced migration metadata/runner под startup barrier. Уже выполненные IDs121–150 принимаются с проверкой schema/checksum, не перенумеровываются и не выполняются повторно."
+    },
+    {
+      "path": "apps/server/src/persistence/Sqlite.ts",
+      "classification": "G",
+      "proposedDisposition": "synchronous NORMAL→FULL усиливает durability. Нужна generic config с обязательным FULL в Sobol profile, если штатная опция не найдена. Возврат NORMAL без power-failure contract не разрешён."
+    },
+    {
+      "path": "apps/server/src/server.ts",
+      "classification": "C/E",
+      "proposedDisposition": "Sobol routes регистрируются собственным module на native HttpRouter/auth. A1 route — engineering profile."
+    },
+    {
+      "path": "apps/server/src/ws.ts",
+      "classification": "C",
+      "proposedDisposition": "Три Sobol handlers — собственный typed RPC group; transport и server-side authorization остаются native."
+    },
+    {
+      "path": "apps/web/src/components/settings/SettingsPanels.tsx",
+      "classification": "C",
+      "proposedDisposition": "Owner panel — Sobol UI package/slot. Готовый компонент сохраняется."
+    },
+    {
+      "path": "apps/web/src/components/sidebar/SidebarChrome.tsx",
+      "classification": "C",
+      "proposedDisposition": "Office navigation contribution. Это композиция UI, не требование runtime kernel."
+    },
+    {
+      "path": "apps/web/src/routeTree.gen.ts",
+      "classification": "C",
+      "proposedDisposition": "Generated route/types генерируются в composed UI build; не сопровождать ручную копию."
+    },
+    {
+      "path": "packages/client-runtime/src/rpc/client.ts",
+      "classification": "C",
+      "proposedDisposition": "Office subscription tag — own typed RPC group. Connection/reconnect/session ownership остаются native."
+    },
+    {
+      "path": "packages/contracts/package.json",
+      "classification": "C",
+      "proposedDisposition": "Sobol exports/test entrypoint переходят в versioned Sobol contracts package."
+    },
+    {
+      "path": "packages/contracts/src/clientRpcPermissions.ts",
+      "classification": "C/G",
+      "proposedDisposition": "Scopes read/operate должны объявляться собственными methods; при отсутствии metadata registration нужен generic seam. Server checks нельзя потерять при extraction."
+    },
+    {
+      "path": "packages/contracts/src/index.ts",
+      "classification": "C",
+      "proposedDisposition": "Sobol owner export — свой contracts package."
+    },
+    {
+      "path": "packages/contracts/src/ipc.ts",
+      "classification": "C",
+      "proposedDisposition": "Sobol desktop method type — свой adapter contract."
+    },
+    {
+      "path": "packages/contracts/src/rpc.ts",
+      "classification": "C",
+      "proposedDisposition": "Три RPC и schemas — свой typed group/registration. Canonical validation сохраняется: Schema.Unknown не является единственным достаточным валидатором."
+    },
+    {
+      "path": "packages/provider-opencode/src/server/OpenCodeRuntime.ts",
+      "classification": "G/C",
+      "proposedDisposition": "Не задавать конфликтующий server password при native OPENCODE_PASSWORD. Generic compatibility fix; подтвердить на точной матрице T3/OpenCode до включения."
+    },
+    {
+      "path": "packages/provider-opencode/src/server/OpenCodeServerOwner.ts",
+      "classification": "G/E",
+      "proposedDisposition": "Dynamic environmentForSpawn нужен engineering grants при respawn. Lifecycle seam может быть generic; необходимость для normal product отдельно доказывается."
+    },
+    {
+      "path": "packages/provider-opencode/src/server/driver.ts",
+      "classification": "G/C",
+      "proposedDisposition": "instanceId, configured env names, typed init error. Generic provider isolation/error behavior; upstream candidate."
+    },
+    {
+      "path": "packages/provider-opencode/src/server/v2/OpenCode2Server.test.ts",
+      "classification": "T",
+      "proposedDisposition": "Проверки изоляции ambient secrets и explicit environment сохраняются; отделить generic tests от engineering-only."
+    },
+    {
+      "path": "packages/provider-opencode/src/server/v2/OpenCode2Server.ts",
+      "classification": "G/E",
+      "proposedDisposition": "Env allowlist/explicit vars плюс engineering grant/owned-only restrictions. Generic sanitization кандидат upstream; restrictions не распространяются автоматически на все normal native instances."
+    },
+    {
+      "path": "packages/provider-opencode/src/server/v2/adapter.ts",
+      "classification": "E",
+      "proposedDisposition": "bindOfficeSession/специальная injection guarded profile. Ordinary product использует native MCP injection. Сохранить experiment; его наличие не доказывает per-request guard stock profile."
+    },
+    {
+      "path": "packages/shared/package.json",
+      "classification": "C/E",
+      "proposedDisposition": "Export sobolLaunchGrant переносится в собственный integration/engineering package."
+    }
+  ],
+  "drift": {
+    "upstreamMain": "801da69aafe4fbd6f99c25451e00376b4782440a",
+    "overlapFiles": 8,
+    "confirmedMergeConflicts": null,
+    "note": "Overlap means files changed upstream too, not confirmed conflicts"
+  },
+  "laterSnapshot": {
+    "sha": "bbafb822fcbd2756d78c68d291cc17a37b8d921e",
+    "productTree": "ea223c2649979b6127972d14a98e9ab84548e2be",
+    "changedPaths": [
+      ".github/workflows/h2-native-decisions.yml",
+      "platform/greenfield/candidate.lock.json",
+      "product/apps/server/src/sobol/officeProgram.test.ts"
+    ],
+    "runtimeBehaviorChanged": false
+  }
+}
