@@ -262,6 +262,8 @@ def exercise_resources(origin, native_mcp, scope, ids, issue_grant, revoke_grant
             "families": sorted(descs), "missingFamilies": missing, "allSeven": not missing,
             "grantCommitSeq": granted["commitSeq"], "writeCommitSeq": receipt["commitSeq"],
             "revokeCommitSeq": revoked["commitSeq"], "changedFamilies": sorted(k for k, d in descs.items() if address(d) in observed),
+            "honoredLiveFamilies": sorted(descs), "honoredHistoricalFamilies": sorted(fixed),
+            "unchangedLiveFamilies": sorted(k for k,d in descs.items() if address(d) not in observed),
             "foreignScopeDenied": sorted(descs), "historicalUrisWithoutFalseUpdates": len(fixed),
             "revokedReadDenied": len(expected), "revokedSubscriptionsHonored": 0,
             "concurrentOverLimitRejected": len(expected) * 2 > 16,

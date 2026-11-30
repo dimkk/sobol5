@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Replay an installed scoped-resource or stock-provider probe on an isolated receiver."""
 import argparse
+import contextlib
 import json
+import sqlite3
 from pathlib import Path
 import traceback
 from uuid import uuid4
@@ -28,14 +30,19 @@ def main():
     try:
         if digest(args.archive) != args.runtime_sha256:
             raise ValueError("archive digest differs from the independent producer receipt")
-        with launch(args.kit, args.generation, args.provider) as session:
+        # Keep the actual registered deterministic endpoint active even for a read-only probe.
+        with launch(args.kit, args.generation, True) as session:
             origin, bootstrap, session_id, mcp, db, _, standard_turn, count, witness = session
             mcp.initialize()
-            observed = count()
+            def attempts():
+                with contextlib.closing(sqlite3.connect(db.as_uri() + "?mode=ro",uri=True)) as reader:
+                    return reader.execute("SELECT (SELECT COUNT(*) FROM sobol_model_attempts),"
+                                          "(SELECT COUNT(*) FROM orchestration_v2_projection_run_attempts)").fetchone()
+            observed, initial_attempts = count(), attempts()
             scope, resources = exercise_seeded_resources(args, origin, bootstrap, session_id, mcp)
-            if count() != observed:
-                raise AssertionError("the resource control plane issued model inference")
-            proof["verified"].append({**resources, "extraModelRequests": 0})
+            if count() != observed or attempts() != initial_attempts:
+                raise AssertionError("the resource control plane created a model request or native attempt")
+            proof["verified"].append({**resources, "extraModelRequests": 0, "extraNativeAttempts": 0})
             if args.provider:
                 ordinary = standard_turn()
                 proof["verified"].append({"phase": "ordinary-native-T3-provider", **ordinary})
