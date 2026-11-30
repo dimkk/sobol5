@@ -1,0 +1,114 @@
+name: Native Office burst comparison
+on:
+  push:
+    branches: [qualification/office-observer-comparison]
+permissions: {contents: read, actions: read}
+env:
+  SOBOL_EXPORT_OFFLINE: '1'
+jobs:
+  native:
+    outputs:
+      runtime_sha: ${{ steps.offline-test.outputs.runtime_sha }}
+      generation: ${{ steps.offline-test.outputs.generation }}
+      extractor_sha: ${{ steps.offline-test.outputs.extractor_sha }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Prepare the owner settings browser qualification
+        id: owner_ui_tools
+        continue-on-error: true
+        run: |
+          deps="$RUNNER_TEMP/sobol-owner-ui-tools"
+          mkdir -p "$deps"
+          cp platform/greenfield/qualification/owner-ui/package*.json "$deps/"
+          npm ci --prefix "$deps" --no-audit --no-fund
+          browser=$(command -v google-chrome || command -v chromium || true)
+          if [[ -z "$browser" ]]; then "$deps/node_modules/.bin/playwright" install chromium; fi
+          echo "SOBOL_OWNER_UI_DEPS=$deps" >> "$GITHUB_ENV"
+          echo "SOBOL_OWNER_UI_BROWSER=$browser" >> "$GITHUB_ENV"
+      - name: Reproduce the candidate from a clean checkout
+        env:
+          SOBOL_QUALIFICATION_EXPORT_DIR: ${{ runner.temp }}/sobol-a1/organization-checkpoint
+        run: bash platform/greenfield/ops/demo.sh "$RUNNER_TEMP/sobol-a1"
+      - name: Read completed setup prerequisites
+        if: ${{ !cancelled() }}
+        id: prerequisites
+        run: |
+          root="$RUNNER_TEMP/sobol-a1"
+          if [[ -f "$root/build-inventory/build-inputs.cdx.json" && -f "$root/native-a1.json" ]]; then
+            echo "qualified_build=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Install the complete pinned engineering runtime and start both programs offline
+        id: offline-test
+        if: ${{ !cancelled() && steps.prerequisites.outputs.qualified_build == 'true' }}
+        run: bash platform/greenfield/ops/recovery/qualify_install.sh "$RUNNER_TEMP/sobol-a1" "$RUNNER_TEMP/sobol-a1/offline-install.json"
+      - name: Deliver the qualified engineering runtime
+        if: ${{ !cancelled() && env.SOBOL_EXPORT_OFFLINE == '1' && steps.offline-test.outputs.runtime_sha != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: engineering-runtime-linux-x64
+          path: ${{ runner.temp }}/offline-runtime/
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
+  compare:
+    needs: native
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 3c4d03d2cd7127cb4ca68fd61c57fb101d7f9149
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: '15397442241'
+          run-id: 46454831809
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/baseline
+          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: engineering-runtime-linux-x64
+          path: ${{ runner.temp }}/change
+      - name: Install both normal deliveries under their actual generation/extractor pins
+        env:
+          NEW_TAR: ${{ needs.native.outputs.runtime_sha }}
+          NEW_GENERATION: ${{ needs.native.outputs.generation }}
+          NEW_EXTRACTOR: ${{ needs.native.outputs.extractor_sha }}
+        run: |
+          set -euo pipefail
+          tmp="$RUNNER_TEMP"
+          src=platform/greenfield/qualification/handoff2
+          mkdir -p "$tmp/stage" "$tmp/driver" "$tmp/results"
+          bash "$src/stage_receiver.sh" "$tmp/stage"
+          cp "$src/fixtures/organization.fixture.v1.json" "$tmp/stage/"
+          cp platform/greenfield/qualification/owner-ui/{package.json,package-lock.json} "$tmp/driver/"
+          npm ci --prefix "$tmp/driver" --no-fund --no-audit --ignore-scripts
+          echo "df9fab57b7f8ac7641b691ebb0dcc4899d7cf820951b08ce10c7b931b2672c29  $tmp/baseline/extract_kit.py" | sha256sum -c -
+          echo "$NEW_EXTRACTOR  $tmp/change/extract_kit.py" | sha256sum -c -
+          python3 -I "$tmp/baseline/extract_kit.py" extract "$tmp/baseline/sobol-engineering-linux-x64.tar.gz" 59f7729ca8b8d253837a217fcc601dbba001f1181939d9d6ee886310740c8015 "$tmp/kit-before"
+          python3 -I "$tmp/change/extract_kit.py" extract "$tmp/change/sobol-engineering-linux-x64.tar.gz" "$NEW_TAR" "$tmp/kit-after"
+          cp "$tmp/change/delivery.json" "$tmp/results/changed-delivery.json"
+          cp "$tmp/baseline/delivery.json" "$tmp/results/original-delivery.json"
+          for mode in before after replay-before; do
+            if [[ "$mode" == after ]]; then
+              kit=after; source="$GITHUB_SHA"; generation="$NEW_GENERATION"; tree=a2ab78b331253de35c35537383f17ca4152878d3
+            else
+              kit=before; source=10a3b9b3f0e401ea8000680b245389da206618ef; generation=9eb3ce1cdbed4725cbde268484427e62b0e320f823360169cb0d08aa4eda95b5; tree=7c08abe932ef1ceab2b9fbc327700ec4653e8b27
+            fi
+            python3 -B recovery/h2-office-load/run.py --staged "$tmp/stage" --source-root "$(realpath "$src")" \
+              --kit "$tmp/kit-$kit" --driver "$tmp/driver" --chrome "$(command -v google-chrome)" --output "$tmp/results/$mode" \
+              --generation "$generation" --source "$source" --tree "$tree"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: actual-installed-office-comparison
+          path: ${{ runner.temp }}/results/
+          if-no-files-found: error
