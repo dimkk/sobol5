@@ -223,19 +223,24 @@ def terminal_channels(args,origin,secret,scope,cut,selected,surface,mcp,name,dat
         revision=selected["readPoint"]["branchRevision"]
         events=db.execute("""SELECT e.rev,e.kind,e.subject,e.value,v.body FROM sobol_org_events e LEFT JOIN sobol_org_versions v
             ON e.kind='put' AND v.digest=e.value WHERE e.branch=? AND e.rev<=? ORDER BY e.rev""",(scope["branchId"],revision)).fetchall()
+    def b64(value):
+        return base64.urlsafe_b64encode(value).decode().rstrip("=")
+    def native_id(k):
+        return "s5."+b64(bytes.fromhex(branch[0]))+"."+b64(k.encode()) if k is not None else None
     by_key={}
+    births=[]
     for ordinal,(rev,kind,subject,digest,body) in enumerate(events,1):
         if rev!=ordinal: raise AssertionError("native historical revision gap")
         if kind=="put":
             entity=json.loads(body)
             if entity["key"]!=subject or hashlib.sha256(body.encode()).hexdigest()!=digest:
                 raise AssertionError("native entity body differs from committed digest")
+            if subject not in by_key:
+                births.append({"revision":rev,"id":native_id(subject),"key":subject,"originId":entity["origin"],
+                    "kind":entity["kind"],"parentId":native_id(entity["parent"]),"body":body,"bodySha256":digest})
             by_key[subject]=entity
-    b64=lambda b:base64.urlsafe_b64encode(b).decode().rstrip("=")
-    def native_id(k):
-        return "s5."+b64(bytes.fromhex(branch[0]))+"."+b64(k.encode()) if k is not None else None
     native={native_id(k):[v["origin"],v["kind"],native_id(v["parent"])] for k,v in by_key.items()}
     if len(events)!=revision or {e["id"]:[e["originId"],e["kind"],e["parentId"]] for e in fixed["entities"]}!=native:
         raise AssertionError("three physical views differ from the original SQLite entity, origin or parent")
     record=next(x for x in reversed(args.verified) if x.get("phase")=="E2E-01.S20")
-    record.update({"organization":fixed,"apiPages":api,"mcpPages":protocol,"office":office,"nativeEntities":native})
+    record.update({"organization":fixed,"apiPages":api,"mcpPages":protocol,"office":office,"nativeEntities":native,"nativeBirths":births})
