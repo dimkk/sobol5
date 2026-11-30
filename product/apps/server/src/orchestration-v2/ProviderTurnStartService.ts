@@ -2517,8 +2517,7 @@ export const layer: Layer.Layer<
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
-          const startInput = { ...(noteContinuation ? promptedInput : turnInput),
-            ...(runningWrite.sobolPhysicalGrant ? { sobolPhysicalGrant: runningWrite.sobolPhysicalGrant } : {}) };
+          const startInput = noteContinuation ? promptedInput : turnInput;
           const { resume: _resume, ...contextInput } = startInput;
           const { message: resumeMessage, resume: _resumeIntent, ...resumeInput } = startInput;
           const missedAttachments =
@@ -2627,6 +2626,7 @@ export const layer: Layer.Layer<
           error: ProviderAdapter.ProviderAdapterV2Error,
         ) {
           if (
+            runningWrite.sobolPhysicalGrant !== undefined ||
             resumeFellBack ||
             !nativeSessionLoadFailed(error) ||
             outcomeUnknown(error) ||
@@ -2736,6 +2736,9 @@ export const layer: Layer.Layer<
         appThread: projection.thread,
         providerSessionId,
         session: deliverySession,
+        ...(runningWrite.sobolPhysicalGrant === undefined
+          ? {}
+          : { sobolPhysicalGrant: runningWrite.sobolPhysicalGrant }),
         run: runningRun,
         rootNode: runningRootNode,
         checkpointScope,

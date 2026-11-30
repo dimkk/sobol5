@@ -2959,6 +2959,21 @@ effectIt.effect("leaves delegated children to their own runs when the parent sta
   }),
 );
 
+effectIt.effect("passes an issued physical grant into a fresh root run without a context handoff", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({ text: "Continue", failReadsAfterRunning: true });
+    const write = harness.writeIfRunCurrent.getMockImplementation()!;
+    const grant = { bearer: "synthetic-unit-fixture", workOrderId: "work-fixture", generation: 4 };
+    harness.writeIfRunCurrent.mockImplementation((input) =>
+      write(input).pipe(Effect.map((result) =>
+        result.committed && input.ordinaryNativeTurn ? { ...result, sobolPhysicalGrant: grant } : result)),
+    );
+    yield* harness.start;
+    expect(harness.startRootRun).toHaveBeenCalledOnce();
+    expect(harness.startRootRun.mock.calls[0]![0].sobolPhysicalGrant).toBe(grant);
+  }),
+);
+
 effectIt.effect("does not start another turn when abandoned-turn cleanup fails", () =>
   Effect.gen(function* () {
     const harness = makeLocalCommandHarness({

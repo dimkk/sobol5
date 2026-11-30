@@ -917,7 +917,7 @@ it.effect("rechecks run ownership immediately before calling the provider", () =
   }).pipe(Effect.provide(layerRunExecutionTest)),
 );
 
-it.effect("passes the thread's MCP app context to the provider under a safe key", () =>
+it.effect("passes private physical admission and safe MCP app context to the provider independently", () =>
   Effect.gen(function* () {
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const started = yield* Deferred.make<ProviderAdapter.ProviderAdapterV2TurnInput>();
@@ -930,7 +930,9 @@ it.effect("passes the thread's MCP app context to the provider under a safe key"
         Deferred.succeed(started, input),
     } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
 
+    const grant = { bearer: "synthetic-unit-fixture", workOrderId: "work-fixture", generation: 4 };
     yield* runExecution.startRootRun({
+      sobolPhysicalGrant: grant,
       commandId: CommandId.make("command:run-execution-app-context"),
       appThread: rootAppThread(threadId),
       providerSessionId: ProviderSessionId.make("session:run-execution-app-context"),
@@ -966,6 +968,8 @@ it.effect("passes the thread's MCP app context to the provider under a safe key"
     });
 
     const input = yield* Deferred.await(started);
+    assert.strictEqual(input.sobolPhysicalGrant, grant);
+    assert.isFalse(JSON.stringify(input.appContext).includes(grant.bearer));
     assert.deepEqual(input.appContext, [
       {
         key: "mcp_app_turn-item_provider_codex_native-item_call-1",
