@@ -1,3 +1,5 @@
+import {managedPlanInput} from "./officeNativePlan.ts";
+import {canonicalPlan} from "./planFormat.ts";
 import {managedWitness,independentReviewIdentity} from "./officeReviewerIdentity.ts";
 import {randomUUID} from "node:crypto";
 import {canonical as graphJson,historicalOrgGraph,instanceId,recordManagedReviewDecision,type Graph,type OrgRow} from "./orgTime.ts";
@@ -39,6 +41,32 @@ export function managedCriterion(g:Graph,criterion:Entity,oid:string):boolean{
 const installed=function*():Program<boolean>{
   return !!(yield* rows("SELECT 1 FROM sqlite_schema WHERE name='sobol_control_native_orders'")).length;
 };
+export function* producerPlan(g:Graph,order:Entity,job:OrgRow,pl:unknown){
+  if(yield* managedPlanInput(job)){
+    const [version]=yield* rows(`SELECT * FROM sobol_control_plan_versions WHERE thread=? AND order_id=? ORDER BY revision DESC LIMIT 1`,
+      String(job.thread),String(job.order_id));
+    if(!version)return invalid("No plan was written by the actual managed producer.");
+    const [seen]=yield* rows(`SELECT 1 FROM sobol_control_native_plan_posts p
+      JOIN sobol_control_plan_snapshots s ON s.thread=p.thread AND s.context=p.context
+      JOIN sobol_control_native_physical a ON a.attempt=p.attempt
+      JOIN sobol_control_charges c ON c.attempt=a.attempt
+      WHERE p.thread=? AND s.revision=? AND s.digest=? AND a.work_order_id=? AND c.settlement IS NOT NULL LIMIT 1`,
+      String(job.thread),Number(version.revision),String(version.digest),String(job.order_id));
+    const node=g.nodes.get(String(version.graph_key)), body=String(version.body);
+    const native=JSON.parse(node?.text??"null");
+    if(!seen || node?.kind!=="plan" || node.parent!==order.key || node.state!=="committed" ||
+       native?.orderOrigin!==order.origin || native.revision!==version.revision || native.sha256!==version.digest ||
+       canonicalPlan(native.plan)!==body || shaBytes(body)!==version.digest)
+      return invalid("The producer's plan lacks a matching settled physical request or retained graph version.");
+    return {revision:Number(version.revision),steps:JSON.parse(body).steps as unknown[],digest:"sha256:"+version.digest};
+  }
+  if(!isRecord(pl)||!Number.isSafeInteger(pl.revision)||!Array.isArray(pl.steps)||!pl.steps.length||pl.digest!=="sha256:"+hash({steps:pl.steps}))
+    return invalid("The issued T3 prompt has no immutable plan version.");
+  const plan=[...g.nodes.values()].find(e=>e.kind==="plan"&&e.parent===order.key&&fields(e).version===pl.revision&&
+    graphJson(fields(e).steps)===graphJson(pl.steps));
+  if(!plan)return invalid("The issued plan is outside the producer's retained graph.");
+  return {revision:Number(pl.revision),steps:pl.steps as unknown[],digest:String(pl.digest)};
+}
 function* sourceContext(g:Graph,order:Entity,item:Entity,criterion:Entity,job:OrgRow){
   if(item.kind!=="artifact"||work(g,item).key!==order.key||!orderCriterion(g,order,criterion)||item.state==="input"||fields(item).role==="input")
     return invalid("The managed source is outside the issuer's produced result and criteria.");
@@ -52,11 +80,7 @@ function* sourceContext(g:Graph,order:Entity,item:Entity,criterion:Entity,job:Or
     c.id!==instanceId(g.namespace,criterion.key)||c.revision!==draft.criteriaRef.revision||c.digest!==draft.criteriaRef.digest||
     !c.draft||!draft.draft||graphJson(c.draft)!==graphJson(draft.draft)||c.digest!=="sha256:"+hash(c.draft))
     return invalid("Issued T3 criteria no longer match the immutable review request.");
-  if(!isRecord(pl)||!Number.isSafeInteger(pl.revision)||!Array.isArray(pl.steps)||!pl.steps.length||pl.digest!=="sha256:"+hash({steps:pl.steps}))
-    return invalid("The issued T3 prompt has no immutable plan version.");
-  const plan=[...g.nodes.values()].find(e=>e.kind==="plan"&&e.parent===order.key&&fields(e).version===pl.revision&&
-    graphJson(fields(e).steps)===graphJson(pl.steps));
-  if(!plan)return invalid("The issued plan is outside the producer's retained graph.");
+  const plan=yield* producerPlan(g,order,job,pl);
   if(!isRecord(input)||typeof input.path!=="string"||typeof input.oid!=="string"||typeof input.digest!=="string")
     return invalid("Choose one admitted immutable input for independent review.");
   const [imports]=yield* rows(`SELECT response FROM sobol_control_input_imports WHERE json_extract(response,'$.workOrderId')=?
@@ -66,7 +90,7 @@ function* sourceContext(g:Graph,order:Entity,item:Entity,criterion:Entity,job:Or
     return invalid("Designated input differs from the installation owner's retained import.");
   return {producerWorkOrderId:String(job.order_id),artifact:{id:instanceId(g.namespace,item.key),oid:resultOid,
     digest:reviewObject(resultOid,12*1024*1024,true).digest,name:String(result.path)},criteria:{id:String(c.id),revision:Number(c.revision),digest:String(c.digest),body:graphJson(c.draft)},
-    input:{path:input.path,oid:input.oid,digest:input.digest},plan:{revision:Number(pl.revision),steps:pl.steps as unknown[],digest:String(pl.digest)}};
+    input:{path:input.path,oid:input.oid,digest:input.digest},plan};
 }
 export function* officeReviewerContext(g:Graph,orderKey:string){
   const reviewer=g.nodes.get(orderKey);

@@ -1098,6 +1098,15 @@ function* approve(
   yield* unique("approvals", saved.digest, canonical(binding));
   return { ...saved, decisionMode: mode };
 }
+export function* recordManagedPlan(g:Graph,order:string,generation:number,revision:number,sha256:string,plan:unknown) {
+  const producer=g.nodes.get(order);
+  if(!producer?.origin || producer.kind!=="order")fail("invalid managed plan producer");
+  const key="n."+digest([g.branch,order,"native-plan",[generation,revision]]).slice(0,38);
+  if(g.nodes.has(key))fail("immutable managed plan revision");
+  return yield* save(g,{key,kind:"plan",parent:order,links:[],refs:[],state:"committed",
+    text:canonical({generation,revision,orderOrigin:producer.origin,sha256,plan})});
+}
+
 /** Trusted stock T3 admission already verified all four pinned Git objects against the issued tuple. */
 export function* recordManagedReviewDecision(g:Graph,cmd:{order:string;result:string;criteria:string;key:string;criteriaOid:string;inputOid:string;receiptOid:string},
   verdict:string,receiptDigest:string){

@@ -29,4 +29,6 @@ jobs:
           mkdir -p product/node_modules/@t3tools
           ln -s ../../packages/contracts product/node_modules/@t3tools/contracts
           ln -s ../../packages/shared product/node_modules/@t3tools/shared
+          npm install --prefix "$RUNNER_TEMP/native-office-deps" --no-audit --no-fund effect@4.1.6
+          ln -s "$RUNNER_TEMP/native-office-deps/node_modules/effect" product/node_modules/effect
           node --test product/apps/server/src/sobol/officeProgram.test.ts
