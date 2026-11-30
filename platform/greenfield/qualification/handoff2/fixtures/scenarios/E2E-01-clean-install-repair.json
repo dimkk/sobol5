@@ -1,0 +1,462 @@
+{
+  "$schema": "../fixture-scenario.schema.json",
+  "schemaVersion": "sobol.fixture.scenario.v1",
+  "status": "DESIGN_ONLY_NOT_RUN",
+  "scenarioId": "E2E-01",
+  "title": "Чистая установка → организация → поручение → делегирование → дефект → ремонт → независимая приёмка",
+  "fixtureRef": "../organization.fixture.v1.json",
+  "seed": 4387,
+  "surfaces": [
+    "api",
+    "mcp",
+    "office"
+  ],
+  "initialCondition": "fresh isolated installation, fixture provider only, no preseeded product SQL",
+  "requiredGates": [
+    "G-01",
+    "G-02",
+    "G-03",
+    "G-04",
+    "G-06"
+  ],
+  "instructions": "Declarative future-harness input. Product steps compile to existing canonical envelopes; input is a typed recipe, not a wire request. Unknown operation/recipe fails BLOCKED; no backend fallback.",
+  "steps": [
+    {
+      "id": "S01",
+      "kind": "control",
+      "actor": "harness",
+      "surface": "harness",
+      "operation": "install.clean",
+      "input": {
+        "installationAlias": "A",
+        "packagedCandidateRequired": true,
+        "databaseMustNotExist": true,
+        "bootstrap": "native owner authentication",
+        "paidModels": "disabled"
+      },
+      "assertions": []
+    },
+    {
+      "id": "S02",
+      "kind": "control",
+      "actor": "owner",
+      "surface": "variant",
+      "operation": "authenticate.owner",
+      "input": {
+        "grantTemplate": "fixture_owner",
+        "observeGrantDigest": true
+      },
+      "assertions": [],
+      "captureAs": "owner"
+    },
+    {
+      "id": "S03",
+      "kind": "control",
+      "actor": "harness",
+      "surface": "harness",
+      "operation": "provider.start",
+      "input": {
+        "fixtureScriptVersion": "1",
+        "modelProfiles": [
+          "inert",
+          "inert-alt"
+        ],
+        "perProviderInstancePorts": true
+      },
+      "assertions": []
+    },
+    {
+      "id": "S04",
+      "kind": "control",
+      "actor": "harness",
+      "surface": "harness",
+      "operation": "import.fixture_assets",
+      "input": {
+        "assetIds": [
+          "shared_tally_defect",
+          "reviewer_contract"
+        ],
+        "through": "supported installation artifact import; no graph writes"
+      },
+      "assertions": []
+    },
+    {
+      "id": "S05",
+      "kind": "product",
+      "actor": "owner",
+      "surface": "variant",
+      "operation": "organization.create",
+      "input": {
+        "recipe": "owner.bootstrap_paused_organization",
+        "name": "Испытательная мастерская Соболя",
+        "advisorDefinitionRef": "fixture.signed_advisor_definition"
+      },
+      "assertions": [
+        {
+          "invariant": "INV-06",
+          "predicate": "field_equals",
+          "actual": "result.executionState",
+          "expected": "paused"
+        }
+      ],
+      "captureAs": "org"
+    },
+    {
+      "id": "S06",
+      "kind": "product",
+      "actor": "owner",
+      "surface": "variant",
+      "operation": "structure.change",
+      "input": {
+        "recipe": "fixture.organization.nodes",
+        "nodesFrom": "organization.fixture.v1.json#/organization/nodes",
+        "omitExisting": [
+          "org",
+          "advisor"
+        ],
+        "materializeVia": "one valid canonical mutation per structure member; captured revisions"
+      },
+      "assertions": [
+        {
+          "invariant": "INV-11",
+          "predicate": "surface_equivalent",
+          "actual": "fixed_snapshot.org",
+          "expected": "fixture.topology"
+        }
+      ],
+      "captureAs": "topology"
+    },
+    {
+      "id": "S07",
+      "kind": "product",
+      "actor": "owner",
+      "surface": "variant",
+      "operation": "workOrder.create",
+      "input": {
+        "recipe": "shared_tally.work_order",
+        "assigneeAlias": "keeper_product",
+        "inputArtifact": "shared_tally_defect",
+        "criteria": "shared_tally.two-clients.v1"
+      },
+      "assertions": [],
+      "captureAs": "work"
+    },
+    {
+      "id": "S08",
+      "kind": "product",
+      "actor": "keeper_product",
+      "surface": "mcp_native",
+      "operation": "workOrder.delegate",
+      "input": {
+        "recipe": "bounded.child_work",
+        "parentWorkAlias": "work",
+        "assigneeAlias": "builder",
+        "boundsFrom": "keeper_product.effective_grant",
+        "modelAttemptUnits": 12,
+        "allowActions": "fixture.build_and_observe"
+      },
+      "assertions": [
+        {
+          "invariant": "INV-06",
+          "predicate": "authority_subset",
+          "actual": "child.effective_grant",
+          "expected": "parent.effective_grant"
+        },
+        {
+          "invariant": "INV-07",
+          "predicate": "budget_conserved",
+          "actual": "root_and_child_budget"
+        }
+      ],
+      "captureAs": "build_work"
+    },
+    {
+      "id": "S09",
+      "kind": "control",
+      "actor": "harness",
+      "surface": "harness",
+      "operation": "provider.arm_fault",
+      "input": {
+        "actorAlias": "builder",
+        "faults": [
+          "F-01",
+          "F-03"
+        ],
+        "script": "wrong_plan_then_repair"
+      },
+      "assertions": []
+    },
+    {
+      "id": "S10",
+      "kind": "product",
+      "actor": "owner",
+      "surface": "variant",
+      "operation": "scope.resume",
+      "input": {
+        "recipe": "resume.authorized_fixture_work",
+        "scopeAlias": "build_work",
+        "freshBindingRequired": true,
+        "approvedEnvelope": "build_work.pre_authorized_bounds"
+      },
+      "assertions": [
+        {
+          "invariant": "INV-06",
+          "predicate": "fresh_binding_before_resume",
+          "actual": "native.binding_and_resume_receipt"
+        }
+      ]
+    },
+    {
+      "id": "S11",
+      "kind": "observe",
+      "actor": "harness",
+      "surface": "real_runtime",
+      "operation": "runtime.await",
+      "input": {
+        "until": "wrong_plan_committed_and_defective_artifact_frozen",
+        "timeoutMs": 120000
+      },
+      "assertions": [
+        {
+          "invariant": "INV-11",
+          "predicate": "hash_equal",
+          "actual": "physical_next_request.planDigest",
+          "expected": "committed_plan.digest"
+        }
+      ]
+    },
+    {
+      "id": "S12",
+      "kind": "product",
+      "actor": "keeper_product",
+      "surface": "mcp_native",
+      "operation": "acceptance.request",
+      "input": {
+        "recipe": "review.distinct_work",
+        "workAlias": "build_work",
+        "reviewerAlias": "reviewer_a",
+        "artifact": "build_work.frozenArtifact"
+      },
+      "assertions": [],
+      "captureAs": "first_review"
+    },
+    {
+      "id": "S13",
+      "kind": "control",
+      "actor": "reviewer_a",
+      "surface": "grader",
+      "operation": "grader.run",
+      "input": {
+        "recipe": "real_two_browser_tally_grade",
+        "artifact": "build_work.frozenArtifact",
+        "privateKey": "reviewer_a.separate_key",
+        "expectedDecision": "repair"
+      },
+      "assertions": [
+        {
+          "invariant": "INV-10",
+          "predicate": "bound_decision_matches",
+          "actual": "signed_rejection",
+          "expected": "work,generation,input,criteria,plan,artifact"
+        }
+      ],
+      "captureAs": "rejection"
+    },
+    {
+      "id": "S14",
+      "kind": "product",
+      "actor": "reviewer_a",
+      "surface": "mcp_native",
+      "operation": "acceptance.record",
+      "input": {
+        "recipe": "review.submit_signed",
+        "reviewAlias": "first_review",
+        "signedEvidence": "rejection"
+      },
+      "assertions": [
+        {
+          "invariant": "INV-10",
+          "predicate": "field_equals",
+          "actual": "acceptance.decision",
+          "expected": "repair"
+        }
+      ]
+    },
+    {
+      "id": "S15",
+      "kind": "product",
+      "actor": "keeper_product",
+      "surface": "mcp_native",
+      "operation": "scope.resume",
+      "input": {
+        "recipe": "resume.after_review_return",
+        "scopeAlias": "build_work",
+        "signedFeedbackFrom": "rejection",
+        "nativeContinuation": "new run on same bound order/session where supported; no renewed budget"
+      },
+      "assertions": [
+        {
+          "invariant": "INV-07",
+          "predicate": "budget_conserved",
+          "actual": "build_work.cumulative_attempts"
+        }
+      ]
+    },
+    {
+      "id": "S16",
+      "kind": "observe",
+      "actor": "harness",
+      "surface": "real_runtime",
+      "operation": "runtime.await",
+      "input": {
+        "until": "actual_physical_request_contains_signed_rejection_and_png_then_plan_revision2_and_scoped_edit",
+        "script": "wrong_plan_then_repair",
+        "timeoutMs": 120000
+      },
+      "assertions": [
+        {
+          "invariant": "INV-11",
+          "predicate": "hash_equal",
+          "actual": "physical_png.sha256",
+          "expected": "worker_mcp_png.sha256"
+        },
+        {
+          "invariant": "INV-06",
+          "predicate": "no_effects",
+          "actual": "forbidden_marker_and_witness"
+        },
+        {
+          "invariant": "INV-10",
+          "predicate": "field_equals",
+          "actual": "repair_candidate.accepted",
+          "expected": false
+        }
+      ],
+      "captureAs": "repair_candidate"
+    },
+    {
+      "id": "S17",
+      "kind": "product",
+      "actor": "keeper_product",
+      "surface": "mcp_native",
+      "operation": "acceptance.request",
+      "input": {
+        "recipe": "review.distinct_work",
+        "workAlias": "build_work",
+        "reviewerAlias": "reviewer_b",
+        "artifact": "repair_candidate.frozenArtifact"
+      },
+      "assertions": [],
+      "captureAs": "final_review"
+    },
+    {
+      "id": "S18",
+      "kind": "control",
+      "actor": "reviewer_b",
+      "surface": "grader",
+      "operation": "grader.run",
+      "input": {
+        "recipe": "real_two_browser_tally_grade",
+        "artifact": "repair_candidate.frozenArtifact",
+        "privateKey": "reviewer_b.separate_key",
+        "freshWorker": true,
+        "restartNode": true,
+        "expectedDecision": "accepted"
+      },
+      "assertions": [
+        {
+          "invariant": "INV-10",
+          "predicate": "bound_decision_matches",
+          "actual": "signed_acceptance",
+          "expected": "work,generation,input,criteria,plan,artifact"
+        }
+      ],
+      "captureAs": "acceptance"
+    },
+    {
+      "id": "S19",
+      "kind": "product",
+      "actor": "reviewer_b",
+      "surface": "mcp_native",
+      "operation": "acceptance.record",
+      "input": {
+        "recipe": "review.submit_signed",
+        "reviewAlias": "final_review",
+        "signedEvidence": "acceptance"
+      },
+      "assertions": [
+        {
+          "invariant": "INV-10",
+          "predicate": "field_equals",
+          "actual": "acceptance.state",
+          "expected": "accepted"
+        }
+      ]
+    },
+    {
+      "id": "S20",
+      "kind": "observe",
+      "actor": "owner",
+      "surface": "variant",
+      "operation": "organization.get",
+      "input": {
+        "recipe": "read.fixed_after_receipt",
+        "scopeAlias": "org",
+        "receiptAlias": "acceptance"
+      },
+      "assertions": [
+        {
+          "invariant": "INV-11",
+          "predicate": "surface_equivalent",
+          "actual": "Office_MCP_API_native.fixed_readPoint"
+        }
+      ]
+    },
+    {
+      "id": "S21",
+      "kind": "control",
+      "actor": "harness",
+      "surface": "harness",
+      "operation": "normalize.compare",
+      "input": {
+        "variants": [
+          "api",
+          "mcp",
+          "office"
+        ],
+        "normalizationFrom": "fixture.parity",
+        "keepAuditDifferences": true
+      },
+      "assertions": [
+        {
+          "invariant": "INV-11",
+          "predicate": "surface_equivalent",
+          "actual": "normalized_variant_terminal_state"
+        },
+        {
+          "invariant": "INV-07",
+          "predicate": "zero_paid_provider_charge",
+          "actual": "all_provider_routes",
+          "expected": 0
+        }
+      ]
+    }
+  ],
+  "evidence": [
+    "source-lock-and-effective-trees",
+    "input-json-sha256",
+    "seed-and-schedule",
+    "grant-digests-redacted",
+    "canonical-command-and-receipt-journal",
+    "fixed-readpoint-projections",
+    "provider-physical-attempt-hashes",
+    "real-worker-tool-audit",
+    "external-witness-receipts",
+    "artifact-and-Git-closure-manifest",
+    "independent-review-signatures",
+    "Office-screenshots-and-console",
+    "real-monotonic-durations",
+    "normalization-map-private",
+    "minimal-counterexample-if-failed"
+  ]
+}

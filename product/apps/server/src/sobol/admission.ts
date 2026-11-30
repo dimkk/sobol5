@@ -17,6 +17,21 @@ import { activeModel, execute, retainNativeFacts } from "./orgRuntime.ts";
 import { handlePlan, shellPlanReady } from "./plan.ts";
 import { handleModelAdmission } from "./modelAdmission.ts";
 
+/** Check immutable enrollment history inside the same writer transaction as native dispatch. */
+export const assertOrdinaryNativeTurn = (sql: SqlClient.SqlClient, turn: SobolTurn) =>
+  Effect.gen(function* () {
+    const [enrollment] = yield* sql`
+      SELECT 1 FROM orchestration_events
+      WHERE aggregate_kind='sobol' AND event_type='sobol.order.bound' AND (
+        json_extract(payload_json, '$.record.thread_id')=${turn.threadId}
+        OR json_extract(payload_json, '$.record.run_id')=${turn.runId}
+        OR json_extract(payload_json, '$.record.provider_thread_id')=${turn.providerThreadId}
+        OR (json_extract(payload_json, '$.record.provider_instance_id')=${turn.providerInstanceId}
+          AND json_extract(payload_json, '$.record.native_session_id')=${turn.sessionID})
+      ) LIMIT 1`;
+    if (enrollment) return yield* Effect.fail("missing_sobol_intent");
+  });
+
 /** EventSink calls this in the same transaction as the native run-start projections. */
 export const bindTurn = (
   sql: SqlClient.SqlClient,

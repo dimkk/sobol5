@@ -1,0 +1,67 @@
+name: H2 installed receiver controls
+on:
+  pull_request:
+    paths:
+      - 'platform/greenfield/qualification/handoff2/installed.py'
+      - 'platform/greenfield/qualification/handoff2/native_mcp.py'
+      - 'platform/greenfield/qualification/handoff2/office_mcp_scenario.py'
+      - 'platform/greenfield/qualification/handoff2/installed_office.mjs'
+      - '.github/workflows/h2-receiver-controls.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  previous-generation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Download receiver scripts and preserved pre-Handoff generation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          directory="$RUNNER_TEMP/pre-h2"
+          mkdir -m 700 "$directory"
+          mkdir -m 700 "$directory/verifier"
+          for file in installed.py native_mcp.py office_mcp_scenario.py installed_office.mjs; do
+            gh api -H 'Accept: application/vnd.github.raw+json' \
+              "repos/$GITHUB_REPOSITORY/contents/platform/greenfield/qualification/handoff2/$file?ref=$GITHUB_SHA" \
+              > "$directory/verifier/$file"
+          done
+          python3 -m py_compile "$directory"/verifier/*.py
+          node --check "$directory/verifier/installed_office.mjs"
+          gh release download engineering-offline-46420133150-f0730436a504 --repo "$GITHUB_REPOSITORY" \
+            --pattern 'sobol-engineering-linux-x64.tar.gz' --pattern extract_kit.py --dir "$directory"
+      - name: Verify independent digest and exercise the supplied client and service offline
+        env:
+          GENERATION: d6ec77392b8ee73dac5e2097610039dac73188ad17ee07f97f20274a1c2bd837
+          RUNTIME_SHA: 70da0e38f5058ab86d3ac3c45d2d27c4e0ba851b5d5d088519538a80a23aa7e8
+        run: |
+          set -euo pipefail
+          driver="$RUNNER_TEMP/pre-h2/verifier/installed.py"
+          cd "$RUNNER_TEMP/pre-h2"
+          echo 'cdbd8939538cf37f121a549cfba41855af537f4f64cbc39941c09f770bd9f4aa  extract_kit.py' | sha256sum --check --strict
+          python3 -I extract_kit.py extract sobol-engineering-linux-x64.tar.gz "$RUNTIME_SHA" "$PWD/kit"
+          sudo unshare --net -- bash -euc '
+            ip link set lo up
+            sudo -u "$1" -- python3 -B "$2" --kit "$3/kit" \
+              --archive "$3/sobol-engineering-linux-x64.tar.gz" --runtime-sha256 "$4" \
+              --generation "$5" --historical-control --output "$3/control.json"
+            if sudo -u "$1" -- python3 -B "$2" --kit "$3/kit" \
+                --archive "$3/sobol-engineering-linux-x64.tar.gz" --runtime-sha256 "$4" \
+                --generation "$5" --output "$3/rejected.json"; then
+              echo "Positive installed probe accepted the previous generation" >&2
+              exit 1
+            fi
+          ' _ "$(id -un)" "$driver" "$PWD" "$RUNTIME_SHA" "$GENERATION"
+          jq -e --arg sha "$RUNTIME_SHA" --arg gen "$GENERATION" \
+            '.disposition == "hold" and .runtimeSha256 == $sha and .generation == $gen and
+             .errorType == "AssertionError" and (.reason | startswith("installed catalog is missing"))' rejected.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: h2-previous-generation-native-control
+          path: |
+            ${{ runner.temp }}/pre-h2/control.json
+            ${{ runner.temp }}/pre-h2/rejected.json
+          if-no-files-found: error

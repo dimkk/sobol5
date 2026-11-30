@@ -390,6 +390,7 @@ export const OpenCodeDriver: ProviderDriver<
     );
     const openCode2Server = yield* OpenCode2Server.make({
       instanceId,
+      configuredEnvNames: environment?.filter(item => typeof item.value === "string").map(item => item.name) ?? [],
       binaryPath: effectiveConfig.binaryPath,
       serverUrl: effectiveConfig.serverUrl,
       serverPassword: effectiveConfig.serverPassword,

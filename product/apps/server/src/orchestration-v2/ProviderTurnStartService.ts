@@ -77,7 +77,7 @@ import { isProviderCommand, outputInstructions } from "./runOutput.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { readProviderIntent } from "../sobol/intent.ts";
+import { readTurnIntent } from "../sobol/intent.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import {
@@ -2247,9 +2247,9 @@ export const layer: Layer.Layer<
         budget,
       } = handoffContext;
       const retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
-      const sobolIntent = yield* Effect.try(() => readProviderIntent(run.providerInstanceId));
+      const sobolIntent = yield* Effect.try(() => readTurnIntent(run.providerInstanceId));
       const carriesPendingContext =
-        sobolIntent.workOrderId.startsWith("s5.") ||
+        sobolIntent?.workOrderId.startsWith("s5.") ||
         effectiveHandoffs.length > 0 ||
         retryHandoff.handoffs.length > 0 ||
         retryHandoff.attachments.length > 0 ||
@@ -2410,21 +2410,19 @@ export const layer: Layer.Layer<
           payload: runningRootNode,
         },
       ];
+      const nativeTurn = {
+        model: run.modelSelection.model,
+        threadId: projection.thread.id,
+        runId: run.id,
+        attemptId: attempt.id,
+        providerInstanceId: run.providerInstanceId,
+        providerThreadId: runningProviderThread.id,
+        driver: session.driver,
+        sessionID: runningProviderThread.nativeThreadRef?.strength === "strong"
+          ? runningProviderThread.nativeThreadRef.nativeId ?? null : null,
+      };
       const runningWrite = yield* eventSink.writeIfRunCurrent({
-        sobolBinding: {
-          intent: sobolIntent,
-          turn: {
-            model: run.modelSelection.model,
-            threadId: projection.thread.id,
-            runId: run.id,
-            attemptId: attempt.id,
-            providerInstanceId: run.providerInstanceId,
-            providerThreadId: runningProviderThread.id,
-            driver: session.driver,
-            sessionID: runningProviderThread.nativeThreadRef?.strength === "strong"
-              ? runningProviderThread.nativeThreadRef.nativeId ?? null : null,
-          },
-        },
+        ...(sobolIntent ? { sobolBinding: { intent: sobolIntent, turn: nativeTurn } } : { ordinaryNativeTurn: nativeTurn }),
         threadId: projection.thread.id,
         runId: run.id,
         activeAttemptId: attempt.id,

@@ -8,6 +8,9 @@ work=$(mktemp -d /tmp/s5kit-XXXXXXXX)
 store=$(mktemp -d /tmp/s5oc-XXXXXXXX)
 user="sobol-recv-${work##*-}"; user=${user,,}; created=0
 cleanup() {
+  if sudo test -s "$work/home/office-mcp.json"; then
+    sudo cat "$work/home/office-mcp.json" > "$(dirname "$output")/installed-office-mcp.json"
+  fi
   podman unshare rm -rf -- "$store"
   if (( created )); then sudo userdel "$user"; fi
   sudo rm -rf -- "$work"
@@ -19,6 +22,15 @@ bootstrap=$(dirname "$runtime")/extract_kit.py
 [[ $(sha256sum "$bootstrap" | cut -d" " -f1) == "$expected_extractor" ]]
 cmp -- "$bootstrap" "$tools/offline_bundle.py"
 install -m 444 "$bootstrap" "$work/extract.py"
+# The receiver owns its driver and oracle. They stay outside the artifact.
+verifier="$work/independent"
+install -d -m 755 "$verifier" "$verifier/driver"
+install -m 444 "$tools/../../qualification/handoff2/"{installed.py,native_mcp.py,office_mcp_scenario.py,installed_office.mjs} "$verifier/"
+install -m 444 "$tools/../../qualification/owner-ui/"{package.json,package-lock.json} "$verifier/driver/"
+npm ci --prefix "$verifier/driver" --ignore-scripts --no-fund --no-audit
+install -m 444 "$tools/../../qualification/handoff2/contracts/mcp-tool-catalog.v1.json" "$verifier/catalog.json"
+chromium=$(command -v google-chrome || command -v chromium)
+test -x "$chromium"
 sudo useradd --no-create-home --home-dir "$work/home" --user-group "$user"; created=1
 mkdir -m 700 "$work/home"; chmod 711 "$work"; sudo chown "$user:$user" "$work/home"
 chmod 444 "$work/runtime.tar.gz"
@@ -32,8 +44,11 @@ sudo unshare --mount --net -- bash -euc '
       cd "$HOME/kit"
       python3 -I platform/greenfield/ops/recovery/verify_toolkit.py generation --expect "$3"
       python3 -B platform/greenfield/ops/recovery/runtime_generation.py health generation --expect "$3" --owner-tools "$HOME/kit/platform/greenfield/ops/organization" > "$HOME/health.json"
-    '\'' _ "$1" "$3" "$4"
-' _ "$work" "$user" "$expected_tar" "$generation"
+      python3 -B "$1/independent/installed.py" --kit "$HOME/kit" --archive "$1/runtime.tar.gz" \
+        --runtime-sha256 "$2" --generation "$3" --chromium "$4" --playwright-root "$1/independent/driver" \
+        --catalog "$1/independent/catalog.json" --output "$HOME/office-mcp.json"
+    '\'' _ "$1" "$3" "$4" "$5"
+' _ "$work" "$user" "$expected_tar" "$generation" "$chromium"
 # A different rootless store is selected explicitly for this physical receiving host.
 # The Actions user has configured subordinate UIDs for rootless Podman. Use the
 # delivered operator code, copied out of the private health user's verified kit.
@@ -54,6 +69,7 @@ if(!dom.includes("sobol-delivered"))throw Error("restored Chromium DOM unavailab
 ' > "$work/browser.txt"
 sudo cat "$work/home/extracted.json" > "$work/extracted.json"
 sudo cat "$work/home/health.json" > "$work/health.json"
+sudo cat "$work/home/office-mcp.json" > "$work/office-mcp.json"
 python3 - "$work" "$archive" "$output" <<'PY'
 import json,sys
 from pathlib import Path
@@ -67,6 +83,6 @@ assert health["health"]["newNativeFactRetained"] is True and health["health"]["m
 with output.open("x") as destination:
     json.dump({"format":"sobol.second-linux-host-install.v1","verdict":"pass","checkoutBuilt":False,
         "runtimeTarBytes":(w/"runtime.tar.gz").stat().st_size,"ociTarBytes":archive.stat().st_size,
-        "runtime":extracted,"health":health,"worker":oci,"workerNode":(w/"browser.txt").read_text().strip(),
+        "nativeOfficeMcp":get("office-mcp.json"),"runtime":extracted,"health":health,"worker":oci,"workerNode":(w/"browser.txt").read_text().strip(),
         "independentRootlessChromiumDom":True},destination,sort_keys=True,indent=2)
 PY

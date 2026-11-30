@@ -503,6 +503,7 @@ import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
 
 export const WS_METHODS = {
+  sobolOfficeObserve: "sobol.officeObserve",
   sobolOfficeQuery: "sobol.officeQuery",
   sobolOfficeCommand: "sobol.officeCommand",
   projectsListEntries: "projects.listEntries",
@@ -2578,6 +2579,21 @@ const officeRpc = {
 };
 
 export const WsRpcGroup = RpcGroup.make(
+  Rpc.make(WS_METHODS.sobolOfficeObserve, {
+    payload: Schema.Struct({
+      scope: Schema.Struct({
+        organizationId: Schema.String, branchId: Schema.String,
+        rootId: Schema.NullOr(Schema.String), extent: Schema.Literals(["self", "subtree"]),
+      }),
+      afterCommitSeq: Schema.Int,
+      serverEpoch: Schema.optionalKey(Schema.String),
+      bindingEpoch: Schema.optionalKey(Schema.Int),
+      grantEpoch: Schema.optionalKey(Schema.Int),
+    }),
+    success: Schema.Unknown,
+    error: Schema.String,
+    stream: true,
+  }),
   Rpc.make(WS_METHODS.sobolOfficeQuery, officeRpc),
   Rpc.make(WS_METHODS.sobolOfficeCommand, officeRpc),
   WsIssuesListRpc,

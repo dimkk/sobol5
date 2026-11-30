@@ -10,9 +10,6 @@ export const validFixtureUrl = (url: unknown, approved: string): url is string =
   typeof url === "string" &&
   url === approved &&
   /^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}\/v1\/chat\/completions$/.test(url);
-export const fixtureModel = "inert";
-export const localModel = "qwen3-vl-2b-instruct-q4km";
-export const localRepairModel = "qwen3-vl-4b-instruct-q4km";
-export const pricingProfile = (model: string) => model === localModel || model === localRepairModel ? "local-open-weight-v1" : "local-inert-v1";
-export const supportedFixtureModel = (value: unknown): value is "inert" | "inert-alt" | typeof localModel | typeof localRepairModel =>
-  value === fixtureModel || value === "inert-alt" || value === localModel || value === localRepairModel;
+
+// Historical migration consumers import the v1 profile from this module.
+export { fixtureModel, localModel, localRepairModel, pricingProfile, supportedFixtureModel } from "./legacyEngineeringSelection.ts";

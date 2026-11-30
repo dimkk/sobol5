@@ -210,13 +210,17 @@ const app=JSON.parse(fs.readFileSync(process.argv[2]));console.log(JSON.stringif
         (gen / "bin").mkdir(mode=0o700)
         shutil.copyfile(node, gen / NODE)
         (gen / NODE).chmod(0o500)
-        relative_link(gen / "components" / components.OC, gen / "bin/opencode")
+        if "productProfile" in lock["sources"]["opencode"]:
+            relative_link(gen / "components" / components.NATIVE_OC, gen / "bin/opencode")
+            relative_link(gen / "components" / components.OC, gen / "bin/opencode-fixture")
+        else:
+            relative_link(gen / "components" / components.OC, gen / "bin/opencode")
         modules = stage_modules(source, gen, names)
         copy_attestation(demo, gen, package, lock)
         toolkit = gen / "tools"
         toolkit.mkdir(mode=0o700)
         for filename in ("runtime_generation.py", "runtime_health.py", "component_stage.py", "recovery.py",
-                         "runtime_switch.py", "runtime_upgrade_drill.py"):
+                         "runtime_switch.py", "runtime_upgrade_drill.py", "native_inference.py"):
             shutil.copyfile(Path(__file__).resolve().parent / filename, toolkit / filename)
             (toolkit / filename).chmod(0o400)
         record = {"schema": SCHEMA, "node": expected_node, "componentAnchor": anchor, "modules": modules,

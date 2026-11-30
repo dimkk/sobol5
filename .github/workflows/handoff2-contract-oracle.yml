@@ -1,0 +1,27 @@
+name: Handoff 2 frozen contract oracle
+on:
+  push:
+    branches: [work/h2-contract-oracle]
+  pull_request:
+    paths:
+      - 'platform/greenfield/qualification/handoff2/contracts/**'
+permissions:
+  contents: read
+jobs:
+  design-oracle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Exercise frozen inputs, outputs, rejected envelopes, resource protocols and golden intent digests
+        run: |
+          python3 -m venv "$RUNNER_TEMP/oracle"
+          "$RUNNER_TEMP/oracle/bin/pip" install 'jsonschema[format]==4.25.1'
+          "$RUNNER_TEMP/oracle/bin/python" platform/greenfield/qualification/handoff2/contracts/validate_contracts.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: frozen-handoff-contract-oracle
+          path: platform/greenfield/qualification/handoff2/contracts/validation-report.json
+          if-no-files-found: error

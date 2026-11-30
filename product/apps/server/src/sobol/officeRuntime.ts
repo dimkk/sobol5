@@ -1,3 +1,11 @@
+import {notifyOfficeCommit} from "./officeSignal.ts";
+import {sobolOperation} from "@t3tools/contracts/sobol-office";
+export {officeObserve,type OfficeObserveInput} from "./officeObserve.ts";
+import * as Effect from "effect/Effect";
+import {officeClosurePlan, verifyOfficeRoots} from "./officeBranches.ts";
+import * as Context from "effect/Context";
+import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
+import { nativeSelectionCatalog } from "./nativeModelSelection.ts";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SobolOperation } from "@t3tools/contracts/sobol-office";
 import { execute } from "./orgRuntime.ts";
@@ -6,5 +14,18 @@ import type { OfficeCaller } from "./officeAuthority.ts";
 
 export type { OfficeCaller };
 export function officeRequest(sql:SqlClient.SqlClient, caller:OfficeCaller, operation:SobolOperation, input:unknown) {
-  return sql.withTransaction(execute(sql, officeProgram(caller, operation, input)));
+  const response = Effect.gen(function* () {
+    const providers = operation === "capabilities.get" || operation === "branch.configure"
+      ? yield* Effect.withFiber(fiber => Context.getOrUndefined(fiber.context, ProviderRegistry)?.getProviders ?? Effect.succeed([]))
+      : [];
+    let verified: ReadonlySet<string> = new Set();
+    if (operation === "checkpoint.create" || operation === "branch.fork") {
+      const refs = yield* sql.withTransaction(execute(sql, officeClosurePlan(caller, operation, input))).pipe(
+        Effect.catch(() => Effect.succeed([])),
+      );
+      verified = yield* Effect.tryPromise(() => verifyOfficeRoots(refs));
+    }
+    return yield* sql.withTransaction(execute(sql, officeProgram(caller, operation, input, nativeSelectionCatalog(providers), verified)));
+  });
+  return sobolOperation(operation)?.kind === 'mutation' ? response.pipe(Effect.tap(() => Effect.sync(notifyOfficeCommit))) : response;
 }

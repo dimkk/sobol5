@@ -9,7 +9,7 @@ import tempfile
 
 from assemble import assemble
 from assess import assess, canonical, require, sha
-from component_stage import OC, PACKAGE, T3, read_evidence, source_evidence
+from component_stage import OC, NATIVE_OC, PACKAGE, T3, read_evidence, source_evidence
 
 
 def exercise(demo, receipt):
@@ -38,8 +38,9 @@ def exercise(demo, receipt):
         # Independently eligible reviewers supply their own keys and signatures.
         subprocess.run(["openssl","genpkey","-algorithm","ED25519","-out",root/"producer.key"],check=True)
         subprocess.run(["openssl","pkey","-in",root/"producer.key","-pubout","-out",root/"producer.pub"],check=True)
+        product_exe = NATIVE_OC if NATIVE_OC in components["qualifiedOutputs"] else OC
         inputs = {"candidateLock":pinned["candidate.lock.json"],"buildInventory":pinned["build-output.sha256"],
-                  "buildInputsSBOM":pinned["build-inputs.cdx.json"],"t3Executable":source/T3,"openCodeExecutable":source/OC,
+                  "buildInputsSBOM":pinned["build-inputs.cdx.json"],"t3Executable":source/T3,"openCodeExecutable":source/product_exe,
                   "config":pinned["worker-image.lock.json"],"reducer":source/"t3/apps/server/src/sobol/orgTime.ts",
                   "modelAndPermissions":pinned["native-a1.json"],"sourceCheckpoint":root/"point.json","migrationScope":root/"scope.json",
                   "runtimeClosure":demo/"runtime-closure.json"}
@@ -51,7 +52,7 @@ def exercise(demo, receipt):
         require(tested["verdict"]=="pass", "missing qualified offline runtime")
         subject = json.loads((root/"bundle/subject.json").read_bytes())
         require(tested["closure"]["anchor"]==subject["inputs"]["runtimeClosure"],"installed generation differs from dossier")
-        for name, key in ((T3,"t3Executable"),(OC,"openCodeExecutable")):
+        for name, key in ((T3,"t3Executable"),(product_exe,"openCodeExecutable")):
             require(components["qualifiedOutputs"][name]==subject["inputs"][key], "dossier and native executable differ")
         trust = canonical({"format":"sobol.release-trust/v1","reviewers":{}})
         (root/"trust.json").write_bytes(trust)

@@ -23,7 +23,8 @@ import {
   delegationProgram,
   recognizedDelegation,
 } from "./delegation.ts";
-import { fixtureModel, localModel, localRepairModel, supportedFixtureModel } from "./fixturePolicyV1.ts";
+import { matchesNativeGrant } from "./nativeModelSelection.ts";
+import { fixtureModel, legacyEngineeringSelection } from "./legacyEngineeringSelection.ts";
 
 // All reads and writes use the connection already owned by the native T3 transaction.
 export function execute<A>(
@@ -110,25 +111,26 @@ export function activeModel(
   },
 ) {
   return Effect.gen(function* () {
-    const optedIn = process.env.SOBOL_LOCAL_MODEL === localModel;
     if (!order.startsWith("s5.")) {
-      if (nativeSelection === "sobol-local/" + localRepairModel
-          && process.env.SOBOL_LOCAL_MODEL === localRepairModel
-          && process.env.SOBOL_SCOPED_LINE_EDIT === "1"
-          && process.env.SOBOL_ORG_GRANTS_DIR === undefined) return localRepairModel;
-      if (optedIn && nativeSelection === "sobol-local/" + localModel) return localModel;
-      return fixtureModel;
+      return legacyEngineeringSelection(fixtureModel, nativeSelection, false)!;
     }
     const gate = yield* execute(sql, orgAdmissionProgram(order));
-    const model = gate.model ?? fixtureModel;
-    if (
-      !gate.tracked ||
-      !gate.allowed ||
-      !supportedFixtureModel(model) ||
-      model === localRepairModel || (model === localModel && !optedIn) ||
-      nativeSelection !== (model === localModel ? "sobol-local/" : "sobol-fixture/") + model
-    )
+    const configured = gate.model ?? fixtureModel;
+    if (!gate.tracked || !gate.allowed)
       return yield* Effect.fail("organization_execution_fenced");
+    const grant = worker ? yield* Effect.try(() => providerGrant(worker.providerInstanceId)) : undefined;
+    let model: string;
+    if (configured.startsWith("t3.")) {
+      if (!worker || !nativeSelection || !grant ||
+          !matchesNativeGrant(configured, { instanceId: worker.providerInstanceId, model: nativeSelection },
+            { instanceId: String(grant.intent.providerInstanceId), model: grant.provider + "/" + grant.model }))
+        return yield* Effect.fail("organization_execution_fenced");
+      model = grant.model;
+    } else {
+      const legacy = legacyEngineeringSelection(configured, nativeSelection, true);
+      if (!legacy) return yield* Effect.fail("organization_execution_fenced");
+      model = legacy;
+    }
     if (
       !gate.branch ||
       !gate.key ||
@@ -136,9 +138,6 @@ export function activeModel(
     )
       return yield* Effect.fail("delegation_authority_fenced");
     if (worker) {
-      const grant = yield* Effect.try(() =>
-        providerGrant(worker.providerInstanceId),
-      );
       if (
         grant &&
         (grant.order !== order ||
@@ -230,15 +229,16 @@ export function portablePrompt(sql: SqlClient.SqlClient, intent: SobolIntent) {
     if (!member.tracked || !member.allowed)
       return yield* Effect.fail("organization_execution_fenced");
     if (!member.branch || !member.key) return yield* Effect.fail("invalid_organization_context");
+    const strategy = member.strategy ? { strategy: member.strategy } : {};
     const provider = yield* Effect.try(() => providerGrant(intent.providerInstanceId));
     const home = yield* execute(sql, orderHome(member.branch, member.key, order, member.model ?? fixtureModel,
       intent.providerInstanceId, intent.generation, provider?.homeDelivery));
     if (home?.format === "sobol.detached-order-context.v1") {
-      return JSON.stringify({schema:"sobol.portable-context.v1",workOrderId:order,detached:home});
+      return JSON.stringify({schema:"sobol.portable-context.v1",workOrderId:order,...strategy,detached:home});
     }
     if (home) {
       return "Reviewed home materials and outstanding duties for the assigned order.\n" +
-        JSON.stringify({schema:"sobol.portable-context.v1",workOrderId:order,home});
+        JSON.stringify({schema:"sobol.portable-context.v1",workOrderId:order,...strategy,home});
     }
     const view = yield* execute(
       sql,
@@ -273,6 +273,7 @@ export function portablePrompt(sql: SqlClient.SqlClient, intent: SobolIntent) {
       branch: member.branch,
       workOrderId: order,
       revision: view.at,
+      ...strategy,
       entities: entries,
     });
     if (Buffer.byteLength(envelope) > 64 * 1024)

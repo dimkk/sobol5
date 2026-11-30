@@ -27,7 +27,7 @@ cp "$source_root/source-receipt.json" "$output_dir/"
 (
   cd "$source_root"
   find t3/apps/server/dist -type f -print0 | sort -z | xargs -0 sha256sum
-  sha256sum opencode/packages/cli/dist/cli-linux-x64/bin/opencode
+  sha256sum opencode/packages/cli/dist/cli-linux-x64/bin/opencode opencode-native/cli-linux-x64/bin/opencode
 ) > "$output_dir/build-output.sha256"
 # This inventory includes installed build dependencies. The worker's OS/browser
 # filesystem is a separately pinned OCI image and is outside this directory scan.

@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sobol:fixture:campaign:design-v1",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "schemaVersion": {
+      "const": "sobol.fixture.generated.v1"
+    },
+    "status": {
+      "const": "DESIGN_ONLY_NOT_RUN"
+    },
+    "campaignId": {
+      "const": "GEN-ORG-01"
+    },
+    "fixtureRef": {
+      "type": "string"
+    },
+    "generator": {
+      "type": "object"
+    },
+    "clocks": {
+      "type": "object"
+    },
+    "oracles": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "shrinking": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "$schema",
+    "schemaVersion",
+    "status",
+    "campaignId",
+    "fixtureRef",
+    "generator",
+    "clocks",
+    "oracles",
+    "shrinking"
+  ],
+  "additionalProperties": false
+}

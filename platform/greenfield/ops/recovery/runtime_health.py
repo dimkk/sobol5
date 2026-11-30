@@ -9,6 +9,7 @@ from pathlib import Path
 import secrets
 import signal
 import socket
+import stat
 import sqlite3
 import subprocess
 import sys
@@ -28,7 +29,7 @@ def port():
         return s.getsockname()[1]
 
 
-def config(root, state, opencode=None):
+def config(root, state, opencode=None, *, engineering=True):
     state.mkdir(mode=0o700, exist_ok=True)
     require(not state.is_symlink() and state.stat().st_uid == os.getuid() and state.stat().st_mode & 0o077 == 0,
             "service state must be a private owned directory")
@@ -45,24 +46,36 @@ def config(root, state, opencode=None):
     require(not artifacts.is_symlink() and artifacts.is_dir() and artifacts.stat().st_uid == os.getuid() and
             artifacts.stat().st_mode & 0o077 == 0 and (artifacts / "HEAD").is_file(), "invalid engineering Git store")
     settings = userdata / "settings.json"
+    bundled = root / "bin/opencode"
+    if engineering and (root / "bin/opencode-fixture").is_file():
+        bundled = root / "bin/opencode-fixture"
     body = canonical({"providerInstances": {"opencode": {"driver":"opencode", "enabled":True,
-                      "config":{"binaryPath":str(opencode or root / "bin/opencode")}}}})
+                      "config":{"binaryPath":str(opencode or bundled)}}}})
     try:
         fd = os.open(settings, os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_WRONLY, 0o600)
     except FileExistsError:
-        require(not settings.is_symlink() and settings.read_bytes() == body,
-                "existing T3 settings differ; use an isolated engineering state")
+        # Product settings belong to the native T3 settings service. Preserve its
+        # provider instances and credential references across service restarts.
+        info = settings.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid(), "invalid native T3 settings")
+        if engineering:
+            require(settings.read_bytes() == body, "existing T3 settings differ; use an isolated engineering state")
     else:
         with os.fdopen(fd,"wb") as out:
             out.write(body)
-    return home, workspace, {
-        "HOME":str(state), "PATH":str(root / "bin")+os.pathsep+os.defpath,
+    env = {
+        "HOME":str(state), "PATH":str(root / "bin")+os.pathsep+(os.defpath if engineering else os.environ.get("PATH", os.defpath)),
         "XDG_CONFIG_HOME":str(state / ".config"), "XDG_DATA_HOME":str(state / ".local/share"),
         "XDG_CACHE_HOME":str(state / ".cache"), "XDG_STATE_HOME":str(state / ".local/state"),
         "SOBOL_ORG_GIT_DIR":str(artifacts), "LANG":"C.UTF-8", "CI":"1", "T3CODE_HOME":str(home), "NO_PROXY":"127.0.0.1,localhost",
-        "OPENCODE_DISABLE_MODELS_FETCH":"1", "OPENCODE_DISABLE_AUTOUPDATE":"1", "OPENCODE_DISABLE_FFF":"1",
-        "OPENCODE_CONFIG_CONTENT":json.dumps({"automations":False,"share":"disabled","update":"disable",
-            "policies":[{"action":"provider.use","resource":"*","effect":"deny"}]})}
+    }
+    if engineering:
+        env.update({
+            "OPENCODE_DISABLE_MODELS_FETCH":"1", "OPENCODE_DISABLE_AUTOUPDATE":"1", "OPENCODE_DISABLE_FFF":"1",
+            "OPENCODE_CONFIG_CONTENT":json.dumps({"automations":False,"share":"disabled","update":"disable",
+                "policies":[{"action":"provider.use","resource":"*","effect":"deny"}]}),
+        })
+    return home, workspace, env
 
 
 def t3_args(root, home, project, listen):
@@ -71,7 +84,7 @@ def t3_args(root, home, project, listen):
 
 
 def serve(root, state, listen, opencode=None, bootstrap_fd=None):
-    home, project, env = config(root, state, opencode)
+    home, project, env = config(root, state, opencode, engineering=False)
     argv = t3_args(root, home, project, listen)
     if bootstrap_fd is not None:
         require(bootstrap_fd > 2, "invalid bootstrap descriptor")
@@ -302,6 +315,12 @@ def _fresh_drill(root, owner_tools=None):
         owner = check_owner_tools(owner_tools,f"http://127.0.0.1:{t3port}",answer["access_token"],state) if owner_tools else None
         lock = json.loads((root / "components/evidence/candidate.lock.json").read_bytes())
         web = check_office_assets(root, t3port) if lock["sources"]["t3"].get("workspacePath") else None
-        return {"officeAssetDigests":web, "deliveredOwnerCommands":owner,"t3Authenticated":True,"sobolTables":sorted(required),"openCodeServerInfo":info["version"],
+        native = None
+        if "productProfile" in lock["sources"]["opencode"]:
+            from native_inference import verify
+            native = verify(root / "bin/opencode")
+            claim = json.loads((root / "components/evidence/native-opencode.json").read_bytes())
+            require(native["executableSha256"] == claim["executableSha256"], "installed native OpenCode differs from qualified output")
+        return {"nativeOpenCodeInference":native, "officeAssetDigests":web, "deliveredOwnerCommands":owner,"t3Authenticated":True,"sobolTables":sorted(required),"openCodeServerInfo":info["version"],
                 "newNativeFactRetained":retained_fact,
                 "modelAttempts":0,"sourceCheckoutRequired":False}

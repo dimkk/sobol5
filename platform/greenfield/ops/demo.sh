@@ -84,9 +84,10 @@ PY
 t3="$source_dir/t3"
 oc="$source_dir/opencode"
 run_stage install-t3 in_dir "$t3" pnpm --filter 't3...' --filter '@t3tools/web...' install --frozen-lockfile --reporter=append-only
+run_stage build-native-opencode python3 "$ops/build-native-opencode.py" "$source_dir" "$package/candidate.lock.json" "$output/native-opencode.json"
 run_stage install-opencode in_dir "$oc" bun install --frozen-lockfile
 if [[ $mode == full ]]; then
-  run_stage test-binding in_dir "$t3" node --test apps/server/src/sobol/admission.test.ts apps/server/src/sobol/semanticHistory.test.ts apps/server/src/sobol/plan.test.ts apps/server/src/sobol/orgRuntime.test.ts apps/server/src/sobol/orgRestoreObjects.test.ts apps/server/src/sobol/providerGrant.test.ts apps/server/src/sobol/delegation.test.ts apps/server/src/sobol/visibleTranscript.test.ts apps/server/src/sobol/scopedLineEdit.test.ts
+  run_stage test-binding in_dir "$t3" node --test apps/server/src/sobol/admission.test.ts apps/server/src/sobol/semanticHistory.test.ts apps/server/src/sobol/plan.test.ts apps/server/src/sobol/orgRuntime.test.ts apps/server/src/sobol/orgRestoreObjects.test.ts apps/server/src/sobol/providerGrant.test.ts apps/server/src/sobol/delegation.test.ts apps/server/src/sobol/visibleTranscript.test.ts apps/server/src/sobol/scopedLineEdit.test.ts apps/server/src/sobol/orgTime.test.ts apps/server/src/sobol/officeProgram.test.ts apps/server/src/sobol/officeBranches.test.ts apps/server/src/sobol/officeBranches.native.test.ts
   run_stage history-pruning in_dir "$t3" pnpm --filter t3 exec vp test run --config ../../vite.config.ts src/orchestration-v2/ProjectionMaintenance.test.ts -t 'retains Sobol history'
   run_stage test-model-admission in_dir "$t3" pnpm --filter t3 exec vp test run --config ../../vite.config.ts src/sobol/modelAdmission.test.ts
   run_stage test-signed-review in_dir "$t3" env SOBOL_TEST_REVIEW_OPENCODE="$oc" node --test apps/server/src/sobol/review.test.ts

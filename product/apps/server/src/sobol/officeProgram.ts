@@ -1,13 +1,29 @@
+import { configureOfficeBranch, type ModelCatalog } from "./officeModels.ts";
+import {editOffice,editOperations} from "./officeEdits.ts";
+import {publishNative} from "./officeNativeHistory.ts";
 import {createHash,randomUUID} from "node:crypto";
 import {parseSobolInput,parseSobolOutput,canonicalSobolIntent,sobolOperation,type SobolOperation,type SobolInput} from "@t3tools/contracts/sobol-office";
 import {authorOfficeDraft,canonical,historicalOrgGraph,instanceId,orgProgram,type Graph,type OrgRow} from "./orgTime.ts";
 import {identify,authorize,hash,rows,contains,keyOf,fail,OfficeFault,type OfficeCaller,type Actor,type Scope,type Program} from "./officeAuthority.ts";
+import {createOfficePoint,forkOfficePoint} from "./officeBranches.ts";
 import {officeRead,available,type ReadInput} from "./officeRead.ts";
 
 const schemaVersion="sobol.office-mcp.v1";
 type Expected={policyRevision:number;branchRevision:number;activationGeneration:number};
 type Intent={scope?:Scope;requestId:string;expected:Partial<Expected>&{policyRevision:number};args:unknown};
-type Change={scope:Scope;rev:number;kind:string;id:string;key:string|null;digest:string|null;event:string;phase:"paused"|null};
+export type Change={scope:Scope;rev:number;kind:string;id:string;key:string|null;digest:string|null;event:string;phase:"paused"|null;relatedScope?:{branch:string;rev:number;generation:number;subject?:string|null}};
+function classified(error:unknown):OfficeFault|null {
+  if(error instanceof OfficeFault)return error;
+  if(!(error instanceof Error))return null;
+  switch(error.message) {
+    case "scope paused":case "nested scope paused":return new OfficeFault("PAUSED","The selected organizational scope is paused.");
+    case "stale target revision":return new OfficeFault("STALE_REVISION","Branch revision changed.");
+    case "cyclic hierarchy":case "missing parent":case "invalid new office draft":return new OfficeFault("INVALID_ARGUMENT","Invalid organization structure.");
+    case "unsupported office definition":return new OfficeFault("UNSUPPORTED_CAPABILITY","Native evidence cannot be edited by an Office definition command.");
+    case "bound model change requires a fresh execution lineage":return new OfficeFault("BINDING_STALE","Changing a bound model requires fresh execution lineage.");
+    default:return null;
+  }
+}
 function errorDetail(f:OfficeFault,current:Expected|null=null){
   return {code:f.code,detail:f.message,retryable:false,current,evidenceRef:null};
 }
@@ -29,7 +45,9 @@ function* bootstrap(actor:Actor,intent:Intent):Program<Change>{
   return {scope:{organizationId:org,branchId:branch,rootId:null,extent:"subtree"},rev:Number(pause.at),
     kind:"organization",id:org,key:org,digest:null,event:"entity.changed",phase:"paused"};
 }
-function* mutate(op:SobolOperation,intent:Intent,g:Graph,scope:Scope):Program<Change>{
+function* mutate(op:SobolOperation,intent:Intent,g:Graph,scope:Scope,actor:Actor,branch:OrgRow,catalog:ModelCatalog):Program<Change>{
+  if(op==="branch.configure")return yield* configureOfficeBranch(actor,branch,scope,g,intent.args as SobolInput<"branch.configure">["args"],catalog);
+  if(editOperations.has(op))return yield* editOffice(op,intent.args,g,scope);
   const root=keyOf(g,scope.rootId);
   if(op==="scope.pause"){
     const pause=yield* orgProgram({op:"pause",branch:g.branch,root,scope:scope.extent,expected:g.at,request:"control."+randomUUID()});
@@ -53,9 +71,10 @@ function* mutate(op:SobolOperation,intent:Intent,g:Graph,scope:Scope):Program<Ch
       criteriaRef={id:instanceId(g.namespace,criteria),digest:"sha256:"+hash(args.criteria.draft),revision:1};
     }else{
       const prior=g.nodes.get(referenced(args.criteria.ref.id,"criteria"));
-      if(!prior?.text?.startsWith('{"officeV1":')||canonical(JSON.parse(prior.text).officeV1?.criteriaRef??null)!==canonical(args.criteria.ref))
+      const observed=prior?.text?.startsWith('{"officeV1":')?JSON.parse(prior.text).officeV1?.criteriaRef:null;
+      if(!observed||observed.digest!==args.criteria.ref.digest||observed.revision!==args.criteria.ref.revision)
         fail("CRITERIA_CHANGED","Criteria reference has no matching retained version.");
-      criteriaRef=args.criteria.ref;
+      criteriaRef={...args.criteria.ref,id:observed.id};
     }
     const result=yield* authorOfficeDraft(g,{key:order,kind:"order",parent,links:assignee?[{rel:"assigned",to:assignee}]:[],refs:[],
       text:JSON.stringify({officeV1:{title:args.title,description:args.description,priority:args.priority,
@@ -76,22 +95,23 @@ function validated(op:SobolOperation,payload:unknown){
   if(Buffer.byteLength(JSON.stringify(result))>65536)fail("PAYLOAD_TOO_LARGE","Response exceeds transport byte budget.");
   return result;
 }
-export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unknown):Program<unknown>{
+export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unknown,catalog:ModelCatalog=new Map(),verifiedRoots:ReadonlySet<string>=new Set()):Program<unknown>{
   const spec=sobolOperation(op);
   if(!spec)fail("INVALID_ARGUMENT","Unknown operation.");
   const parsed=parseSobolInput(op,input),intent=parsed as unknown as Intent,scope=intent.scope;
   // Acquire the SQLite writer before reading CAS or dedup state, including after retry.
-  if(spec.kind==="mutation")yield* rows("UPDATE sobol_control_authority SET policy=policy WHERE singleton=1");
+  if(spec.kind==="mutation" || (scope && (yield* rows("SELECT 1 FROM sobol_control_pending WHERE branch=?",scope.branchId)).length))yield* rows("UPDATE sobol_control_authority SET policy=policy WHERE singleton=1");
   const [authority]=yield* rows("SELECT id,policy FROM sobol_control_authority WHERE singleton=1");
   if(!authority)throw new Error("Missing Sobol control authority");
   const policy=Number(authority.policy),actor=yield* identify(caller);
+  if(scope)yield* publishNative(scope.branchId);
   const branch=scope?yield* branchFor(scope):null;
   const g=scope?yield* historicalOrgGraph(scope.branchId):null;
   if(scope&&branch&&g)yield* authorize(actor,branch,scope,spec.neededPermission,g);
   else if(op!=="organization.create"||!actor.owner)fail("FORBIDDEN","Installation owner is required.");
   if(spec.kind==="query"){
     let out;
-    try{out=yield* officeRead(actor,op,parsed as unknown as ReadInput,branch!,g!,policy);}
+    try{out=yield* officeRead(actor,op,parsed as unknown as ReadInput,branch!,g!,policy,catalog);}
     catch(e){if(!(e instanceof OfficeFault))throw e;out={schemaVersion,error:errorDetail(e),nextAction:null};}
     return validated(op,out);
   }
@@ -113,10 +133,13 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
     if(current && intent.expected.branchRevision!==current.branchRevision)fail("STALE_REVISION","Branch revision changed.");
     if(current && intent.expected.activationGeneration!==current.activationGeneration)fail("GENERATION_CHANGED","Activation generation changed.");
     if(!available.has(op))fail("UNSUPPORTED_CAPABILITY","No qualified handler for this operation.");
-    result=op==="organization.create"?yield* bootstrap(actor,intent):yield* mutate(op,intent,g!,scope!);
+    if (op === "organization.create") result = yield* bootstrap(actor,intent);
+    else if (op === "checkpoint.create") result = yield* createOfficePoint(actor,parsed as SobolInput<"checkpoint.create">,branch!,g!,operationId,recordedAt,verifiedRoots);
+    else if (op === "branch.fork") result = yield* forkOfficePoint(actor,parsed as SobolInput<"branch.fork">,branch!,g!,operationId,verifiedRoots);
+    else result = yield* mutate(op,intent,g!,scope!,actor,branch!,catalog);
   }catch(e){
-    if(!(e instanceof OfficeFault))throw e;
-    yield* rows("ROLLBACK TO office_transition");fault=e;
+    const known=classified(e);if(!known)throw e;
+    yield* rows("ROLLBACK TO office_transition");fault=known;
   }
   yield* rows("RELEASE office_transition");
   const target=result?.scope??scope;
@@ -128,9 +151,15 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?) RETURNING seq`,target.branchId,rev,Number(control.generation),policy,recordedAt,
     actor.principal,intent.requestId,operationId,digest,op,result?.key??(scope?.rootId&&g?keyOf(g,scope.rootId):null),result?.event??"operation.changed");
   const seq=Number(commit!.seq);
+  if(result?.relatedScope) {
+    const also=result.relatedScope;
+    yield* rows("INSERT INTO sobol_control_commit_scopes(seq,branch,rev,generation,subject) VALUES(?,?,?,?,?)",seq,also.branch,also.rev,also.generation,also.subject??null);
+    yield* rows("DELETE FROM sobol_control_pending WHERE branch=?",also.branch);
+  }
   const out=fault?reject(fault,seq):{...base,commitSeq:seq,branchRevision:rev,status:"succeeded",error:null,phase:result!.phase,
     resultRef:{kind:result!.kind,id:result!.id,scope:target,commitSeq:seq,branchRevision:rev,digest:result!.digest}};
   const response=validated(op,out);
   yield* rows("UPDATE sobol_control_commits SET receipt=? WHERE seq=?",JSON.stringify(response),seq);
+  yield* rows("DELETE FROM sobol_control_pending WHERE branch=?",target.branchId);
   return response;
 }

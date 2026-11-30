@@ -45,6 +45,11 @@ import * as McpOAuth from "../auth/McpOAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
+import * as SqlClient from "effect/sql/SqlClient";
+import { randomUUID } from "node:crypto";
+import { dispatchOfficeRpc } from "../sobol/officeIngress.ts";
+import { provisionProgram } from "../sobol/officeProvision.ts";
+import { execute } from "../sobol/orgRuntime.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as PreviewManager from "../preview/Manager.ts";
 
@@ -1565,10 +1570,7 @@ it.effect("admits provider and OAuth client credentials and points only clients 
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("accepts case-insensitive MCP bearer schemes and diagnoses rejected credentials", () => {
-  const messages: Array<unknown> = [];
-  const logger = Logger.make(({ message }) => messages.push(message));
-  const layerAuth = Layer.mergeAll(EnvironmentAuth.layer, McpSessionRegistry.layer).pipe(
+const layerNativeClientAuth = Layer.mergeAll(EnvironmentAuth.layer, McpSessionRegistry.layer).pipe(
     Layer.provideMerge(
       Layer.mock(ServerEnvironment.ServerEnvironment)({
         getEnvironmentId: Effect.succeed(environmentId),
@@ -1581,6 +1583,10 @@ it.effect("accepts case-insensitive MCP bearer schemes and diagnoses rejected cr
     Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-auth-header-test-" })),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
+
+it.effect("accepts case-insensitive MCP bearer schemes and diagnoses rejected credentials", () => {
+  const messages: Array<unknown> = [];
+  const logger = Logger.make(({ message }) => messages.push(message));
   return Effect.scoped(
     Effect.gen(function* () {
       const auth = yield* EnvironmentAuth.EnvironmentAuth;
@@ -1657,7 +1663,7 @@ it.effect("accepts case-insensitive MCP bearer schemes and diagnoses rejected cr
     }),
   ).pipe(
     Effect.provide(
-      layerAuth.pipe(
+      layerNativeClientAuth.pipe(
         Layer.provideMerge(NodeHttpServer.layerTest),
         Layer.provideMerge(Logger.layer([logger], { mergeWithExisting: false })),
       ),
@@ -2667,4 +2673,63 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       ]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a privately provisioned MCP client reads the Office cut and loses access on revocation", () =>
+  Effect.scoped(Effect.gen(function* () {
+    const auth = yield* EnvironmentAuth.EnvironmentAuth;
+    const sql = yield* SqlClient.SqlClient;
+    const owner = yield* auth.issueSession({ subject: "desktop-bootstrap", scopes: ["access:write"] });
+    const oauth = yield* auth.issueMcpClientSession({
+      label: "Office reader", access: "read-only", peerLink: false, client: { deviceType: "bot" },
+    });
+    const created = (yield* dispatchOfficeRpc(sql, owner.sessionId, "mutation", {
+      operation: "organization.create", input: { requestId: randomUUID(), expected: { policyRevision: 1 },
+        args: { name: "Transport test", initialState: "paused", advisorDefinitionRef: { id: "advisor", digest: "sha256:" + "a".repeat(64) } } },
+    })) as { status: string; resultRef: {scope: unknown} };
+    expect(created.status).toBe("succeeded");
+    const scope = created.resultRef.scope;
+    const provision = (op: string, policyRevision: number) => sql.withTransaction(execute(sql, provisionProgram(owner.sessionId, {
+      op, requestId: randomUUID(), expected: { policyRevision }, scope, target: { sessionId: oauth.sessionId }, permissions: ["sobol:read"],
+    })));
+    yield* HttpRouter.serve(McpHttpServer.layerMcpTransport(McpHttpServer.layerSobolTools).pipe(
+      Layer.provide(McpOAuth.layerMcpClientAuthenticator), Layer.provide(ServerSettings.layerTest()),
+    ), { disableListenLog: true, disableLogger: true }).pipe(Layer.build);
+    const http = yield* HttpClient.HttpClient;
+    const headers = { authorization: "Bearer " + oauth.token, accept: "application/json, text/event-stream" };
+    const clientInfo = { name: "office-transport-test", version: "1" };
+    const start = yield* http.post("/mcp", { headers, body: HttpBody.text(JSON.stringify({
+      jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo },
+    }), "application/json") });
+    expect(start.status).toBe(200);
+    const input = { scope, readPoint: { mode: "live" }, args: {} };
+    const read = (modern: boolean) => Effect.gen(function* () {
+      const name = "sobol_organization_get";
+      const protocol = modern ? "2026-07-28" : "2025-06-18";
+      const extra: Record<string,string> = modern ? { "mcp-method": "tools/call", "mcp-name": name } : { "mcp-session-id": start.headers["mcp-session-id"]! };
+      const meta = { "io.modelcontextprotocol/protocolVersion": protocol, "io.modelcontextprotocol/clientCapabilities": {}, "io.modelcontextprotocol/clientInfo": clientInfo };
+      const response = yield* http.post("/mcp", {
+        headers: { ...headers, ...extra, "mcp-protocol-version": protocol },
+        body: HttpBody.text(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call",
+          params: { name, arguments: input, ...(modern ? { _meta: meta } : {}) } }), "application/json"),
+      });
+      const text = yield* response.text;
+      const packet = text.startsWith("data:") ? text.split("\n").filter((line)=>line.startsWith("data:")).map((line)=>JSON.parse(line.slice(5))).find((item)=>item.id===2) : JSON.parse(text);
+      return { status: response.status, packet };
+    });
+    const grant = (yield* provision("control.grant", 1)) as { policyRevision: number };
+    const expected = yield* dispatchOfficeRpc(sql, owner.sessionId, "query", { operation: "organization.get", input });
+    for (const modern of [false, true]) {
+      const {status,packet} = yield* read(modern);
+      expect(status).toBe(200);
+      expect(packet.error).toBeUndefined();
+      expect(packet.result.structuredContent).toEqual(expected);
+    }
+    yield* provision("control.revoke", grant.policyRevision);
+    const denied = (yield* read(false)).packet;
+    expect(denied.error || denied.result?.isError).toBeTruthy();
+    expect(JSON.stringify(denied)).not.toContain("Transport test");
+    yield* auth.revokeSession(oauth.sessionId);
+    expect((yield* read(true)).status).toBe(401);
+  })).pipe(Effect.provide(layerNativeClientAuth.pipe(Layer.provideMerge(NodeHttpServer.layerTest)))),
 );

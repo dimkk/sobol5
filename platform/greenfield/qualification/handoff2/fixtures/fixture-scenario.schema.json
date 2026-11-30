@@ -1,0 +1,277 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sobol:fixture:scenario:design-v1",
+  "title": "Declarative fixture scenario design; not product command wire shape",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "minLength": 1
+    },
+    "schemaVersion": {
+      "const": "sobol.fixture.scenario.v1"
+    },
+    "status": {
+      "const": "DESIGN_ONLY_NOT_RUN"
+    },
+    "scenarioId": {
+      "enum": [
+        "E2E-01",
+        "E2E-02",
+        "E2E-03"
+      ]
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "fixtureRef": {
+      "type": "string",
+      "minLength": 1
+    },
+    "seed": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4294967295
+    },
+    "surfaces": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "api",
+          "mcp",
+          "office"
+        ]
+      },
+      "minItems": 3,
+      "maxItems": 3,
+      "uniqueItems": true
+    },
+    "initialCondition": {
+      "type": "string",
+      "minLength": 1
+    },
+    "requiredGates": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "G-01",
+          "G-02",
+          "G-03",
+          "G-04",
+          "G-05",
+          "G-06"
+        ]
+      }
+    },
+    "instructions": {
+      "type": "string",
+      "minLength": 1
+    },
+    "steps": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^S[0-9]{2}$"
+          },
+          "kind": {
+            "enum": [
+              "product",
+              "control",
+              "observe",
+              "ui"
+            ]
+          },
+          "actor": {
+            "type": "string",
+            "minLength": 1
+          },
+          "surface": {
+            "enum": [
+              "variant",
+              "api",
+              "mcp",
+              "mcp_native",
+              "office",
+              "real_runtime",
+              "harness",
+              "witness",
+              "grader"
+            ]
+          },
+          "operation": {
+            "enum": [
+              "organization.create",
+              "structure.change",
+              "workOrder.create",
+              "workOrder.assign",
+              "workOrder.delegate",
+              "plan.set",
+              "scope.pause",
+              "scope.resume",
+              "checkpoint.create",
+              "branch.fork",
+              "branch.configure",
+              "budget.allocate",
+              "budget.adjust",
+              "state.export",
+              "state.restore",
+              "result.transfer",
+              "acceptance.request",
+              "acceptance.record",
+              "decision.record",
+              "organization.get",
+              "entity.get",
+              "resources.get",
+              "events.read",
+              "checkpoints.list",
+              "branches.list",
+              "compare",
+              "acceptance.get",
+              "operation.get",
+              "capabilities.get",
+              "install.clean",
+              "authenticate.owner",
+              "import.fixture_assets",
+              "provider.start",
+              "provider.release",
+              "provider.arm_fault",
+              "witness.start",
+              "witness.arm_fault",
+              "clock.advance",
+              "runtime.await",
+              "process.crash",
+              "process.restart",
+              "transport.drop_response",
+              "transport.release_old",
+              "host.transfer_bundle",
+              "host.assert_distinct",
+              "host.activation_cutover",
+              "grader.run",
+              "evidence.capture",
+              "scenario.seed_organization",
+              "barrier.await",
+              "ui.select",
+              "ui.switch_view",
+              "ui.replay",
+              "normalize.compare",
+              "assert.invariants",
+              "workOrder.update"
+            ]
+          },
+          "input": {
+            "type": "object"
+          },
+          "assertions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "invariant": {
+                  "enum": [
+                    "INV-01",
+                    "INV-02",
+                    "INV-03",
+                    "INV-04",
+                    "INV-05",
+                    "INV-06",
+                    "INV-07",
+                    "INV-08",
+                    "INV-09",
+                    "INV-10",
+                    "INV-11"
+                  ]
+                },
+                "predicate": {
+                  "enum": [
+                    "projection_equal",
+                    "links_remapped",
+                    "field_equals",
+                    "authority_subset",
+                    "budget_conserved",
+                    "surface_equivalent",
+                    "hash_equal",
+                    "no_effects",
+                    "no_new_physical_requests",
+                    "renderer_factual",
+                    "same_receipt",
+                    "count_equal",
+                    "fresh_binding_before_resume",
+                    "physical_requests_overlap",
+                    "set_disjoint",
+                    "branches_independent",
+                    "bound_decision_matches",
+                    "zero_paid_provider_charge",
+                    "atomic_publication",
+                    "semantic_identity_preserved",
+                    "distinct_host",
+                    "no_new_admission"
+                  ]
+                },
+                "actual": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "expected": {}
+              },
+              "required": [
+                "invariant",
+                "predicate",
+                "actual"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "after": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "captureAs": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "actor",
+          "surface",
+          "operation",
+          "input",
+          "assertions"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  },
+  "required": [
+    "$schema",
+    "schemaVersion",
+    "status",
+    "scenarioId",
+    "title",
+    "fixtureRef",
+    "seed",
+    "surfaces",
+    "initialCondition",
+    "requiredGates",
+    "instructions",
+    "steps",
+    "evidence"
+  ],
+  "additionalProperties": false
+}

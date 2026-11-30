@@ -195,6 +195,17 @@ describe("OpenCode2Server external server", () => {
 });
 
 describe("OpenCode2Server passwords", () => {
+  it("passes only explicitly configured model settings to an ordinary native server", () => {
+    const result = OpenCode2Server.serverEnvironment({
+      ENDPOINT_KEY: "native-model-key", UNRELATED: "ambient", SOBOL_WORKER_TOKEN: "untrusted",
+      OPENCODE_CONFIG_CONTENT: '{"model":"arbitrary/model"}', OPENCODE_PASSWORD: "client",
+    }, Redacted.make("generated"), "custom", ["ENDPOINT_KEY","OPENCODE_CONFIG_CONTENT","OPENCODE_PASSWORD","SOBOL_WORKER_TOKEN"]);
+    assert.equal(result.ENDPOINT_KEY, "native-model-key");
+    assert.equal(result.OPENCODE_CONFIG_CONTENT, '{"model":"arbitrary/model"}');
+    assert.equal(result.OPENCODE_PASSWORD, "generated");
+    assert.isUndefined(result.UNRELATED);
+    assert.isUndefined(result.SOBOL_WORKER_TOKEN);
+  });
   it("hands the spawned server only the T3 password", () => {
     const password = Redacted.make("t3-generated");
     const environment = OpenCode2Server.serverEnvironment(

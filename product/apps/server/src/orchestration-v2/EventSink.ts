@@ -29,7 +29,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 import { captureVisibleUpdate } from "../sobol/visibleTranscript.ts";
 import { portablePrompt } from "../sobol/orgRuntime.ts";
-import { bindProfile } from "../sobol/admission.ts";
+import { assertOrdinaryNativeTurn, bindProfile } from "../sobol/admission.ts";
 import type { SobolIntent, SobolTurn } from "../sobol/intent.ts";
 
 import { replayAndBufferProjectedLiveEvents } from "./LiveStreamBudget.ts";
@@ -139,6 +139,7 @@ export interface EventSinkV2Shape {
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
   }) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, EventSinkV2Error>;
   readonly writeIfRunCurrent: (input: {
+    readonly ordinaryNativeTurn?: SobolTurn;
     readonly sobolBinding?: { readonly intent: SobolIntent; readonly turn: SobolTurn };
     readonly guardPendingUserInputCancellations?: boolean;
     readonly commandId?: CommandId;
@@ -616,6 +617,7 @@ const layerBase: Layer.Layer<
               }
             }
 
+            if (input.ordinaryNativeTurn) yield* assertOrdinaryNativeTurn(sql, input.ordinaryNativeTurn);
             const normalized = yield* normalizeEvents(
               input.guardPendingUserInputCancellations === true
                 ? yield* guardUserInputCancellations(input.events)

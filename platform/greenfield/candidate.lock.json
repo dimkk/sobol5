@@ -15,7 +15,7 @@
         "sha256": "4fba318d44b84cc6af5c6e70b65560ac0d72486fe033fe2efc835566d641a876"
       },
       "patches": [],
-      "patchedTree": "b442f5e2fcd6d3a27fabd2d53727e9895af3bc91",
+      "patchedTree": "325dd03f7f06c6a2a15ef73132f26e628b730846",
       "workspacePath": "product"
     },
     "opencode": {
@@ -89,9 +89,17 @@
         {
           "path": "patches/opencode/0017b-independent-native-idle.patch",
           "sha256": "acc0944262d1ea0226d1795bc67ffbbb6e283b11ccc4097b85f7de59ef72622a"
+        },
+        {
+          "path": "patches/opencode/0018-bound-native-office-mcp.patch",
+          "sha256": "71dddc4afa88ffe0c92b9f42c1a6cff95659df1c9db774b7b6425db32f8e0008"
         }
       ],
-      "patchedTree": "a99de48c14b5b3ce1a00efc7c84c2b5162fce3c3"
+      "patchedTree": "0fb3117901d4a9dacf6571730bc38efdc2d88423",
+      "productProfile": {
+        "kind": "upstream-native",
+        "tree": "0106f6a56ceeb8774a06bf78d33b85a0592cfedd"
+      }
     }
   }
 }

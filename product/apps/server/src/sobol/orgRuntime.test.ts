@@ -1,3 +1,5 @@
+import { nativeSelectionCatalog, nativeSelectionId, matchesNativeGrant } from "./nativeModelSelection.ts";
+import type { ProviderInstanceId } from "@t3tools/contracts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
@@ -191,3 +193,25 @@ test("native binding, tool permits and physical attempts obey branch fencing and
       );
     }).pipe(Effect.provide(NodeSqlite.layer({ filename: ":memory:" }))),
   ));
+
+test("native catalog and launch authority use the exact instance and model", () => {
+  const slug = "new-vendor/custom/model:2027";
+  const provider = {
+    instanceId: "localLab" as ProviderInstanceId, enabled: true, installed: true, status: "ready" as const,
+    auth: { status: "authenticated" as const }, models: [{ slug, name: "Custom", isCustom: true, capabilities: null }],
+  };
+  const other = { ...provider, instanceId: "cloudLab" as ProviderInstanceId };
+  const catalog = nativeSelectionCatalog([provider, other]);
+  const one = { instanceId: provider.instanceId, model: slug };
+  const two = { instanceId: other.instanceId, model: slug };
+  const id = nativeSelectionId(one);
+  assert.deepEqual(catalog.get(id), one);
+  assert.notEqual(id, nativeSelectionId(two));
+  assert.equal(matchesNativeGrant(id, one, undefined), false);
+  assert.equal(matchesNativeGrant(id, one, two), false);
+  assert.equal(matchesNativeGrant(id, { ...one, model: "client-chosen" }, one), false);
+  assert.equal(matchesNativeGrant(id, one, one), true);
+  assert.equal(nativeSelectionCatalog([{ ...provider, modelsRetained: true }]).size, 0);
+  assert.equal(nativeSelectionCatalog([{ ...provider, enabled: false }]).size, 0);
+  assert.equal(nativeSelectionCatalog([{ ...provider, auth: {status: "unauthenticated"} }]).size, 0);
+});

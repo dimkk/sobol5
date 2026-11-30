@@ -8,9 +8,8 @@ import {
   validRequestKind,
   validUsage,
   validFixtureUrl,
-  supportedFixtureModel,
-  pricingProfile,
 } from "./fixturePolicyV1.ts";
+import { pricingProfile, supportedFixtureModel } from "./legacyEngineeringSelection.ts";
 import * as Schema from "effect/Schema";
 
 // Keep version 1 stable: migration 123 uses these fixed field lists to encode rows.
