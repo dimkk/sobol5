@@ -72,11 +72,25 @@ def observe_settlement(database, order, activation, until, approval=None):
 
 
 
-def native_failure_diagnostic(database, order, activation, witness, checkpoint):
+def native_failure_diagnostic(database, order, activation, witness, checkpoint, request_baseline):
     """Retain a bounded deterministic diagnostic without copying provider payloads."""
     with contextlib.closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
         db.row_factory = sqlite3.Row
-        rows = db.execute("""SELECT j.thread,j.run,j.attempt,r.status AS run_status,t.status AS attempt_status
+        rows = db.execute("""SELECT j.thread,j.run,j.attempt,j.order_id,r.status AS run_status,t.status AS attempt_status,
+            EXISTS(SELECT 1 FROM sobol_control_input_imports i
+              WHERE json_extract(i.response,'$.purpose')='managed-work-plan'
+                AND json_extract(i.response,'$.workOrderId')=j.order_id
+                AND json_extract(i.response,'$.reviewInputPath')=json_extract(j.prompt,'$.reviewInput.path')
+                AND EXISTS(SELECT 1 FROM json_each(i.response,'$.inputs') f
+                  WHERE json_extract(f.value,'$.path')=json_extract(j.prompt,'$.reviewInput.path')
+                    AND json_extract(f.value,'$.oid')=json_extract(j.prompt,'$.reviewInput.oid')
+                    AND json_extract(f.value,'$.digest')=json_extract(j.prompt,'$.reviewInput.digest'))) AS managed_input,
+            EXISTS(SELECT 1 FROM sobol_control_delegate_bounds d
+              WHERE d.work=j.order_id AND EXISTS(SELECT 1 FROM json_each(d.classes) WHERE value='produce')) AS producer_bound,
+            (SELECT COUNT(*) FROM sobol_control_native_grants n
+              WHERE n.thread=j.thread AND n.turn_attempt=j.attempt) AS grant_rows,
+            (SELECT COUNT(*) FROM sobol_control_plan_snapshots s WHERE s.thread=j.thread) AS plan_snapshots,
+            (SELECT COUNT(*) FROM sobol_control_native_plan_posts p WHERE p.thread=j.thread) AS plan_posts
             FROM sobol_control_native_orders j
             LEFT JOIN orchestration_v2_projection_runs r ON r.run_id=j.run AND r.thread_id=j.thread
             LEFT JOIN orchestration_v2_projection_run_attempts t ON t.attempt_id=j.attempt AND t.run_id=j.run
@@ -84,7 +98,9 @@ def native_failure_diagnostic(database, order, activation, witness, checkpoint):
         if len(rows) != 1:
             return {"phase":"installed-native-failure-diagnostic","checkpoint":checkpoint,
                     "bindingRows":len(rows),"physicalRequests":len(witness.received),
-                    "acceptedRequests":len(witness.request_digests)}
+                    "acceptedRequests":len(witness.request_digests),
+                    "physicalRequestsBeforeActivation":request_baseline,
+                    "postActivationPhysicalRequests":len(witness.request_digests)-request_baseline}
         row = dict(rows[0])
         item = db.execute("""SELECT payload_json FROM orchestration_v2_projection_turn_items
             WHERE thread_id=? AND run_id=? AND type='error' AND status='failed'
@@ -93,11 +109,15 @@ def native_failure_diagnostic(database, order, activation, witness, checkpoint):
     failure = payload.get("failure") if isinstance(payload.get("failure"), dict) else {}
     message = failure.get("message") if isinstance(failure.get("message"), str) else None
     return {"phase":"installed-native-failure-diagnostic","checkpoint":checkpoint,
-            "threadId":row["thread"],"runId":row["run"],"attemptId":row["attempt"],
+            "threadId":row["thread"],"runId":row["run"],"attemptId":row["attempt"],"workOrderId":row["order_id"],
             "runStatus":row["run_status"],"attemptStatus":row["attempt_status"],
+            "managedPlanInput":bool(row["managed_input"]),"producerBound":bool(row["producer_bound"]),
+            "nativeGrantRows":row["grant_rows"],"planSnapshots":row["plan_snapshots"],"planPosts":row["plan_posts"],
             "physicalRequests":len(witness.received),"acceptedRequests":len(witness.request_digests),
+            "physicalRequestsBeforeActivation":request_baseline,
+            "postActivationPhysicalRequests":len(witness.request_digests)-request_baseline,
             "acceptedProviderIds":sorted({event["providerId"] for event in witness.received if "acceptedOrdinal" in event}),
-            "routingDecisions":getattr(witness, "routing", [])[-8:],
+            "routingDecisions":[entry for entry in getattr(witness, "routing", []) if entry.get("ordinal", 0) > request_baseline][-8:],
             "failureClass":failure.get("class"),"failureCode":failure.get("code"),
             "failureMessage":message[:800] if message else None,
             "failureSha256":hashlib.sha256(canonical(failure)).hexdigest() if failure else None,
@@ -614,7 +634,7 @@ def _exercise(args, origin, bootstrap, session_id, mcp, specs, database, standar
         try:
             binding=activation_binding(database,order,ack["operationId"],stop)
         except AssertionError:
-            args.verified.append(native_failure_diagnostic(database,order,ack["operationId"],witness,"S10-binding"))
+            args.verified.append(native_failure_diagnostic(database,order,ack["operationId"],witness,"S10-binding",before))
             raise
         args.verified.append({"phase":"E2E-01.S10","receipt":receipt,"binding":binding,"variant":surface.variant})
         if fresh.get("throughS10"):
@@ -631,7 +651,7 @@ def _exercise(args, origin, bootstrap, session_id, mcp, specs, database, standar
     try:
         settled = observe_settlement(database, order, ack["operationId"], stop, approval)
     except AssertionError:
-        args.verified.append(native_failure_diagnostic(database,order,ack["operationId"],witness,"settlement"))
+        args.verified.append(native_failure_diagnostic(database,order,ack["operationId"],witness,"settlement",before))
         raise
     observed_wire = wire.verify(fixture, request_count=3)
     usage = [sum(event["settledUsage"][part] for event in observed_wire) for part in (0, 1)]
