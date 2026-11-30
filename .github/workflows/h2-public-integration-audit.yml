@@ -10,11 +10,20 @@ jobs:
   integration:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tree: candidate
+            source: 5f1cd9587d3a3f9917a8c2ab71cd5a13225de4e5
+          - tree: before-handoff
+            source: 42614ea4901c2f678a78c2a4d5a472ad5c1d6ddc
+    name: ${{ matrix.tree }}
     steps:
       - name: Fetch the integrated candidate Git tree
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_SHA: 0ad1297fdee15cfbd18b95358acdea1fe0f0dc61
+          SOURCE_SHA: ${{ matrix.source }}
         run: |
           git init -q
           git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
