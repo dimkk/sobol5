@@ -38,6 +38,18 @@ def budget(view):
     return sum(g["limit"]["money"]["minorUnits"] for g in groups)
 
 
+def snapshot_balance(graph):
+    total = 0
+    for wallet in graph["wallets"]:
+        for field in ("limit", "spent", "reserved"):
+            amount = wallet[field]
+            check(amount["money"]["currency"] == "XTS" and amount["tokens"] is None and amount["wallTimeMs"] is None, "wallet amount units")
+        check(wallet["spent"]["money"]["minorUnits"] == wallet["reserved"]["money"]["minorUnits"] == 0, "unexpected wallet consumption")
+        check(isinstance(wallet["revision"], int) and wallet["revision"] > 0, "wallet revision")
+        total += wallet["limit"]["money"]["minorUnits"]
+    return total
+
+
 def model(record, order):
     tasks, scopes = record["tasks"], record["scopes"]
     revs = [v["rev"] for v in record["before"]]
@@ -128,7 +140,9 @@ def verify_case(r):
     second_end = second.get("reply", second.get("refused"))
     check(first["committed"] < r["stream"]["registration"] < r["visible"]["tick"] < first["reply"] and second_end < first["reply"], "retry before first reply")
     if second.get("committed"):
-        check(first["committed"] < second["staged"] < r["visible"]["tick"] < second["committed"], "second commit boundary")
+        # SQLite may hand its lock to the contender before the former
+        # writer gets CPU time to timestamp its post-COMMIT callback.
+        check(second["writer"] < second["staged"] < r["visible"]["tick"] < second["committed"], "second commit boundary")
     check(r["during"]["receipts"] == [] and r["during"]["graphs"] == [v["graph"] for v in r["before"]], "uncommitted state leaked")
     expected = [classify(task, completion) for task, completion in zip(tasks, reports)]
     tables = {x["request"]: x for x in r["ledger"]}
@@ -180,6 +194,17 @@ def verify_case(r):
     if family == "fork":
         check(after_orders[0].isdisjoint(after_orders[1]) and r["visible"]["graphs"][b] == r["before"][b]["graph"], "foreign-branch write")
     if family == "budget":
+        transfer = tasks[a]["input"]["args"]["amount"]["money"]["minorUnits"]
+        expected_pair = [100 - transfer, transfer]
+        mid_graphs = r["visible"]["graphs"]
+        before_graphs = [view["graph"] for view in r["before"]]
+        after_graphs = [view["graph"] for view in r["after"]]
+        check([snapshot_balance(g) for g in before_graphs] == [100, 0] and
+              [snapshot_balance(g) for g in mid_graphs] == expected_pair and
+              [snapshot_balance(g) for g in after_graphs] == expected_pair, "half-published wallet transfer")
+        # The second operation is stale and may record a receipt only. The
+        # complete post-first-commit native graphs must survive unchanged.
+        check(mid_graphs == after_graphs and all(g["hash"] != old["hash"] for g, old in zip(mid_graphs, before_graphs)), "intermediate wallet graph")
         check([t["input"]["args"]["amount"]["money"]["minorUnits"] for t in tasks] == [r["plan"]["funding"], 100 - r["plan"]["funding"]], "generated quantities")
         check([budget(v) for v in r["before"]] == [100, 0] and sum(budget(v) for v in r["after"]) == 100, "cross-branch conservation")
 
@@ -225,6 +250,8 @@ def negatives(cases):
     reject("retry", "second-receipt", lambda r: r["replies"][0]["reply"].update(operationId="replacement"))
     reject("fork", "source-child-alias", lambda r: r["after"][0].update(graph=r["after"][1]["graph"]))
     reject("budget", "created-money", lambda r: r["after"][1]["wallet"]["groups"][0]["limit"]["money"].update(minorUnits=100))
+    reject("budget", "credit-before-debit", lambda r: r["visible"]["graphs"].__setitem__(0, r["before"][0]["graph"]))
+    reject("budget", "debit-before-credit", lambda r: r["visible"]["graphs"].__setitem__(1, r["before"][1]["graph"]))
     reject("cas", "uncommitted-visibility", lambda r: r["during"]["receipts"].append(r["ledger"][0]))
     reject("cas", "dropped-domain-event", lambda r: next(f for f in r["stream"]["frames"] if f.get("events"))["events"].pop())
     reject("revoke", "wrong-principal", lambda r: r["trace"][1][1].update(principal="installation-owner"))

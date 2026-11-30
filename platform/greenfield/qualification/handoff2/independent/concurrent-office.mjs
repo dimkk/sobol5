@@ -150,7 +150,14 @@ function graph(db,scope){
   const g=transact(db,historicalOrgGraph(scope.branchId));
   const nodes=[...g.nodes.values()].sort((a,b)=>a.key.localeCompare(b.key));
   const hash=createHash("sha256").update(JSON.stringify(nodes)).digest("hex");
-  return {hash,rev:g.at,entries:nodes.filter(n=>n.kind==="order"||n.kind==="criteria").map(n=>({
+  const wallets=[];
+  for(const node of nodes){
+    if(node.kind!=="budget"||node.state!=="funded"||!node.text)continue;
+    const account=JSON.parse(node.text).officeBudget;
+    if(account?.branch===scope.branchId)wallets.push({id:instanceId(g.namespace,node.key),subject:account.subject,
+      revision:account.revision,limit:account.limit,spent:account.spent,reserved:account.reserved});
+  }
+  return {hash,rev:g.at,wallets,entries:nodes.filter(n=>n.kind==="order"||n.kind==="criteria").map(n=>({
     id:instanceId(g.namespace,n.key),kind:n.kind,parent:n.parent?instanceId(g.namespace,n.parent):null
   }))};
 }
