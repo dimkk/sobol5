@@ -44,10 +44,36 @@ function account(g:Graph,id:string,scope:Scope){
   return a;
 }
 function positive(a:Amount){return dimensions.some(k=>(numbers(a)[k]??0)>0);}
+function walletLookup(accounts:Account[]){
+  const bySubject=new Map<string,Account|null>();
+  for(const account of accounts)bySubject.set(account.subject,bySubject.has(account.subject)?null:account);
+  return (g:Graph,subject:string|null):Account|undefined=>{
+    while(subject!==null){
+      const wallet=bySubject.get(subject);
+      if(wallet===null)fail("INVALID_ARGUMENT","An order requires one unambiguous active envelope.");
+      if(wallet)return wallet;
+      subject=g.nodes.get(subject)?.parent??null;
+    }
+    return undefined;
+  };
+}
 export function* officeBudgetReady(g:Graph,scope:Scope):Program<boolean>{
-  const key=keyOf(g,scope.rootId);
-  const root=key??[...g.nodes.values()].find(e=>e.parent===null)?.key??null;
-  return officeAccounts(g).some(a=>contains(g,a.subject,root)&&dimensions.every(k=>numbers(free(a))[k]!==0));
+  const root=keyOf(g,scope.rootId)??[...g.nodes.values()].find(e=>e.parent===null)?.key??null;
+  const nearest=walletLookup(officeAccounts(g));
+  const funded=(subject:string|null)=>{
+    const wallet=nearest(g,subject);
+    if(!wallet)return false;
+    const available=free(wallet);
+    return positive(available)&&dimensions.every(k=>numbers(available)[k]!==0);
+  };
+  if(scope.extent==="self")return funded(root);
+  let hasOrders=false;
+  for(const order of g.nodes.values()){
+    if(order.kind!=="order"||!contains(g,root,order.key))continue;
+    hasOrders=true;
+    if(funded(order.key))return true;
+  }
+  return !hasOrders&&funded(root);
 }
 export function* transferBudget(actor:Actor,g:Graph,scope:Scope,args:SobolInput<"budget.allocate">["args"]|SobolInput<"budget.adjust">["args"],policy:number,delegation?:{parent:string;child:string}):Program<Change>{
   const target=args.targetScope;
@@ -211,13 +237,7 @@ export function* chargeOfficeAttempt(workOrderId:string,attempt:string,action:"r
   const wallets=officeAccounts(g);
   if(action==="reserve"){
     if(charge)fail("IDEMPOTENCY_CONFLICT","Physical attempt already reserved.");
-    let subject:string|null=key;
-    while(subject!==null){
-      const eligible=wallets.filter(w=>w.subject===subject);
-      if(eligible.length>1)fail("INVALID_ARGUMENT","An order requires one unambiguous active envelope.");
-      if(eligible.length){a=eligible[0];break;}
-      subject=g.nodes.get(subject)?.parent??null;
-    }
+    a=walletLookup(wallets)(g,key);
     if(!a)fail("INSUFFICIENT_BUDGET","Work order has no active scoped budget.");
     // Without a qualified smaller upper bound, hold the entire available
     // envelope for this physical dispatch. A lost reply remains reserved.

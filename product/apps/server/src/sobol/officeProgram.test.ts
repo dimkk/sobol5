@@ -20,7 +20,7 @@ import {officeDelegationSchema} from "./officeDelegationSchema.ts";
 import {officeUsageSchema} from "./officeUsageSchema.ts";
 import {officeBranchSchema} from "./officeBranchSchema.ts";
 import {officeBudgetSchema} from "./officeBudgetSchema.ts";
-import {chargeOfficeAttempt,openOfficeBudget} from "./officeBudget.ts";
+import {chargeOfficeAttempt,officeBudgetReady,openOfficeBudget} from "./officeBudget.ts";
 import {nativeSelectionId} from "./nativeModelSelection.ts";
 import {provisionProgram} from "./officeProvision.ts";
 import {officeAcceptanceSchema} from "./officeAcceptanceSchema.ts";
@@ -30,7 +30,7 @@ import {observeOfficeFrames,readOfficeFrame} from "./officeStream.ts";
 import {notifyOfficeCommit} from "./officeSignal.ts";
 import {officeProgram} from "./officeProgram.ts";
 import {type OfficeCaller} from "./officeAuthority.ts";
-import {captureOrgNativeProgram,orgAdmissionProgram,orgTransaction,recordOrgDecisionProgram,runOrg} from "./orgTime.ts";
+import {captureOrgNativeProgram,historicalOrgGraph,orgAdmissionProgram,orgTransaction,recordOrgDecisionProgram,runOrg} from "./orgTime.ts";
 
 const owner:OfficeCaller={channel:"office",sessionId:"owner"};
 const ownerMcp:OfficeCaller={channel:"mcp",sessionId:"owner"};
@@ -164,14 +164,18 @@ test("owner opening, delegated balances, unknown reservations and lossless settl
       expected:{policyRevision:1,activationGeneration:0,branchRevision:fund.branchRevision},
       args:{sourceScope:scope,sourceBudgetId:fund.budgetId,sourceBudgetRevision:1,targetScope:target,
         targetExpected:{policyRevision:1,activationGeneration:0,branchRevision:fund.branchRevision},
-        amount:{money:{currency:"XTS",minorUnits:50},tokens:40,wallTimeMs:null}}});
+        amount:{money:{currency:"XTS",minorUnits:100},tokens:100,wallTimeMs:null}}});
     assert.equal(allocate.status,"succeeded");
+    const ready=()=>native(officeBudgetReady(native(historicalOrgGraph(scope.branchId)),scope));
+    assert.equal(ready(),true,"the entire parent amount is already assigned to its order");
     native(chargeOfficeAttempt(order.resultRef.id,"first","reserve"));
     const hold=call(db,owner,"resources.get",live(target)).data.total;
-    assert.equal(hold.reserved.minorUnits,50,"physical attempt reserves the exact amount");assert.equal(hold.spent.minorUnits,0);
+    assert.equal(hold.reserved.minorUnits,100,"physical attempt reserves the exact amount");assert.equal(hold.spent.minorUnits,0);
+    assert.equal(ready(),false,"a lost acknowledgement leaves no unreserved budget");
     assert.throws(()=>native(chargeOfficeAttempt(order.resultRef.id,"second","reserve")),/exhausted/);
     native(chargeOfficeAttempt(order.resultRef.id,"first","settle",17,5));
     native(chargeOfficeAttempt(order.resultRef.id,"first","settle",17,5));
+    assert.equal(ready(),true,"settlement releases the actual remainder without refunding spend");
     const settled=call(db,owner,"resources.get",live(target)).data.total;
     assert.equal(settled.spent.minorUnits,37);assert.equal(settled.tokens,22);assert.equal(settled.reserved.minorUnits,0);
     assert.equal(call(db,owner,"resources.get",live(scope)).data.groups.reduce((sum:number,v:{limit:{money:{minorUnits:number}}})=>sum+v.limit.money.minorUnits,0),100);
@@ -575,7 +579,7 @@ test("generated fork budgets conserve holdings across allocations, retries and p
           const branch=read.data.items.find((b:{id:string})=>b.id===s.branchId);
           return {policyRevision:branch.policyRevision,branchRevision:read.readPoint.branchRevision,activationGeneration:branch.activationGeneration};
         };
-        const issue=(s:TestScope,op:SobolOperation,args:object)=>call(db,owner,op,{scope:s,requestId:randomUUID(),expected:cas(s),args});
+        const issue=(s:TestScope,op:SobolOperation,args:object):ReturnType<typeof call>=>call(db,owner,op,{scope:s,requestId:randomUUID(),expected:cas(s),args});
         const order=call(db,owner,"workOrder.create",draft(parent,initial.branchRevision));
         const pos=call(db,owner,"organization.get",live(parent)).readPoint;
         const checkpoint=issue(parent,"checkpoint.create",{fromReadPoint:{mode:"at",branchId:parent.branchId,commitSeq:pos.commitSeq},
