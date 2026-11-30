@@ -342,6 +342,7 @@ def main():
             json.dump(finding, destination, sort_keys=True, indent=2)
             destination.write("\n")
         raise
+    result.setdefault("verified", args.verified)
     with args.output.open("x") as destination:
         json.dump(result, destination, sort_keys=True, indent=2)
         destination.write("\n")

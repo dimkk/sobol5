@@ -166,11 +166,16 @@ def review(repo, frozen, producer_report, node, expected_subject, expected_manif
         evidence, receipts = dict(observations), {}
         for criterion in MANDATE:
             ids = sorted(i for i in replay if i.split("/")[0] == criterion)
+            invariant = "INV-" + criterion.split("-")[1]
+            controls = [{"invariant":invariant,"dimension":"targeted-mutation","outcome":"observed",
+                         "evidence":digest(replay_file),"pointer":f"/results/{offset}/mutantTap",
+                         "check":row["expectedAssertion"]}
+                        for offset,row in enumerate(replay_record["results"]) if row["id"] in ids]
             index = output / (criterion + ".index.json")
             index.write_bytes(canonical({
                 "format":"sobol.h2-execution.v1","subject":expected_subject,"criterion":criterion,"installed":False,
                 "runtimeSha256":runtime["tarSha256"],"workerSha256":worker["archiveSha256"],
-                "source":source,"variants":ids,"nodeVersion":version,
+                "source":source,"variants":ids,"nodeVersion":version,"invariantEvidence":controls,
                 "counts":{"executed":2*len(ids),"assertions":2*len(ids),"failed":0,"skipped":0},
                 "observations":sorted(set(observations.values()))}))
             evidence[index.name] = digest(index)
