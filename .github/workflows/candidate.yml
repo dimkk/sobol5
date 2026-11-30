@@ -567,6 +567,12 @@ jobs:
         with:
           name: engineering-second-linux-host-verdict
           path: ${{ runner.temp }}/second-host
+      - if: ${{ needs.independent-offline-install.result == 'failure' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: installed-office-mcp-verdict
+          merge-multiple: true
+          path: ${{ runner.temp }}/counterexample
       - name: Verify the frozen subject and assess the available signed observations
         env:
           SUBJECT: ${{ needs.handoff2-release-subject.outputs.subject }}
@@ -576,7 +582,11 @@ jobs:
           mkdir "$RUNNER_TEMP/frozen"
           python3 -m tarfile --filter data -e "$RUNNER_TEMP/release-download/h2-release-subject.tar" "$RUNNER_TEMP/frozen"
           args=()
-          if [[ "$RECEIVER" == success ]]; then args=(--receipt "$RUNNER_TEMP/second-host/offline-receiver.json"); fi
+          if [[ "$RECEIVER" == success ]]; then
+            args=(--receipt "$RUNNER_TEMP/second-host/offline-receiver.json")
+          elif [[ -f "$RUNNER_TEMP/counterexample/installed-office-mcp.json" ]] && jq -e '.schema == "sobol.h2.receiver-counterexample.v1"' "$RUNNER_TEMP/counterexample/installed-office-mcp.json" >/dev/null; then
+            args=(--counterexample "$RUNNER_TEMP/counterexample/installed-office-mcp.json")
+          fi
           python3 -B platform/greenfield/ops/release/review_handoff2_install.py "$RUNNER_TEMP/frozen" \
             platform/greenfield/qualification/handoff2/contracts/mcp-tool-catalog.v1.json "$RUNNER_TEMP/reviewed" \
             --subject "$SUBJECT" --manifest "$MANIFEST" "${args[@]}"

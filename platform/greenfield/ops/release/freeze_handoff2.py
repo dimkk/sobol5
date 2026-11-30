@@ -67,9 +67,10 @@ def freeze(repo, artifacts, pins, destination):
                       workerDelivery=worker / "oci-delivery.json", config=config,
                       reducer=repo / "product/apps/server/src/sobol/orgTime.ts",
                       modelAndPermissions=evidence / "native-a1.json", sourceCheckpoint=organization, migrationScope=scope)
+        vite_manifest = generation / "components/t3/apps/server/dist/client/.vite/manifest.json"
         config_data = {"format": "sobol.release-inputs/v1", "profile": H2_PROFILE,
                        "producerPublicKeys": ["producer.pub"], "inputs": {k: str(p) for k, p in inputs.items()},
-                       "evidence": [str(manifest)], "receipts": []}
+                       "evidence": [str(manifest), str(vite_manifest)], "receipts": []}
         descriptor = output / "inputs.json"
         descriptor.write_bytes(canonical(config_data))
         dossier = output / "dossier"
@@ -82,7 +83,7 @@ def freeze(repo, artifacts, pins, destination):
         (output / "initial-assessment.json").write_bytes(canonical(initial))
         # The same descriptor can be assembled again after independent review on another machine.
         config_data["inputs"] = {k: "dossier/objects/" + v for k, v in subject["inputs"].items()}
-        config_data["evidence"] = ["dossier/objects/" + pins.checkpoint]
+        config_data["evidence"] = ["dossier/objects/" + digest(p) for p in (manifest, vite_manifest)]
         descriptor.write_bytes(canonical(config_data))
         (output / "anchors.json").write_bytes(canonical(anchors))
         publish(output, destination)

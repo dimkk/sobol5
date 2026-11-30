@@ -4,14 +4,29 @@ import argparse
 import json
 import subprocess
 import tempfile
+from urllib.parse import quote
 from pathlib import Path
 
 from assemble import assemble
-from assess import H2_PROFILE, assess, canonical, key_identity, object_record, require, sha
+from assess import H2_PROFILE, assess, canonical, key_identity, object_record, read_pinned, require, sha
 from attest import sign
 
 
-def check_install(record, runtime, worker, catalog):
+def served_assets(dossier, inputs):
+    closure_hash = inputs["runtimeClosure"]
+    files = json.loads(read_pinned(dossier / "objects" / closure_hash, closure_hash, 32 << 20))["closure"]["files"]
+    prefix = "components/t3/apps/server/dist/client/"
+    manifest_sha = files[prefix + ".vite/manifest.json"][0]
+    manifest = object_record(dossier / "objects" / manifest_sha, manifest_sha)
+    routes = {"/office": files[prefix + "index.html"][0]}
+    for key in ("index.html", "src/office/OfficePage.tsx", "src/office/Space.tsx"):
+        entry = manifest[key]
+        for asset in (entry["file"], *entry.get("css", []), *entry.get("assets", [])):
+            routes["/" + quote(asset)] = files[prefix + asset][0]
+    return manifest_sha, routes
+
+
+def check_install(record, runtime, worker, catalog, expected_assets):
     probe = record.get("nativeOfficeMcp", {})
     unpacked = record.get("runtime", {})
     health = record.get("health", {})
@@ -28,7 +43,7 @@ def check_install(record, runtime, worker, catalog):
             and record.get("runtimeTarBytes") == runtime["tarBytes"],
         "installed generation": health.get("anchor") == unpacked.get("generation") == probe.get("generation") == runtime["generation"],
         "native owner authentication": facts.get("t3Authenticated") is True,
-        "served Office assets": bool(facts.get("officeAssetDigests", {}).get("/office")),
+        "served Office assets": facts.get("officeAssetDigests") == expected_assets,
         "installed browser interaction": probe.get("scope") == "installed-office-mcp-draft-and-history"
             and probe.get("forcedWebGlLossReachedTable") is True and type(work_seq) is int
             and type(paused_seq) is int and paused_seq > work_seq > 0,
@@ -41,7 +56,7 @@ def check_install(record, runtime, worker, catalog):
     return checks
 
 
-def review(frozen, expected_subject, expected_manifest, catalog_path, receipt, destination):
+def review(frozen, expected_subject, expected_manifest, catalog_path, receipt, destination, counterexample=None):
     dossier = frozen / "dossier"
     manifest = object_record(dossier / "manifest.json", expected_manifest)
     require(manifest["subject"] == expected_subject and not manifest["receipts"], "unexpected starting dossier")
@@ -55,18 +70,28 @@ def review(frozen, expected_subject, expected_manifest, catalog_path, receipt, d
     object_record(dossier / "objects" / checkpoint, checkpoint)
     (destination / "producer.pub").write_bytes((frozen / "producer.pub").read_bytes())
     require([key_identity(destination / "producer.pub")] == subject["producerKeys"], "producer identity differs")
+    manifest_sha, expected_assets = served_assets(dossier, inputs)
+    inherited = [checkpoint, manifest_sha]
     spec = {"format": "sobol.release-inputs/v1", "profile": H2_PROFILE,
             "producerPublicKeys": ["producer.pub"], "receipts": [],
             "inputs": {key: str((dossier / "objects" / value).resolve()) for key, value in inputs.items()},
-            "evidence": [str((dossier / "objects" / checkpoint).resolve())]}
+            "evidence": [str((dossier / "objects" / digest).resolve()) for digest in inherited]}
     trust = {"format": "sobol.release-trust/v1", "reviewers": {}}
     trust_file = destination / "engineering-trust.json"
-    if receipt is not None:
-        observation = receipt.read_bytes()
+    if receipt is not None or counterexample is not None:
+        observation = (receipt if receipt is not None else counterexample).read_bytes()
         registry = json.loads(catalog_path.read_bytes())
         catalog = registry if isinstance(registry, list) else registry["operations"]
-        checks = check_install(json.loads(observation), runtime, worker, catalog)
-        outcome = "pass" if all(checks.values()) else "fail"
+        observed = json.loads(observation)
+        if receipt is not None:
+            checks = check_install(observed, runtime, worker, catalog, expected_assets)
+            outcome = "pass" if all(checks.values()) else "fail"
+        else:
+            require(observed.get("schema") == "sobol.h2.receiver-counterexample.v1" and
+                    observed.get("disposition") == "hold" and observed.get("runtimeSha256") == runtime["tarSha256"]
+                    and observed.get("generation") == runtime["generation"], "unrelated receiver counterexample")
+            checks = {}
+            outcome = "not_run"
         evidence = destination / "receiver.json"
         evidence.write_bytes(observation)
         decision = destination / "checks.json"
@@ -75,7 +100,8 @@ def review(frozen, expected_subject, expected_manifest, catalog_path, receipt, d
         index.write_bytes(canonical({"format": "sobol.h2-execution.v1", "criterion": "LIFE-01",
                                     "subject": expected_subject, "runtimeSha256": runtime["tarSha256"],
                                     "workerSha256": worker["archiveSha256"], "installed": True,
-                                    "counts": {"executed": 1, "assertions": len(checks), "skipped": 0,
+                                    "counts": {"executed": int(receipt is not None), "assertions": len(checks),
+                                               "skipped": int(receipt is None),
                                                "failed": sum(not passed for passed in checks.values())},
                                     "observations": [sha(observation), sha(decision.read_bytes())]}))
         with tempfile.TemporaryDirectory() as tmp:
@@ -102,7 +128,7 @@ def review(frozen, expected_subject, expected_manifest, catalog_path, receipt, d
     result = assess(reviewed, anchors["manifest"], trust_file, trust_sha, H2_PROFILE)
     # Preserve a portable reassembly descriptor next to the reviewed content-addressed files.
     spec["inputs"] = {field: "dossier/objects/" + digest for field, digest in inputs.items()}
-    spec["evidence"][0] = "dossier/objects/" + checkpoint
+    spec["evidence"][:len(inherited)] = ["dossier/objects/" + digest for digest in inherited]
     spec_path.write_bytes(canonical(spec))
     (destination / "assessment.json").write_bytes(canonical(result))
     return result
@@ -112,8 +138,10 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     for field in ("frozen", "catalog", "destination"):
         p.add_argument(field, type=Path)
-    p.add_argument("--receipt", type=Path)
+    result = p.add_mutually_exclusive_group()
+    result.add_argument("--receipt", type=Path)
+    result.add_argument("--counterexample", type=Path)
     p.add_argument("--subject", required=True)
     p.add_argument("--manifest", required=True)
     a = p.parse_args()
-    print(json.dumps(review(a.frozen, a.subject, a.manifest, a.catalog, a.receipt, a.destination), sort_keys=True))
+    print(json.dumps(review(a.frozen, a.subject, a.manifest, a.catalog, a.receipt, a.destination, a.counterexample), sort_keys=True))

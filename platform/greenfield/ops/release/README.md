@@ -117,3 +117,12 @@ retains its evidence and fails on HOLD. To extend review on the **same** subject
 add independently signed receipts and observations to the exported descriptor,
 assemble to a fresh destination, and run the assessor with independently trusted
 reviewer mandates. The subject digest must still match the published anchor.
+
+To recheck a completed review in Actions, dispatch **Release dossier integrity**
+at the review ref with the producing run and artifact IDs, the SHA-256 of
+`h2-release-assessed.tar`, the frozen subject and reviewed manifest anchors,
+and the independently authorized trust digest. The tar contains
+`dossier/{manifest.json,subject.json,objects/,receipts/}` and the public
+mandates in `engineering-trust.json`. This path accepts every criterion in
+the pinned H2 registry. The independent trust anchor must come from the
+review authority. A submitted tar cannot authorize its own keys.

@@ -20,11 +20,13 @@ class InstalledReview(unittest.TestCase):
                                 "work": {"commitSeq": 4}, "paused": {"commitSeq": 5},
                                 "catalog": [row["mcpName"] for row in catalog]},
             "worker": {**worker, "architecture": "amd64"}, "independentRootlessChromiumDom": True}
-        self.assertTrue(all(check_install(receipt, runtime, worker, catalog).values()))
+        expected = {"/office": "e" * 64}
+        self.assertTrue(all(check_install(receipt, runtime, worker, catalog, expected).values()))
         for path, value in [(("nativeOfficeMcp", "generation"), "f" * 64),
                             (("nativeOfficeMcp", "catalog"), ["example_0"] * 36),
                             (("nativeOfficeMcp", "paused"), {"commitSeq": 4}),
                             (("worker", "archiveSha256"), "e" * 64),
+                            (("health", "health", "officeAssetDigests"), {"/office": "wrong-bytes"}),
                             (("checkoutBuilt",), True)]:
             with self.subTest(path=path):
                 changed = copy.deepcopy(receipt)
@@ -32,4 +34,4 @@ class InstalledReview(unittest.TestCase):
                 for key in path[:-1]:
                     parent = parent[key]
                 parent[path[-1]] = value
-                self.assertFalse(all(check_install(changed, runtime, worker, catalog).values()))
+                self.assertFalse(all(check_install(changed, runtime, worker, catalog, expected).values()))
