@@ -1,3 +1,4 @@
+import {managedWitness,independentReviewIdentity} from "./officeReviewerIdentity.ts";
 import {randomUUID} from "node:crypto";
 import {canonical as graphJson,historicalOrgGraph,instanceId,recordManagedReviewDecision,type Graph,type OrgRow} from "./orgTime.ts";
 import {fail,hash,rows,type Program} from "./officeAuthority.ts";
@@ -29,21 +30,6 @@ export function managedCriterion(g:Graph,criterion:Entity,oid:string):boolean{
 const installed=function*():Program<boolean>{
   return !!(yield* rows("SELECT 1 FROM sqlite_schema WHERE name='sobol_control_native_orders'")).length;
 };
-export function* managedWitness(orderId:string,thread:unknown,generation:unknown):Program<OrgRow|undefined>{
-  if(!thread||typeof thread!=="string"||!Number.isSafeInteger(generation)||!(yield* installed()))return;
-  const [job]=yield* rows(`SELECT j.*,a.branch,a.generation+1 AS generation FROM sobol_control_native_orders j
-    JOIN sobol_control_activations a ON a.id=j.activation
-    JOIN orchestration_v2_projection_runs r ON r.run_id=j.run AND r.thread_id=j.thread AND r.status='completed'
-    JOIN orchestration_v2_projection_run_attempts t ON t.attempt_id=j.attempt AND t.run_id=j.run AND t.thread_id=j.thread
-      AND t.provider_thread_id=j.provider_thread AND t.status='completed'
-    JOIN orchestration_v2_projection_provider_threads p ON p.provider_thread_id=j.provider_thread AND p.thread_id=j.thread
-      AND json_extract(p.payload_json,'$.providerInstanceId')=j.instance
-      AND json_extract(p.payload_json,'$.nativeThreadRef.nativeId')=j.native_session
-      AND json_extract(p.payload_json,'$.nativeThreadRef.strength')='strong'
-    WHERE j.order_id=? AND j.thread=? AND a.generation+1=? AND j.prepared=1 AND j.submitted=1 AND j.settled=1 AND j.sealed_tree IS NOT NULL`,
-    orderId,thread,Number(generation));
-  return job;
-}
 function* sourceContext(g:Graph,order:Entity,item:Entity,criterion:Entity,job:OrgRow){
   if(item.kind!=="artifact"||work(g,item).key!==order.key||work(g,criterion).key!==order.key||item.state==="input"||fields(item).role==="input")
     return invalid("The managed source is outside the issuer's produced result and criteria.");
@@ -102,6 +88,9 @@ export function* submitManagedReview(record:ReviewFact):Program<{decision:string
     (p.instance===v.instance&&p.native_session===v.native_session))return invalid("The signed native identities do not match two separately completed T3 attempts.");
   const g=yield* historicalOrgGraph(cmd.branch),order=g.nodes.get(cmd.order),item=g.nodes.get(cmd.result),criterion=g.nodes.get(cmd.criteria);
   if(g.at!==cmd.expected||!order||!item||criterion?.kind!=="criteria")return invalid("Stale managed review tuple.");
+  const reviewer=g.nodes.get(String(v.order_key));
+  if(reviewer?.kind!=="order")return invalid("Missing independent native reviewer order.");
+  yield* independentReviewIdentity(g,order,reviewer,record);
   const [req]=yield* rows(`SELECT 1 FROM sobol_office_review_requests WHERE review_origin=? AND producer_origin=? AND artifact_origin=?
     AND criteria_origin=? AND artifact_digest=? AND criteria_digest=?`,g.nodes.get(String(v.order_key))?.origin??"",order.origin!,item.origin!,criterion.origin!,
     "sha256:"+proof.artifact,"sha256:"+proof.criteria);

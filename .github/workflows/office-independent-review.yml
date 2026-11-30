@@ -25,6 +25,18 @@ jobs:
         run: |
           npm install --global pnpm@12.14.0
           pnpm --filter 't3...' install --frozen-lockfile --reporter=append-only
+      - name: Obtain the exact stock T3 activation schema used by the managed review fixture
+        env:
+          SCHEMA_COMMIT: e8e7792ba57e46f5168e33bef1f9a88731a067d6
+        run: |
+          if test -f product/apps/server/src/sobol/officeActivationSchema.ts; then
+            cp product/apps/server/src/sobol/officeActivationSchema.ts "$RUNNER_TEMP/officeActivationSchema.ts"
+          else
+            git fetch --depth=1 origin "$SCHEMA_COMMIT"
+            git show "$SCHEMA_COMMIT:product/apps/server/src/sobol/officeActivationSchema.ts" > "$RUNNER_TEMP/officeActivationSchema.ts"
+          fi
       - name: Exercise native signing, independent admission and historical transfer closure
         working-directory: product/apps/server
-        run: node --test src/sobol/officeAcceptance.native.test.ts
+        env:
+          SOBOL_TEST_ACTIVATION_SCHEMA: ${{ runner.temp }}/officeActivationSchema.ts
+        run: node --test src/sobol/officeAcceptance.native.test.ts src/sobol/officeManagedReview.native.test.ts

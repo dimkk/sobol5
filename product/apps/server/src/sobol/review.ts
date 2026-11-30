@@ -37,7 +37,8 @@ function recordReview(sql: SqlClient.SqlClient, record: ReviewFact, dir: string)
       if (prior) {
         if (prior.sobol_command_digest !== tie) return yield* Effect.fail("review_request_reused");
         yield* Effect.tryPromise(() => pinReview(dir, cmd, proof.proof));
-        return ack;
+        const [stock]=yield* sql<{event_id:string}>`SELECT event_id FROM orchestration_events WHERE command_id=${nativeId} AND aggregate_kind=\'sobol-office-review\'`;
+        return stock?{...ack,eventId:stock.event_id}:ack;
       }
       const managed=yield* execute(sql,submitManagedReview(record));
       if(managed){
