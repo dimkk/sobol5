@@ -65,6 +65,26 @@ def checks(criterion, observations, anchor, closure):
                 "artifact and decisions retained":re.fullmatch(r"[0-9a-f]{40}",trial["gitArtifact"]) is not None
                    and trial["artifactSha256"]==hashlib.sha256(b"offline engineering artifact at generation B\n").hexdigest()
                    and trial["restoredRevisions"]==[1,2] and len(set(trial["restoredVersions"]))==2 and all(is_sha(x) for x in trial["restoredVersions"])}
+        if criterion=="LIFE-03":
+            upgrade=observations["upgrade"]
+            if upgrade["status"] in ("incomplete","failed"):
+                require(isinstance(upgrade.get("diagnostic"),str) and upgrade["diagnostic"],"missing upgrade diagnostic")
+                if upgrade["status"]=="failed":
+                    values["preexisting artifact and decision survived upgrade"]=False
+                    return values,"fail"
+                return {},"not_run"
+            require(upgrade["status"]=="observed","unexpected upgrade execution state")
+            artifact=upgrade["observation"]
+            body=b"retained decision artifact, committed before switching from A to B\n"
+            oid=hashlib.sha1(b"blob "+str(len(body)).encode()+b"\0"+body).hexdigest()
+            values.update({"previous artifact passed through selected A/B epochs":
+                               artifact["fromGeneration"]==a["generation"] and artifact["toGeneration"]==anchor and artifact["epoch"]==2,
+                           "one preserved pre-upgrade decision": artifact["sameDatabaseInode"] is True and
+                               artifact["acknowledgedDigest"]==artifact["eventDigest"] and is_sha(artifact["eventDigest"]) and
+                               artifact["oldProjectionSha256"]==artifact["newProjectionSha256"] and is_sha(artifact["oldProjectionSha256"]),
+                           "pre-upgrade bytes and native Git reference remain readable on B":
+                               artifact["objectId"]==artifact["referenceAfterUpgrade"]==oid and artifact["blobBeforeUpgrade"]==
+                               artifact["blobAfterUpgrade"]==artifact["expectedContentSha256"]==hashlib.sha256(body).hexdigest()})
         if criterion=="LIFE-04":
             late_result=observations["rollback"]
             if late_result["status"] in ("incomplete","failed"):
@@ -94,7 +114,8 @@ def reject_altered_outputs(criterion, observations, anchor, closure):
                    ("migration",("rejection","exit"),0),
                    ("migration",("afterProjectionSha256",),"altered")],
         "LIFE-03":[("transitions",("steps",1,"nodeSha256"),"altered"),
-                   ("transitions",("failedSchemaTrial","artifactSha256"),"altered")],
+                   ("transitions",("failedSchemaTrial","artifactSha256"),"altered"),
+                   ("upgrade",("blobAfterUpgrade",),"altered")],
         "LIFE-04":[("rollback",("currentEpoch",),2),
                    ("rollback",("afterRejectedStartEventCount",),2)],
     }
@@ -126,7 +147,7 @@ def review(args):
             and execution["subject"]==args.subject and execution["generation"]==runtime["generation"]
             and execution["candidateTarSha256"]==runtime["tarSha256"] and
             execution["runnerSha256"]==sha((HERE/"installed_lifecycle.py").read_bytes()) and
-            set(execution["results"])=={"migration","transitions","rollback"},"observation does not describe this frozen execution")
+            set(execution["results"])=={"migration","transitions","upgrade","rollback"},"observation does not describe this frozen execution")
     out=args.output;out.mkdir()
     witness=out/"observed.json";witness.write_bytes(raw)
     evidence={witness.name:args.observation_sha}; receipts={}; outcomes={}
