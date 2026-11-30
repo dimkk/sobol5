@@ -60,7 +60,7 @@ function entitySummary(g:Graph,e:Entity,visible:Set<string>,observations:Map<str
   const f=authored(e);
   const paused=[...g.fences.values()].some(s=>s.scope==="self"?s.root===e.key:contains(g,s.root,e.key));
   return {id:instanceId(g.namespace,e.key),originId:e.origin,kind:e.kind,
-    parentId:e.parent&&visible.has(e.parent)?instanceId(g.namespace,e.parent):null,role:f?.role??null,
+    parentId:e.parent&&visible.has(e.parent)?instanceId(g.namespace,e.parent):null,role:e.kind==="matryoshka"&&["advisor","guardian","worker"].includes(f?.role)?f.role:null,
     title:f?.title??e.kind,executionState:paused?"paused":observed?.state??(f?.inactive?"idle":"unknown"),
     stateEvidenceRef:observed?.evidence??null,modelId:observed?.modelId??officeEntityModel(g,e.key)??null,
     runtimeId:observed?.thread??null,nativeSessionId:observed?.nativeSession??null,
