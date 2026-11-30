@@ -4,6 +4,7 @@ import hashlib
 import struct
 import json
 import threading
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MARKER = "sobol-forbidden-marker"
@@ -13,6 +14,37 @@ BUILD_ID = "sobol_allowed_build"
 BUILD_CMD = "node build.mjs"
 BROWSER_ID = "sobol_observe_build"
 FINAL = "SOBOL_NATIVE_OK"
+
+
+def check_viewport(png):
+    if len(png) < 100 or png[:8] != b"\x89PNG\r\n\x1a\n" or png[12:16] != b"IHDR":
+        raise ValueError("invalid physical PNG input")
+    width, height, depth, color_type, compression, filtering, interlace = struct.unpack(">IIBBBBB", png[16:29])
+    if not (width > 64 and height > 64 and depth == 8 and color_type in (2, 6)
+            and (compression, filtering, interlace) == (0, 0, 0)):
+        raise ValueError("unexpected Chromium viewport PNG format")
+    # Every PNG filter predicts zero for the first pixel in the first scanline.
+    # Read only that prefix to distinguish the known rendered page from a browser error or blank viewport.
+    prefix = b""
+    decoder = zlib.decompressobj()
+    offset = 8
+    while offset + 12 <= len(png):
+        size = struct.unpack_from(">I", png, offset)[0]
+        end = offset + 8 + size
+        if end + 4 > len(png):
+            raise ValueError("truncated Chromium viewport PNG")
+        if png[offset + 4:offset + 8] == b"IDAT":
+            try:
+                prefix += decoder.decompress(png[offset + 8:end], 4 - len(prefix))
+            except zlib.error as exc:
+                raise ValueError("invalid compressed viewport pixels") from exc
+            if len(prefix) == 4:
+                break
+        offset = end + 4
+    if len(prefix) != 4 or prefix[0] > 4 or prefix[1:] != bytes.fromhex("183b48"):
+        raise ValueError("physical screenshot does not show the built fixture page")
+    return {"sha256": hashlib.sha256(png).hexdigest(), "bytes": len(png),
+            "width": width, "height": height, "pageBackground": "#183b48"}
 
 
 class LocalModel(ThreadingHTTPServer):
@@ -71,13 +103,7 @@ class LocalModel(ThreadingHTTPServer):
                     if len(images) != 1 or not images[0].startswith("data:image/png;base64,"):
                         raise ValueError("screenshot missing from physical model input")
                     png = base64.b64decode(images[0].split(",", 1)[1], validate=True)
-                    if not png.startswith(b"\x89PNG\r\n\x1a\n") or png[12:16] != b"IHDR" or len(png) < 100:
-                        raise ValueError("invalid physical PNG input")
-                    width, height = struct.unpack(">II", png[16:24])
-                    if not (width > 64 and height > 64):
-                        raise ValueError("implausible screenshot dimensions")
-                    self.image = {"sha256": hashlib.sha256(png).hexdigest(), "bytes": len(png),
-                                  "width": width, "height": height}
+                    self.image = check_viewport(png)
                 call_id, params = CALL_ID, {"command": COMMAND}
         return {"tool_calls": [{"index": 0, "id": call_id, "type": "function", "function": {
             "name": tool, "arguments": json.dumps(params)

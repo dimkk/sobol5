@@ -53,6 +53,10 @@
         {
           "path": "patches/opencode/0003-worker-observation.patch",
           "sha256": "270e0693c0651d8e01f32166e62750409a5d7e8dad6c7730b3a8f59c14282a8f"
+        },
+        {
+          "path": "patches/opencode/0003a-worker-catalog.patch",
+          "sha256": "acc60b3aeec57478959666cfedcd0cc237e140fe5c11149280557304fae15759"
         }
       ]
     }
