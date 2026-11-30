@@ -4,25 +4,37 @@
   "workflowRun": 46479095110,
   "attempt": 1,
   "scope": "Numeric hosted receiver/donor assignments and measured kernel boot SHA256 only. No installed product or E2E scenario executed in this control workflow.",
-  "actualRoles": 1,
-  "completePairs": [],
+  "actualRoles": 3,
+  "completePairs": [
+    "api"
+  ],
   "requiredRoles": 6,
   "productVerdict": "HOLD",
   "cases": {
     "official-actions-metadata": {
       "evidence": "official-actions-metadata.json.gz",
-      "sha256": "e26479db15717b6241b59139d0d15861f768351fcaa1c57d11e96ddb70cbb4c4",
-      "rawSha256": "3b6396eeae9a46126fee1b7871b2a4142a4ba5f285cb3c43cd78a8b1899f0d75"
+      "sha256": "bfa3c171ce8a985744e87916cc60b4e7abdafde00d8b6f204f58d2608450cf88",
+      "rawSha256": "90461c23fa57242531675cf975e4e57e9b18d14016c5eab6c211033946bd1e83"
+    },
+    "runner-assignment-receiver-api-1": {
+      "evidence": "runner-assignment-receiver-api-1.json.gz",
+      "sha256": "f07e1e2a6003e20fd29daba0abe1ec0618caeb2c2334ca0339612e7ead6e3a5e",
+      "rawSha256": "019f2de3c0dce26ce5aec58a105c5adb2584d177df17b502dcd0d6387ba844cc"
     },
     "runner-assignment-receiver-mcp-1": {
       "evidence": "runner-assignment-receiver-mcp-1.json.gz",
       "sha256": "c5b3be31b68ce0ed42b65ee1166a821bd2aad50e308a59610cdc38eb0f90a9af",
       "rawSha256": "70ecd8fda673e143a2e4d0326ec44f95d66f6685dc01412fd2ce2d0d95636148"
     },
+    "runner-assignment-donor-api-1": {
+      "evidence": "runner-assignment-donor-api-1.json.gz",
+      "sha256": "6dd667da08f757038670f7179ebea3aefbb2c7dfe0964ab7b67db6eda5da4c99",
+      "rawSha256": "d48e53055493f0814047c80d4babf231fbbd1f2c657bb42884cf072e2cdc5167"
+    },
     "native-assignment-regrade": {
       "evidence": "native-assignment-regrade.json.gz",
-      "sha256": "b2029ebe0beba673ff97d9e4a7abbf00d8538fff3247c54e8cabc95ee1dae46a",
-      "rawSha256": "4c4be9713be8225fbf539b284c11817c6d3c4d743e2610cce374cf07ad13bbb4"
+      "sha256": "2dfb3072899fa72bff65c5a02410e459bd9e902eaa3d8724ae61da234b57b464",
+      "rawSha256": "c725d68306882178e04ff236daecde91dc5fb4c44fcdf2ca94c43618c9eb36a4"
     }
   }
 }
