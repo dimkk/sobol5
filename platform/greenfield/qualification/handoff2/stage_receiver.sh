@@ -5,7 +5,7 @@ destination=$1
 files=(
   installed.py installed_delivery_controls.py native_mcp.py office_mcp_scenario.py
   installed_office.mjs handoff_host.py rendezvous.py execution_scenario.py
-  repair_worker_witness.py native_plan_witness.py scenario_office_repair.mjs physical_request_witness.py effect_scenario.py signed_scenario.py verify_grading_input.py
+  repair_scenario.py repair_auth.mjs repair_fixed_office.mjs repair_worker_witness.py native_plan_witness.py scenario_office_repair.mjs physical_request_witness.py effect_scenario.py signed_scenario.py verify_grading_input.py
   provider_mcp_scenario.py resource_scenario.py advisor_scenario.py branch_barrier.py
   experiment_scenario.py experiment_results.py office_historical_replay.mjs office_visual_decision.mjs
   office_browser_profile.mjs tally_grader.mjs tally_grading.py
