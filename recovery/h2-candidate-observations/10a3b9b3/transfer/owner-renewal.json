@@ -1,0 +1,19 @@
+{
+  "generation": "9eb3ce1cdbed4725cbde268484427e62b0e320f823360169cb0d08aa4eda95b5",
+  "observed": [
+    {
+      "receiptCommitSeq": 3,
+      "role": "first-issued",
+      "stagedOrder": "s5.4kmB9eEYIFQjiIyamGzZHw.YzZkMTk2OGUtYTY4Mi00MTlhLWIxMDYtZGJhZjMyN2Q1ZGRi",
+      "workspaceTree": "f61889555a6608fc360b6e6315eacd4148079716"
+    },
+    {
+      "receiptCommitSeq": 3,
+      "role": "second-issued",
+      "stagedOrder": "s5.4kmB9eEYIFQjiIyamGzZHw.YzZkMTk2OGUtYTY4Mi00MTlhLWIxMDYtZGJhZjMyN2Q1ZGRi",
+      "workspaceTree": "f61889555a6608fc360b6e6315eacd4148079716"
+    }
+  ],
+  "scope": "nested owner bootstrap renewal using installed native OAuth, browser and writer",
+  "source": "10a3b9b3f0e401ea8000680b245389da206618ef"
+}

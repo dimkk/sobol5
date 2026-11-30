@@ -1,0 +1,26 @@
+{
+  "check": "raise AssertionError(f\"Installed Office phase {message['fault']} failed ({message['errorType']})\")",
+  "completed": [
+    {
+      "nativeProject": "452c8b06-3a96-4d7c-896b-41c4b1d18c8f",
+      "nativeRun": "run:thread:mcp%3Adc5dadb2-9848-4b09-814e-6b2cdcb17028:ordinal:1",
+      "nativeThread": "mcp:dc5dadb2-9848-4b09-814e-6b2cdcb17028",
+      "phase": "installed-standard-provider",
+      "physicalRequests": 1,
+      "providerModel": "release-witness-provider/release-witness-model",
+      "requestSha256": "307032bab52737fbc1199bbbbe7c1d3c51addb4bf09055ab8b71ce8aff5b2849",
+      "responseSha256": "386522b780ec4c61abe8b8ae08d3d5918b24eaf44c9b4d5012fdab8ef48a67ee",
+      "scope": "ordinary-T3-thread",
+      "seed": 4387
+    }
+  ],
+  "disposition": "hold",
+  "errorType": "AssertionError",
+  "file": "office_mcp_scenario.py",
+  "generation": "ade640c52154d921bb535fba1a97e9535d719f85f9861d092bb5a79cce477455",
+  "line": 33,
+  "phase": "receive",
+  "reason": "Installed Office phase native-office-owner-read failed (Error)",
+  "runtimeSha256": "bc9ff4b1e67ef8338d664f71241b378430fc9ca433b875c9b3dffb441ccd9a73",
+  "schema": "sobol.h2.receiver-counterexample.v1"
+}
