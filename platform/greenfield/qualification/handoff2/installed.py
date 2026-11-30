@@ -30,9 +30,12 @@ def routed_reply(routes, request, ordinal):
         texts = [content] if isinstance(content, str) else [
             part.get("text", "") for part in content or [] if isinstance(part, dict) and part.get("type") == "text"]
         for text in texts:
-            for marker in re.finditer(r'\{\s*"plan"\s*:', text):
+            prefix = "[Sobol managed work plan] "
+            cursor = 0
+            while (marker := text.find(prefix, cursor)) >= 0:
+                cursor = marker + len(prefix)
                 try:
-                    envelope, _ = json.JSONDecoder().raw_decode(text[marker.start():])
+                    envelope, _ = json.JSONDecoder().raw_decode(text[cursor:])
                 except ValueError:
                     continue
                 if not {"workOrderId", "workspaceTree", "criteria", "resultDelivery"} <= envelope.keys():
