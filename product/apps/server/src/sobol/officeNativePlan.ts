@@ -12,7 +12,6 @@ import {isRecord} from "./intent.ts";
 
 const digest=(text:string)=>createHash("sha256").update(text).digest("hex");
 const denied={allowed:false} as const;
-const opaqueAttempt=(v:unknown):v is string=>typeof v==="string" && v.length>0 && v.length<=512 && !/[\x00-\x20\x7f]/.test(v);
 type Snapshot={revision:number;digest:string|null;body:string|null};
 const empty:Snapshot={revision:0,digest:null,body:null};
 const snapshot=(r:OrgRow):Snapshot=>({revision:Number(r.revision),digest:r.digest===null?null:String(r.digest),body:r.body===null?null:String(r.body)});
