@@ -1,10 +1,23 @@
 name: Native concurrent Office command histories
 on:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      source: {type: string, required: true}
+      subject: {type: string, required: true}
+      manifest: {type: string, required: true}
+      pause_artifact: {type: string, required: true}
+      pause_sha256: {type: string, required: true}
+      frozen_artifact: {type: string, default: h2-release-subject}
+    outputs:
+      review_sha256: {value: '${{ jobs.sign.outputs.review }}'}
+      trust_sha256: {value: '${{ jobs.sign.outputs.trust }}'}
+      review_artifact: {value: '${{ jobs.sign.outputs.artifact }}'}
   pull_request:
     paths:
       - 'platform/greenfield/qualification/handoff2/independent/concurrent*'
       - 'platform/greenfield/qualification/handoff2/independent/reviewer_race_observations.py'
+      - 'platform/greenfield/qualification/handoff2/independent/review_concurrency.py'
       - 'product/apps/server/src/sobol/officeManagedReview.native.test.ts'
       - 'product/apps/server/src/sobol/officeProgram.ts'
       - 'product/apps/server/src/sobol/officeStream.ts'
@@ -16,8 +29,10 @@ jobs:
   histories:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      digest: ${{ steps.hash.outputs.digest }}
     env:
-      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      SOURCE_SHA: ${{ inputs.source || github.event.pull_request.head.sha || github.sha }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -45,6 +60,8 @@ jobs:
           suite=platform/greenfield/qualification/handoff2/independent
           "$runtime" "$suite/concurrent-office.mjs" observations
           python3 "$suite/concurrent_observations.py" observations/concurrent-office.json --source "$SOURCE_SHA" --node "$runtime" --output observations/review.json
+      - id: hash
+        run: echo "digest=$(sha256sum observations/concurrent-office.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -55,8 +72,11 @@ jobs:
   reviewer-histories:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    outputs:
+      digest: ${{ steps.hash.outputs.digest }}
+      tap: ${{ steps.hash.outputs.tap }}
     env:
-      SOURCE: ${{ github.event.pull_request.head.sha || github.sha }}
+      SOURCE: ${{ inputs.source || github.event.pull_request.head.sha || github.sha }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -80,9 +100,79 @@ jobs:
           python3 "$suite/reviewer_race_observations.py" "$RUNNER_TEMP/reviewer-histories/reviewer-races.json" \
             --fixture-tap "$RUNNER_TEMP/reviewer-histories/fixture.tap" --source "$SOURCE" --node "$(command -v node)" \
             --output "$RUNNER_TEMP/reviewer-histories/review.json"
+      - id: hash
+        run: |
+          cd "$RUNNER_TEMP/reviewer-histories"
+          echo "digest=$(sha256sum reviewer-races.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "tap=$(sha256sum fixture.tap | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: concurrent-reviewer-${{ env.SOURCE }}
           path: ${{ runner.temp }}/reviewer-histories/
           if-no-files-found: error
+
+  sign:
+    if: ${{ inputs.subject != '' && inputs.manifest != '' && inputs.pause_sha256 != '' }}
+    needs: [histories, reviewer-histories]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      review: ${{ steps.sign.outputs.review }}
+      trust: ${{ steps.sign.outputs.trust }}
+      artifact: ${{ steps.sign.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.source }}
+          persist-credentials: false
+          sparse-checkout: |
+            platform/greenfield
+            product/apps/server/src/sobol
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ inputs.frozen_artifact }}
+          path: ${{ runner.temp }}/subject
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: concurrent-office-${{ inputs.source }}
+          path: ${{ runner.temp }}/domain
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: concurrent-reviewer-${{ inputs.source }}
+          path: ${{ runner.temp }}/publication
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ inputs.pause_artifact }}
+          path: ${{ runner.temp }}/receiver
+      - id: sign
+        env:
+          SOURCE: ${{ inputs.source }}
+          SUBJECT: ${{ inputs.subject }}
+          MANIFEST: ${{ inputs.manifest }}
+          DOMAIN: ${{ needs.histories.outputs.digest }}
+          REVIEWER: ${{ needs.reviewer-histories.outputs.digest }}
+          TAP: ${{ needs.reviewer-histories.outputs.tap }}
+          PAUSE: ${{ inputs.pause_sha256 }}
+        run: |
+          set -euo pipefail
+          suite="$PWD/platform/greenfield/qualification/handoff2/independent"
+          cp -R platform/greenfield/ops/demo-tools "$RUNNER_TEMP/node-tools"
+          cd "$RUNNER_TEMP"
+          npm ci --prefix node-tools --include=optional --ignore-scripts --no-audit --no-fund
+          mkdir frozen
+          python3 -m tarfile --filter data -e subject/h2-release-subject.tar frozen
+          python3 -B "$suite/review_concurrency.py" --source "$SOURCE" --subject "$SUBJECT" --manifest "$MANIFEST" \
+            --frozen frozen --node "$RUNNER_TEMP/node-tools/node_modules/node-linux-x64/bin/node" \
+            --domain domain/concurrent-office.json --domain-sha "$DOMAIN" \
+            --reviewer publication/reviewer-races.json --reviewer-sha "$REVIEWER" \
+            --fixture-tap publication/fixture.tap --tap-sha "$TAP" --pause receiver/pause.json --pause-sha "$PAUSE" \
+            --output signed > anchors.json
+          jq -er '"review=" + .reviewSha256, "trust=" + .trustSha256' anchors.json >> "$GITHUB_OUTPUT"
+          echo "artifact=h2-model02-receipts-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ steps.sign.outputs.artifact }}
+          path: ${{ runner.temp }}/signed
+          if-no-files-found: error
+          retention-days: 30
