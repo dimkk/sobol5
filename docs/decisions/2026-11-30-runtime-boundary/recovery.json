@@ -107,9 +107,26 @@
     {
       "number": 29,
       "state": "open",
-      "head": "19d8f8de9a0317bb9aefd9abb06847a165ebc951",
+      "head": "87f43415060b5274a410f06983044146f4a191b7",
       "base": "work/h2-control-facade",
-      "scope": "Separate qualification branch"
+      "scope": "Separate qualification branch",
+      "previousObservedHead": "19d8f8de9a0317bb9aefd9abb06847a165ebc951"
+    },
+    {
+      "number": 32,
+      "state": "open",
+      "merged": false,
+      "head": "cc16478f5b8a999d06823910fdc397a33d7fff6e",
+      "base": "work/h2-product-integration",
+      "scope": "Existing independent installed cold-transfer qualification continuation; do not duplicate"
+    },
+    {
+      "number": 33,
+      "state": "open",
+      "merged": false,
+      "head": "720410be3c638d06517f433a09cd05690a66af2e",
+      "base": "work/h2-product-integration",
+      "scope": "Existing staged-fixture and host-error-type fix; native and retired-host-types now pass on this branch; installed failures remain"
     }
   ],
   "ci": {
@@ -235,10 +252,10 @@
   },
   "immediateAllowedWork": [
     "Preserve exact intermediate artifacts before retention expiry",
-    "Fix prepared fixture packaging without weakening assertions",
-    "Diagnose retired-host types",
+    "Review/reuse existing PR33 for prepared fixture packaging and host type repair; do not reimplement",
+    "Continue existing PR32 independent cold-transfer acceptance and diagnose exact installed failures",
     "Review unique PR27 witness-key fix",
-    "Continue independent exact-byte qualification"
+    "Keep all new receipts bound to their actual branch/artifact"
   ],
   "afterApproval": [
     "Prove native extension adequacy per seam",
@@ -286,5 +303,26 @@
       "unmanaged native provider regression gate"
     ],
     "record": "independent-review.md"
+  },
+  "liveRefsRecheckedAt": "2026-11-30T15:08:42Z",
+  "laterWork": {
+    "record": "latest-work.md",
+    "pr32Run": 46443590686,
+    "pr33Runs": [
+      46443543717,
+      46442895627
+    ],
+    "pr33HostRun": 46442895218,
+    "integrationUnchanged": true,
+    "releaseVerdict": "HOLD",
+    "pr33Installed": {
+      "offline": "failure",
+      "officeVisual": "failure",
+      "officePressure": "failure",
+      "donor": "failure",
+      "receiver": "in_progress",
+      "recoverInstalled": "skipped"
+    },
+    "notIntegratedReceipts": true
   }
 }
