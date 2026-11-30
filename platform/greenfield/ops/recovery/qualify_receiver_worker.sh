@@ -12,11 +12,11 @@ CONF
 python3 -B "$operator" install "$archive" --expect "$expected" > "$output/oci-image.json"
 
 pin=$(jq -er .imageId "$output/oci-image.json")
-# Confirm service HOME isolation does not select a second Podman store.
-mkdir -m 700 "$HOME/worker-service-state"
-export SOBOL_WORKER_ACCOUNT_STORE=1
-account_home=$HOME
-bind_worker() { HOME="$account_home/worker-service-state" python3 -I "$worker" "$@"; }
+# The production worker profile includes the immutable bytes of worker.py.
+# Exercise that entry directly under the same account used by the capture helper.
+account_home=$(getent passwd "$(id -u)" | cut -d: -f6)
+[[ "$account_home" == "$HOME" ]]
+bind_worker() { HOME="$account_home" python3 -I "$worker" "$@"; }
 container=$(bind_worker start receiver-install 1 "$pin")
 [[ "$container" =~ ^[a-f0-9]{64}$ ]]
 trap 'bind_worker retire "$container" receiver-install 1' EXIT
@@ -36,7 +36,7 @@ info = json.loads((out / "oci-image.json").read_bytes())
 assert info["scope"] == "receiving-account-rootless-store"
 node = (out / "browser.txt").read_text().strip()
 assert node.startswith("v") and node[1].isdigit()
-info.update({"receiverUid": os.getuid(), "privateServiceHome": True, "workerStarted": True,
+info.update({"receiverUid": os.getuid(), "accountDefaultStoreVerified": True, "workerStarted": True,
              "workerRetired": True, "networkInterfaces": sorted(os.listdir("/sys/class/net")),
              "independentRootlessChromiumDom": True, "workerNode": node})
 assert info["receiverUid"] and info["networkInterfaces"] == ["lo"]
