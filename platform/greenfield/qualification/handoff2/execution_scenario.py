@@ -239,13 +239,13 @@ def delegate_fixture_work(args, origin, bootstrap, database, witness, scope, ids
                   "order": instance_key(parent), "units": 24, "actions": actions})
     profile = owner_command(origin, owner, http, {"op": "control.delegationProfile", "branchId": scope["branchId"],
                   "parentWorkOrderId": parent, "expectedPolicyRevision": branch_expected(read, scope)["policyRevision"],
-                  "requestId": request_id(), "attemptUnits": 12, "actionClasses": {"produce": actions}})
+                  "requestId": request_id(), "attemptUnits": 12, "actionClasses": {"read": [], "produce": actions}})
     args.verified.append({"phase": "E2E-01.S07", "ownerReceipt": work, "keeperId": ids["keeper_product"],
                           "parentOrderId": parent, "delegationProfile": profile})
     args_for_child = {"title": "Build the shared tally", "description": draft["args"]["description"],
                       "assigneeId": ids["builder"], "parentWorkOrderId": parent, "criteriaRef": prior["criteriaRef"],
                       "bounds": {"targetScope": {**scope, "rootId": ids["builder"]},
-                                 "budget": amount(20000), "allowedActionClasses": ["produce"]}}
+                                 "budget": amount(20000), "allowedActionClasses": ["read", "produce"]}}
     assignment = {"scope": scope, "workOrderId": parent,
                   "start": lambda: owner_mutation("scope.resume", scope, {"reason": "Admit the funded keeper only"})}
     with native_office_actor(args, origin, bootstrap, database, witness, scope, "keeper", assignment=assignment) as actor:
