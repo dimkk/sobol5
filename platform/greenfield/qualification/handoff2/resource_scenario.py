@@ -238,3 +238,57 @@ def exercise_resources(origin, native_mcp, scope, ids, issue_grant, revoke_grant
             "foreignScopeDenied": sorted(descs), "historicalUrisWithoutFalseUpdates": len(fixed),
             "revokedReadDenied": len(expected), "revokedSubscriptionsHonored": 0,
             "snapshotDigests": {k: hashlib.sha256(canonical(v["data"])).hexdigest() for k, v in first.items()}}
+
+
+
+def exercise_seeded_resources(args, origin, bootstrap, session_id, mcp, previous_scope=None):
+    """Exercise five real families before an independent signed-review producer is available."""
+    from handoff_host import branch_expected
+    from office_mcp_scenario import administrative_token, change_grant
+    from rendezvous import owner_rpc
+
+    def owner(kind, operation, payload):
+        return owner_rpc(args, origin, bootstrap, kind, operation, payload)
+    def query(op, scope, point=None, arguments=None):
+        return owner("Query", op, {"scope": scope, "readPoint": point or {"mode": "live"}, "args": arguments or {}})
+    def revision(scope):
+        return query("capabilities.get", scope)["data"]["policyRevision"]
+    def new_org(label, policy):
+        r = owner("Command", "organization.create", {"requestId": str(uuid4()), "expected": {"policyRevision": policy},
+                 "args": {"name": label, "initialState": "paused", "advisorDefinitionRef": {"id": "resource-qualifier",
+                          "digest": "sha256:" + hashlib.sha256(b"installed-resource-qualifier").hexdigest()}}})
+        if r.get("status") != "succeeded":
+            raise AssertionError("owner could not create the isolated resource organization")
+        return r["resultRef"]["scope"]
+    def draft(scope, title):
+        return {"scope": scope, "requestId": str(uuid4()), "expected": branch_expected(query, scope),
+                "args": {"title": title, "description": "Observe this independent scoped commit.", "priority": "normal",
+                         "assigneeId": None, "parentWorkOrderId": None,
+                         "criteria": {"kind": "draft", "draft": {"items": [{"id": "same-cut",
+                             "description": "Read the same immutable history position from both surfaces.",
+                             "verification": {"kind": "test", "instruction": "Check the public record."}, "required": True}]}}}}
+    scope = new_org("Observed native resource installation", revision(previous_scope) if previous_scope else 1)
+    foreign = new_org("Unrelated native resource installation", revision(scope))
+    administrative = administrative_token(origin, bootstrap, mcp.http)
+    def grant_op(op, perms):
+        return change_grant(origin, administrative, mcp.http, session_id, scope, revision(scope), op, perms)
+
+    preparatory = ["sobol:read", "sobol:work:write"]
+    grant_op("control.grant", preparatory)
+    made = mcp.call("sobol_work_order_create", draft(scope, "Real scoped operation and entity"))
+    if made["status"] != "succeeded" or made["audit"]["channel"] != "mcp":
+        raise AssertionError("public MCP operator did not create its own addressable receipt")
+    grant_op("control.revoke", preparatory)
+    cut = {"mode": "at", "branchId": scope["branchId"], "commitSeq": made["commitSeq"]}
+    point = owner("Command", "checkpoint.create", {"scope": scope, "requestId": str(uuid4()),
+            "expected": branch_expected(query, scope), "args": {"fromReadPoint": cut, "label": "Resource evidence",
+            "closureRequired": True, "continuation": "portable"}})
+    if point.get("status") != "succeeded" or not point["resultRef"]["digest"]:
+        raise AssertionError("native history did not seal the fixed resource scope")
+    perms = ["sobol:read", "sobol:history:read", "sobol:evidence:read"]
+    proof = exercise_resources(origin, mcp, scope, {"entityId": made["resultRef"]["id"], "operationId": made["operationId"],
+               "checkpointId": point["resultRef"]["id"]}, lambda: grant_op("control.grant", perms),
+               lambda: grant_op("control.revoke", perms),
+               lambda: owner("Command", "workOrder.create", draft(scope, "New work updates the state descriptor")),
+               foreign_scope=foreign, partial=True)
+    return scope, proof
