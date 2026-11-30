@@ -274,3 +274,16 @@ jobs:
       generation: ${{ needs.native.outputs.generation }}
       extractor_sha256: ${{ needs.native.outputs.extractor_sha }}
       worker_sha256: ${{ needs.worker.outputs.oci_sha }}
+  installed-repair-parity:
+    needs: [native, worker, installed-repair-variants]
+    if: ${{ !cancelled() && needs.native.outputs.runtime_sha != '' && needs.worker.outputs.oci_sha != '' }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/h2-repair-parity.yml
+    with:
+      source: ${{ github.sha }}
+      verifier_source: f13f6ae7a3d4fec5f17bd0fabad721c604fa2456
+      generation: ${{ needs.native.outputs.generation }}
+      runtime_sha256: ${{ needs.native.outputs.runtime_sha }}
+      worker_sha256: ${{ needs.worker.outputs.oci_sha }}

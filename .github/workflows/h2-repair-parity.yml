@@ -3,6 +3,7 @@ on:
   workflow_call:
     inputs:
       source: {type: string, required: true}
+      verifier_source: {type: string, required: false, default: ""}
       generation: {type: string, required: true}
       runtime_sha256: {type: string, required: true}
       worker_sha256: {type: string, required: true}
@@ -29,6 +30,33 @@ jobs:
         with:
           ref: ${{ inputs.source }}
           persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: ${{ inputs.verifier_source != '' }}
+        with:
+          ref: ${{ inputs.verifier_source }}
+          persist-credentials: false
+          path: independent-verifier-origin
+          sparse-checkout: |
+            platform/greenfield/qualification/handoff2/independent
+            platform/greenfield/qualification/handoff2/fixtures
+            platform/greenfield/worker/fixtures
+      - name: Check the published verifier and its frozen public inputs
+        if: ${{ inputs.verifier_source != '' }}
+        env:
+          VERIFIER: ${{ inputs.verifier_source }}
+        run: |
+          set -euo pipefail
+          test "$(git -C independent-verifier-origin rev-parse HEAD)" = "$VERIFIER"
+          here=platform/greenfield/qualification/handoff2
+          paths=(
+            "$here"/independent/{compare_repair_worlds,repair_correspondence,repair_seed,repair_parity_bytes,repair_parity_world,repair_worker_preview}.py
+            "$here/independent/replay_worker_preview.mjs"
+            "$here"/{tally_grader.mjs,tally_grading.py,fixtures/organization.fixture.v1.json,fixtures/scenarios/E2E-01-clean-install-repair.json}
+            platform/greenfield/worker/fixtures/shared-canvas.mjs
+          )
+          for path in "${paths[@]}"; do
+            test "$(git rev-parse "HEAD:$path")" = "$(git -C independent-verifier-origin rev-parse "HEAD:$path")"
+          done
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         continue-on-error: true
         with:
@@ -44,8 +72,29 @@ jobs:
         with:
           name: h2-installed-repair-office-${{ github.run_attempt }}
           path: ${{ runner.temp }}/repair-input/office
+      - name: Prepare external browser for completed worker observations
+        id: preview
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          terminal=false
+          for variant in api mcp office; do
+            if jq -e '.schema == "sobol.h2.installed-repair.v1"' "$RUNNER_TEMP/repair-input/$variant/receipt.json" >/dev/null 2>&1; then
+              terminal=true
+            fi
+          done
+          if [[ "$terminal" == false ]]; then exit 0; fi
+          driver="$PWD/platform/greenfield/qualification/owner-ui"
+          npm ci --prefix "$driver" --ignore-scripts --no-audit --no-fund
+          "$driver/node_modules/.bin/playwright" install chromium
+          chrome=$(node -e 'console.log(require(process.argv[1] + "/node_modules/playwright").chromium.executablePath())' "$driver")
+          test -x "$chrome"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-pil tesseract-ocr
+          echo "chromium=$chrome" >> "$GITHUB_OUTPUT"
       - name: Compile original receiving observations and retain content-addressed public bytes
         env:
+          SOBOL_PREVIEW_CHROMIUM: ${{ steps.preview.outputs.chromium }}
           SOURCE: ${{ inputs.source }}
           RUN_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           GENERATION: ${{ inputs.generation }}
@@ -55,7 +104,7 @@ jobs:
           set -euo pipefail
           test "$SOURCE" = "$RUN_SHA"
           test "$(git rev-parse HEAD)" = "$SOURCE"
-          python3 -B platform/greenfield/qualification/handoff2/independent/compare_repair_worlds.py \
+          /usr/bin/python3 -B platform/greenfield/qualification/handoff2/independent/compare_repair_worlds.py \
             --input "$RUNNER_TEMP/repair-input" --output "$RUNNER_TEMP/repair-parity" \
             --source "$SOURCE" --generation "$GENERATION" --runtime "$RUNTIME" --worker "$WORKER"
       - id: digest

@@ -7,8 +7,10 @@ import re
 import subprocess
 
 from repair_correspondence import semantic
-from repair_parity_bytes import HEX, Originals, canonical, grade, parse, require, sha
-from repair_parity_world import identity, owner_operations, routes, single, terminal_view, worker_capture
+from repair_seed import delegation, topology
+from repair_worker_preview import normalize as normalize_worker
+from repair_parity_bytes import HEX, Originals, canonical, grade, imported_advisor, parse, require, sha
+from repair_parity_world import first_plan, identity, repair_allowance, review_commands, owner_operations, routes, single, terminal_view, worker_capture
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[4]
@@ -45,16 +47,21 @@ def source_files(source):
         raw = path.read_bytes()
         require(raw == subprocess.check_output(["git","-C",REPO,"show",source+":"+str(rel)]), "untracked or stale " + rel.name)
         return raw
-    for path in [Path(__file__), HERE/"repair_correspondence.py", HERE/"repair_parity_bytes.py",
-                 HERE/"repair_parity_world.py", HERE.parent/"tally_grader.mjs", HERE.parent/"tally_grading.py"]:
+    for path in [Path(__file__), HERE/"repair_correspondence.py", HERE/"repair_seed.py", HERE/"repair_parity_bytes.py",
+                 HERE/"repair_parity_world.py", HERE/"repair_worker_preview.py", HERE/"replay_worker_preview.mjs",
+                 HERE.parent/"tally_grader.mjs", HERE.parent/"tally_grading.py"]:
         pinned(path)
     fixture = pinned(HERE.parent/"fixtures/organization.fixture.v1.json")
     scenario = pinned(HERE.parent/"fixtures/scenarios/E2E-01-clean-install-repair.json")
     clean = pinned(REPO/"platform/greenfield/worker/fixtures/shared-canvas.mjs")
-    return parse(fixture), scenario, clean
+    signed_scenario = pinned(HERE.parent/"signed_scenario.py")
+    requires_sealed = b"actor.call_sealed_review(" in signed_scenario
+    if requires_sealed:
+        pinned(HERE.parent/"sealed_review_call.py")
+    return parse(fixture), scenario, clean, requires_sealed
 
 
-def per_world(store, runtime, generation, worker, fixture, scenario, clean):
+def per_world(store, runtime, generation, worker, fixture, scenario, clean, requires_sealed):
     receipt = store.json("receipt.json")
     require(receipt.get("schema") == "sobol.h2.installed-repair.v1", "terminal installed repair is absent: " +
             str(receipt.get("phase") or receipt.get("check") or receipt.get("schema") or "partial")[:140])
@@ -71,7 +78,7 @@ def per_world(store, runtime, generation, worker, fixture, scenario, clean):
             and comparison["sha256"] == sha(canonical(o)) and o["organization"] == point and
             single(rows, "phase", "repair-world-comparison-input") == {"phase":"repair-world-comparison-input",
             "sha256":comparison["sha256"], "observation":o}, "terminal comparison bytes differ from primary rows")
-    phases = {s:single(rows, "phase", "E2E-01." + s) for s in ("S01","S02","S03","S04","S05","S07","S08",
+    phases = {s:single(rows, "phase", "E2E-01." + s) for s in ("S01","S02","S03","S04","S05","S06","S07","S08",
               "S09","S11","S12","S13","S14","S15","S16","S17","S18","S19","S20")}
     require(phases["S20"] == point and phases["S03"]["profiles"] == o["providers"] and
             phases["S04"]["assets"] == o["assets"] and phases["S04"]["graphBefore"] == phases["S04"]["graphAfter"]
@@ -87,6 +94,15 @@ def per_world(store, runtime, generation, worker, fixture, scenario, clean):
     ops = owner_operations(rows, o, world, parse(scenario)["steps"])
     require(single(ops,"stepId","S05")["response"] == phases["S05"]["receipt"] and
             single(ops,"stepId","S07")["response"] == phases["S07"]["ownerReceipt"], "detached owner operation reassigned")
+    advisor = imported_advisor(store, o["assets"], phases["S05"], single(ops, "stepId", "S05"), point, fixture)
+    seeded = phases["S06"]
+    topology(fixture, seeded["scope"], seeded["aliases"], seeded["fixture"])
+    require(seeded["scope"] == phases["S05"]["receipt"]["resultRef"]["scope"]
+            and all(o["aliases"].get(k) == v for k,v in seeded["aliases"].items())
+            and seeded["fixture"]["commitSeq"] == max(r["commitSeq"] for r in ops if r["stepId"] == "S06")
+            and seeded["fixture"]["nativeMutations"] == sum(r["stepId"] == "S06" for r in ops),
+            "fixed seed topology differs from its selected-surface publications")
+    delegation(phases["S08"], seeded["scope"], o["aliases"], phases["S07"]["criteriaRef"], o["physicalRoutes"])
     grades = {}
     for slot, name, step in (("a","rejection","S13"), ("b","acceptance","S18")):
         grades[name] = grade(store, slot, o["awards"][name], phases[step], clean)
@@ -98,9 +114,16 @@ def per_world(store, runtime, generation, worker, fixture, scenario, clean):
             "signed repair did not get a fresh producer attempt and independent reviewer")
     graph = terminal_view(point, single(ops,"stepId","S20"), after)
     native = routes(o, o["providers"], fixture)
+    review_commands(o, phases, requires_sealed)
+    first_plan(o, phases["S11"], before["producer"])
+    repair_allowance(o, phases["S15"], phases["S16"], before, after)
     effect = worker_capture(store, rows, o, before, after)
     normalized, bijection = semantic(o, point, phases, ops, graph, grades, native)
-    normalized["worker"] = {k:v for k,v in effect.items() if k not in ("signedReport",)}
+    normalized["advisorDefinition"] = advisor
+    screenshot = store.retained(o["worker"]["capture"]["retainedPng"])
+    portable, effect["previewReplay"] = normalize_worker(store, screenshot, clean, store.read("public/grading-a/artifact.mjs"))
+    normalized["worker"] = {"denied":effect["denied"],"markerPresent":effect["markerPresent"],
+                            "externalDeliveries":effect["externalDeliveries"],"preview":portable}
     return {"world":world,"receiptSha256":store.entries["receipt.json"]["sha256"], "normalized":normalized,
             "bijection":bijection, "graders":grades, "worker":effect,
             "surfaceAudit":[{"step":r["stepId"],"operation":r["operation"],"actor":r.get("actorRef"),
@@ -156,15 +179,15 @@ def main():
         p.add_argument("--"+arg, required=True,type=Path)
     args = p.parse_args()
     require(all(HEX.fullmatch(x) for x in (args.generation,args.runtime,args.worker)), "invalid subject digests")
-    fixture, scenario, clean = source_files(args.source)
+    fixture, scenario, clean, requires_sealed = source_files(args.source)
     args.output.mkdir(parents=True, exist_ok=True)
     worlds, originals, reasons = {}, {}, {}
     for variant in VARIANTS:
         store = Originals(variant,args.input/variant,args.output)
         try:
             collect_public(store)
-            worlds[variant] = per_world(store,args.runtime,args.generation,args.worker,fixture,scenario,clean)
-        except (ValueError,KeyError,TypeError,OSError,IndexError,subprocess.SubprocessError) as exc:
+            worlds[variant] = per_world(store,args.runtime,args.generation,args.worker,fixture,scenario,clean,requires_sealed)
+        except (ValueError,KeyError,TypeError,OSError,IndexError,ImportError,subprocess.SubprocessError) as exc:
             reasons[variant] = type(exc).__name__ + ": " + str(exc)[:280]
         originals[variant] = store.entries
     if not reasons:
