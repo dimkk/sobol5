@@ -8,7 +8,10 @@ import { nativeSelectionId } from "./nativeModelSelection.ts";
 import { permittedModelIds, type ModelCatalog } from "./officeModels.ts";
 import { officeBudgetReady } from "./officeBudget.ts";
 
-export type ActivationContext = { catalog: ModelCatalog; workspaceRoot?: string | undefined; caller: OfficeCaller };
+type Entity=NonNullable<ReturnType<Graph["nodes"]["get"]>>;
+export type RepairEvidence={marker:string;report:string;assets:{name:string;oid:string;mediaType:string}[]};
+export type ActivationEvidence={repair?:(g:Graph,order:string,previousThread:string)=>Program<RepairEvidence|null>;plan?:(g:Graph,order:Entity)=>unknown};
+export type ActivationContext = ActivationEvidence & { catalog: ModelCatalog; workspaceRoot?: string | undefined; caller: OfficeCaller };
 export const activationScope = (a: OrgRow, g: Graph): Scope => ({
   organizationId: String(a.org), branchId: g.branch, rootId: a.root === null ? null : instanceId(g.namespace,String(a.root)),
   extent: a.extent === "self" ? "self" : "subtree",
@@ -41,10 +44,14 @@ export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{request
     const physical = instanceId(g.namespace,e.key);
     // Forks/independent resumes receive new T3 identities. A live or completed
     // launch for this exact work order cannot be issued again by another request.
-    const [prior] = yield* rows(`SELECT j.settled,j.sealed_tree FROM sobol_control_native_orders j JOIN sobol_control_activations a ON a.id=j.activation
-      WHERE j.order_id=? AND (a.status NOT IN ('failed','cancelled') OR j.attempt IS NOT NULL) LIMIT 1`,physical);
-    if(prior?.settled && prior?.sealed_tree)continue;
-    if (prior) fail("EXTERNAL_EFFECT_UNRESOLVED","This work order already has native execution evidence.");
+    const [prior] = yield* rows(`SELECT j.thread,j.settled,j.sealed_tree FROM sobol_control_native_orders j JOIN sobol_control_activations a ON a.id=j.activation
+      WHERE j.order_id=? AND (a.status NOT IN ('failed','cancelled') OR j.attempt IS NOT NULL) ORDER BY a.rowid DESC LIMIT 1`,physical);
+    let repair:RepairEvidence|null=null;
+    if(prior?.settled && prior?.sealed_tree){
+      repair=context.repair?yield* context.repair(g,e.key,String(prior.thread)):null;
+      if(!repair)continue;
+      if((yield* rows("SELECT 1 FROM sobol_control_native_orders WHERE order_id=? AND repair_marker=?",physical,repair.marker)).length)continue;
+    } else if (prior) fail("EXTERNAL_EFFECT_UNRESOLVED","This work order already has native execution evidence.");
     const modelId = officeEntityModel(g,e.key) ?? defaultId;
     const selection = modelId ? context.catalog.get(modelId) : undefined;
     if (!modelId || !selection || !access.includes(modelId)) fail("MODEL_NOT_ALLOWED","The scope requires an authorized available T3 model.");
@@ -63,13 +70,14 @@ export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{request
         && content.criteriaRef.revision===fields.criteriaRef.revision && content.draft && "sha256:"+hash(content.draft)===fields.criteriaRef.digest;
     });
     if(!criterion)fail("CRITERIA_CHANGED","No matching retained acceptance criteria are available.");
-    const prompt = JSON.stringify({workOrderId:physical,title:fields.title,description:fields.description,
+    const plan=context.plan?.(g,e);
+    const prompt = JSON.stringify({...(plan?{plan}:{}),...(repair?{repair:{decision:repair.marker,report:repair.report,assets:repair.assets.map(({name,mediaType})=>({name,mediaType}))}}:{}),workOrderId:physical,title:fields.title,description:fields.description,
       resultDelivery:"Write deliverable files beneath results/ in this private workspace. Each regular file there can be independently reviewed.",
       criteria:{...fields.criteriaRef,id:instanceId(g.namespace,criterion.key),draft:JSON.parse(criterion.text!).officeV1.draft},
       ...(strategy?{strategy}:{})});
-    yield* rows(`INSERT INTO sobol_control_native_orders(thread,activation,order_id,order_key,project,model_id,instance,model,title,prompt,create_id,dispatch_id,message,stop_id,tree_oid,workspace_key)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,randomUUID(),operationId,physical,e.key,String(project.project_id),modelId,
-      selection.instanceId,selection.model,String(fields.title),prompt,randomUUID(),randomUUID(),randomUUID(),randomUUID(),roots[0]?.oid??null,workspaces[0]?.key??randomUUID());
+    yield* rows(`INSERT INTO sobol_control_native_orders(thread,activation,order_id,order_key,project,model_id,instance,model,title,prompt,create_id,dispatch_id,message,stop_id,tree_oid,workspace_key,previous_thread,repair_marker,repair_evidence)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,randomUUID(),operationId,physical,e.key,String(project.project_id),modelId,
+      selection.instanceId,selection.model,String(fields.title),prompt,randomUUID(),randomUUID(),randomUUID(),randomUUID(),repair?String(prior!.sealed_tree):roots[0]?.oid??null,workspaces[0]?.key??randomUUID(),repair?String(prior!.thread):null,repair?.marker??null,repair?JSON.stringify(repair):null);
     queued++;
   }
   if(!queued)fail("INVALID_ARGUMENT","The scope contains no pending native work orders.");
@@ -142,7 +150,7 @@ export function* activationReceipt(original:string,cut=Number.MAX_SAFE_INTEGER) 
   return latest ? JSON.parse(String(latest.receipt)) : r;
 }
 
-export function* readActivation(id:string, catalog:ModelCatalog):Program<{a:OrgRow;jobs:OrgRow[]}|null> {
+export function* readActivation(id:string, catalog:ModelCatalog,repairEvidence?:ActivationEvidence["repair"]):Program<{a:OrgRow;jobs:OrgRow[]}|null> {
   const [a]=yield* rows("SELECT * FROM sobol_control_activations WHERE id=?",id);
   if (!a || !["preparing","ready"].includes(String(a.status))) return null;
   if(a.status==="ready" && (yield* rows("SELECT 1 FROM sobol_control_native_orders WHERE activation=? AND settled=0 AND (submitted=1 OR attempt IS NOT NULL) LIMIT 1",id)).length)return null;
@@ -152,6 +160,7 @@ export function* readActivation(id:string, catalog:ModelCatalog):Program<{a:OrgR
   const allowed=yield* permittedModelIds(actor,branch,scope,g,catalog);
   const jobs=yield* rows("SELECT * FROM sobol_control_native_orders WHERE activation=? ORDER BY thread",id);
   for (const j of jobs) {
+    yield* assertRepairCurrent(g,j,repairEvidence);
     const model=catalog.get(String(j.model_id));
     if (!model || !allowed.includes(String(j.model_id)) || model.instanceId!==j.instance || model.model!==j.model)
       fail("MODEL_NOT_ALLOWED","The native instance or selected model is unavailable.");
@@ -159,8 +168,14 @@ export function* readActivation(id:string, catalog:ModelCatalog):Program<{a:OrgR
   return {a,jobs};
 }
 
-export function* releasePreparedActivation(id:string,catalog:ModelCatalog):Program<void>{
-  const batch=yield* readActivation(id,catalog);
+export function* assertRepairCurrent(g:Graph,job:OrgRow,evidence:ActivationEvidence["repair"]){
+  if(!job.repair_marker)return;
+  const current=evidence?yield* evidence(g,String(job.order_key),String(job.previous_thread)):null;
+  if(!current || current.marker!==job.repair_marker || hash(current)!==hash(JSON.parse(String(job.repair_evidence))))
+    fail("EVIDENCE_INVALID","Independent repair evidence changed before delivery.");
+}
+export function* releasePreparedActivation(id:string,catalog:ModelCatalog,evidence?:ActivationEvidence["repair"]):Program<void>{
+  const batch=yield* readActivation(id,catalog,evidence);
   if(!batch || batch.a.status!=="preparing")return;
   if(batch.jobs.some(j=>!j.prepared))fail("TEMPORARILY_UNAVAILABLE","Native threads are still being prepared.");
   const a=batch.a,branch=String(a.branch);

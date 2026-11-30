@@ -1,3 +1,5 @@
+import { provisionProgram } from "./officeProvision.ts";
+import { sobolOperation } from "@t3tools/contracts/sobol-office";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -39,8 +41,8 @@ function fixture(){
     try{const result=runOrg(db,null,p);db.exec("COMMIT");return result;}
     catch(error){db.exec("ROLLBACK");throw error;}
   }
-  const request=(operation:Parameters<typeof officeProgram>[1],input:unknown)=>
-    JSON.parse(JSON.stringify(tx(officeProgram({channel:"office",sessionId:"owner"},operation,input,catalog,new Set(),"/workspace"))));
+  const request=(operation:Parameters<typeof officeProgram>[1],input:unknown,evidence:Parameters<typeof officeProgram>[6]={})=>
+    JSON.parse(JSON.stringify(tx(officeProgram({channel:"office",sessionId:"owner"},operation,input,catalog,new Set(),"/workspace",evidence))));
   const org=request("organization.create",{requestId:randomUUID(),expected:{policyRevision:1},args:{name:"Activation",initialState:"paused",
     advisorDefinitionRef:{id:"advisor",digest:"sha256:"+"a".repeat(64)}}});
   const scope=org.resultRef.scope;
@@ -107,6 +109,17 @@ test("native identity, grant, physical reservation, receipt and terminal usage s
       JSON.stringify({providerInstanceId:turn.providerInstanceId,nativeThreadRef:{strength:"strong",nativeId:turn.sessionID}}));
     assert.equal(f.tx(nativeOfficeActor(turn.threadId,turn.providerInstanceId,turn.t3ProviderSessionId!)),undefined);
     assert.equal(f.tx(nativeOfficeActor(turn.threadId,turn.providerInstanceId,turn.mcpCredentialId!))?.workOrder,row.order_id);
+    const target={threadId:turn.threadId,providerInstanceId:turn.providerInstanceId,providerSessionId:turn.t3ProviderSessionId};
+    const scope={...f.scope,rootId:row.order_id,extent:"subtree"},permission=sobolOperation("entity.get")!.neededPermission;
+    const grant={op:"control.grant",requestId:randomUUID(),scope,expected:{policyRevision:1},target,permissions:[permission]};
+    const raised=JSON.parse(JSON.stringify(f.tx(provisionProgram("owner",grant))));
+    assert.ok(raised.policyRevision>1);
+    const caller={channel:"mcp" as const,threadId:turn.threadId,providerInstanceId:turn.providerInstanceId,registryCredentialId:turn.mcpCredentialId!};
+    assert.ok(f.tx(officeProgram(caller,"entity.get",{scope,readPoint:{mode:"live"},args:{entityId:row.order_id}})));
+    f.db.prepare("INSERT INTO sobol_control_grants(principal,branch,root,permission,epoch) VALUES(?,?,?,?,0)").run("different-principal",f.scope.branchId,"",permission);
+    assert.equal(f.tx(nativeOfficeActor(turn.threadId,turn.providerInstanceId,turn.mcpCredentialId!)),undefined);
+    f.tx(provisionProgram("owner",{...grant,op:"control.revoke",requestId:randomUUID(),expected:{policyRevision:raised.policyRevision+1}}));
+    assert.throws(()=>f.tx(officeProgram(caller,"entity.get",{scope,readPoint:{mode:"live"},args:{entityId:row.order_id}})),/Permission is unavailable/);
     assert.equal(f.db.prepare("SELECT settlement FROM sobol_control_charges WHERE attempt=?").get(turn.attemptId)?.settlement,null);
     f.db.prepare("UPDATE orchestration_v2_projection_runs SET status='completed'").run();
     f.tx(settleOfficeNativeUsage(turn.threadId));
@@ -129,6 +142,24 @@ test("native identity, grant, physical reservation, receipt and terminal usage s
     f.tx(requireOfficeHostQuiescence(graph()));
     const before=detail({mode:"at",branchId:f.scope.branchId,commitSeq:receipt.commitSeq}).data;
     assert.equal(before.entity.nativeSessionId,null);assert.equal(before.metrics.tokens,null);
+    const current=()=>({policyRevision:Number(f.db.prepare("SELECT policy FROM sobol_control_authority").get()?.policy),
+      branchRevision:graph().at,activationGeneration:Number(f.db.prepare("SELECT generation FROM sobol_control_branches WHERE branch=?").get(f.scope.branchId)?.generation)});
+    const pause=f.request("scope.pause",{scope:f.scope,requestId:randomUUID(),expected:current(),args:{reason:"Review the original attempt."}});
+    assert.equal(pause.status,"succeeded");
+    const next={scope:f.scope,requestId:randomUUID(),expected:current(),args:{reason:"Apply signed independent feedback."}};
+    assert.equal(f.request("scope.resume",next).status,"rejected");
+    const qualified={marker:"verified-test-marker",report:"canonical signed feedback",assets:[{name:"review.png",oid:"f".repeat(40),mediaType:"image/png"}]};
+    const resumed=f.request("scope.resume",{...next,requestId:randomUUID()},{
+      repair:function*(_g,_order,prior){return prior===turn.threadId?qualified:null;},
+      plan:()=>({planVersion:2,steps:[{id:"implement",status:"pending"}]}),
+    });
+    assert.equal(resumed.status,"accepted");
+    const retry=f.db.prepare("SELECT * FROM sobol_control_native_orders WHERE previous_thread=?").get(turn.threadId)!;
+    assert.equal(retry.order_id,row.order_id);assert.notEqual(retry.thread,row.thread);
+    assert.equal(retry.tree_oid,"e".repeat(40));assert.equal(retry.repair_marker,qualified.marker);
+    assert.equal(JSON.parse(String(retry.prompt)).repair.report,qualified.report);
+    assert.equal(JSON.parse(String(retry.prompt)).plan.steps[0].id,"implement");
+    assert.equal(f.db.prepare("SELECT COUNT(*) n FROM sobol_control_opening").get()?.n,1);
   }finally{f.db.close();}
 });
 

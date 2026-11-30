@@ -131,7 +131,7 @@ export async function sealOfficeWorktree(thread:string,origin:string|null,store=
   const ref="refs/sobol/assets/"+second.tree;
   await gitAt(store,["update-ref",ref,second.tree]);
   if(origin){
-    const diff=await git("git",["-C",store,"diff-tree","--no-renames","--name-only","--diff-filter=AMT","-rz",origin,second.tree,"--","results/"],options);
+    const diff=await git("git",["-C",store,"diff-tree","--no-renames","--name-only","--diff-filter=AMT","-r","-z",origin,second.tree,"--","results/"],options);
     const changed=new Set(diff.stdout.split("\0").filter(Boolean));
     return {tree:second.tree,results:second.results.filter(item=>changed.has(item.name))};
   }

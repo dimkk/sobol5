@@ -1,4 +1,4 @@
-import {activationReceipt,cancelOfficeActivations,enqueueOfficeActivation} from "./officeActivation.ts";
+import {type ActivationEvidence,activationReceipt,cancelOfficeActivations,enqueueOfficeActivation} from "./officeActivation.ts";
 import { configureOfficeBranch, type ModelCatalog } from "./officeModels.ts";
 import {editOffice,editOperations} from "./officeEdits.ts";
 import {publishNative} from "./officeNativeHistory.ts";
@@ -97,7 +97,7 @@ function validated(op:SobolOperation,payload:unknown){
   if(Buffer.byteLength(JSON.stringify(result))>65536)fail("PAYLOAD_TOO_LARGE","Response exceeds transport byte budget.");
   return result;
 }
-export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unknown,catalog:ModelCatalog=new Map(),verifiedRoots:ReadonlySet<string>=new Set(),workspaceRoot?:string):Program<unknown>{
+export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unknown,catalog:ModelCatalog=new Map(),verifiedRoots:ReadonlySet<string>=new Set(),workspaceRoot?:string,evidence:ActivationEvidence={}):Program<unknown>{
   const spec=sobolOperation(op);
   if(!spec)fail("INVALID_ARGUMENT","Unknown operation.");
   const parsed=parseSobolInput(op,input),intent=parsed as unknown as Intent,scope=intent.scope;
@@ -138,7 +138,7 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
     if (op === "organization.create") result = yield* bootstrap(actor,intent);
     else if (op === "checkpoint.create") result = yield* createOfficePoint(actor,parsed as SobolInput<"checkpoint.create">,branch!,g!,operationId,recordedAt,verifiedRoots);
     else if (op === "branch.fork") result = yield* forkOfficePoint(actor,parsed as SobolInput<"branch.fork">,branch!,g!,operationId,verifiedRoots);
-    else if(op==="scope.resume")result=yield* enqueueOfficeActivation(g!,scope!,intent,actor,operationId,policy,{catalog,workspaceRoot,caller});
+    else if(op==="scope.resume")result=yield* enqueueOfficeActivation(g!,scope!,intent,actor,operationId,policy,{catalog,workspaceRoot,caller,...evidence});
     else result = yield* mutate(op,intent,g!,scope!,actor,branch!,catalog);
   }catch(e){
     const known=classified(e);if(!known)throw e;

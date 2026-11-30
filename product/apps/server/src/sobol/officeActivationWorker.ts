@@ -3,6 +3,9 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import { officeRepairEvidence } from "./officeRepairEvidence.ts";
+import { prepareRepairAttachments } from "./officeRepairAttachments.ts";
+import { ServerConfig } from "../config.ts";
 import { attachNativeWorkspace, terminalWorkspace } from "./officeNativeAdmission.ts";
 import { prepareOfficeWorktree, sealOfficeWorktree } from "./officeWorktree.ts";
 import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
@@ -20,9 +23,10 @@ export class OfficeActivationWorker extends Context.Service<OfficeActivationWork
   run:(operation:string,willRetry:boolean)=>Effect.Effect<void,unknown>
 }>()("sobol/OfficeActivationWorker") {}
 export const activationWorkerLayer=Layer.effect(OfficeActivationWorker,Effect.gen(function*(){
+  const config=yield* ServerConfig;
   const sql=yield* SqlClient.SqlClient, launch=yield* ThreadLaunchService, orchestrator=yield* OrchestratorV2, registry=yield* ProviderRegistry;
   const tx=<T>(g:Program<T>)=>sql.withTransaction(execute(sql,g));
-  const lookup=(id:string)=>Effect.flatMap(registry.getProviders,providers=>tx(readActivation(id,nativeSelectionCatalog(providers))));
+  const lookup=(id:string)=>Effect.flatMap(registry.getProviders,providers=>tx(readActivation(id,nativeSelectionCatalog(providers),officeRepairEvidence)));
   const process=Effect.fn("sobol.activateNativeOrders")(function*(id:string) {
     const current=yield* lookup(id);
     if(!current)return;
@@ -38,7 +42,7 @@ export const activationWorkerLayer=Layer.effect(OfficeActivationWorker,Effect.ge
         yield* sql`UPDATE sobol_control_native_orders SET prepared=1 WHERE thread=${String(j.thread)}`;
       }
       const catalog=nativeSelectionCatalog(yield* registry.getProviders);
-      yield* tx(releasePreparedActivation(id,catalog));
+      yield* tx(releasePreparedActivation(id,catalog,officeRepairEvidence));
       yield* Effect.sync(notifyOfficeCommit);
     }
     for (const j of current.jobs) {
@@ -47,9 +51,11 @@ export const activationWorkerLayer=Layer.effect(OfficeActivationWorker,Effect.ge
       if(!(yield* lookup(id)))return;
       // Command and message IDs were committed with the authorized intent. T3
       // replays its existing receipt if the worker loses its acknowledgement.
+      const attachments=j.repair_evidence?yield* Effect.tryPromise(()=>prepareRepairAttachments(String(j.thread),String(j.message),
+        JSON.parse(String(j.repair_evidence)).assets,config.attachmentsDir)):[];
       yield* orchestrator.dispatch({type:"message.dispatch",commandId:CommandId.make(String(j.dispatch_id)),
         threadId:ThreadId.make(String(j.thread)),messageId:MessageId.make(String(j.message)),text:String(j.prompt),
-        attachments:[],dispatchMode:{type:"queue_after_active"},createdBy:"user",creationSource:"server"});
+        attachments,dispatchMode:{type:"queue_after_active"},createdBy:"user",creationSource:"server"});
       yield* sql`UPDATE sobol_control_native_orders SET submitted=1 WHERE thread=${String(j.thread)}`;
       return;
     }
