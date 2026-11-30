@@ -1,7 +1,7 @@
 name: Native Office transactions and MCP transport
 on:
   push:
-    branches: [qualification/h2-control, work/h2-portable-integration, qualification/h2-fork-schedules, qualification/h2-budget-schedules]
+    branches: [qualification/h2-control, work/h2-portable-integration, qualification/h2-fork-schedules, qualification/h2-budget-schedules, qualification/h2-concurrent-writer]
   workflow_call:
 permissions:
   contents: read
@@ -35,7 +35,7 @@ jobs:
       - name: Compare generated fixed-cut fork schedules with an independent order-membership model
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: product
-        run: node --test apps/server/src/sobol/officeSchedules.test.ts
+        run: node --test apps/server/src/sobol/officeSchedules.test.ts apps/server/src/sobol/officeRaces.test.ts
       - name: Exercise native MCP authentication and scoped Office calls
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: product
