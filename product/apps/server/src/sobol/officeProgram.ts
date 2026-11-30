@@ -1,0 +1,136 @@
+import {createHash,randomUUID} from "node:crypto";
+import {parseSobolInput,parseSobolOutput,canonicalSobolIntent,sobolOperation,type SobolOperation,type SobolInput} from "@t3tools/contracts/sobol-office";
+import {authorOfficeDraft,canonical,historicalOrgGraph,instanceId,orgProgram,type Graph,type OrgRow} from "./orgTime.ts";
+import {identify,authorize,hash,rows,contains,keyOf,fail,OfficeFault,type OfficeCaller,type Actor,type Scope,type Program} from "./officeAuthority.ts";
+import {officeRead,available,type ReadInput} from "./officeRead.ts";
+
+const schemaVersion="sobol.office-mcp.v1";
+type Expected={policyRevision:number;branchRevision:number;activationGeneration:number};
+type Intent={scope?:Scope;requestId:string;expected:Partial<Expected>&{policyRevision:number};args:unknown};
+type Change={scope:Scope;rev:number;kind:string;id:string;key:string|null;digest:string|null;event:string;phase:"paused"|null};
+function errorDetail(f:OfficeFault,current:Expected|null=null){
+  return {code:f.code,detail:f.message,retryable:false,current,evidenceRef:null};
+}
+function* branchFor(s:Scope):Program<OrgRow>{
+  const [r]=yield* rows("SELECT * FROM sobol_control_branches WHERE branch=? AND org=?",s.branchId,s.organizationId);
+  if(!r)fail("FORBIDDEN","Scope is unavailable.");
+  return r;
+}
+function* bootstrap(actor:Actor,intent:Intent):Program<Change>{
+  const args=intent.args as SobolInput<"organization.create">["args"];
+  const org=randomUUID(),branch=randomUUID(),advisor=randomUUID(),base="control."+randomUUID();
+  yield* orgProgram({op:"init",branch});
+  yield* rows("INSERT INTO sobol_control_branches(branch,org,name,creator,advisor) VALUES(?,?,?,?,?)",branch,org,args.name,actor.principal,advisor);
+  const put=(expected:number,key:string,entity:unknown)=>orgProgram({op:"put",branch,expected,request:base+"."+key,entity});
+  yield* put(0,"org",{key:org,kind:"organization",parent:null,text:JSON.stringify({officeV1:{title:args.name}})});
+  yield* put(1,"advisor",{key:advisor,kind:"matryoshka",parent:org,
+    text:JSON.stringify({officeV1:{title:"Advisor",role:"advisor",definitionRef:args.advisorDefinitionRef}})});
+  const pause=yield* orgProgram({op:"pause",branch,expected:2,request:base+".pause",root:null,scope:"subtree"});
+  return {scope:{organizationId:org,branchId:branch,rootId:null,extent:"subtree"},rev:Number(pause.at),
+    kind:"organization",id:org,key:org,digest:null,event:"entity.changed",phase:"paused"};
+}
+function* mutate(op:SobolOperation,intent:Intent,g:Graph,scope:Scope):Program<Change>{
+  const root=keyOf(g,scope.rootId);
+  if(op==="scope.pause"){
+    const pause=yield* orgProgram({op:"pause",branch:g.branch,root,scope:scope.extent,expected:g.at,request:"control."+randomUUID()});
+    if(Number(pause.at)!==g.at)yield* rows("UPDATE sobol_control_branches SET generation=generation+1 WHERE branch=?",g.branch);
+    return {scope,rev:Number(pause.at),kind:"scope",id:scope.rootId??g.branch,key:root,digest:null,event:"scope.paused",phase:"paused"};
+  }
+  if(op==="workOrder.create"){
+    if(scope.extent==="self")fail("SCOPE_MISMATCH","Creating children requires subtree scope.");
+    const args=intent.args as SobolInput<"workOrder.create">["args"];
+    const referenced=(id:string,kind:string)=>{
+      const key=keyOf(g,id)!;
+      if(!contains(g,root,key)||g.nodes.get(key)?.kind!==kind)fail("FORBIDDEN","Referenced entity is unavailable.");
+      return key;
+    };
+    const parent=args.parentWorkOrderId?referenced(args.parentWorkOrderId,"order"):root??scope.organizationId;
+    const assignee=args.assigneeId?referenced(args.assigneeId,"matryoshka"):null;
+    const order=randomUUID(),criteria=randomUUID(),orderId=instanceId(g.namespace,order);
+    let criteriaRef;
+    if(args.criteria.kind==="draft"){
+      if(new Set(args.criteria.draft.items.map(i=>i.id)).size!==args.criteria.draft.items.length)fail("INVALID_ARGUMENT","Duplicate criterion ID.");
+      criteriaRef={id:instanceId(g.namespace,criteria),digest:"sha256:"+hash(args.criteria.draft),revision:1};
+    }else{
+      const prior=g.nodes.get(referenced(args.criteria.ref.id,"criteria"));
+      if(!prior?.text?.startsWith('{"officeV1":')||canonical(JSON.parse(prior.text).officeV1?.criteriaRef??null)!==canonical(args.criteria.ref))
+        fail("CRITERIA_CHANGED","Criteria reference has no matching retained version.");
+      criteriaRef=args.criteria.ref;
+    }
+    const result=yield* authorOfficeDraft(g,{key:order,kind:"order",parent,links:assignee?[{rel:"assigned",to:assignee}]:[],refs:[],
+      text:JSON.stringify({officeV1:{title:args.title,description:args.description,priority:args.priority,
+        assigneeId:args.assigneeId,parentWorkOrderId:args.parentWorkOrderId,criteriaRef}})});
+    let rev=result.at;
+    if(args.criteria.kind==="draft"){
+      const next=yield* historicalOrgGraph(g.branch,rev);
+      const saved=yield* authorOfficeDraft(next,{key:criteria,kind:"criteria",parent:order,links:[],refs:[],
+        text:JSON.stringify({officeV1:{title:"Acceptance criteria",criteriaRef,draft:args.criteria.draft}})});
+      rev=saved.at;
+    }
+    return {scope,rev,kind:"workOrder",id:orderId,key:order,digest:"sha256:"+result.digest,event:"workOrder.changed",phase:null};
+  }
+  return fail("UNSUPPORTED_CAPABILITY","No qualified handler for this operation.");
+}
+function validated(op:SobolOperation,payload:unknown){
+  const result=parseSobolOutput(op,payload);
+  if(Buffer.byteLength(JSON.stringify(result))>65536)fail("PAYLOAD_TOO_LARGE","Response exceeds transport byte budget.");
+  return result;
+}
+export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unknown):Program<unknown>{
+  const spec=sobolOperation(op);
+  if(!spec)fail("INVALID_ARGUMENT","Unknown operation.");
+  const parsed=parseSobolInput(op,input),intent=parsed as unknown as Intent,scope=intent.scope;
+  // Acquire the SQLite writer before reading CAS or dedup state, including after retry.
+  if(spec.kind==="mutation")yield* rows("UPDATE sobol_control_authority SET policy=policy WHERE singleton=1");
+  const [authority]=yield* rows("SELECT id,policy FROM sobol_control_authority WHERE singleton=1");
+  if(!authority)throw new Error("Missing Sobol control authority");
+  const policy=Number(authority.policy),actor=yield* identify(caller);
+  const branch=scope?yield* branchFor(scope):null;
+  const g=scope?yield* historicalOrgGraph(scope.branchId):null;
+  if(scope&&branch&&g)yield* authorize(actor,branch,scope,spec.neededPermission,g);
+  else if(op!=="organization.create"||!actor.owner)fail("FORBIDDEN","Installation owner is required.");
+  if(spec.kind==="query"){
+    let out;
+    try{out=yield* officeRead(actor,op,parsed as unknown as ReadInput,branch!,g!,policy);}
+    catch(e){if(!(e instanceof OfficeFault))throw e;out={schemaVersion,error:errorDetail(e),nextAction:null};}
+    return validated(op,out);
+  }
+  const digest="sha256:"+createHash("sha256").update(canonicalSobolIntent(op,parsed)).digest("hex");
+  const [prior]=yield* rows("SELECT receipt,digest FROM sobol_control_commits WHERE principal=? AND request=?",actor.principal,intent.requestId);
+  if(prior?.digest===digest)return validated(op,JSON.parse(String(prior.receipt)));
+  const operationId=randomUUID(),recordedAt=new Date().toISOString();
+  const current=g&&branch?{policyRevision:policy,branchRevision:g.at,activationGeneration:Number(branch.generation)}:null;
+  const audit={actorRef:actor.principal,channel:caller.channel,causationRequestId:intent.requestId,operation:op,
+    expected:intent.expected,actual:current,recordedAt};
+  const base={schemaVersion,operationId,requestId:intent.requestId,intentDigest:digest,nextAction:null,audit};
+  const reject=(error:OfficeFault,seq=0)=>({...base,commitSeq:seq,branchRevision:current?.branchRevision??0,
+    status:"rejected",error:errorDetail(error,current),resultRef:null,phase:null});
+  if(prior)return validated(op,reject(new OfficeFault("IDEMPOTENCY_CONFLICT","Request ID already names another intent.")));
+  let result:Change|null=null, fault:OfficeFault|null=null;
+  yield* rows("SAVEPOINT office_transition");
+  try {
+    if(intent.expected.policyRevision!==policy)fail("POLICY_CHANGED","Policy revision changed.");
+    if(current && intent.expected.branchRevision!==current.branchRevision)fail("STALE_REVISION","Branch revision changed.");
+    if(current && intent.expected.activationGeneration!==current.activationGeneration)fail("GENERATION_CHANGED","Activation generation changed.");
+    if(!available.has(op))fail("UNSUPPORTED_CAPABILITY","No qualified handler for this operation.");
+    result=op==="organization.create"?yield* bootstrap(actor,intent):yield* mutate(op,intent,g!,scope!);
+  }catch(e){
+    if(!(e instanceof OfficeFault))throw e;
+    yield* rows("ROLLBACK TO office_transition");fault=e;
+  }
+  yield* rows("RELEASE office_transition");
+  const target=result?.scope??scope;
+  if(!target)return validated(op,reject(fault!));
+  const control=yield* branchFor(target);
+  const rev=result?.rev??current!.branchRevision;
+  const [commit]=yield* rows(`INSERT INTO sobol_control_commits
+    (branch,rev,generation,policy,recorded,principal,request,operation_id,digest,operation,subject,event_type)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?) RETURNING seq`,target.branchId,rev,Number(control.generation),policy,recordedAt,
+    actor.principal,intent.requestId,operationId,digest,op,result?.key??(scope?.rootId&&g?keyOf(g,scope.rootId):null),result?.event??"operation.changed");
+  const seq=Number(commit!.seq);
+  const out=fault?reject(fault,seq):{...base,commitSeq:seq,branchRevision:rev,status:"succeeded",error:null,phase:result!.phase,
+    resultRef:{kind:result!.kind,id:result!.id,scope:target,commitSeq:seq,branchRevision:rev,digest:result!.digest}};
+  const response=validated(op,out);
+  yield* rows("UPDATE sobol_control_commits SET receipt=? WHERE seq=?",JSON.stringify(response),seq);
+  return response;
+}
