@@ -198,6 +198,10 @@ def exercise_resources(origin, native_mcp, scope, ids, issue_grant, revoke_grant
     expected = uris + fixed_uris
     with listen(native_mcp, expected) as (sub_id, take):
         ack(take(), sub_id, expected)
+        if len(expected) * 2 > 16:
+            with listen(native_mcp, expected) as (over_id, take_over):
+                ack(take_over(), over_id, [])
+                complete(take_over(), over_id)
         receipt = mutate()
         if receipt.get("status") != "succeeded" or not isinstance(receipt.get("commitSeq"), int):
             raise AssertionError("subscription stimulus requires a durably committed scoped change")
@@ -237,6 +241,7 @@ def exercise_resources(origin, native_mcp, scope, ids, issue_grant, revoke_grant
             "revokeCommitSeq": revoked["commitSeq"], "changedFamilies": sorted(k for k, d in descs.items() if address(d) in observed),
             "foreignScopeDenied": sorted(descs), "historicalUrisWithoutFalseUpdates": len(fixed),
             "revokedReadDenied": len(expected), "revokedSubscriptionsHonored": 0,
+            "concurrentOverLimitRejected": len(expected) * 2 > 16,
             "snapshotDigests": {k: hashlib.sha256(canonical(v["data"])).hexdigest() for k, v in first.items()}}
 
 
