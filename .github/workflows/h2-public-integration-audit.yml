@@ -48,6 +48,7 @@ jobs:
               echo "Project passes all TypeScript diagnostics"
             else
               status=1
+              grep -E -A 12 'runtimeLayer.test.ts\(518,|DelegatedCompletionDelivery.test.ts\(334,|ProjectSettingsUpgrade.integration.test.ts\(184,|provider-opencode/src/server/driver.ts\(272,' "$log" || true
               grep -E '(error TS|error effect|ERR_PNPM|Command .*not found)' "$log" | cut -c 1-450 || tail -40 "$log"
             fi
             echo "::endgroup::"
