@@ -11,20 +11,21 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          persist-credentials: false
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: caaf83256b6a0708ef05a9d40850ecc27fd0d13f
-          path: exact-contract
-          sparse-checkout: product/packages/contracts
-          persist-credentials: false
-      - name: Link the frozen registry and install pinned runtime
+      - name: Fetch the frozen source and registry without initializing optional third-party submodules
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          cp -a exact-contract/product/packages/contracts/src/sobol-office product/packages/contracts/src/
-          cp exact-contract/product/packages/contracts/package.json product/packages/contracts/package.json
+          git init -q
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+          export GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git -c submodule.recurse=false fetch --no-tags --depth=1 origin "$SOURCE_SHA" caaf83256b6a0708ef05a9d40850ecc27fd0d13f
+          git -c submodule.recurse=false checkout -q --detach "$SOURCE_SHA"
+          git restore --source=caaf83256b6a0708ef05a9d40850ecc27fd0d13f -- product/packages/contracts
+      - name: Install pinned engineering runtime
+        run: |
           dir="$RUNNER_TEMP/h2-tools"
           mkdir "$dir"
           cp platform/greenfield/ops/demo-tools/package*.json "$dir/"
