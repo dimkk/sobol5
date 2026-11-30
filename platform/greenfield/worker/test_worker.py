@@ -12,7 +12,9 @@ class Admission(unittest.TestCase):
         self.name, self.labels = worker.binding("example", "1")
         self.info = {
             "Id": self.ref, "Image": self.image, "Name": self.name,
-            "Config": {"Labels": self.labels, "User": "1000:1000", "WorkingDir": "/workspace"},
+            "Config": {"Labels": self.labels, "User": "1000:1000", "WorkingDir": "/workspace",
+                       "Entrypoint": "/usr/bin/tini", "Cmd": ["-s", "--", "/usr/bin/sleep", "infinity"],
+                       "CreateCommand": ["podman", "create", "--userns=auto"]},
             "EffectiveCaps": [], "BoundingCaps": None,
             "HostConfig": {
                 "ReadonlyRootfs": True, "Privileged": False, "NetworkMode": "none",
@@ -34,7 +36,7 @@ class Admission(unittest.TestCase):
         for group, field, value in [
             ("HostConfig", "PidMode", "container:other"), ("HostConfig", "NetworkMode", "host"),
             ("HostConfig", "IpcMode", ""), ("HostConfig", "UsernsMode", "ns:/unknown"),
-            ("HostConfig", "SecurityOpt", []), ("HostConfig", "Privileged", True), ("HostConfig", "IDMappings", {}),
+            ("HostConfig", "SecurityOpt", []), ("HostConfig", "Privileged", True), ("Config", "CreateCommand", []),
             ("HostConfig", "ReadonlyRootfs", False), ("HostConfig", "Devices", ["extra"]),
             ("HostConfig", "Tmpfs", {"/tmp": "rw", "/extra": "rw"}), ("Config", "User", "0"),
             ("Config", "Labels", {}), (None, "BoundingCaps", ["CAP_SYS_ADMIN"]),
@@ -45,6 +47,15 @@ class Admission(unittest.TestCase):
                 (bad[group] if group else bad)[field] = value
                 with self.assertRaises(worker.Blocked):
                     self.check(bad)
+
+    def test_named_volume_has_no_driver_overrides(self):
+        name = self.name + "-work"
+        volume = {"Name": name, "Driver": "local", "Options": {}, "Labels": self.labels}
+        worker.validate_volume(volume, name, self.labels)
+        for field, invalid in (("Name", "other"), ("Driver", "other"),
+                               ("Options", {"device": "/unrelated"}), ("Labels", {})):
+            with self.subTest(field=field), self.assertRaises(worker.Blocked):
+                worker.validate_volume(volume | {field: invalid}, name, self.labels)
 
     def test_exact_recorded_id(self):
         for ref in ("", "short", "latest", "-" + self.ref):
