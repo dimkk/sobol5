@@ -115,17 +115,25 @@ def command_projection(c, ops):
     return sequence
 
 
-def effective_grant(observation, variant):
-    raw = observation["ownerCapabilities"]
-    require(raw["variant"] == variant and raw["scope"] == {"organizationId":observation["aliases"]["organization"],
-            "branchId":observation["aliases"]["branch"], "rootId":None, "extent":"subtree"}, "wrong grant census scope")
-    result = raw["result"]
-    data = result["data"]
-    require(raw["operation"] == "capabilities.get" and raw["responseSha256"] == sha(canonical(result))
-            and raw["request"]["scope"] == raw["scope"] and isinstance(data["availableOperations"], list)
-            and data["availableOperations"] and isinstance(data["allowedModelIds"],list), "no original effective grant census")
-    return {"availableOperations":sorted(data["availableOperations"], key=canonical),
-            "allowedModelIds":sorted(data["allowedModelIds"])}
+def effective_grant(observation, terminal):
+    grants = terminal["effectiveGrants"]
+    scope = {"organizationId":observation["aliases"]["organization"], "branchId":observation["aliases"]["branch"],
+             "extent":"subtree", "rootId":None}
+    require(set(grants) == {"api","mcp","office"}, "three final capability witnesses are required")
+    projections = {}
+    for channel, row in grants.items():
+        require(row["request"] == {"scope":scope, "readPoint":{"mode":"live"}, "args":{}},
+                "wrong effective capability request scope")
+        data = row["response"]["data"]
+        require(isinstance(data["availableOperations"],list) and data["availableOperations"] and
+                isinstance(data["disabledOperations"],list) and isinstance(data["allowedModelIds"],list),
+                "incomplete effective grant")
+        projections[channel] = {"availableOperations":sorted(data["availableOperations"], key=canonical),
+                                "disabledOperations":sorted(data["disabledOperations"], key=canonical),
+                                "allowedModelIds":sorted(data["allowedModelIds"]), "nativeFork":data["nativeFork"],
+                                "responseBudgetBytes":data["responseBudgetBytes"]}
+    require(grants["office"] == terminal["office"]["capabilities"], "physical Office capability result was substituted")
+    return projections[terminal["variant"]]
 
 
 def semantic(o, terminal, phases, ops, graph, grades, modeled):
@@ -158,7 +166,7 @@ def semantic(o, terminal, phases, ops, graph, grades, modeled):
         require(grants and all(g["permissions"] and g["scope"]["rootId"] and g["scope"]["branchId"] == o["aliases"]["branch"]
                                for g in grants), "native actor used an unbounded grant")
         permissions.append([{"operation":g["operation"],"scope":c.normalize(g["scope"]), "permissions":sorted(g["permissions"])} for g in grants])
-    capabilities = effective_grant(o, terminal["variant"])
+    capabilities = effective_grant(o, terminal)
     assets = {}
     for name, entry in o["assets"]["retained"].items():
         assets[name] = {"bytes":entry["size"],"gitOid":entry["gitOid"],"sha256":entry["sha256"]}

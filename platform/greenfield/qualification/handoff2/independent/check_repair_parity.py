@@ -2,12 +2,9 @@
 import argparse
 import copy
 import json
-import tempfile
 from pathlib import Path
 
-from compare_repair_worlds import collect_public, compare, first_difference
-from repair_parity_bytes import Originals, browser_outcome, normalized_screenshot, parse, require, sha
-from repair_parity_world import owner_operations
+from repair_parity_bytes import browser_outcome, normalized_screenshot, parse, require, sha
 
 
 def denied(fn):

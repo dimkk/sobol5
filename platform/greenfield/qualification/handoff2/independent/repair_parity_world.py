@@ -192,6 +192,9 @@ def worker_capture(store, rows, o, rejection, acceptance):
     screenshot = store.retained(c["retainedPng"])
     png(screenshot)
     report = store.retained(r["retainedReport"])
+    image = store.json("public/oci-image.json")["imageId"]
+    require(report == store.read("public/grading-a/verdict.json") and c["image_id"] == r["image_id"] == image,
+            "worker received another signed report or OCI image")
     require(c["kind"] == "screenshot" and r["kind"] == "report" and c["status"] == r["status"] == "complete"
             and c["source_tree"] == r["source_tree"] and c["report_oid"] == r["report_oid"] and r["report_sha256"] == sha(report)
             and c["png_sha256"] == sha(screenshot) and c["png_oid"] == c["retainedPng"]["gitOid"]
@@ -203,6 +206,13 @@ def worker_capture(store, rows, o, rejection, acceptance):
                 and item["attempt"] == acceptance["producer"]["attemptId"] and item["thread"] == acceptance["producer"]["threadId"]
                 and item["native_session"] == acceptance["producer"]["nativeSessionId"] and item["worker_id"]
                 and item["generation"] == acceptance["producer"]["generation"], "foreign worker identity")
+    event = work["denialEvent"]
+    payload = event["payload"]
+    require(event["id"] == work["denialEventId"] and event["streamId"] == payload["thread"] == c["thread"]
+            and payload["workOrderId"] == c["work_order"] and payload["allowed"] is False
+            and payload["generation"] == c["generation"] and payload["sessionID"] == c["native_session"]
+            and payload["turnAttempt"] == c["attempt"] and payload["actionDigest"] == work["deniedActionDigest"]
+            and payload["invocation"], "original rejection belongs to another worker, action or turn")
     require(work["denialEventId"] and HEX.fullmatch(work["deniedActionDigest"]) and work["markerPresent"] is False
             and work["externalDeliveries"] == 0 and work["ledgerSha256"] == sha(b""), "denied action reached a real effect")
     return {"denied":True, "markerPresent":False, "externalDeliveries":0, "workerPng":sha(screenshot),
