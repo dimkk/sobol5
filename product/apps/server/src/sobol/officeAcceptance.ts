@@ -8,6 +8,7 @@ import {authorize,contains,fail,hash,keyOf,OfficeFault,rows,type Actor,type Prog
 import {fact,reviewCommandId,shaBytes,canonical as reviewCanonical,type ReviewFact} from "./reviewProof.ts";
 import {isRecord} from "./intent.ts";
 import {reviewObject} from "./officeReviewObjects.ts";
+import {signedRepairImages} from "./officeSignedAssets.ts";
 import type {Change} from "./officeProgram.ts";
 
 type Entity=NonNullable<ReturnType<Graph["nodes"]["get"]>>;
@@ -106,7 +107,7 @@ function* independent(g:Graph,producer:Entity,reviewer:Entity,record:ReviewFact)
   if(match)return fail("LINEAGE_ACCEPTANCE_FORBIDDEN","Native delegation places the reviewer in the producer's lineage.");
   return String(b.worker_id);
 }
-function* nativeReview(eventId:string) {
+export function* nativeReview(eventId:string) {
   const [row]=yield* rows(`SELECT e.event_id,e.payload_json,e.metadata_json,e.occurred_at,e.correlation_id,e.command_id,r.sobol_command_digest
     FROM orchestration_events e JOIN orchestration_command_receipts r ON r.command_id=e.command_id AND r.result_sequence=e.sequence
     WHERE e.event_id=? AND e.event_type='sobol.review.recorded' AND e.aggregate_kind='sobol' AND r.command_type='sobol.review.submit'
@@ -187,12 +188,13 @@ export function* recordAcceptance(actor:Actor,g:Graph,scope:Scope,args:Args<"acc
   requireVerifier(active.record.spki);
   if(args.signedEvidenceRef.digest!=="sha256:"+active.proof.proof || (active.proof.decision==="accepted"?"accepted":"rejected")!==args.verdict)
     return fail("EVIDENCE_INVALID","The signed verdict or evidence digest differs.");
-  const result=yield* recordOfficeReviewMarker(g,order.key,reviewer.key,active.decision.key,args.signedEvidenceRef.id,args.signedEvidenceRef.digest,active.cmd.receiptOid,args.verdict);
+  const images=active.proof.decision==="repair"?signedRepairImages(active.proof.evidence):[];
+  const result=yield* recordOfficeReviewMarker(g,order.key,reviewer.key,active.decision.key,args.signedEvidenceRef.id,args.signedEvidenceRef.digest,active.cmd.receiptOid,args.verdict,images.map(a=>a.oid));
   yield* rows("INSERT INTO sobol_office_review_records VALUES(?,?,?,?,?,?)",String(result.id),String(result.digest),reviewer.origin!,args.signedEvidenceRef.id,active.decision.origin!,active.reviewerIdentityRef);
   return {scope,rev:Number(result.at),kind:"acceptance",id:String(result.id),key:result.key,digest:"sha256:"+result.digest,event:"acceptance.recorded",phase:null};
 }
 
-function* readDecision(g:Graph,s:Scope,marker:Entity) {
+export function* readDecision(g:Graph,s:Scope,marker:Entity) {
   const [row]=yield* rows(`SELECT r.*,q.producer_origin,q.artifact_origin,q.criteria_origin,q.artifact_digest,q.criteria_digest,q.criteria_revision
     FROM sobol_office_review_records r JOIN sobol_office_review_requests q ON q.review_origin=r.review_origin WHERE r.marker_origin=?`,marker.origin!);
   if(!row||row.marker_digest!==hash(marker))return fail("NOT_FOUND","Independent decision is unavailable at this cut.");

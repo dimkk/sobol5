@@ -1836,7 +1836,7 @@ export function orgTransaction(db: DatabaseSync, command: unknown): Reply {
 
 /** An inert publication of an independently verified review. Native d.* identities
  * already reject generic puts. A recorded verdict can arrive after execution pauses. */
-export function* recordOfficeReviewMarker(graph:Graph,producer:string,reviewer:string,decision:string,eventId:string,evidenceDigest:string,receiptOid:string,verdict:"accepted"|"rejected"){
+export function* recordOfficeReviewMarker(graph:Graph,producer:string,reviewer:string,decision:string,eventId:string,evidenceDigest:string,receiptOid:string,verdict:"accepted"|"rejected",imageOids:readonly string[]=[]){
   const order=graph.nodes.get(producer),reviewOrder=graph.nodes.get(reviewer),signed=graph.nodes.get(decision);
   if(order?.kind!=="order" || reviewOrder?.kind!=="order" || producer===reviewer ||
     !signed?.refs.some(ref=>ref.kind==="evidence"&&ref.oid===receiptOid) ||
@@ -1845,6 +1845,6 @@ export function* recordOfficeReviewMarker(graph:Graph,producer:string,reviewer:s
   if(graph.nodes.has(key))fail("review identity already exists");
   return yield* save(graph,parseEntity({key,kind:"decision",parent:producer,
     links:[{rel:"native-review",to:decision},{rel:"review-order",to:reviewer}],
-    refs:[{kind:"evidence",oid:receiptOid}],state:verdict,text:canonical({officeV1:{review:{id:eventId,digest:evidenceDigest}}})
+    refs:[{kind:"evidence",oid:receiptOid},...imageOids.map(oid=>({kind:"review-image",oid}))],state:verdict,text:canonical({officeV1:{review:{id:eventId,digest:evidenceDigest}}})
   }),false,true);
 }
