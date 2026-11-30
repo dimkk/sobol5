@@ -1,7 +1,7 @@
 name: Native Office transactions and MCP transport
 on:
   push:
-    branches: [qualification/h2-control]
+    branches: [qualification/h2-control, qualification/h2-fork-schedules]
   workflow_call:
 permissions:
   contents: read
@@ -32,6 +32,10 @@ jobs:
       - name: Exercise public Office transactions on native SQLite
         working-directory: product
         run: node --test apps/server/src/sobol/officeProgram.test.ts apps/server/src/sobol/officeBranches.test.ts apps/server/src/sobol/officeBranches.native.test.ts
+      - name: Compare generated fixed-cut fork schedules with an independent order-membership model
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: product
+        run: node --test apps/server/src/sobol/officeSchedules.test.ts
       - name: Exercise native MCP authentication and scoped Office calls
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: product
