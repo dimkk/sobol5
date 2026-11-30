@@ -28,4 +28,4 @@ jobs:
           mkdir -p product/node_modules/@t3tools
           ln -s ../../packages/contracts product/node_modules/@t3tools/contracts
           ln -s ../../packages/shared product/node_modules/@t3tools/shared
-          node --test --test-name-pattern="decisions consume" product/apps/server/src/sobol/officeProgram.test.ts
+          node --test product/apps/server/src/sobol/officeProgram.test.ts
