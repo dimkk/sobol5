@@ -16,6 +16,7 @@ sudo install -d -m 700 -o "$user" -g "$user" "$work/home"
 install -d -m 755 "$work/independent" "$work/independent/driver" "$output"
 here=$(cd "$(dirname "$0")" && pwd)
 install -m 444 "$here"/{office_profile_host.py,office_profile_cli.mjs,office_browser_profile.mjs,office_pressure.mjs,installed.py,native_mcp.py} "$work/independent/"
+install -m 444 "$here/fixtures/organization.fixture.v1.json" "$work/independent/"
 install -m 444 "$here/../owner-ui/"{package.json,package-lock.json} "$work/independent/driver/"
 npm ci --prefix "$work/independent/driver" --ignore-scripts --no-audit --no-fund
 extractor=$(dirname "$archive")/extract_kit.py

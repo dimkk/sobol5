@@ -1,0 +1,35 @@
+name: Historical installed 84 Office pressure with complete receiver inputs
+on:
+  push:
+    branches: [qualification/office-pressure-restaged-84]
+permissions: {contents: read, actions: read}
+jobs:
+  packaged-pressure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: '15404363269'
+          run-id: 46466780985
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/incoming-runtime
+          merge-multiple: true
+      - name: Exercise the unmodified pressure receiver and exact delivered runtime
+        run: |
+          bash platform/greenfield/qualification/handoff2/qualify_office_profile.sh \
+              "$RUNNER_TEMP/incoming-runtime/sobol-engineering-linux-x64.tar.gz" \
+              b4be6186d03d2409c85b90a3d12bfd154ebcc37b6d69342121825a0fc512086e \
+              f0b470b21d915982f192b479fc9cec9f6d33eb85fcc91bb7b2b5ccbc91ac4a02 \
+              273fb7f5dc8cf83558d41f6e0f7307cfbeddebe9efac50fbcc28964f8ffc7346 \
+              "$RUNNER_TEMP/installed-office-profile" pressure
+      - name: Retain the actual measurements and installed receiver outcome
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: historical-84-installed-pressure
+          path: ${{ runner.temp }}/installed-office-profile/
+          if-no-files-found: error
+          retention-days: 14
