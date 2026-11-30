@@ -122,14 +122,16 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
         if (read("entity.get",product_scope,point,{"entityId":product_work})["data"]!=before_neighbor or
                 read("entity.get",product_scope,arguments={"entityId":product_work})["data"]["entity"]["title"]!=new_title):
             raise AssertionError("the neighboring module did not diverge from its immutable historical projection")
-        args.verified.append({"phase":"neighbor-advanced-after-research-cut","keeper":keeper.settlement,"receipt":updated})
+        args.verified.append({"phase":"neighbor-advanced-after-research-cut","scenarioId":"E2E-02","stepId":"S03",
+                              "surface":"mcp_native","coverage":"operation_and_assertions","keeper":keeper.settlement,"receipt":updated})
         history={"scope":study,"studyMember":ids["researcher_a"],"at":point["commitSeq"],"expectedNodes":source_data}
         before_replay=len(witness.request_digests)
         with owner_browser(args,origin,secret,historical=history) as view:
             replay=receive(view)["replay"]
             if view.wait(timeout=40) or not replay.get("completed") or len(witness.request_digests)!=before_replay:
                 raise AssertionError("replaying the historical research cut produced side effects or failed factual UI checks")
-        args.verified.append({"phase":"physical-fixed-research-replay","report":replay})
+        args.verified.append({"phase":"physical-fixed-research-replay","scenarioId":"E2E-02","stepId":"S05","surface":"office",
+                              "coverage":"partial","physicalRequestDelta":len(witness.request_digests)-before_replay,"report":replay})
         source_by_id={row["id"]:row for row in source_data}
         strategy_origin=next(row["originId"] for row in source_data if row["kind"]=="instruction" and instance_key(row["id"])==key)
         policy=read("capabilities.get",study)["data"]["policyRevision"]
@@ -141,6 +143,9 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
         event_cut=actor.call("events.read",query(study,point))
         if event_cut["readPoint"]["commitSeq"]!=point["commitSeq"]:
             raise AssertionError("advisor historical read escaped the fixed research cut")
+        args.verified.append({"phase":"advisor-reads-fixed-research-events","scenarioId":"E2E-02","stepId":"S06",
+                              "surface":"mcp_native","coverage":"operation_and_assertions","readPoint":event_cut["readPoint"],
+                              "observation":actor.calls[-1]})
         intent=envelope(study,{"checkpointRef":ref,"name":"experiment/model-b","initialState":"paused","continuation":"portable"})
         source_before=members(study)
         actor.call("branch.fork",intent,discard_result=True)
@@ -167,6 +172,10 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
         for row in source_data:
             if row["parentId"] in remap and target_by_origin[row["originId"]]["parentId"]!=remap[row["parentId"]]:
                 raise AssertionError("a forked member retains an incorrect internal parent")
+        args.verified.append({"phase":"advisor-fork-identity-and-authority","scenarioId":"E2E-02","stepId":"S08",
+                              "surface":"mcp_native","coverage":"partial","receipt":recovered,"remappedMembers":len(remap),
+                              "sourceProjectionSha256":hashlib.sha256(canonical(source_before)).hexdigest(),
+                              "inheritedFundingGroups":0,"sourceObserverDenied":True,"branchesForStableRequest":1})
         alternate=remap[primary]
         strategy=target_by_origin[strategy_origin]
         rights=sorted({by_op[k]["neededPermission"] for k in ("branch.configure","scope.resume","budget.allocate","compare","organization.get","operation.get","branches.list","resources.get")}|{"sobol:model:select:"+selections[1]})
