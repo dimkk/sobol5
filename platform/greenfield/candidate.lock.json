@@ -47,6 +47,10 @@
           "sha256": "36e8d6eb130fa0d1bccff2d73b96ce3ea2f34af72caeee0c7aaea3e5e226a8c0"
         },
         {
+          "path": "patches/opencode/0002a-default-variant.patch",
+          "sha256": "5a971566f9b046061292de02a055a5f593d0edf159006452c465278ca8eddf3b"
+        },
+        {
           "path": "patches/opencode/0003-worker-observation.patch",
           "sha256": "270e0693c0651d8e01f32166e62750409a5d7e8dad6c7730b3a8f59c14282a8f"
         }

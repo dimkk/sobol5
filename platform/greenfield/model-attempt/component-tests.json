@@ -7,7 +7,8 @@
   },
   "sha256": {
     "patches/opencode/0002-model-attempt.patch": "36e8d6eb130fa0d1bccff2d73b96ce3ea2f34af72caeee0c7aaea3e5e226a8c0",
-    "patches/t3/0002-sobol-model-admission.patch": "aa19409b01f925179788941de2fd7d982c0420a16796dca8f3c8e27a3dc2bda3"
+    "patches/t3/0002-sobol-model-admission.patch": "aa19409b01f925179788941de2fd7d982c0420a16796dca8f3c8e27a3dc2bda3",
+    "patches/opencode/0002a-default-variant.patch": "5a971566f9b046061292de02a055a5f593d0edf159006452c465278ca8eddf3b"
   },
   "checks": [
     {
@@ -15,9 +16,9 @@
       "command": "cd packages/core && bun test test/sobol-model-attempt.test.ts",
       "runtime": "Bun 1.4.4, pinned OpenCode dependencies",
       "outcome": "PASS",
-      "tests": 1,
-      "assertions": 13,
-      "scope": "native RequestExecutor and local HTTP sockets with fixture authority"
+      "tests": 2,
+      "assertions": 23,
+      "scope": "native default-variant handling and native RequestExecutor with local fixture HTTP sockets"
     },
     {
       "name": "t3-model-ledger",
