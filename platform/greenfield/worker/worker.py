@@ -102,10 +102,40 @@ def checked_container(ref, order, gen):
     name, labels = binding(order, gen)
     info = inspect("container", ref)
     validate_profile(info, ref, name, labels, locked_image()[1])
+    if info["State"]["Running"]:
+        attest_namespaces(ref)
     for suffix in ("-work", "-state"):
         volume_name = name + suffix
         validate_volume(inspect("volume", volume_name), volume_name, labels)
     return info
+
+
+def attest_namespaces(ref):
+    # Rootless Podman can report an empty UsernsMode even for --userns=auto.
+    # Ask a fixed executable in the pinned immutable image for kernel evidence.
+    # A workspace, PATH override or application process cannot supply this result.
+    probe = """const f = require('node:fs'), names = ['user','pid','net','mnt','ipc'];
+      console.log(JSON.stringify({uid:process.getuid(),
+        ns:names.map(k => f.readlinkSync('/proc/self/ns/'+k)),
+        uidMap:f.readFileSync('/proc/self/uid_map','utf8'),
+        gidMap:f.readFileSync('/proc/self/gid_map','utf8')}));"""
+    data = json.loads(engine("exec", "--user=1000:1000", "--workdir=/", ref,
+                             "/usr/bin/env", "-i", "/usr/local/bin/node", "-e", probe).stdout)
+    kinds = ("user", "pid", "net", "mnt", "ipc")
+    if data["uid"] != 1000 or len(data["ns"]) != len(kinds):
+        raise Blocked("unexpected runtime namespace evidence")
+    for kind, observed in zip(kinds, data["ns"]):
+        if (not re.fullmatch(rf"{kind}:\[[0-9]+\]", observed) or
+                observed == os.readlink("/proc/self/ns/" + kind)):
+            raise Blocked(f"shared or unknown runtime {kind} namespace")
+    engine_ns = engine("unshare", "/usr/bin/readlink", "/proc/self/ns/user").stdout.strip()
+    if not engine_ns or data["ns"][0] == engine_ns:
+        raise Blocked("worker shares the rootless engine's user namespace")
+    for key in ("uidMap", "gidMap"):
+        maps = [list(map(int, row.split())) for row in data[key].splitlines()]
+        if (not maps or not all(len(row) == 3 and row[1] > 0 and row[2] > 0 for row in maps) or
+                not any(start <= 1000 < start + size for start, _, size in maps)):
+            raise Blocked(f"worker lacks a subordinate range covering UID/GID 1000: {key}")
 
 
 def validate_profile(info, ref, name, labels, image):
@@ -113,17 +143,17 @@ def validate_profile(info, ref, name, labels, image):
     config = info["Config"]
     expected = {
         "ReadonlyRootfs": True, "Privileged": False, "NetworkMode": "none",
-        "PidMode": "private", "IpcMode": "private", "UsernsMode": "private",
+        "PidMode": "private", "IpcMode": "private",
     }
     for field, wanted in expected.items():
         if host.get(field) != wanted:
             raise Blocked(f"container {field}: expected {wanted!r}, observed {host.get(field)!r}")
-    for kind in ("UidMap", "GidMap"):
-        maps = (host.get("IDMappings") or {}).get(kind) or []
-        if not maps or not all(isinstance(entry, str) and
-                               re.fullmatch(r"[0-9]+:[0-9]+:[1-9][0-9]*", entry)
-                               for entry in maps):
-            raise Blocked(f"no explicit subordinate {kind} for worker namespace")
+    if host.get("UsernsMode") not in ("", "private"):
+        raise Blocked("unexpected container user namespace mode")
+    if (config["Entrypoint"] not in ("/usr/bin/tini", ["/usr/bin/tini"]) or
+        config["Cmd"] != ["-s", "--", "/usr/bin/sleep", "infinity"] or
+        "--userns=auto" not in config["CreateCommand"]):
+        raise Blocked("container command or user namespace declaration mismatch")
     if (info["Id"] != ref or info["Name"].lstrip("/") != name or
         not labels_match(config.get("Labels") or {}, labels) or
         info["Image"].removeprefix("sha256:") != image[7:]):

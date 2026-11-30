@@ -12,7 +12,9 @@ class Admission(unittest.TestCase):
         self.name, self.labels = worker.binding("example", "1")
         self.info = {
             "Id": self.ref, "Image": self.image, "Name": self.name,
-            "Config": {"Labels": self.labels, "User": "1000:1000", "WorkingDir": "/workspace"},
+            "Config": {"Labels": self.labels, "User": "1000:1000", "WorkingDir": "/workspace",
+                       "Entrypoint": "/usr/bin/tini", "Cmd": ["-s", "--", "/usr/bin/sleep", "infinity"],
+                       "CreateCommand": ["podman", "create", "--userns=auto"]},
             "EffectiveCaps": [], "BoundingCaps": None,
             "HostConfig": {
                 "ReadonlyRootfs": True, "Privileged": False, "NetworkMode": "none",
@@ -34,7 +36,7 @@ class Admission(unittest.TestCase):
         for group, field, value in [
             ("HostConfig", "PidMode", "container:other"), ("HostConfig", "NetworkMode", "host"),
             ("HostConfig", "IpcMode", ""), ("HostConfig", "UsernsMode", "ns:/unknown"),
-            ("HostConfig", "SecurityOpt", []), ("HostConfig", "Privileged", True), ("HostConfig", "IDMappings", {}),
+            ("HostConfig", "SecurityOpt", []), ("HostConfig", "Privileged", True), ("Config", "CreateCommand", []),
             ("HostConfig", "ReadonlyRootfs", False), ("HostConfig", "Devices", ["extra"]),
             ("HostConfig", "Tmpfs", {"/tmp": "rw", "/extra": "rw"}), ("Config", "User", "0"),
             ("Config", "Labels", {}), (None, "BoundingCaps", ["CAP_SYS_ADMIN"]),
