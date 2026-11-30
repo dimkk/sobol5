@@ -10,6 +10,18 @@ const schemaVersion="sobol.office-mcp.v1";
 type Expected={policyRevision:number;branchRevision:number;activationGeneration:number};
 type Intent={scope?:Scope;requestId:string;expected:Partial<Expected>&{policyRevision:number};args:unknown};
 export type Change={scope:Scope;rev:number;kind:string;id:string;key:string|null;digest:string|null;event:string;phase:"paused"|null;relatedScope?:{branch:string;rev:number;generation:number;subject?:string|null}};
+function classified(error:unknown):OfficeFault|null {
+  if(error instanceof OfficeFault)return error;
+  if(!(error instanceof Error))return null;
+  switch(error.message) {
+    case "scope paused":case "nested scope paused":return new OfficeFault("PAUSED","The selected organizational scope is paused.");
+    case "stale target revision":return new OfficeFault("STALE_REVISION","Branch revision changed.");
+    case "cyclic hierarchy":case "missing parent":case "invalid new office draft":return new OfficeFault("INVALID_ARGUMENT","Invalid organization structure.");
+    case "unsupported office definition":return new OfficeFault("UNSUPPORTED_CAPABILITY","Native evidence cannot be edited by an Office definition command.");
+    case "bound model change requires a fresh execution lineage":return new OfficeFault("BINDING_STALE","Changing a bound model requires fresh execution lineage.");
+    default:return null;
+  }
+}
 function errorDetail(f:OfficeFault,current:Expected|null=null){
   return {code:f.code,detail:f.message,retryable:false,current,evidenceRef:null};
 }
@@ -120,8 +132,8 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
     if(!available.has(op))fail("UNSUPPORTED_CAPABILITY","No qualified handler for this operation.");
     result=op==="organization.create"?yield* bootstrap(actor,intent):yield* mutate(op,intent,g!,scope!);
   }catch(e){
-    if(!(e instanceof OfficeFault))throw e;
-    yield* rows("ROLLBACK TO office_transition");fault=e;
+    const known=classified(e);if(!known)throw e;
+    yield* rows("ROLLBACK TO office_transition");fault=known;
   }
   yield* rows("RELEASE office_transition");
   const target=result?.scope??scope;

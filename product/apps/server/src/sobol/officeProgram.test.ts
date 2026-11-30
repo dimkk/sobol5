@@ -39,7 +39,7 @@ function call(db:DatabaseSync,actor:OfficeCaller,op:SobolOperation,input:unknown
 const draft=(scope:unknown,revision:number)=>({
   requestId:randomUUID(),scope,expected:{policyRevision:1,branchRevision:revision,activationGeneration:0},
   args:{title:"Check evidence",description:"Compare the retained bytes.",criteria:{kind:"draft",draft:{
-    items:[{id:"bytes",description:"Output digest verified",verification:"independent_check",required:true}]}},
+    items:[{id:"bytes",description:"Output digest verified",verification:{kind:"artifact",instruction:"Verify the digest."},required:true}]}},
     assigneeId:null,priority:"normal",parentWorkOrderId:null},
 });
 const live=(scope:unknown,args:object={})=>({scope,readPoint:{mode:"live"},args});

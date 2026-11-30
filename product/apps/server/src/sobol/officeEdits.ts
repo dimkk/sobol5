@@ -70,6 +70,7 @@ export function* editOffice(op:SobolOperation,input:unknown,g:Graph,scope:Scope)
       }
       const record=yield* writeOfficeDefinition(g,{...member,text:content({...metadata(member),inactive:true,reason:a.reason})});
       const result=yield* orgProgram({op:"pause",root:member.key,scope:"subtree",branch:g.branch,expected:record.at,request:"control."+randomUUID()});
+      if(Number(result.at)!==record.at) yield* rows("UPDATE sobol_control_branches SET generation=generation+1 WHERE branch=?",g.branch);
       const out=saved(scope,record,"entity","entity.changed");out.rev=Number(result.at);return out;
     }
     return saved(scope,yield* writeOfficeDefinition(g,entity),"entity","entity.changed");

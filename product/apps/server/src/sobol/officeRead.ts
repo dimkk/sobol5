@@ -6,7 +6,8 @@ import {authorize,contains,fail,hash,keyOf,OfficeFault,rows,type Actor,type Prog
 
 export const available=new Set<SobolOperation>([...editOperations,"plan.get","dependencies.list","organization.create","workOrder.create","scope.pause",
   "organization.get","entity.get","operation.get","workOrders.list","branches.list","capabilities.get","events.read"]);
-const epoch=randomUUID(), secret=randomBytes(32);
+export const officeServerEpoch=randomUUID();
+const epoch=officeServerEpoch, secret=randomBytes(32);
 type Point={mode:"live"}|{mode:"at";branchId:string;commitSeq:number}|{mode:"time";branchId:string;recordedAt:string};
 export type ReadInput={scope:Scope;readPoint:Point;page?:{cursor?:string;limit?:number};args:Record<string,unknown>};
 type Entity=Graph["nodes"] extends Map<string,infer T>?T:never;
@@ -191,4 +192,11 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
       page:{returned:events.length,hasMore,nextCursor:hasMore?encode(ctx,through,cut):null}};
   }
   return fail("UNSUPPORTED_CAPABILITY","No qualified handler for this operation.");
+}
+
+export function streamCursor(actor:Actor,scope:Scope,policy:number,through:number) {
+  return encode(hash([epoch,actor.principal,actor.epoch,policy,scope,"observe"]),through,through);
+}
+export function resumeCursor(token:string,actor:Actor,scope:Scope,policy:number){
+  return decode(token,hash([epoch,actor.principal,actor.epoch,policy,scope,"observe"])).seq;
 }
