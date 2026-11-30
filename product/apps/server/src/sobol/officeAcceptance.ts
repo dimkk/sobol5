@@ -1,3 +1,4 @@
+import {keeperReviewScope} from "./officeKeeperReview.ts";
 import {pinnedFinalizerIdentity} from "./officeReviewFinalizer.ts";
 import {randomUUID} from "node:crypto";
 import {readFileSync} from "node:fs";
@@ -128,11 +129,12 @@ function* reviewed(g:Graph,s:Scope,reviewer:Entity,request:OrgRow,eventId:string
   return {producer,reviewer,item,criteria,decision,reviewerIdentityRef,...native};
 }
 
-export function* requestAcceptance(g:Graph,scope:Scope,args:Args<"acceptance.request">):Program<Change> {
-  const input=yield* source(g,scope,args,true);
+export function* requestAcceptance(g:Graph,scope:Scope,args:Args<"acceptance.request">,actor?:Actor):Program<Change> {
+  const selection=actor?yield* keeperReviewScope(actor,g,scope,args.producerWorkOrderId,args.artifactRef.id):scope;
+  const input=yield* source(g,selection,args,true);
   const organizations=[...g.nodes.values()].filter(e=>e.kind==='organization'&&e.parent===null);
   const parent=input.order.parent ?? (organizations.length===1?organizations[0]!.key:null);
-  if(scope.extent==="self"||!parent||!seen(g,scope,parent))return fail("SCOPE_MISMATCH","Independent review needs an authorized sibling work order.");
+  if(selection.extent==="self"||!parent||!seen(g,selection,parent))return fail("SCOPE_MISMATCH","Independent review needs an authorized sibling work order.");
   const saved=yield* authorOfficeDraft(g,{key:randomUUID(),kind:"order",parent,links:[],refs:[],text:JSON.stringify({officeV1:{
     title:"Review "+(String(meta(input.order).title??input.order.key)).slice(0,145),description:"Verify the pinned result against its criteria.",priority:"normal",criteriaRef:args.criteriaRef
   }})});
