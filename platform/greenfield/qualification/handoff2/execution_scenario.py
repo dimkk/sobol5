@@ -473,8 +473,9 @@ def _exercise(args, origin, bootstrap, session_id, mcp, specs, database, standar
         fresh["grant"]=grant
         fresh["surface"]=surface
         fresh["profiles"],fresh["assets"]=start_and_import(args,origin,owner,http,database,fresh["providers"],files,signed_definition)
-        if not mcp.protocol:
-            mcp.initialize()
+        standard["restart"]()
+        args.verified.append({"phase":"installed-provider-registry-reload","after":"E2E-01.S03","physicalRequests":len(witness.request_digests)})
+        mcp.initialize()
         advisor=fresh["assets"]["advisorDefinition"]
     else:
         advisor=import_definition(args,origin,owner,http,database,signed_definition)

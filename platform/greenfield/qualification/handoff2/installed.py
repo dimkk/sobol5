@@ -289,7 +289,7 @@ def run(args):
             state = database.parents[2]
             if args.fresh_repair:
                 from repair_scenario import exercise_fresh
-                standard = {"nativeProject":args.native_project()}
+                standard = {"nativeProject":args.native_project(), "restart":crash_and_restart}
                 report = exercise_fresh(args, origin, secret, session_id, mcp, specs, database,
                                         standard, witness, installation=args.installation, providers=args.start_providers)
                 from handoff_host import canonical
