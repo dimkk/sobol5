@@ -14,6 +14,8 @@ export const officeActivationSchema = [
     run TEXT, attempt TEXT, provider_thread TEXT, provider_session TEXT, native_session TEXT,
     stop_id TEXT UNIQUE, credential_id TEXT UNIQUE, credential_digest TEXT, settled INTEGER NOT NULL DEFAULT 0, UNIQUE(activation,order_id), UNIQUE(instance,native_session)
   ) STRICT`,
+  "CREATE TABLE sobol_control_native_results(thread TEXT NOT NULL REFERENCES sobol_control_native_orders(thread), artifact_key TEXT NOT NULL,path TEXT NOT NULL,oid TEXT NOT NULL,PRIMARY KEY(thread,path)) STRICT",
+  "CREATE TABLE sobol_control_input_imports(request TEXT PRIMARY KEY, digest TEXT NOT NULL, response TEXT NOT NULL) STRICT",
   "CREATE INDEX sobol_native_order_lookup ON sobol_control_native_orders(order_id,activation)",
   `CREATE TABLE sobol_control_activation_receipts(operation TEXT NOT NULL REFERENCES sobol_control_activations(id),
     seq INTEGER NOT NULL PRIMARY KEY, receipt TEXT NOT NULL) STRICT`,

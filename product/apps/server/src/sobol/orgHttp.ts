@@ -1,3 +1,6 @@
+import { stageOfficeInput } from "./officeStageInput.ts";
+import {provisionDelegation} from "./officeDelegation.ts";
+import {openOfficeBudget} from "./officeBudget.ts";
 import { submitReattestation } from "./reviewReattest.ts";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
@@ -58,7 +61,13 @@ export const layer = HttpRouter.add(
         ByteSize.bytes(limit),
       ),
       Effect.flatMap((body) =>
-        isRecord(body) && (body.op === "control.grant" || body.op === "control.revoke")
+        isRecord(body) && body.op==="control.stageInput"
+          ? stageOfficeInput(sql,sessionId,body)
+          : isRecord(body) && body.op==="control.delegationProfile"
+          ? sql.withTransaction(execute(sql,provisionDelegation(sessionId,body)))
+          : isRecord(body) && body.op==="control.fund"
+          ? sql.withTransaction(execute(sql,openOfficeBudget(sessionId,body)))
+          : isRecord(body) && (body.op === "control.grant" || body.op === "control.revoke")
           ? sql.withTransaction(execute(sql,provisionProgram(sessionId,body)))
           : isRecord(body) && body.op === "review.reattest"
           ? submitReattestation(sql, body)

@@ -1,5 +1,6 @@
 """Exercise the stock OpenCode loop with an explicitly registered deterministic model."""
 import argparse
+import base64
 from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
@@ -21,10 +22,12 @@ class DeterministicProvider:
     response: str
     request_digests: list
     offered_tools: set
+    image_digests: list
+    tool_result_digests: list
 
 
 @contextmanager
-def deterministic_provider(seed):
+def deterministic_provider(seed, *, reply_to_request=None):
     """Yield the native transport configuration and observed request hashes for one local receiver."""
     if not isinstance(seed, str) or not seed:
         raise ValueError("supply a nonempty receiver seed")
@@ -34,6 +37,8 @@ def deterministic_provider(seed):
     response = "reply-" + hashlib.sha256(("answer:" + seed).encode()).hexdigest()[:24]
     observed = []
     offered_tools = set()
+    image_digests = []
+    tool_result_digests = []
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -53,12 +58,43 @@ def deterministic_provider(seed):
                 name = tool.get("function", {}).get("name")
                 if isinstance(name, str):
                     offered_tools.add(name)
+            messages = request.get("messages", [])
+            for message in messages:
+                if message.get("role") == "tool":
+                    tool_result_digests.append(hashlib.sha256(json.dumps(message.get("content"), sort_keys=True).encode()).hexdigest())
+                content = message.get("content")
+                if isinstance(content, list):
+                    for part in content:
+                        if not isinstance(part, dict):
+                            continue
+                        image_url = part.get("image_url")
+                        url = image_url.get("url") if isinstance(image_url, dict) else image_url
+                        if isinstance(url, str) and url.startswith("data:image/") and ";base64," in url:
+                            image_digests.append(hashlib.sha256(base64.b64decode(url.split(";base64,", 1)[1], validate=True)).hexdigest())
             observed.append(hashlib.sha256(raw).hexdigest())
+            # The receiving test can choose a single actual tool from this request
+            # and await its owner-controlled gate. A default witness returns text.
+            selected = reply_to_request(request, len(observed)) if reply_to_request is not None else None
+            if isinstance(selected, dict):
+                name, arguments = selected.get("name"), selected.get("arguments")
+                offered = {t.get("function", {}).get("name") for t in request.get("tools", [])}
+                if name not in offered or not isinstance(arguments, dict):
+                    self.send_error(422)
+                    return
+                call = {"index":0,"id":"call-witness-" + str(len(observed)),"type":"function",
+                        "function":{"name":name,"arguments":json.dumps(arguments)}}
+                frames = (({"role":"assistant"}, None), ({"tool_calls":[call]}, None), ({}, "tool_calls"))
+            else:
+                reply = response if selected is None else selected
+                if not isinstance(reply, str):
+                    self.send_error(422)
+                    return
+                frames = (({"role":"assistant"}, None), ({"content":reply}, None), ({}, "stop"))
             base = {"id":"chatcmpl-witness","object":"chat.completion.chunk","created":1,"model":model}
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
-            for delta, finish in (({"role":"assistant"}, None), ({"content":response}, None), ({}, "stop")):
+            for delta, finish in frames:
                 item = dict(base, choices=[{"index":0,"delta":delta,"finish_reason":finish}])
                 if finish:
                     item["usage"] = {"prompt_tokens": 17, "completion_tokens": 5, "total_tokens": 22}
@@ -69,7 +105,7 @@ def deterministic_provider(seed):
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as http:
         model_spec = {"name":"Deterministic receiver","modelID":model,"variants":[],
                       "package":"@opencode/ai/providers/openai-compatible","limit":{"context":131072,"output":2048},
-                      "capabilities":{"reasoning":{"supported":False},"tools":True,"input":["text"],"output":["text"]}}
+                      "capabilities":{"reasoning":{"supported":False},"tools":True,"input":["text","image"],"output":["text"]}}
         config = {"model":provider + "/" + model,"snapshots":False,"automations":False,"share":"disabled","update":"disable",
                   "agents":{"title":{"disabled":True},"summary":{"disabled":True}},
                   "policies":[{"action":"provider.use","resource":"*","effect":"deny"},
@@ -80,7 +116,7 @@ def deterministic_provider(seed):
         worker = threading.Thread(target=http.serve_forever, daemon=True)
         worker.start()
         try:
-            yield DeterministicProvider(provider + "/" + model, config, question, response, observed, offered_tools)
+            yield DeterministicProvider(provider + "/" + model, config, question, response, observed, offered_tools, image_digests, tool_result_digests)
         finally:
             http.shutdown()
             worker.join()

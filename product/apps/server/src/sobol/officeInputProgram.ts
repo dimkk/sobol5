@@ -1,0 +1,71 @@
+import { createHash, randomUUID } from "node:crypto";
+import { historicalOrgGraph, instanceId, officeFileKey, recordNativeOrderWorkspace } from "./orgTime.ts";
+import { authorize, contains, fail, hash, identify, keyOf, rows, type Program, type Scope } from "./officeAuthority.ts";
+import { publishNative } from "./officeNativeHistory.ts";
+import { assertOfficeHostCanRun } from "./officeHostAuthority.ts";
+const record=(x:unknown):x is Record<string,unknown>=>typeof x==="object"&&x!==null&&!Array.isArray(x);
+const exact=(x:unknown,keys:string[]):x is Record<string,unknown>=>record(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
+const id=(x:unknown):x is string=>typeof x==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,191}$/.test(x);
+const sha=(b:Buffer)=>"sha256:"+createHash("sha256").update(b).digest("hex");
+export function parseStageInput(raw:unknown){
+  if(!exact(raw,["op","requestId","scope","expected","workOrderId","files"]) || raw.op!=="control.stageInput" ||
+    typeof raw.requestId!=="string"||!/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(raw.requestId)||
+    !id(raw.workOrderId)||!exact(raw.scope,["organizationId","branchId","rootId","extent"])||!id(raw.scope.branchId)||!id(raw.scope.organizationId)||
+    !(raw.scope.rootId===null||id(raw.scope.rootId))||!["self","subtree"].includes(String(raw.scope.extent)) ||
+    !exact(raw.expected,["branchRevision","policyRevision","activationGeneration"])||!Object.values(raw.expected).every(v=>Number.isSafeInteger(v)&&Number(v)>=0)||
+    !Array.isArray(raw.files)||!raw.files.length || raw.files.length>256)fail("INVALID_ARGUMENT","Invalid scoped input import.");
+  const files=raw.files.map(item=>{
+    if(!exact(item,["path","contentBase64","executable"]) || typeof item.path!=="string" || item.path.length>1024 ||
+      item.path.split("/").some(p=>!p||p==="."||p===".."||p.toLowerCase()===".git"||/[\x00-\x1f\\]/.test(p)) ||
+      typeof item.executable!=="boolean" || typeof item.contentBase64!=="string")fail("INVALID_ARGUMENT","Invalid native input file.");
+    const bytes=Buffer.from(item.contentBase64,"base64");
+    if(bytes.toString("base64")!==item.contentBase64)fail("INVALID_ARGUMENT","Input bytes must be canonical base64.");
+    return {path:item.path,bytes,executable:item.executable,digest:sha(bytes)};
+  }).sort((a,b)=>Buffer.compare(Buffer.from(a.path),Buffer.from(b.path)));
+  const paths=new Set(files.map(f=>f.path));
+  if(paths.size!==files.length||files.some(f=>f.path.split("/").slice(0,-1).some((_,i,ps)=>paths.has(ps.slice(0,i+1).join("/")))))
+    fail("INVALID_ARGUMENT","Input paths collide.");
+  const scope=raw.scope as Scope;
+  const digest="sha256:"+hash([scope,raw.workOrderId,raw.expected,files.map(f=>[f.path,f.digest,f.executable])]);
+  return {request:raw.requestId,scope,expected:raw.expected,orderId:raw.workOrderId,files,digest};
+}
+type Cmd=ReturnType<typeof parseStageInput>;
+export function* inputPermission(session:string,cmd:Cmd){
+  yield* rows("UPDATE sobol_control_authority SET policy=policy WHERE singleton=1");
+  const actor=yield* identify({channel:"office",sessionId:session}),scope=cmd.scope;
+  yield* publishNative(scope.branchId);
+  const [branch]=yield* rows("SELECT b.*,a.policy FROM sobol_control_branches b CROSS JOIN sobol_control_authority a WHERE b.branch=? AND b.org=?",scope.branchId,scope.organizationId);
+  if(!actor.owner||!branch||actor.principal!==branch.creator)fail("FORBIDDEN","The installation owner for this work order is required.");
+  const g=yield* historicalOrgGraph(scope.branchId);
+  yield* authorize(actor,branch,scope,"sobol:work:write",g);
+  const order=keyOf(g,cmd.orderId)!;
+  const selected=keyOf(g,scope.rootId);
+  if(g.nodes.get(order)?.kind!=="order" || !(scope.extent==="self"?selected===order:contains(g,selected,order)))fail("SCOPE_MISMATCH","Input order is outside scope.");
+  const [prior]=yield* rows("SELECT digest,response FROM sobol_control_input_imports WHERE request=?",cmd.request);
+  if(prior && prior.digest!==cmd.digest)fail("IDEMPOTENCY_CONFLICT","Input request already has another digest.");
+  if(!prior){
+    if((yield* rows("SELECT 1 FROM sobol_control_commits WHERE principal=? AND request=?",actor.principal,cmd.request)).length)fail("IDEMPOTENCY_CONFLICT","Request already names another operation.");
+    yield* assertOfficeHostCanRun(g.branch);
+    if(cmd.expected.branchRevision!==g.at||cmd.expected.policyRevision!==branch.policy||cmd.expected.activationGeneration!==branch.generation)
+      fail("STALE_REVISION","The target changed.");
+    if(![...g.fences.values()].some(f=>f.scope==="self"?f.root===order:contains(g,f.root,order)))fail("BRANCH_NOT_PAUSED","Pause the work order before importing inputs.");
+    if((yield* rows("SELECT 1 FROM sobol_control_native_orders WHERE order_id=? LIMIT 1",cmd.orderId)).length)fail("BINDING_STALE","Inputs cannot be replaced after issuing a work order.");
+    if([...g.nodes.values()].some(e=>e.kind==="workspace" && e.parent===order))fail("INVALID_ARGUMENT","The work order already has a retained workspace.");
+  }
+  return {actor,g,order,branch,prior:prior?JSON.parse(String(prior.response)):null};
+}
+
+export function* commitStageInput(session:string,cmd:Cmd,snapshot:{tree:string;results:{name:string;oid:string}[]}):Program<unknown>{
+  const {g,order,branch,actor,prior}=yield* inputPermission(session,cmd);
+  if(prior)return prior;
+  const workspace=randomUUID(), rev=yield* recordNativeOrderWorkspace(g,order,workspace,snapshot.tree,snapshot.results,true);
+  const operation=randomUUID();
+  const [entry]=yield* rows(`INSERT INTO sobol_control_commits(branch,rev,generation,policy,recorded,principal,request,operation_id,digest,operation,subject,event_type)
+    VALUES(?,?,?,?,?,?,?,?,?,'control.stageInput',?,'workOrder.changed') RETURNING seq`,g.branch,rev,Number(branch.generation),Number(branch.policy),new Date().toISOString(),actor.principal,cmd.request,operation,cmd.digest,order);
+  const result={requestId:cmd.request,workOrderId:cmd.orderId,scope:cmd.scope,branchRevision:rev,activationGeneration:Number(branch.generation),
+    policyRevision:Number(branch.policy),commitSeq:Number(entry!.seq),workspaceId:instanceId(g.namespace,workspace),tree:snapshot.tree,
+    inputs:snapshot.results.map((item,i)=>({path:item.name,oid:item.oid,id:instanceId(g.namespace,officeFileKey(order,item.name,item.oid,true)),digest:cmd.files[i]!.digest}))};
+  yield* rows("INSERT INTO sobol_control_input_imports VALUES(?,?,?)",cmd.request,cmd.digest,JSON.stringify(result));
+  yield* rows("DELETE FROM sobol_control_pending WHERE branch=?",g.branch);
+  return result;
+}

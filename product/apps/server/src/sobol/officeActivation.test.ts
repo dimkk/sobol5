@@ -10,6 +10,7 @@ import { officeBudgetSchema } from "./officeBudgetSchema.ts";
 import { officeRestoreSchema } from "./officeRestoreSchema.ts";
 import { requireOfficeHostQuiescence } from "./officeHostAuthority.ts";
 import { officeHostSchema } from "./officeHostSchema.ts";
+import { commitStageInput, parseStageInput } from "./officeInputProgram.ts";
 import { openOfficeBudget } from "./officeBudget.ts";
 import { officeProgram } from "./officeProgram.ts";
 import { historicalOrgGraph, orgAdmissionProgram, runOrg } from "./orgTime.ts";
@@ -128,5 +129,21 @@ test("native identity, grant, physical reservation, receipt and terminal usage s
     f.tx(requireOfficeHostQuiescence(graph()));
     const before=detail({mode:"at",branchId:f.scope.branchId,commitSeq:receipt.commitSeq}).data;
     assert.equal(before.entity.nativeSessionId,null);assert.equal(before.metrics.tokens,null);
+  }finally{f.db.close();}
+});
+
+test("owner-scoped input import binds the exact paused order and preserves a retry",()=>{
+  const f=fixture();
+  try {
+    const body={op:"control.stageInput",requestId:randomUUID(),scope:f.scope,
+      expected:{branchRevision:f.work.branchRevision,activationGeneration:0,policyRevision:1},workOrderId:f.work.resultRef.id,
+      files:[{path:"app.mjs",contentBase64:Buffer.from("export const x = 2;").toString("base64"),executable:false}]};
+    const cmd=parseStageInput(body),snapshot={tree:"d".repeat(40),results:[{name:"app.mjs",oid:"e".repeat(40)}]};
+    const first=f.tx(commitStageInput("owner",cmd,snapshot));
+    assert.deepEqual(f.tx(commitStageInput("owner",cmd,snapshot)),first);
+    assert.throws(()=>f.tx(commitStageInput("unregistered",cmd,snapshot)),/expired or revoked/);
+    assert.throws(()=>parseStageInput({...body,files:[{...body.files[0],path:"../escape"}]}),/Invalid native input/);
+    const g=f.tx(historicalOrgGraph(f.scope.branchId));
+    assert.ok([...g.nodes.values()].some(e=>e.kind==="artifact"&&e.state==="input"&&e.refs[0]?.oid===snapshot.results[0]!.oid));
   }finally{f.db.close();}
 });
