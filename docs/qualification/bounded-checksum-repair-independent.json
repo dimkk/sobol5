@@ -1,0 +1,44 @@
+{
+  "beforeNativeCommit": "3e10f2ad215729917f49db0cac26c28d95b8835c",
+  "controls": {
+    "actualBefore": "Error: unsupported operation",
+    "casCurrentForNegative": true,
+    "differentTrustedSiblingOrders": true,
+    "freshPayloadBytes": 771,
+    "limitSecondsRejected": 1800,
+    "newPlanRevision": 2,
+    "staleSignedPlanRefused": true
+  },
+  "format": "sobol.independent-bounded-checksum-repair/v1",
+  "nativeCommit": "ea87e59656263044b0c9e843e93e257b1a2d8551",
+  "result": {
+    "attemptEscrow": 1,
+    "checksummedBytes": 771,
+    "duplicateRepliesIdentical": true,
+    "exactWorkerAction": true,
+    "format": "sobol.bounded-checksum-repair.v1",
+    "health": "repair",
+    "longLeaseDenied": true,
+    "missingRepairReceiptRejected": true,
+    "parentAgreement": true,
+    "policyChangeDenied": true,
+    "policyChangedSignedArtifactDenied": true,
+    "protectedBytesPreserved": true,
+    "repair": "accepted",
+    "restoredHistoryVerified": true,
+    "selfSignedResultDenied": true,
+    "siblingSignedHealthDenied": true,
+    "siblingSignedHealthyReceiptDenied": true,
+    "sourceDecisionConsumedOnce": true,
+    "spentModelAttempts": 0,
+    "subdelegationDenied": true,
+    "worker": "finite local POSIX process; same native T3 reservation"
+  },
+  "scope": "Disposable native T3 SQLite, external Ed25519 verifier and local POSIX repair process; no paid inference or production data.",
+  "source": {
+    "delegation.ts": "f8d5b27818627e40d2fd9404e197a12dbc4cae0325f9146f9096f2bd4b2cf25a",
+    "healthRepair.ts": "60410e5b2c3df6c5f5af3c0a483f2e1b90a0495f17657633f7c59681cd8e4e1b",
+    "review.ts": "1c1228fd0f3b55c37cc3b39236f29ce90143fa5a23ac60abd25dca8f048792ea"
+  },
+  "verdict": "pass"
+}

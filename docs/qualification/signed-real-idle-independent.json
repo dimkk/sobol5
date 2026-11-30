@@ -1,11 +1,15 @@
 {
   "harnessSha256": {
     "opencode": "091494439e19bede5ad32328379dec5826494daa478b00a18ed4f469898169b7",
-    "t3": "f21b9b152bcf989f3a5d1131300ae7b0921320253ecfa5336868a5fa5ec757fc"
+    "t3": "1cc042ceb995731aa0cd28462144396d5208092a790c7731f668c4954894e69e"
   },
   "limits": [
     "Synthetic material and separately generated verifier key. TestLLM returns deterministic text. Real model behavior and product improvement require separate trials."
   ],
+  "nativeCommits": {
+    "opencode": "d8243f8d501933b32dccbd75356ef97c19c69f61",
+    "t3": "3e10f2ad215729917f49db0cac26c28d95b8835c"
+  },
   "observed": {
     "accepted": {
       "distinctInboxIds": 0,
@@ -44,6 +48,10 @@
       "syntheticEvents": 0
     }
   },
+  "qualificationPatches": {
+    "oc": "acc0944262d1ea0226d1795bc67ffbbb6e283b11ccc4097b85f7de59ef72622a",
+    "t3": "7979e5c5d5459a2a9fc013e67a50b3c3d34b06111a6411589dfb2f5ecc5c3a9b"
+  },
   "recovery": {
     "intactOrdinal": 6,
     "partialRejected": [
@@ -54,8 +62,8 @@
   "schema": "sobol.independent-native-signed-idle/v1",
   "scope": "local isolated native T3 + OpenCode SessionRunner and native model request compiler, deterministic TestLLM terminal fixture",
   "sourceSha256": {
-    "opencodeIdleHook": "5e75a916ae5c4123ef71dfac6f78c447f72705d1e0a5610915399df096054322",
-    "t3Completion": "dea0b606505122a5541a05f88475b671a610eee62f3f862297465411d6784bb9"
+    "opencodeIdleHook": "25a1f78ca6e6055b076d708263ea00d9281bc3e765d8e62623af2d1392c63920",
+    "t3Completion": "41e0eeeb01ea258185dc688cd1f455b1cd780135f89dfacf031541e18832f1d7"
   },
   "verdict": "pass",
   "verified": {
@@ -66,6 +74,7 @@
     "newIndependentReviewerKey": true,
     "newSignedObservationSameMaterialsHeld": true,
     "paidInference": 0,
+    "privateEnrollmentAndCurrentVerifier": true,
     "userInitiatedLaterPromptAddsExactlyOne": true
   }
 }

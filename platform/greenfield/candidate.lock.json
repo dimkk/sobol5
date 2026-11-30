@@ -158,9 +158,13 @@
         {
           "path": "patches/t3/0017b-independent-native-idle.patch",
           "sha256": "7979e5c5d5459a2a9fc013e67a50b3c3d34b06111a6411589dfb2f5ecc5c3a9b"
+        },
+        {
+          "path": "patches/t3/0018-bounded-health-repair.patch",
+          "sha256": "1414b0c5d9ca6003faa6ebe88febaf9839bee3c811b25c84f84aec6995a3c630"
         }
       ],
-      "patchedTree": "31ef526290fd66c6afc311c638a20f6740c911e0"
+      "patchedTree": "3e1266f90040b3ec28e4eece1689b79dc21161bf"
     },
     "opencode": {
       "url": "https://github.com/anomalyco/opencode.git",
