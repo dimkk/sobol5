@@ -94,3 +94,43 @@ export function providerGrant(
     runtimeHome: home,
   };
 }
+
+export interface SobolOfficeSession {
+  readonly providerSessionId: string;
+  readonly nativeSessionId: string;
+  readonly workOrderId: string;
+  readonly generation: number;
+}
+
+// The incoming selector and nonce only locate an existing private binding. All identity fields
+// come from the managed launch grant, its session record, and the authenticated native registry.
+export function resolveOfficeSession(
+  thread: { threadId: string; providerInstanceId: string; providerSessionId: string },
+  credential: string, proof: string, directory = process.env.SOBOL_ORG_GRANTS_DIR,
+): SobolOfficeSession | undefined {
+  const match = /^([A-Za-z0-9:_-]{1,256})\.([0-9a-f]{64})$/.exec(proof);
+  if (!match) return undefined;
+  try {
+    const grant = providerGrant(thread.providerInstanceId, directory);
+    if (!grant || grant.intent.officeMcp !== true || grant.intent.threadId !== thread.threadId) return undefined;
+    const fd = openSync(join(grant.runtimeHome, "office-session-" + hash(match[1]!) + ".json"),
+      constants.O_NOFOLLOW | constants.O_NONBLOCK | constants.O_RDONLY);
+    let binding: unknown;
+    try {
+      const stat = fstatSync(fd);
+      if (!stat.isFile() || stat.uid !== process.getuid!() || stat.nlink !== 1 ||
+          (stat.mode & 0o077) !== 0 || stat.size <= 0 || stat.size > 8192) return undefined;
+      binding = JSON.parse(readFileSync(fd, "utf8"));
+    } finally {
+      closeSync(fd);
+    }
+    if (!record(binding) || binding.nativeSessionId !== match[1] || binding.nonce !== match[2] ||
+        binding.authorization !== "Bearer " + credential || binding.mcpCredentialId !== thread.providerSessionId ||
+        binding.instanceId !== thread.providerInstanceId || binding.threadId !== thread.threadId ||
+        binding.order !== grant.order || binding.generation !== grant.generation ||
+        typeof binding.providerSessionId !== "string" || !binding.providerSessionId) return undefined;
+    return { providerSessionId: binding.providerSessionId, nativeSessionId: match[1]!, workOrderId: grant.order, generation: grant.generation };
+  } catch {
+    return undefined;
+  }
+}

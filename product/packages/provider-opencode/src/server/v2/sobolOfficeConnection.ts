@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { sobolTools } from "@t3tools/contracts/sobol-office";
@@ -38,12 +38,13 @@ export function bindOfficeSession(
   if (admit.protocol !== "http:" || admit.hostname !== "127.0.0.1" || !admit.port ||
       admit.pathname !== "/api/sobol/v1/admit" || admit.search || admit.hash || admit.username || admit.password ||
       session.endpoint !== endpoint.href || session.providerInstanceId !== instanceId ||
-      session.providerSessionId !== providerSessionId || session.threadId !== threadId ||
+      !session.providerSessionId || !providerSessionId || session.threadId !== threadId ||
       grant.intent.threadId !== threadId || !/^Bearer [A-Za-z0-9_-]{32,128}$/.test(session.authorizationHeader)) {
     throw new Error("Native Sobol MCP binding does not match active provider and work order");
   }
   writePrivate(grant.runtimeHome, name, {
     nativeSessionId, providerSessionId, instanceId, threadId, order: grant.order, generation: grant.generation,
+    mcpCredentialId: session.providerSessionId, nonce: randomBytes(32).toString("hex"),
     endpoint: endpoint.href, authorization: session.authorizationHeader,
   });
   return true;

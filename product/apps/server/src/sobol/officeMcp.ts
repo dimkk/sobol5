@@ -20,10 +20,10 @@ const currentCaller = (writes: boolean): Effect.Effect<Caller, McpSchema.Invalid
     // The native HTTP middleware authenticates each invocation. Sender headers, arguments
     // and resource locators are never used to construct an organization caller.
     const scope = Context.getOrUndefined(fiber.context, Invocation.McpInvocationContext);
-    if (scope?.thread) return Effect.succeed<Caller>({
+    if (scope?.thread && scope.sobolOffice) return Effect.succeed<Caller>({
       channel: "mcp",
       threadId: scope.thread.threadId,
-      providerSessionId: scope.thread.providerSessionId,
+      ...scope.sobolOffice,
       providerInstanceId: scope.thread.providerInstanceId,
     });
     if (!scope?.client || scope.client.linked || (writes && scope.client.access === "read-only")) {

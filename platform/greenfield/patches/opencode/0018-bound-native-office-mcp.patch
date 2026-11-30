@@ -1,5 +1,5 @@
 diff --git a/packages/core/src/mcp/client.ts b/packages/core/src/mcp/client.ts
-index ae361c4bafb318c1b7be015ff15cf5dd65fbdd5d..e65f3372eb89dd56b54ef4924c3e166c684b8918 100644
+index ae361c4bafb318c1b7be015ff15cf5dd65fbdd5d..15a46ba64572bdc4431bc95c1850d0e276b59284 100644
 --- a/packages/core/src/mcp/client.ts
 +++ b/packages/core/src/mcp/client.ts
 @@ -50,6 +50,7 @@
@@ -10,7 +10,7 @@ index ae361c4bafb318c1b7be015ff15cf5dd65fbdd5d..e65f3372eb89dd56b54ef4924c3e166c
  import { McpTarget } from "./target.js"
  import { EventStreamRejectedError, EventStreamTerminatedError, reopen } from "./event-stream.js"
  import { ConnectError, NeedsAuthError, SessionExpiredError, SkillMismatchError } from "./errors.js"
-@@ -351,6 +352,23 @@
+@@ -351,6 +352,24 @@
  const consumeWorkerTransport = (target: ConnectOptions["target"]): boolean =>
    target.type === "attached" && qualified.delete(target.transport)
  
@@ -24,6 +24,7 @@ index ae361c4bafb318c1b7be015ff15cf5dd65fbdd5d..e65f3372eb89dd56b54ef4924c3e166c
 +      if (url !== binding.endpoint) throw new Error("Native Sobol endpoint mismatch")
 +      const headers = new Headers(init?.headers)
 +      headers.set("Authorization", binding.authorization)
++      headers.set("Sobol-Native-Binding", binding.nativeSessionId + "." + binding.nonce)
 +      return globalThis.fetch(input, { ...init, headers, redirect: "error" })
 +    },
 +  })
@@ -36,7 +37,7 @@ index ae361c4bafb318c1b7be015ff15cf5dd65fbdd5d..e65f3372eb89dd56b54ef4924c3e166c
    cli: string
 diff --git a/packages/core/src/mcp/sobol-office-binding.ts b/packages/core/src/mcp/sobol-office-binding.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..2a094e88cd4da38830748efa469540b0c8fd16cd
+index 0000000000000000000000000000000000000000..7ec73fa9a2fc04388b14386549c40d2265a35963
 --- /dev/null
 +++ b/packages/core/src/mcp/sobol-office-binding.ts
 @@ -0,0 +1,53 @@
@@ -54,7 +55,7 @@ index 0000000000000000000000000000000000000000..2a094e88cd4da38830748efa469540b0
 +const session = Schema.Struct({
 +  nativeSessionId: Schema.String, instanceId: Schema.String, providerSessionId: Schema.String,
 +  threadId: Schema.String, order: Schema.String, generation: Schema.Int,
-+  endpoint: Schema.String, authorization: Schema.String,
++  endpoint: Schema.String, authorization: Schema.String, nonce: Schema.String, mcpCredentialId: Schema.String,
 +})
 +
 +function readPrivate(name: string, maxBytes: number) {
@@ -89,7 +90,7 @@ index 0000000000000000000000000000000000000000..2a094e88cd4da38830748efa469540b0
 +      admit.search || admit.hash || admit.username || admit.password || admit.pathname !== "/api/sobol/v1/admit" ||
 +      binding.endpoint !== new URL("/mcp", admit).href || binding.nativeSessionId !== nativeSessionId ||
 +      binding.order !== process.env.SOBOL_WORK_ORDER_ID || binding.instanceId !== process.env.SOBOL_PROVIDER_INSTANCE_ID ||
-+      !binding.threadId || !binding.providerSessionId || binding.generation < 1 ||
++      !binding.threadId || !binding.providerSessionId || !binding.mcpCredentialId || !/^[0-9a-f]{64}$/.test(binding.nonce) || binding.generation < 1 ||
 +      binding.generation !== Number(process.env.SOBOL_GENERATION) || !/^Bearer [A-Za-z0-9_-]{32,128}$/.test(binding.authorization)) return refuse()
 +  return binding
 +}
@@ -145,7 +146,7 @@ index fa0b3c5278d394a0fe015217a9b11d70b07201b2..012be60706b8a64be8c16669ed84ac23
            const original = editor.get(name)
            if (original) {
 diff --git a/packages/core/test/sobol-guard.test.ts b/packages/core/test/sobol-guard.test.ts
-index a1b5e3e3f31d5cc5e82a657a431242011178b18c..0a6539239cce8c99b12316df51b27d0575fb82c5 100644
+index a1b5e3e3f31d5cc5e82a657a431242011178b18c..22ece594a6ac5a4d40d2701e49b3de0d55968838 100644
 --- a/packages/core/test/sobol-guard.test.ts
 +++ b/packages/core/test/sobol-guard.test.ts
 @@ -1,4 +1,6 @@
@@ -156,7 +157,7 @@ index a1b5e3e3f31d5cc5e82a657a431242011178b18c..0a6539239cce8c99b12316df51b27d05
  import { mkdtemp, rm, copyFile, writeFile, readFile } from "node:fs/promises"
  import { tmpdir } from "node:os"
  import path from "node:path"
-@@ -295,3 +297,31 @@
+@@ -295,3 +297,32 @@
      expect(started).toBe(0)
    }),
  )
@@ -168,6 +169,7 @@ index a1b5e3e3f31d5cc5e82a657a431242011178b18c..0a6539239cce8c99b12316df51b27d05
 +  const id = "ses_office_a"
 +  const file = path.join(directory, "office-session-" + createHash("sha256").update(id).digest("hex") + ".json")
 +  const binding = { nativeSessionId: id, providerSessionId: "ps-a", instanceId: "provider-a", threadId: "thread-a",
++    mcpCredentialId: "mcp-reg-a", nonce: "a".repeat(64),
 +    order: "s5.order-a", generation: 3, endpoint: "http://127.0.0.1:8888/mcp", authorization: "Bearer " + "x".repeat(40) }
 +  try {
 +    Object.assign(process.env, { SOBOL_OFFICE_HOME: directory, SOBOL_PROVIDER_INSTANCE_ID: binding.instanceId,

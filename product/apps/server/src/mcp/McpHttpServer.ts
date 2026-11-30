@@ -16,6 +16,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as SqlClient from "effect/sql/SqlClient";
+import { resolveOfficeSession } from "@t3tools/shared/sobolLaunchGrant";
 import { sobolOperations, sobolResources, sobolTools } from "@t3tools/contracts/sobol-office";
 import { invokeSobolTool, readSobolResource } from "../sobol/officeMcp.ts";
 import * as Stream from "effect/Stream";
@@ -390,6 +391,12 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         offerOAuth: Option.isSome(clients) && !looksLikeProviderToken(token),
       });
     }
+    const proof = request.headers["sobol-native-binding"];
+    const sobolOffice = proof !== undefined && invocation.thread !== undefined
+      ? resolveOfficeSession(invocation.thread, token, proof) : undefined;
+    if (proof !== undefined && sobolOffice === undefined) {
+      return unauthorized({ request, presentedToken: true, offerOAuth: false });
+    }
     const asked = withModeLimit(withSenderThread(invocation, request), request);
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
@@ -410,6 +417,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const toolExposure = parseMcpToolExposureMode(request.headers[MCP_TOOL_EXPOSURE_HEADER]);
     return {
       ...limited,
+      ...(sobolOffice === undefined ? {} : { sobolOffice }),
       linkedEnvironments,
       agentFeedback,
       workflows,

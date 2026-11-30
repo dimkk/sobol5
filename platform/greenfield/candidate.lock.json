@@ -240,10 +240,10 @@
         },
         {
           "path": "patches/opencode/0018-bound-native-office-mcp.patch",
-          "sha256": "5f9532bc1f0351709504ac8f88cb7a8ad249c047d20f17988e2260b66a12e59c"
+          "sha256": "71dddc4afa88ffe0c92b9f42c1a6cff95659df1c9db774b7b6425db32f8e0008"
         }
       ],
-      "patchedTree": "f8c09430b614a931d91590e99c4b8b32ec5e13eb"
+      "patchedTree": "0fb3117901d4a9dacf6571730bc38efdc2d88423"
     }
   }
 }
