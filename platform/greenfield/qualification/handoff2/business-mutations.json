@@ -10,9 +10,9 @@
   },
   {
     "id": "MUT-02",
-    "source": "officeBranches.ts",
-    "match": "return {scope:target,rev:Number(pause.at),kind:\"branch\"",
-    "replacement": "return {scope,rev:Number(pause.at),kind:\"branch\"",
+    "source": "officeProgram.ts",
+    "match": "resultRef:{kind:result!.kind,id:result!.id,scope:target,",
+    "replacement": "resultRef:{kind:result!.kind,id:result!.id,scope:op===\"branch.fork\"&&scope?scope:target,",
     "testFile": "officeBranches.test.ts",
     "testName": "a fixed cut forks into a paused unfunded branch, and a lost acknowledgement cannot create another child",
     "assertion": "fork receipt names an independent branch"
@@ -57,7 +57,7 @@
     "id": "MUT-07",
     "source": "officeBudget.ts",
     "match": "a.reserved=calc(a.reserved,hold,1);",
-    "replacement": "a.reserved=calc(a.reserved,0,1);",
+    "replacement": "a.reserved=structuredClone(a.reserved);",
     "testFile": "officeProgram.test.ts",
     "testName": "owner opening, delegated balances, unknown reservations and lossless settlement",
     "assertion": "physical attempt reserves the exact amount"
