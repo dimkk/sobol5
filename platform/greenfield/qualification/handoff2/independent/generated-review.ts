@@ -56,11 +56,21 @@ async function positiveObserverControl(){
   marker("positive","begin");
   try{
     execFileSync(process.execPath,["-e","process.exit(0)"]);
-    const server=createServer(socket=>socket.end());
+    const expected="native-model-positive-control";
+    let received="";
+    const server=createServer(socket=>{
+      socket.setEncoding("utf8");
+      socket.on("data",chunk=>{received+=chunk;});
+      socket.on("end",()=>socket.end());
+    });
     await new Promise<void>((ok,reject)=>server.on("error",reject).listen(0,"127.0.0.1",ok));
     try{
       const addr=server.address();assert.ok(addr && typeof addr==="object");
-      await new Promise<void>((ok,reject)=>connect(addr.port,"127.0.0.1").on("error",reject).on("close",()=>ok()));
+      await new Promise<void>((ok,reject)=>{
+        const client=connect(addr.port,"127.0.0.1",()=>client.end(expected));
+        client.on("error",reject).on("close",()=>ok());
+      });
+      assert.equal(received,expected);
     }finally{await new Promise<void>(ok=>server.close(()=>ok()));}
   }finally{marker("positive","end");}
 }

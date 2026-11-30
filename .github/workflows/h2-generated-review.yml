@@ -54,7 +54,7 @@ jobs:
           cp "$harness/generated-review.ts" "$driver"
           schema=receipts/review-${{ matrix.seed }}.json
           calls="$RUNNER_TEMP/calls-${{ matrix.seed }}"
-          strace -f -qq -s 180 -e trace=write,connect,sendto,sendmsg,sendmmsg,execve,execveat -o "$calls" node "$driver" ${{ matrix.seed }} 32 "$schema"
+          strace -f -yy -qq -s 200 -e trace=write,writev,sendfile,splice,copy_file_range,connect,sendto,sendmsg,sendmmsg,execve,execveat -o "$calls" node "$driver" ${{ matrix.seed }} 32 "$schema"
           python3 "$harness/review-trace.py" "$calls" "$schema" receipts/syscalls-${{ matrix.seed }}.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
