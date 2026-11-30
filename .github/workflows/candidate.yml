@@ -15,33 +15,7 @@ permissions:
   contents: read
 jobs:
   office-control:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          persist-credentials: false
-      - name: Install pinned node and pnpm
-        run: |
-          dir="$RUNNER_TEMP/h2-tools"
-          mkdir "$dir"
-          cp platform/greenfield/ops/demo-tools/package*.json "$dir/"
-          npm ci --prefix "$dir" --include=optional --ignore-scripts --no-audit --no-fund
-          echo "$dir/node_modules/node-linux-x64/bin" >> "$GITHUB_PATH"
-          echo "$dir/node_modules/@pnpm/exe.linux-x64" >> "$GITHUB_PATH"
-      - name: Install locked T3 workspaces
-        working-directory: product
-        run: |
-          test "$(node --version)" = v26.13.1
-          test "$(pnpm --version)" = 12.14.0
-          pnpm --filter 't3...' --filter '@t3tools/web...' install --frozen-lockfile --reporter=append-only
-      - name: Exercise public Office transactions on native SQLite
-        working-directory: product
-        run: node --test apps/server/src/sobol/officeProgram.test.ts apps/server/src/sobol/officeBranches.test.ts apps/server/src/sobol/officeBranches.native.test.ts
-      - name: Exercise native MCP authentication and scoped Office calls
-        working-directory: product
-        run: pnpm --filter t3 exec vp test run --config ../../vite.config.ts src/mcp/McpHttpServer.test.ts -t 'MCP bearer schemes|privately provisioned MCP client'
+    uses: ./.github/workflows/h2-control.yml
   source:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

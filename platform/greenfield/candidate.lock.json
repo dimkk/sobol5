@@ -15,7 +15,7 @@
         "sha256": "4fba318d44b84cc6af5c6e70b65560ac0d72486fe033fe2efc835566d641a876"
       },
       "patches": [],
-      "patchedTree": "325dd03f7f06c6a2a15ef73132f26e628b730846",
+      "patchedTree": "05654894a14bdfdc09e64bbe5d011e604a615fa4",
       "workspacePath": "product"
     },
     "opencode": {
@@ -92,10 +92,10 @@
         },
         {
           "path": "patches/opencode/0018-bound-native-office-mcp.patch",
-          "sha256": "71dddc4afa88ffe0c92b9f42c1a6cff95659df1c9db774b7b6425db32f8e0008"
+          "sha256": "75ba586a7b72aa254867bd9c64a2b0ddb9054c8e9a4202f14cd2eea7a08d515a"
         }
       ],
-      "patchedTree": "0fb3117901d4a9dacf6571730bc38efdc2d88423",
+      "patchedTree": "e55eeecc4bcb39cbe3c24ba0c4808e89063d2134",
       "productProfile": {
         "kind": "upstream-native",
         "tree": "0106f6a56ceeb8774a06bf78d33b85a0592cfedd"

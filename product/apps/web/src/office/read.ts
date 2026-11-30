@@ -10,9 +10,9 @@ export type Page = {
   capabilities: Capabilities;
   branches: readonly Branch[];
   more: boolean;
-  branchLimit:number;
-  moreBranches:boolean;
-  currentBranch:Branch|undefined;
+  branchLimit: number;
+  moreBranches: boolean;
+  currentBranch: Branch | undefined;
   limit: number;
   observedThrough: number;
   liveExpected: import("./model").Expected | null;
@@ -52,7 +52,8 @@ export async function loadPage(
     previous.capabilities.policyRevision === cap.policyRevision &&
     JSON.stringify(previous.capabilities.availableOperations) ===
       JSON.stringify(cap.availableOperations) &&
-    limit === previous.limit && branchLimit===previous.branchLimit
+    limit === previous.limit &&
+    branchLimit === previous.branchLimit
   )
     return previous;
   const fixed = {
@@ -71,12 +72,25 @@ export async function loadPage(
     active,
   );
   const visible = cap.availableOperations.includes("branches.list")
-    ? await readBranches(call,scope,fixed,branchLimit,active) : {rows:[],more:false,current:undefined};
-  let liveBranch = visible.current, liveRevision = snap.readPoint.branchRevision;
+    ? await readBranches(call, scope, fixed, branchLimit, active)
+    : { rows: [], more: false, current: undefined };
+  let liveBranch = visible.current,
+    liveRevision = snap.readPoint.branchRevision;
   if (cut !== undefined && cap.availableOperations.includes("branches.list")) {
-    const current = checked(await call("organization.get",{scope,readPoint:{mode:"live"},args:{},page:{limit:1}}));
-    const livePoint = {mode:"at" as const,branchId:scope.branchId,commitSeq:current.readPoint.commitSeq};
-    liveBranch = (await readBranches(call,scope,livePoint,1,active)).current;
+    const current = checked(
+      await call("organization.get", {
+        scope,
+        readPoint: { mode: "live" },
+        args: {},
+        page: { limit: 1 },
+      }),
+    );
+    const livePoint = {
+      mode: "at" as const,
+      branchId: scope.branchId,
+      commitSeq: current.readPoint.commitSeq,
+    };
+    liveBranch = (await readBranches(call, scope, livePoint, 1, active)).current;
     liveRevision = current.readPoint.branchRevision;
   }
   const liveExpected = liveBranch
@@ -89,21 +103,22 @@ export async function loadPage(
   return {
     snapshot: { ...snap, data: { ...snap.data, entities: result.rows } },
     capabilities: cap,
-    branches:visible.rows,
+    branches: visible.rows,
     branchLimit,
-    currentBranch:visible.current,
-    moreBranches:visible.more,
+    currentBranch: visible.current,
+    moreBranches: visible.more,
     more: result.more,
     limit,
-    observedThrough: cut === undefined ? snap.readPoint.commitSeq : capabilityRead.readPoint.commitSeq,
+    observedThrough:
+      cut === undefined ? snap.readPoint.commitSeq : capabilityRead.readPoint.commitSeq,
     liveExpected,
   };
 }
 
 type Slice<Row> = {
   rows: readonly Row[];
-  page: {hasMore:boolean;nextCursor:string|null};
-  readPoint: {branchId:string;commitSeq:number};
+  page: { hasMore: boolean; nextCursor: string | null };
+  readPoint: { branchId: string; commitSeq: number };
 };
 
 /** The cursor authenticates the original live/fixed selector and the original page size. */
@@ -113,40 +128,60 @@ export async function collectPages<Row>(
   limit: number,
   fetchNext: (input: SobolInput<"organization.get">) => Promise<Slice<Row>>,
   active: () => boolean,
-): Promise<{rows:Row[];more:boolean}> {
+): Promise<{ rows: Row[]; more: boolean }> {
   const rows = [...first.rows];
   let page = first.page;
   const seen = new Set<string>();
   while (page.hasMore && rows.length < limit) {
     if (!active()) throw Error("Scope changed");
-    if (!page.nextCursor || seen.has(page.nextCursor)) throw Error("Некорректный курсор следующей страницы");
+    if (!page.nextCursor || seen.has(page.nextCursor))
+      throw Error("Некорректный курсор следующей страницы");
     seen.add(page.nextCursor);
-    const next = await fetchNext({...initial, page: {...initial.page, cursor: page.nextCursor}});
+    const next = await fetchNext({
+      ...initial,
+      page: { ...initial.page, cursor: page.nextCursor },
+    });
     if (!active()) throw Error("Scope changed");
-    if (next.readPoint.commitSeq !== first.readPoint.commitSeq || next.readPoint.branchId !== first.readPoint.branchId) {
+    if (
+      next.readPoint.commitSeq !== first.readPoint.commitSeq ||
+      next.readPoint.branchId !== first.readPoint.branchId
+    ) {
       throw Error("Сменился срез");
     }
     rows.push(...next.rows);
     page = next.page;
   }
-  return {rows:rows.slice(0,limit),more:rows.length>limit||page.hasMore};
+  return { rows: rows.slice(0, limit), more: rows.length > limit || page.hasMore };
 }
 
-export async function readBranches(call:Call,scope:Scope,readPoint:{mode:"at";branchId:string;commitSeq:number},limit:number,active:()=>boolean) {
-  const rows:Branch[] = [];
-  let current:Branch|undefined;
-  let cursor:string|null=null, more=false;
-  const seen=new Set<string>();
+export async function readBranches(
+  call: Call,
+  scope: Scope,
+  readPoint: { mode: "at"; branchId: string; commitSeq: number },
+  limit: number,
+  active: () => boolean,
+) {
+  const rows: Branch[] = [];
+  let current: Branch | undefined;
+  let cursor: string | null = null,
+    more = false;
+  const seen = new Set<string>();
   while (active()) {
-    const page=checked(await call("branches.list",{scope,readPoint,args:{},page:{limit:200,cursor}}));
-    if(!active()) throw Error("Scope changed");
-    if (page.readPoint.branchId!==readPoint.branchId || page.readPoint.commitSeq!==readPoint.commitSeq) throw Error("Сменился срез");
-    current ??= page.data.items.find(b=>b.id===scope.branchId);
-    const count=Math.max(0,limit-rows.length);
-    rows.push(...page.data.items.slice(0,count));
-    more ||= page.data.items.length>count || (rows.length===limit && page.page.hasMore);
-    if (!page.page.hasMore || (current && rows.length===limit)) return {rows,current,more};
-    cursor=page.page.nextCursor;
+    const page = checked(
+      await call("branches.list", { scope, readPoint, args: {}, page: { limit: 200, cursor } }),
+    );
+    if (!active()) throw Error("Scope changed");
+    if (
+      page.readPoint.branchId !== readPoint.branchId ||
+      page.readPoint.commitSeq !== readPoint.commitSeq
+    )
+      throw Error("Сменился срез");
+    current ??= page.data.items.find((b) => b.id === scope.branchId);
+    const count = Math.max(0, limit - rows.length);
+    rows.push(...page.data.items.slice(0, count));
+    more ||= page.data.items.length > count || (rows.length === limit && page.page.hasMore);
+    if (!page.page.hasMore || (current && rows.length === limit)) return { rows, current, more };
+    cursor = page.page.nextCursor;
     if (!cursor || seen.has(cursor)) throw Error("Некорректный курсор следующей страницы");
     seen.add(cursor);
   }

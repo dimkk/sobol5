@@ -2,7 +2,8 @@ import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../test/render";
 import type { Entity } from "./model";
 import Space from "./Space";
-import { buildScene, renderer } from "./scene";
+import { buildScene, renderer, project } from "./scene";
+import "./office.css";
 
 const idle: Entity = {
   id: "m-idle",
@@ -58,4 +59,22 @@ it("selects the inactive identity from the spatial view and reports actual conte
   expect(ext).toBeTruthy();
   ext!.loseContext();
   await expect.poll(() => fallback.mock.calls.length).toBe(1);
+});
+
+it("selects an unlabelled workstation through its real canvas floor in a dense office",async()=>{
+  const entities=Array.from({length:100},(_,i)=>({...idle,id:"m-"+i,title:"Место "+i}));
+  const select=vi.fn(),fallback=vi.fn();
+  await using screen=await render(<div className="sobol-office"><Space entities={entities} select={select} fallback={fallback}/></div>);
+  const surface=screen.getByLabelText("Рабочие места матрёшек");
+  const canvas=document.querySelector<HTMLCanvasElement>("canvas[aria-label='Рабочие места матрёшек']")!;
+  await expect.poll(()=>canvas.width).toBeGreaterThan(1);
+  const rect=canvas.getBoundingClientRect();
+  const scene=buildScene(entities);
+  const extent=Math.max(3,...scene.positions.map(p=>Math.hypot(p.x,p.z)+2.5));
+  const scale=Math.min(rect.width,rect.height)*0.46/extent;
+  const target=scene.positions[54]!;
+  const [x,y]=project(target.x,0,target.z,Math.PI/4);
+  await surface.click({position:{x:rect.width/2+x*scale,y:rect.height/2-y*scale}});
+  expect(select).toHaveBeenCalledWith(target.id);
+  expect(fallback).not.toHaveBeenCalled();
 });

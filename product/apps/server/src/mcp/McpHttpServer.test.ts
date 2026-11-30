@@ -2679,7 +2679,11 @@ it.effect("a privately provisioned MCP client reads the Office cut and loses acc
   Effect.scoped(Effect.gen(function* () {
     const auth = yield* EnvironmentAuth.EnvironmentAuth;
     const sql = yield* SqlClient.SqlClient;
+    // EnvironmentAuth issues deadlines against the Effect clock. SQLite checks
+    // expiry against the host clock inside every Sobol admission transaction.
+    yield* TestClock.adjust(Date.now());
     const owner = yield* auth.issueSession({ subject: "desktop-bootstrap", scopes: ["access:write"] });
+    expect(owner.expiresAt.epochMilliseconds).toBeGreaterThan(Date.now());
     const oauth = yield* auth.issueMcpClientSession({
       label: "Office reader", access: "read-only", peerLink: false, client: { deviceType: "bot" },
     });
@@ -2714,7 +2718,9 @@ it.effect("a privately provisioned MCP client reads the Office cut and loses acc
           params: { name, arguments: input, ...(modern ? { _meta: meta } : {}) } }), "application/json"),
       });
       const text = yield* response.text;
-      const packet = text.startsWith("data:") ? text.split("\n").filter((line)=>line.startsWith("data:")).map((line)=>JSON.parse(line.slice(5))).find((item)=>item.id===2) : JSON.parse(text);
+      if (response.status !== 200) return { status: response.status, packet: null };
+      const events = text.split("\n").filter((line)=>line.startsWith("data:"));
+      const packet = events.length ? events.map((line)=>JSON.parse(line.slice(5))).find((item)=>item.id===2) : JSON.parse(text);
       return { status: response.status, packet };
     });
     const grant = (yield* provision("control.grant", 1)) as { policyRevision: number };

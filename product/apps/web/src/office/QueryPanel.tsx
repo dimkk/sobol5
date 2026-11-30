@@ -61,13 +61,14 @@ export function QueryPanel({
         scope,
         readPoint: { mode: "at", branchId: scope.branchId, commitSeq: seq },
         args: queryArgs,
-        ...(paged ? {page:{limit:50, cursor:next ? cursor : null}} : {}),
+        ...(paged ? { page: { limit: 50, cursor: next ? cursor : null } } : {}),
       };
       const response = await call(tool, parseSobolInput(tool, req));
       if ("error" in response && response.error)
         throw Error(response.error.code + " · " + response.error.detail);
       if (!("data" in response)) throw Error("Ответ без данных");
-      if (response.readPoint.branchId!==scope.branchId || response.readPoint.commitSeq!==seq) throw Error("Сменился срез");
+      if (response.readPoint.branchId !== scope.branchId || response.readPoint.commitSeq !== seq)
+        throw Error("Сменился срез");
       setAnswer(response.data);
       setFixed({ seq, args: queryArgs });
       setCursor("page" in response ? response.page.nextCursor : null);
