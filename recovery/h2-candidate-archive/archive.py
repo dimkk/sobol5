@@ -2,7 +2,9 @@
 import hashlib
 import json
 import os
+import re
 import subprocess
+import tarfile
 import tempfile
 import time
 import urllib.parse
@@ -92,15 +94,88 @@ def save_asset(release_id, path, expected):
     return asset["id"]
 
 
+def capture_snapshot():
+    checkpoints={i["id"]:i for i in REQUEST.get("artifacts",[])}
+    run=api(f"{API}/actions/runs/{RUN}")
+    require(run["head_sha"]==SOURCE and run["name"]=="Linux candidate","unexpected source workflow")
+    pages=api("--paginate","--slurp",f"{API}/actions/runs/{RUN}/artifacts?per_page=100")
+    inventory={}
+    for page in pages:
+        for a in page["artifacts"]:
+            require(not a["expired"] and re.fullmatch(r"[A-Za-z0-9_-]{1,150}",a["name"]) and
+                    re.fullmatch(r"sha256:[a-f0-9]{64}",a["digest"]),"unexpected/expired source artifact")
+            item={"id":a["id"],"name":a["name"],"bytes":a["size_in_bytes"],"zip":a["digest"][7:],"sha":SOURCE,"run":RUN}
+            if item["id"] in checkpoints:
+                pinned=checkpoints[item["id"]]
+                require(all(pinned[k]==value for k,value in item.items()),"external raw archive pin differs")
+                item.update(pinned)
+            inventory[item["id"]]=item
+    require(set(checkpoints)<=set(inventory),"externally pinned artifact missing")
+    return [inventory[k] for k in sorted(inventory)]
+
+
+def inspect_native(item,path):
+    with zipfile.ZipFile(path) as archive:
+        delivery=json.loads(archive.read("delivery.json"))
+        member="sobol-engineering-linux-x64.tar.gz"
+        require(delivery["format"]=="sobol.offline-delivery.v1" and archive.getinfo(member).file_size==delivery["tarBytes"],
+                "unexpected native delivery")
+        native={"generation":delivery["generation"],"extractor":delivery["extractorSha256"]}
+        require(all(re.fullmatch(r"[a-f0-9]{64}",v) for v in native.values()) and
+                hashlib.sha256(archive.read("extract_kit.py")).hexdigest()==native["extractor"],"native extractor")
+        if "delivery" in item:
+            require(item["delivery"]==native,"external delivery pin mismatch")
+        item["delivery"]=native
+        with archive.open(member) as input_tar,tarfile.open(fileobj=input_tar,mode="r|gz") as tar:
+            closures=[hashlib.sha256(tar.extractfile(n).read()).hexdigest() for n in tar if n.name=="generation/runtime.json"
+                      and n.isfile() and n.size<32<<20]
+        require(closures==[native["generation"]],"generation differs from actual installed tar member")
+        expected=[member,delivery["tarSha256"]]
+        require(item.get("payload",expected)==expected,"external runtime tar pin mismatch")
+        item["payload"]=expected
+
+
+def previous_readbacks(release,items,root):
+    assets=api(f"{API}/releases/{release}")["assets"]
+    verified={}
+    for asset in assets:
+        if not re.fullmatch(r"verified-inventory-[a-f0-9]{16}[.]json",asset["name"]):
+            continue
+        require(asset["state"]=="uploaded" and asset["size"]<8<<20,"unexpected retained inventory")
+        path=root/f"prior-{asset['id']}.json"
+        download(f"{API}/releases/assets/{asset['id']}",path,"application/octet-stream")
+        require(path.stat().st_size==asset["size"] and asset["digest"]=="sha256:"+digest(path),"old inventory mismatch")
+        data=json.loads(path.read_bytes())
+        require(data["archiveDraftId"]==release,"incorrect archive history")
+        for entry in data["artifacts"]:
+            if entry["sha"]==SOURCE and entry["run"]==RUN:
+                verified[entry["id"]]=(entry["zip"],asset["id"])
+    return {i["id"]:verified[i["id"]][1] for i in items if i["id"] in verified and verified[i["id"]][0]==i["zip"]}
+
 def main():
-    inventory_path = Path(__file__).with_name("candidate-request.json")
-    request_id = digest(inventory_path)[:16]
-    items = REQUEST["artifacts"]
+    items = capture_snapshot()
+    request_id = hashlib.sha256(json.dumps(items,sort_keys=True,separators=(",",":")).encode()).hexdigest()[:16]
     require(items and all(x["sha"] == SOURCE and x["run"] == RUN for x in items), "mixed source/run")
     release_id = draft_id()
     print(f"unpublished_draft_id {release_id}", flush=True)
     with tempfile.TemporaryDirectory() as t:
         root = Path(t)
+        previous = previous_readbacks(release_id,items,root)
+        if len(previous)==len(items):
+            print("all existing raw archives previously re-read",json.dumps(previous,sort_keys=True))
+            return
+        snapshot=items
+        items=[i for i in items if i["id"] not in previous]
+        worker=next((i for i in snapshot if i["name"]=="offline-worker-image"),None)
+        worker_checksum=None
+        if worker:
+            summary=root/"worker-summary.zip"
+            download(f"{API}/actions/artifacts/{worker['id']}/zip",summary)
+            require(digest(summary)==worker["zip"] and summary.stat().st_size==worker["bytes"],"wrong OCI receiver receipt")
+            with zipfile.ZipFile(summary) as z:
+                restored=json.loads(z.read("worker-oci-receipt.json"))["restore"]
+                worker_checksum=restored["archiveSha256"]
+                require(restored["architecture"]=="amd64" and re.fullmatch(r"[a-f0-9]{64}",worker_checksum),"wrong OCI receipt")
         receipts = root / f"raw-action-receipts-{request_id}.zip"
         with zipfile.ZipFile(receipts, "w", compression=zipfile.ZIP_STORED) as packed:
             for item in items:
@@ -112,6 +187,13 @@ def main():
                 path = root / f"{item['sha'][:8]}_{item['run']}_{item['id']}_{item['name']}.zip"
                 download(f"{API}/actions/artifacts/{item['id']}/zip", path)
                 require(path.stat().st_size == item["bytes"] and digest(path) == item["zip"], f"ZIP {item['id']}")
+                if item["name"]=="engineering-runtime-linux-x64":
+                    inspect_native(item,path)
+                if item["name"]=="engineering-worker-oci-linux-x64":
+                    require(worker_checksum is not None,"missing independent aggregate OCI receipt")
+                    expected=["worker.oci.tar",worker_checksum]
+                    require(item.get("payload",expected)==expected,"external OCI tar pin mismatch")
+                    item["payload"]=expected
                 if "payload" in item or item["bytes"] > 32 << 20:
                     if "payload" in item:
                         member, checksum = item["payload"]
@@ -136,7 +218,7 @@ def main():
         manifest = root / f"verified-inventory-{request_id}.json"
         manifest.write_text(json.dumps({"status": "HOLD", "archiveDraftId": release_id,
                             "receiptPackAssetId": save_asset(release_id, receipts, digest(receipts)),
-                            "receiptPackSha256": digest(receipts), "artifacts": items}, indent=2) + "\n")
+                            "receiptPackSha256": digest(receipts), "previouslyReadBack": previous, "artifacts": items}, indent=2) + "\n")
         save_asset(release_id, manifest, digest(manifest))
 
 
