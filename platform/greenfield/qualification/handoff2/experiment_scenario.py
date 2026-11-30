@@ -22,6 +22,7 @@ from physical_request_witness import PhysicalRequestWitness
 from office_mcp_scenario import administrative_token,change_grant,owner_browser,owner_command,receive,request_id
 from rendezvous import owner_rpc, use_owner_rpc_channel
 from scenario_surface import ScenarioSurface
+from scoped_office_call import applied_request
 from signed_scenario import instance_key
 
 
@@ -272,9 +273,15 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
                               "observation":actor.calls[-1]})
         intent=envelope(study,{"checkpointRef":ref,"name":"experiment/model-b","initialState":"paused","continuation":"portable"})
         source_before=members(study)
-        actor.call("branch.fork",intent,discard_result=True)
+        discarded=actor.discard_fork_at_model(intent)
+        fault={"phase":"fork-response-already-delivered-to-model","scenarioId":"E2E-02","stepId":"S07",
+               "surface":"harness","coverage":"partial","fault":"F-07","requiredBoundary":"transparent_transport_fault",
+               "actualBoundary":"model","transportResponseLost":False,"disposition":"REQUIRED_FAULT_MISSING",
+               "requestId":intent["requestId"],"modelToolCall":discarded}
+        args.verified.append(fault)
         known=actor.call("operation.get",query(study,arguments={"requestId":intent["requestId"]}))["data"]["receipt"]
-        recovered=actor.call("branch.fork",intent)
+        actual_fork=applied_request("branch.fork",intent,known,fresh=True,thread_id=actor.binding["threadId"])
+        recovered=actor.call("branch.fork",actual_fork)
         if known!=recovered or recovered["status"]!="succeeded":
             raise AssertionError("the advisor could not recover the same committed branch receipt")
         child=recovered["resultRef"]["scope"]
@@ -283,7 +290,7 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
                 members(study)!=source_before):
             raise AssertionError("retry created another branch or mutated the source")
         args.verified.append({"phase":"advisor-recovers-committed-fork","scenarioId":"E2E-02","stepId":"S09",
-                              "surface":"mcp_native","coverage":"operation_and_assertions","queried":known,"retried":recovered,
+                              "surface":"mcp_native","coverage":"partial","request":actual_fork,"queried":known,"retried":recovered,
                               "recoveredBranches":1,"nativeCalls":actor.calls[-2:]})
         if read("resources.get",child)["data"]["groups"]:
             raise AssertionError("the newly forked research scope inherited active funds")
@@ -440,5 +447,5 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
                               "workOrder":follow,"nativeRun":next_job["run"],"nativeAttempt":next_job["attempt"],
                               "workspaceTree":child_good["tree"],"resources":final_cost})
     return {"phase":"physical-scoped-advisor-experiment","seed":8017,"advisorSettlement":actor.settlement,
-            "advisorCommands":actor.calls,"checkpoint":ref,"twoPhysicalBranches":race,"resumedAttempt":next_job["attempt"],
+            "advisorCommands":actor.calls,"forkResponseFault":fault,"checkpoint":ref,"twoPhysicalBranches":race,"resumedAttempt":next_job["attempt"],
             "acceptedBranchResults":accepted}

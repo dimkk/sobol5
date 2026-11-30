@@ -122,6 +122,13 @@ class NativeOfficeActor:
             raise AssertionError("native writer supplied no verifiable conditional intent")
         return step.actual_request, step.value
 
+    def discard_fork_at_model(self, payload, *, timeout=90):
+        """Exercise post-delivery recovery while the distinct transparent F-07 transport is outstanding."""
+        if not getattr(self.witness, "managed_office_code_mode", False):
+            raise ValueError("a fresh native fork needs the issued Code Mode registration")
+        self._invoke("branch.fork", payload, True, timeout, payload["scope"])
+        return self.calls[-1]
+
     def _invoke(self, operation, payload, discard_result, timeout, guard=None):
         if operation not in TOOLS:
             raise ValueError("unknown advisor qualification operation")
