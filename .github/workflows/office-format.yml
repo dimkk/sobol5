@@ -1,0 +1,30 @@
+name: Format Office candidate
+on:
+  push:
+    branches: [qualification/office-style-h2]
+permissions:
+  contents: read
+jobs:
+  format:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
+        with:
+          node-version: '26.13.1'
+      - name: Format the Office sources with the product toolchain
+        working-directory: product
+        run: |
+          npm install --global pnpm@12.14.0
+          pnpm --filter '@t3tools/web...' install --frozen-lockfile --reporter=append-only >/dev/null
+          pnpm --filter @t3tools/web exec vp fmt --write src/office 'src/routes/office.{-$organizationId}.tsx' src/components/sidebar/SidebarChrome.tsx
+          python3 - <<'PY'
+          import json, pathlib
+          root=pathlib.Path('apps/web/src')
+          files=[*sorted((root/'office').glob('*')),root/'routes/office.{-$organizationId}.tsx',root/'components/sidebar/SidebarChrome.tsx']
+          for path in files:
+              if path.suffix in ('.ts','.tsx','.css','.json'):
+                  print('SOBOL_FMT '+json.dumps([str(path.relative_to(root)),path.read_text()],ensure_ascii=True))
+          PY
