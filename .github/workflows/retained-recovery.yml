@@ -1,0 +1,87 @@
+name: Retained T3 database recovery
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'platform/greenfield/ops/recovery/**'
+      - '.github/workflows/retained-recovery.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'platform/greenfield/ops/recovery/**'
+      - '.github/workflows/retained-recovery.yml'
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    outputs:
+      anchor: ${{ steps.capture.outputs.anchor }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s platform/greenfield/ops/recovery/tests -v
+      - id: capture
+        name: Capture while a new committed fact is still in WAL
+        shell: python
+        run: |
+          import json, os, sqlite3, subprocess
+          from pathlib import Path
+          temp = Path(os.environ["RUNNER_TEMP"])
+          source = temp / "source.sqlite"
+          with sqlite3.connect(source) as conn:
+              conn.execute("PRAGMA journal_mode=WAL")
+              conn.execute("PRAGMA wal_autocheckpoint=0")
+              conn.executescript("""
+                CREATE TABLE orchestration_events(event_id TEXT PRIMARY KEY);
+                CREATE TABLE sobol_bindings(work_order_id TEXT PRIMARY KEY);
+                CREATE TABLE unknown_attempts(id TEXT PRIMARY KEY, reserved_units INTEGER);
+                INSERT INTO orchestration_events VALUES ('accepted-fixture');
+                INSERT INTO sobol_bindings VALUES ('work-fixture');
+                INSERT INTO unknown_attempts VALUES ('reservation-fixture', 125);
+              """)
+              assert (temp / "source.sqlite-wal").stat().st_size > 0
+              raw = subprocess.check_output(["python3", "platform/greenfield/ops/recovery/recovery.py",
+                                            "retain", source, "platform/greenfield/candidate.lock.json", temp / "kits"])
+          anchor = json.loads(raw)["anchor"]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print("anchor=" + anchor, file=output)
+          print(raw.decode())
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: synthetic-retained-kit
+          path: ${{ runner.temp }}/kits/${{ steps.capture.outputs.anchor }}/
+          if-no-files-found: error
+          retention-days: 7
+  restore:
+    needs: capture
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: synthetic-retained-kit
+          path: ${{ runner.temp }}/received
+      - name: Verify anchor before execution and recover without network or checkout
+        env:
+          TRUSTED_ANCHOR: ${{ needs.capture.outputs.anchor }}
+        run: |
+          cd "$RUNNER_TEMP/received"
+          echo "$TRUSTED_ANCHOR  manifest.json" | sha256sum --check
+          python3 -I -c 'import json; print(json.load(open("manifest.json"))["files"]["recovery.py"], " recovery.py")' | sha256sum --check
+          sudo unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups \
+            python3 -I recovery.py restore . "$RUNNER_TEMP/quarantine" --expect "$TRUSTED_ANCHOR"
+          python3 -I - <<'PY'
+          import json, os, sqlite3
+          from pathlib import Path
+          out = Path(os.environ["RUNNER_TEMP"]) / "quarantine"
+          receipt = json.loads((out / "restore.json").read_bytes())
+          assert receipt["activation"] == "quarantined" and receipt["t3Started"] is False
+          conn = sqlite3.connect((out / "statev2.sqlite").as_uri() + "?immutable=1", uri=True)
+          assert conn.execute("SELECT * FROM orchestration_events").fetchall() == [("accepted-fixture",)]
+          assert conn.execute("SELECT * FROM sobol_bindings").fetchall() == [("work-fixture",)]
+          assert conn.execute("SELECT * FROM unknown_attempts").fetchall() == [("reservation-fixture", 125)]
+          print(json.dumps(receipt, sort_keys=True))
+          PY
