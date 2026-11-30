@@ -1,3 +1,4 @@
+import { officeReviewerContext } from "../sobol/officeManagedReview.ts";
 import { observeOfficeNativeTool } from "../sobol/officeNativeEffects.ts";
 import { officeRepairEvidence } from "../sobol/officeRepairEvidence.ts";
 import {
@@ -634,7 +635,7 @@ const layerBase: Layer.Layer<
             let officeAdmitted=false;
             if (input.ordinaryNativeTurn) {
               yield* assertOrdinaryNativeTurn(sql, input.ordinaryNativeTurn);
-              officeAdmitted=yield* execute(sql, admitOfficeNativeTurn(input.ordinaryNativeTurn,officeRepairEvidence));
+              officeAdmitted=yield* execute(sql, admitOfficeNativeTurn(input.ordinaryNativeTurn,officeRepairEvidence,officeReviewerContext));
             }
             const normalized = yield* normalizeEvents(
               input.guardPendingUserInputCancellations === true

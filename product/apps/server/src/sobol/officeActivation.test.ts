@@ -124,7 +124,7 @@ test("native identity, grant, physical reservation, receipt and terminal usage s
     f.db.prepare("UPDATE orchestration_v2_projection_runs SET status='completed'").run();
     f.tx(settleOfficeNativeUsage(turn.threadId));
     assert.equal(f.db.prepare("SELECT settled FROM sobol_control_native_orders").get()?.settled,0);
-    f.db.prepare("INSERT INTO orchestration_v2_projection_provider_turns VALUES (?,?,'completed',?)").run(turn.threadId,turn.attemptId,JSON.stringify({tokenUsage:{inputTokens:7,outputTokens:3}}));
+    f.db.prepare("INSERT INTO orchestration_v2_projection_provider_turns VALUES (?,?,'completed',?)").run(turn.threadId,turn.attemptId,JSON.stringify({tokenUsage:{inputTokens:2,outputTokens:1},turnTokenUsage:{usageScope:"main_agent",usageStatus:"complete",hasSubagents:false,inputTokens:7,outputTokens:3}}));
     f.tx(settleOfficeNativeUsage(turn.threadId));f.tx(settleOfficeNativeUsage(turn.threadId));
     assert.equal(f.db.prepare("SELECT settlement FROM sobol_control_charges WHERE attempt=?").get(turn.attemptId)?.settlement,"[7,3]");
     assert.equal(f.tx(nativeOfficeActor(turn.threadId,turn.providerInstanceId,turn.mcpCredentialId!)),undefined);
@@ -151,7 +151,7 @@ test("native identity, grant, physical reservation, receipt and terminal usage s
     const qualified={marker:"verified-test-marker",report:"canonical signed feedback",assets:[{name:"review.png",oid:"f".repeat(40),mediaType:"image/png"}]};
     const resumed=f.request("scope.resume",{...next,requestId:randomUUID()},{
       repair:function*(_g,_order,prior){return prior===turn.threadId?qualified:null;},
-      plan:()=>({planVersion:2,steps:[{id:"implement",status:"pending"}]}),
+      plan:()=>({planVersion:2,planRef:{id:"plan",digest:"sha256:"+"0".repeat(64)},steps:[{id:"implement",status:"pending"}]}),
     });
     assert.equal(resumed.status,"accepted");
     const retry=f.db.prepare("SELECT * FROM sobol_control_native_orders WHERE previous_thread=?").get(turn.threadId)!;

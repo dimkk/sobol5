@@ -8,7 +8,7 @@ const exact=(x:unknown,keys:string[]):x is Record<string,unknown>=>record(x)&&Ob
 const id=(x:unknown):x is string=>typeof x==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,191}$/.test(x);
 const sha=(b:Buffer)=>"sha256:"+createHash("sha256").update(b).digest("hex");
 export function parseStageInput(raw:unknown){
-  if(!exact(raw,["op","requestId","scope","expected","workOrderId","files",...(record(raw)&&"declaredEffects" in raw?["declaredEffects"]:[])]) || raw.op!=="control.stageInput" ||
+  if(!exact(raw,["op","requestId","scope","expected","workOrderId","files",...(record(raw)&&"declaredEffects" in raw?["declaredEffects"]:[]),...(record(raw)&&"reviewInputPath" in raw?["reviewInputPath"]:[])]) || raw.op!=="control.stageInput" ||
     typeof raw.requestId!=="string"||!/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(raw.requestId)||
     !id(raw.workOrderId)||!exact(raw.scope,["organizationId","branchId","rootId","extent"])||!id(raw.scope.branchId)||!id(raw.scope.organizationId)||
     !(raw.scope.rootId===null||id(raw.scope.rootId))||!["self","subtree"].includes(String(raw.scope.extent)) ||
@@ -35,9 +35,11 @@ export function parseStageInput(raw:unknown){
   });
   if(new Set(effects.map(e=>e.operationId)).size!==effects.length || new Set(effects.map(e=>e.actionDigest)).size!==effects.length)
     fail("INVALID_ARGUMENT","Duplicate external effect declaration.");
+  if(raw.reviewInputPath!==undefined && (typeof raw.reviewInputPath!=="string"||!paths.has(raw.reviewInputPath)))fail("INVALID_ARGUMENT","The review input must be a staged file.");
+  const reviewInputPath=typeof raw.reviewInputPath==="string"?raw.reviewInputPath:(files.length===1?files[0]!.path:null);
   const scope=raw.scope as Scope;
-  const digest="sha256:"+hash([scope,raw.workOrderId,raw.expected,files.map(f=>[f.path,f.digest,f.executable]),effects]);
-  return {request:raw.requestId,scope,expected:raw.expected,orderId:raw.workOrderId,files,effects,digest};
+  const digest="sha256:"+hash([scope,raw.workOrderId,raw.expected,files.map(f=>[f.path,f.digest,f.executable]),effects,reviewInputPath]);
+  return {request:raw.requestId,scope,expected:raw.expected,orderId:raw.workOrderId,files,effects,reviewInputPath,digest};
 }
 type Cmd=ReturnType<typeof parseStageInput>;
 export function* inputPermission(session:string,cmd:Cmd){
@@ -68,12 +70,13 @@ export function* inputPermission(session:string,cmd:Cmd){
 export function* commitStageInput(session:string,cmd:Cmd,snapshot:{tree:string;results:{name:string;oid:string}[]}):Program<unknown>{
   const {g,order,branch,actor,prior}=yield* inputPermission(session,cmd);
   if(prior)return prior;
-  const workspace=randomUUID(), rev=yield* recordNativeOrderWorkspace(g,order,workspace,snapshot.tree,snapshot.results,true);
+  const files=snapshot.results.map((item,i)=>({...item,digest:cmd.files[i]!.digest,reviewInput:item.name===cmd.reviewInputPath}));
+  const workspace=randomUUID(), rev=yield* recordNativeOrderWorkspace(g,order,workspace,snapshot.tree,files,true);
   const operation=randomUUID();
   const [entry]=yield* rows(`INSERT INTO sobol_control_commits(branch,rev,generation,policy,recorded,principal,request,operation_id,digest,operation,subject,event_type)
     VALUES(?,?,?,?,?,?,?,?,?,'control.stageInput',?,'workOrder.changed') RETURNING seq`,g.branch,rev,Number(branch.generation),Number(branch.policy),new Date().toISOString(),actor.principal,cmd.request,operation,cmd.digest,order);
   for(const effect of cmd.effects)yield* rows("INSERT INTO sobol_control_declared_effects VALUES(?,?,?,?)",cmd.orderId,effect.operationId,effect.actionDigest,Number(entry!.seq));
-  const result={requestId:cmd.request,declaredEffects:cmd.effects,workOrderId:cmd.orderId,scope:cmd.scope,branchRevision:rev,activationGeneration:Number(branch.generation),
+  const result={requestId:cmd.request,declaredEffects:cmd.effects,reviewInputPath:cmd.reviewInputPath,workOrderId:cmd.orderId,scope:cmd.scope,branchRevision:rev,activationGeneration:Number(branch.generation),
     policyRevision:Number(branch.policy),commitSeq:Number(entry!.seq),workspaceId:instanceId(g.namespace,workspace),tree:snapshot.tree,
     inputs:snapshot.results.map((item,i)=>({path:item.name,oid:item.oid,id:instanceId(g.namespace,officeFileKey(order,item.name,item.oid,true)),digest:cmd.files[i]!.digest}))};
   yield* rows("INSERT INTO sobol_control_input_imports VALUES(?,?,?)",cmd.request,cmd.digest,JSON.stringify(result));

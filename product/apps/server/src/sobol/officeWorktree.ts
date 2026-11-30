@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import type { ReviewerContext } from "./officeActivation.ts";
 import { constants } from "node:fs";
 import { execFile, spawn } from "node:child_process";
 import { open, readdir, readlink, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
@@ -160,4 +162,29 @@ export async function storeOfficeInputs(files:readonly {path:string;bytes:Buffer
   }
   await gitAt(store,["update-ref","refs/sobol/assets/"+tree,tree]);
   return {tree,results:assets};
+}
+
+export async function prepareReviewerTree(context:ReviewerContext,base:string|null,store=process.env.SOBOL_ORG_GIT_DIR){
+  if(!store || !isAbsolute(store))throw Error("Missing independent review Git store");
+  await ownedDirectory(store);
+  async function pinned(oid:string,digest:string){
+    if(!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(oid))throw Error("Invalid independent review Git object");
+    const {stdout:bytes}=await git("git",["--git-dir",store!,"cat-file","blob",oid],{env:options.env,encoding:"buffer",maxBuffer:12*1024*1024,timeout:30000});
+    if("sha256:"+createHash("sha256").update(bytes).digest("hex")!==digest)throw Error("Independent review input bytes changed");
+    return bytes;
+  }
+  const receipt=await storeOfficeInputs([
+    {path:"review/input/"+context.input.path,bytes:await pinned(context.input.oid,context.input.digest),executable:false},
+    {path:"review/artifact/"+context.artifact.name,bytes:await pinned(context.artifact.oid,context.artifact.digest),executable:false},
+    {path:"review/criteria.json",bytes:Buffer.from(context.criteria.body),executable:false},
+    {path:"review/plan.json",bytes:Buffer.from(JSON.stringify(context.plan)),executable:false},
+  ],store);
+  if(!base)return receipt.tree;
+  if(!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(base))throw Error("Invalid reviewer starting tree");
+  const listing=async(oid:string)=>(await git("git",["-C",store!,"ls-tree","-z",oid],{...options,encoding:"buffer"})).stdout;
+  const original=await listing(base);
+  if(original.toString("utf8").split("\0").some(line=>line.endsWith("\treview")))throw Error("Existing workspace contains the reserved reviewer bundle path");
+  const combined=await writeObject(store,["mktree","-z"],Buffer.concat([original,await listing(receipt.tree)]));
+  await gitAt(store,["update-ref","refs/sobol/assets/"+combined,combined]);
+  return combined;
 }
