@@ -2,6 +2,7 @@
 """Case-scoped evidence from an independently started Handoff 2 installation."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 import contextlib
 import copy
 import gzip
@@ -12,13 +13,14 @@ import re
 import sqlite3
 import subprocess
 import threading
+import time
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from installed import digest, launch
 from native_mcp import Mcp, ProtocolFailure
-from office_mcp_scenario import administrative_token, change_grant
-from resource_scenario import address, descriptor
+from office_mcp_scenario import administrative_token, change_grant, owner_command
+from resource_scenario import address, descriptor, read as read_resource
 
 HERE = Path(__file__).resolve().parent
 CONTRACTS = HERE / "contracts"
@@ -373,15 +375,45 @@ def qualify(args, evidence):
             require(read(record, "organization.get")["data"] == live["data"], "canonical live state changed")
             require(measure() == prior, "read-only replay changed canonical state, model, tools or outbox evidence")
 
-        with evidence.attempt("MC-13", partial="Legacy ordinal-only native events and retained timestamp gaps are not present in this fresh organization.") as record:
-            before_creation = {"mode": "time", "branchId": scope["branchId"],
-                               "recordedAt": "1970-01-01T00:00:00.000Z", "resolution": "at_or_before"}
-            denied(record, client, name("organization.get"), snapshot(scope, point=before_creation),
+        with evidence.attempt("MC-13") as record:
+            branch_id, root, module = (str(uuid4()) for _ in range(3))
+            def native(command):
+                return captured(record, "native.owner-http.organization", command,
+                                lambda: owner_command(origin, token, client.http, command))
+            native({"op": "init", "branch": branch_id})
+            root_write = native({"op": "put", "branch": branch_id, "expected": 0, "request": str(uuid4()),
+                                 "entity": {"kind": "organization", "key": root, "parent": None, "links": [], "refs": []}})
+            child_write = native({"op": "put", "branch": branch_id, "expected": 1, "request": str(uuid4()),
+                                  "entity": {"kind": "organization", "key": module, "parent": root, "links": [], "refs": []}})
+            require((root_write["at"], child_write["at"]) == (1, 2), "native fixture lacks two real ordinal revisions")
+            unobserved = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+            record("receiver.native-writes-finished", throughRevision=child_write["at"], wallTime=unobserved)
+            time.sleep(.03)  # Distinct from the server's millisecond publication timestamp.
+            native_scope = {**scope, "organizationId": root_write["id"], "branchId": branch_id}
+            first = owner(record, "organization.get", snapshot(native_scope))
+            observed_cut = first["readPoint"]["commitSeq"]
+            require(first["readPoint"]["branchRevision"] == 2 and first["coverage"]["history"]["timeMapping"] == "partial"
+                    and first["coverage"]["history"]["ordinalOnlyThroughCommitSeq"] == observed_cut
+                    and any(gap["layer"] == "timestamps" and gap["untilCommitSeq"] == observed_cut
+                            for gap in first["coverage"]["gaps"]), "ordinal-only native history lacks an explicit time gap")
+            revisions = owner(record, "branches.list", snapshot(native_scope))["data"]["items"]
+            policy = next(b["policyRevision"] for b in revisions if b["id"] == branch_id)
+            captured(record, "native.owner-http.grant", {"scope": native_scope, "permissions": ["sobol:read", "sobol:history:read"]},
+                     lambda: change_grant(origin, token, client.http, session_id, native_scope, policy,
+                                          "control.grant", ["sobol:read", "sobol:history:read"]))
+            history = native_call(record, client, name("events.read"), snapshot(native_scope, {"afterCommitSeq": 0}))
+            actual = [e for e in history["data"]["events"] if e["observation"] == "native"]
+            require(len(actual) == 1 and actual[0]["type"] == "coverage.changed" and actual[0]["sourceOccurredAt"] is None
+                    and actual[0]["recordedAt"] > unobserved and actual[0]["commitSeq"] == observed_cut,
+                    "receiver saw invented native events or incorrectly attributed source timestamps")
+            def by_time(timestamp):
+                return {"mode": "time", "branchId": branch_id, "recordedAt": timestamp, "resolution": "at_or_before"}
+            denied(record, client, name("organization.get"), snapshot(native_scope, point=by_time(unobserved)),
                    "HISTORY_TIME_UNAVAILABLE")
-            events = read(record, "events.read", {"afterCommitSeq": 0})
-            require(events["data"]["events"] and all(e["observation"] == "domain" and
-                    e["sourceOccurredAt"] is None for e in events["data"]["events"]),
-                    "fresh control history synthesized a native event or timestamp")
+            known = native_call(record, client, name("organization.get"),
+                                snapshot(native_scope, point=by_time(actual[0]["recordedAt"])))
+            require(known["readPoint"] == first["readPoint"] and known["data"] == first["data"],
+                    "known publication time failed to reproduce the exact observed native cut")
 
         with evidence.attempt("MC-18") as record:
             probe = Mcp(origin, client.token)
@@ -418,6 +450,57 @@ def qualify(args, evidence):
                 "READ_POINT_MISMATCH")
             require(read(record, "organization.get")["readPoint"]["branchRevision"] == good["expected"]["branchRevision"],
                     "rejected malformed parameters changed branch state")
+        with evidence.attempt("MC-14") as record:
+            def page(point=None, query_scope=None, filters=None, *, cursor=None, limit=1):
+                result = snapshot(query_scope or scope, filters, point)
+                result["page"] = {"limit": limit, **({"cursor": cursor} if cursor else {})}
+                return result
+            op = name("organization.get")
+            baseline = read(record, "organization.get")
+            entities = baseline["data"]["entities"]
+            first = native_call(record, client, op, page())
+            cursor = first["page"]["nextCursor"]
+            received_at = time.monotonic()
+            require(cursor and first["page"]["returned"] == 1, "initial native cursor is missing")
+            baseline_cut = first["readPoint"]["commitSeq"]
+            point = {"mode": "at", "branchId": scope["branchId"], "commitSeq": baseline_cut}
+            require(baseline_cut == baseline["readPoint"]["commitSeq"], "initial cut changed unexpectedly")
+            added = native_call(record, client, name("workOrder.create"), new_work(record))
+            require(added["status"] == "succeeded", "pagination fixture requires a real intervening mutation")
+            previous = first
+            recovered = []
+            while True:
+                require(previous["readPoint"] == first["readPoint"] and previous["page"]["returned"] == 1,
+                        "cursor moved across the new write or ignored its requested limit")
+                recovered += previous["data"]["entities"]
+                if not previous["page"]["hasMore"]:
+                    break
+                require(len(recovered) < len(entities), "cursor exceeded original entity inventory")
+                previous = native_call(record, client, op, page(cursor=previous["page"]["nextCursor"]))
+            require(recovered == entities, "pages at original fixed cut have missing or duplicate entities")
+            denied(record, client, op, page(cursor="not-a-receiver-cursor"), "CURSOR_EXPIRED")
+            denied(record, client, op, page(cursor=cursor, filters={"includeInactive": False}), "CURSOR_EXPIRED")
+            denied(record, client, op, page(cursor=cursor, query_scope={**scope, "rootId": entities[0]["id"]}),
+                   "CURSOR_EXPIRED")
+            schema_denied(record, client, op, page(limit=201))
+            live = descriptor(scope, "state", None)
+            fixed = descriptor(scope, "state", None, point)
+            for desc in (live, fixed):
+                result = captured(record, "mcp.resources/read", {"uri": address(desc)},
+                                  lambda: read_resource(client, desc))
+                expected = read(record, "organization.get", point=desc["readPoint"])
+                require(result["data"] == expected["data"] and result["readPoint"] == expected["readPoint"],
+                        "descriptor did not resolve the corresponding native query at the selected cut")
+            # Wait for the installation's actual five-minute cursor lease in the same process.
+            # Neither a verifier clock override nor an invalid signature exercises expiry.
+            while (remaining := 302 - (time.monotonic() - received_at)) > 0:
+                time.sleep(min(30, remaining))
+            record("receiver.elapsed-since-cursor", seconds=time.monotonic() - received_at)
+            denied(record, client, op, page(cursor=cursor), "CURSOR_EXPIRED")
+            fresh_page = native_call(record, client, op, page())
+            require(fresh_page["page"]["nextCursor"] and fresh_page["readPoint"]["commitSeq"] > baseline_cut,
+                    "fresh native cursor was unavailable after expiry")
+
         with evidence.attempt("MC-08", partial="Provider binding generation and subscription termination require a live provider and stream.") as record:
             native_call(record, client, name("organization.get"), snapshot(scope))
             branch = next(row for row in read(record, "branches.list")["data"]["items"] if row["id"] == scope["branchId"])
