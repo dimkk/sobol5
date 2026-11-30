@@ -1,3 +1,4 @@
+import {nativeToolAdmission} from "./officeNativeTool.ts";
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
 import {createHash,randomUUID} from "node:crypto";
@@ -690,7 +691,7 @@ test("a bound module keeper delegates from its own order with a narrowed escrow 
     const amount=(n:number)=>({money:{minorUnits:n,currency:"XTS"},tokens:n,wallTimeMs:null});
     tx(openOfficeBudget("owner",{op:"control.fund",scope:parentScope,requestId:randomUUID(),expected:cas(),
       authorizationRef:{id:"owner-budget",digest:"sha256:"+"e".repeat(64)},amount:amount(100),tariff:{inputTokenMinorUnits:1,outputTokenMinorUnits:1}}));
-    const action="a".repeat(64);
+    const action=createHash("sha256").update(JSON.stringify(["shell","cat app.mjs"])).digest("hex");
     tx(delegationProgram({op:"delegation.fund",branch:scope.branchId,request:"owner-native-root",expected:cas().branchRevision,order:key(parent),units:16,actions:[action]}));
     tx(provisionDelegation("owner",{op:"control.delegationProfile",branchId:scope.branchId,requestId:randomUUID(),
       expectedPolicyRevision:cas().policyRevision,parentWorkOrderId:parent,attemptUnits:12,actionClasses:{produce:[action]}}));
@@ -811,7 +812,27 @@ test("a bound module keeper delegates from its own order with a narrowed escrow 
     assert.deepEqual(read(),{revision:2,steps:planBody.steps,digest:"sha256:"+sha});
     assert.deepEqual(call(db,owner,"plan.get",live(childScope,{workOrderId:child})).data.planRef.digest,"sha256:"+sha);
 
+    db.exec(`CREATE TABLE orchestration_events(
+      sequence INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL UNIQUE, aggregate_kind TEXT NOT NULL,
+      stream_id TEXT NOT NULL, stream_version INTEGER NOT NULL, event_type TEXT NOT NULL, occurred_at TEXT NOT NULL,
+      command_id TEXT, causation_event_id TEXT, correlation_id TEXT, actor_kind TEXT NOT NULL,
+      payload_json TEXT NOT NULL, metadata_json TEXT NOT NULL, application_event_version INTEGER NOT NULL DEFAULT 1,
+      UNIQUE(aggregate_kind,stream_id,stream_version))`);
+    const tool=(command:string,invocation:string,kind="office.tool.check",extra:Record<string,unknown>={})=>
+      tx(nativeToolAdmission(grant.bearer,{...identity,kind,context:"assistant-two",invocation,tool:"shell",input:{command},...extra}));
+    assert.deepEqual(tool("cat app.mjs","old-post","office.tool.check",{context:"assistant-one"}),{allowed:false});
+    assert.deepEqual(tool("cat app.mjs","wrong-actor","office.tool.check",{sessionID:"other"}),{allowed:false});
+    assert.equal(tool("cat app.mjs","real-call").phase,"checked");
+    const deny=tool("echo forbidden","refused-call");
+    assert.equal(deny.error,"tool_forbidden");
+    assert.deepEqual(tool("echo forbidden","refused-call"),deny);
+    assert.deepEqual(tool("cat app.mjs","refused-call","office.tool.reserve"),{allowed:false});
+    assert.equal(tool("cat app.mjs","real-call","office.tool.reserve").phase,"reserved");
+    assert.deepEqual(tool("cat app.mjs","real-call","office.tool.reserve"),{allowed:false});
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM orchestration_events WHERE aggregate_kind='sobol-managed-tool'").get()?.n,2);
+    assert.equal(tool("cat app.mjs","later-revoked").phase,"checked");
     guardian(org.advisorId);
+    assert.throws(()=>tool("cat app.mjs","later-revoked","office.tool.reserve"),/Stale managed producer/);
     assert.equal(boundActor(),undefined);
     assert.equal(tx(nativeOfficeActor(turn.threadId,turn.providerInstanceId,turn.mcpCredentialId!,true)),undefined);
     guardian(keeper);
