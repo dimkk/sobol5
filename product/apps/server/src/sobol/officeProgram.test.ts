@@ -18,6 +18,9 @@ import {chargeOfficeAttempt,openOfficeBudget} from "./officeBudget.ts";
 import {nativeSelectionId} from "./nativeModelSelection.ts";
 import {provisionProgram} from "./officeProvision.ts";
 import {officeAcceptanceSchema} from "./officeAcceptanceSchema.ts";
+import {releasePreparedActivation} from "./officeActivation.ts";
+import {admitOfficeNativeTurn,nativeOfficeActor} from "./officeNativeAdmission.ts";
+import type {SobolTurn} from "./intent.ts";
 import {officeActivationSchema} from "./officeActivationSchema.ts";
 import {officeSchema} from "./officeSchema.ts";
 import {observeOfficeFrames,readOfficeFrame} from "./officeStream.ts";
@@ -709,7 +712,40 @@ test("a bound module keeper delegates from its own order with a narrowed escrow 
       (sum:number,row:{limit:{money:{minorUnits:number}}})=>sum+row.limit.money.minorUnits,0);
     assert.equal(limit(parent),70);
     assert.equal(limit(child),30);
-    structure({action:"set_guardian",moduleRootId:product,guardianId:org.advisorId});
+    for(const statement of officeActivationSchema)db.exec(statement);
+    db.exec("CREATE TABLE projection_projects(project_id,workspace_root,default_model_selection_json,archived_at,deleted_at)");
+    const selection={instanceId:"engine",model:"local/fixture"};
+    db.prepare("INSERT INTO projection_projects VALUES ('project','/workspace',?,NULL,NULL)").run(JSON.stringify(selection));
+    const catalog=new Map([[nativeSelectionId(selection),selection]]);
+    const childScope={...scope,rootId:child};
+    const pause=call(db,owner,"scope.pause",{scope:childScope,expected:cas(),requestId:randomUUID(),args:{reason:"Prepare only the delegated child"}});
+    assert.equal(pause.status,"succeeded");
+    const issued=JSON.parse(JSON.stringify(tx(officeProgram(owner,"scope.resume",{scope:childScope,expected:cas(),
+      requestId:randomUUID(),args:{reason:"Issue one physically managed child"}},catalog,new Set(),"/workspace"))));
+    assert.equal(issued.status,"accepted");
+    const job=db.prepare("SELECT thread,message FROM sobol_control_native_orders WHERE order_id=?").get(child)!;
+    db.prepare("UPDATE sobol_control_native_orders SET prepared=1 WHERE thread=?").run(job.thread);
+    tx(releasePreparedActivation(issued.operationId,catalog));
+    const turn:SobolTurn={mcpCredentialId:"child-credential",mcpFingerprint:"b".repeat(64),t3ProviderSessionId:"child-provider-session",
+      nativeMessageId:String(job.message),threadId:String(job.thread),runId:"child-run",attemptId:"child-attempt",
+      providerThreadId:"child-provider",providerInstanceId:selection.instanceId,model:selection.model,
+      driver:"opencode",sessionID:"child-native",catalogSelectionAvailable:true};
+    const guardian=(guardianId:string)=>structure({action:"set_guardian",moduleRootId:product,guardianId});
+    guardian(org.advisorId);
     assert.equal(inspect(child).admissible,false);
+    assert.throws(()=>tx(admitOfficeNativeTurn(turn)),/native delegation is no longer authorized/);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sobol_control_charges WHERE attempt=?").get(turn.attemptId)?.n,0);
+    guardian(keeper);
+    assert.equal(tx(admitOfficeNativeTurn(turn)),true);
+    db.prepare("INSERT INTO orchestration_v2_projection_threads VALUES (?,?,NULL,NULL)").run(turn.threadId,turn.providerThreadId);
+    db.prepare("INSERT INTO orchestration_v2_projection_runs VALUES (?,?,'running',?)").run(turn.runId,turn.threadId,JSON.stringify({activeAttemptId:turn.attemptId}));
+    db.prepare("INSERT INTO orchestration_v2_projection_run_attempts VALUES (?,?,?,?,'running')").run(turn.runId,turn.attemptId,turn.threadId,turn.providerThreadId);
+    db.prepare("INSERT INTO orchestration_v2_projection_provider_threads VALUES (?,?,'active',NULL,?,?)").run(turn.providerThreadId,turn.threadId,turn.t3ProviderSessionId!,
+      JSON.stringify({providerInstanceId:turn.providerInstanceId,nativeThreadRef:{strength:"strong",nativeId:turn.sessionID}}));
+    const boundActor=()=>tx(nativeOfficeActor(turn.threadId,turn.providerInstanceId,turn.mcpCredentialId!));
+    assert.equal(boundActor()?.workOrder,child);
+    guardian(org.advisorId);
+    assert.equal(boundActor(),undefined);
+    assert.equal(tx(nativeOfficeActor(turn.threadId,turn.providerInstanceId,turn.mcpCredentialId!,true)),undefined);
   } finally { db.close(); }
 });
