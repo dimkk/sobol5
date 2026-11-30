@@ -3,7 +3,6 @@ import argparse
 import contextlib
 import hashlib
 import json
-import os
 from pathlib import Path
 import secrets
 import shutil
@@ -11,6 +10,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -121,12 +121,26 @@ def migration(old, candidate, root):
 def transitions(kit, generation, anchor, root):
     # The alternate Node package is already in the delivered kit. The stock H2 selector limits this path to its pinned patch pair.
     older=root/"prior-node-generation"
-    def run(script,*argv):
-        return json.loads(subprocess.check_output([sys.executable,"-B",str(generation/"tools"/script),*map(str,argv)]))
-    old_anchor=run("node_patch.py",generation,kit/"toolchain"/ARCHIVE,older,"--expect",anchor)["anchor"]
-    result=run("runtime_upgrade_drill.py",older,old_anchor,generation,anchor)
+    patcher=kit/"platform/greenfield/ops/recovery/node_patch.py"
+    old_anchor=invoke(patcher,generation,kit/"toolchain"/ARCHIVE,older,"--expect",anchor)["anchor"]
+    result=invoke(generation/"tools/runtime_upgrade_drill.py",older,old_anchor,generation,anchor)
+    result["installedNodePatcherSha256"]=digest(patcher)
     result["installedToolSha256"]={name:digest(generation/"tools"/name)
-                                 for name in ("node_patch.py","runtime_switch.py","runtime_upgrade_drill.py")}
+                                    for name in ("runtime_switch.py","runtime_upgrade_drill.py")}
+    return result
+
+
+def invoke(program,*args):
+    command=[sys.executable,"-B",str(program),*map(str,args)]
+    return json.loads(subprocess.check_output(command))
+
+
+def rollback(generation,anchor,root):
+    older=root/"prior-node-generation"
+    require(older.is_dir(),"alternate installed generation was not staged")
+    old_anchor=digest(older/"runtime.json")
+    def run(script,*args):
+        return invoke(generation/"tools"/script,*args)
     # Exercise an actual second B launch after B has retired and the previous compatible generation has been reselected.
     home=root/"epoch-control"
     run("runtime_switch.py","init",home)
@@ -154,12 +168,11 @@ def transitions(kit, generation, anchor, root):
         after=org({"op":"put","branch":branch,"expected":1,"request":"writable-after-rollback",
                    "entity":{"key":"written-by-a","kind":"decision","parent":None,"state":"recorded","links":[],"refs":[]}})
     require(len(prior_events)==1 and len(sql(db,EVENTS))==2,"unexpected writes around stale writer")
-    result["lateWriter"]={"retiredEpoch":2,"currentEpoch":selected["epoch"],"currentAnchor":selected["anchor"],
+    return {"retiredEpoch":2,"currentEpoch":selected["epoch"],"currentAnchor":selected["anchor"],
                           "attemptedAnchor":anchor,"exit":stale.returncode,"sameDatabaseInode":True,
                           "beforeEventCount":1,"afterRejectedStartEventCount":1,"afterAuthorizedWriteEventCount":2,
                           "committedByB":ack["digest"],"committedByAAfterRollback":after["digest"],
                           "reason":"service start fenced","stderrSha256":hashlib.sha256(stale.stderr).hexdigest()}
-    return result
 
 
 def main():
@@ -185,13 +198,20 @@ def main():
             "candidateTarSha256":args.candidate,"generation":args.generation,
             "runnerSha256":digest(Path(__file__)),"results":{}}
     for name,run in (("migration",lambda:migration(prior/"generation",generation,root)),
-                     ("transitions",lambda:transitions(kit,generation,args.generation,root))):
+                     ("transitions",lambda:transitions(kit,generation,args.generation,root)),
+                     ("rollback",lambda:rollback(generation,args.generation,root))):
         try:
             report["results"][name]={"status":"observed","observation":run()}
-        except (ValueError,RuntimeError,KeyError,OSError,subprocess.SubprocessError,sqlite3.Error) as exc:
-            # Native startup logs can contain authenticators. Export controlled types only for unknown failures.
-            msg=str(exc) if type(exc) in (ValueError,RuntimeError,KeyError) else type(exc).__name__
-            report["results"][name]={"status":"incomplete","diagnostic":msg[:240]}
+        except (ValueError,RuntimeError) as exc:
+            # These checks observe production behavior and deliberately raise controlled diagnostics.
+            report["results"][name]={"status":"failed","diagnostic":str(exc)[:240]}
+        except urllib.error.HTTPError as exc:
+            report["results"][name]={"status":"failed","diagnostic":f"installed API returned HTTP {exc.code}"}
+        except subprocess.CalledProcessError as exc:
+            report["results"][name]={"status":"failed","diagnostic":f"installed operator exited with code {exc.returncode}"}
+        except (KeyError,OSError,subprocess.SubprocessError,sqlite3.Error) as exc:
+            # Native logs and error bodies can contain ephemeral authenticators.
+            report["results"][name]={"status":"incomplete","diagnostic":type(exc).__name__}
     args.report.write_bytes(canonical(report))
     print(json.dumps({k:{n:r[n] for n in ("status","diagnostic") if n in r} for k,r in report["results"].items()}))
 
