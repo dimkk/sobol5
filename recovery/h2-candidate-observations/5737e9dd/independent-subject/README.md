@@ -12,7 +12,7 @@ python3 -B platform/greenfield/ops/release/freeze_handoff2.py "$PWD" /path/to/in
     --source 5737e9ddd0a807805f3f10b715b422e6693dfc0d \
     --runtime "$(jq -r .runtimeTar /path/to/independent-result.json)" \
     --generation "$(jq -r .generation /path/to/independent-result.json)" \
-    --extractor "$(sha256sum /path/to/incoming/runtime/extract_kit.py | cut -d' ' -f1)" \
+    --extractor 273fb7f5dc8cf83558d41f6e0f7307cfbeddebe9efac50fbcc28964f8ffc7346 \
     --worker "$(jq -r '.ociArchiveProof.members["worker.oci.tar"]' /path/to/independent-result.json)" \
     --checkpoint "$(jq -r .sourceManifestSha256 /path/to/independent-result.json)" \
     --producer "$(jq -r .reviewerPublicKeySha256 /path/to/independent-result.json)"
