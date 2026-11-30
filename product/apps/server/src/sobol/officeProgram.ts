@@ -1,3 +1,4 @@
+import {recordOfficeDecision} from "./officeAttention.ts";
 import { configureOfficeBranch, type ModelCatalog } from "./officeModels.ts";
 import {editOffice,editOperations} from "./officeEdits.ts";
 import {publishNative} from "./officeNativeHistory.ts";
@@ -47,6 +48,7 @@ function* bootstrap(actor:Actor,intent:Intent):Program<Change>{
 }
 function* mutate(op:SobolOperation,intent:Intent,g:Graph,scope:Scope,actor:Actor,branch:OrgRow,catalog:ModelCatalog):Program<Change>{
   if(op==="branch.configure")return yield* configureOfficeBranch(actor,branch,scope,g,intent.args as SobolInput<"branch.configure">["args"],catalog);
+  if(op==="decision.record")return yield* recordOfficeDecision(g,scope,intent.args as SobolInput<"decision.record">["args"]);
   if(editOperations.has(op))return yield* editOffice(op,intent.args,g,scope);
   const root=keyOf(g,scope.rootId);
   if(op==="scope.pause"){

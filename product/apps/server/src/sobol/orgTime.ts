@@ -1121,6 +1121,45 @@ export function* acceptedBinding(
     fail("stale decision binding");
   return { item, decision, proof, criteria };
 }
+// Record a human/delegated disposition in the existing immutable organization
+// event stream. This can settle an inherited effect only when a locally
+// verified independent review binds a witness artifact to this exact version.
+export function* retainOfficeDecision(
+  g: Graph,
+  subjectKey: string,
+  key: string,
+  body: { format: string; request: string; decision: "approved" | "rejected" | "deferred"; at: number; evidenceRefs: ReadonlyArray<{id:string;digest:string}> },
+  evidenceKeys: ReadonlyArray<string>,
+) {
+  const subject = g.nodes.get(subjectKey);
+  if (!subject || g.nodes.has(key) || !/^d\.[a-f0-9]{38}$/u.test(key) || body.at !== g.at + 1) {
+    fail("invalid owner decision coordinates");
+  }
+  const evidence = evidenceKeys.map(k=>g.nodes.get(k)!);
+  let settled: "settled" | "cancelled" | undefined;
+  let witness: Entity | undefined;
+  if (subject.kind === "effect" && body.decision === "approved") {
+    if (subject.state !== "reconcile") return null;
+    const review = evidence.find(e=>e?.kind === "acceptance" && e.state === "verified-accepted");
+    witness = evidence.find(e=>e?.kind === "artifact" && review?.links.some(l=>!l.external && l.rel === "result" && l.to === e.key));
+    if (!review || !witness?.text) return null;
+    let observed: Record<string,unknown>;
+    try { observed = obj(JSON.parse(witness.text)); } catch { return null; }
+    if (observed.format !== "sobol.external-effect.observation.v1" || observed.effectOrigin !== subject.origin ||
+      observed.effectDigest !== "sha256:"+digest(subject) || !["applied","not_applied"].includes(String(observed.outcome))) return null;
+    // Fail closed if the portable proof was never re-attested on this receiver.
+    const verified = yield* acceptedBinding(g,witness.key,review.key);
+    if (verified.proof.mode !== "verified") return null;
+    settled = observed.outcome === "applied" ? "settled" : "cancelled";
+  }
+  const entry = yield* save(g,parseEntity({key,kind:"decision",parent:subjectKey,state:body.decision,
+    text:canonical(body),links:evidence.map(e=>({rel:"evidence",to:e.key})),refs:[]}),false,true);
+  if (!settled || !witness) return entry;
+  const next = yield* graph(g.branch,entry.at);
+  const updated = yield* save(next,parseEntity({...subject,state:settled,refs:witness.refs}),false,true);
+  return {...entry,at:updated.at};
+}
+
 export function* recordParentAgreement(
   branch: string,
   expected: number,

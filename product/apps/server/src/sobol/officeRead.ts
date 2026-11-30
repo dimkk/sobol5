@@ -1,3 +1,4 @@
+import {attentionItems} from "./officeAttention.ts";
 import {editOperations,metadata} from "./officeEdits.ts";
 import { permittedModelIds, requireFreshPausedFork, type ModelCatalog } from "./officeModels.ts";
 import {compareOffice} from "./officeCompare.ts";
@@ -8,7 +9,7 @@ import {visibleBranches,visiblePoints} from "./officeBranches.ts";
 import {historicalOrgGraph,instanceId,officeEntityModel,type Graph,type OrgRow} from "./orgTime.ts";
 import {authorize,contains,fail,hash,keyOf,OfficeFault,rows,type Actor,type Program,type Scope} from "./officeAuthority.ts";
 
-export const available=new Set<SobolOperation>([...editOperations,"plan.get","dependencies.list","organization.create","workOrder.create","scope.pause",
+export const available=new Set<SobolOperation>([...editOperations,"attention.list","decision.record","plan.get","dependencies.list","organization.create","workOrder.create","scope.pause",
   "organization.get","entity.get","operation.get","workOrders.list","branches.list","compare","checkpoints.list","checkpoint.create","branch.fork","branch.configure","capabilities.get","events.read"]);
 export const officeServerEpoch=randomUUID();
 const epoch=officeServerEpoch, secret=randomBytes(32);
@@ -107,6 +108,10 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
     return reply({entity:entitySummary(g,e,visible),workOrder:e.kind==="order"?orderSummary(g,e,visible):null,
       metrics:{spent:null,reserved:null,tokens:null,elapsedMs:null,coverage:"unavailable",measuredThroughCommitSeq:cut},
       links:[],checkpointRefs:[]});
+  }
+  if(op==="attention.list"){
+    const result=paginate(attentionItems(g,visible,args as SobolInput<"attention.list">["args"]));
+    return {...reply({items:result.items}),page:result.page};
   }
   if(op==="plan.get"){
     const order=selected.find(n=>n.kind==="order"&&instanceId(g.namespace,n.key)===args.workOrderId);

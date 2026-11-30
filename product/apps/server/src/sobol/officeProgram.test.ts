@@ -122,3 +122,55 @@ test("a native CLI transaction becomes a coherent fixed publication on the next 
     assert.equal(call(db,owner,"organization.get",live(scope)).readPoint.commitSeq,checkpoint.readPoint.commitSeq);
   }finally{db.close();}
 });
+
+test("decisions consume only open scoped requests and retain historical deferrals and immutable evidence",()=>{
+  const db=install();
+  try {
+    const initial=call(db,owner,"organization.create",create()),scope=initial.resultRef.scope;
+    const native=(op:string,args:Record<string,unknown>)=>orgTransaction(db,{op,branch:scope.branchId,request:randomUUID(),...args});
+    let at=Number(native("resume",{root:null,scope:"subtree",expected:initial.branchRevision}).at);
+    const put=(key:string,kind:string,parent:string,fields:Record<string,unknown>={})=>{
+      const value=native("put",{expected:at,entity:{key,kind,parent,...fields}});
+      at=Number(value.at);return value;
+    };
+    const record=(scope:unknown,id:string,decision:string,revision:number,evidenceRefs:unknown[]=[])=>({
+      requestId:randomUUID(),scope,expected:{policyRevision:1,branchRevision:revision,activationGeneration:0},
+      args:{decisionRequestId:id,decision,evidenceRefs,rationale:"Verified the retained scope and evidence.",
+        deferUntil:decision==="deferred"?"2095-10-01T00:00:00Z":null},
+    });
+    const left=put("left","organization",scope.organizationId);
+    put("right","organization",scope.organizationId);
+    put("request","obligation","left",{state:"needs-decision"});
+    const artifact=put("evidence","artifact","left",{refs:[{kind:"evidence",oid:"1".repeat(40)}]});
+    const foreign=put("foreign","artifact","right",{refs:[{kind:"evidence",oid:"2".repeat(40)}]});
+    const scoped={...scope,rootId:left.id};
+    const before=call(db,owner,"attention.list",live(scoped));
+    assert.equal(before.data.items.length,1);
+    const request=before.data.items[0];assert.equal(request.kind,"decision_request");
+    const fake=record(scoped,request.id,"approved",at,[{id:foreign.id,digest:"sha256:"+foreign.digest}]);
+    assert.equal(call(db,ownerMcp,"decision.record",fake).error.code,"EVIDENCE_INVALID");
+    assert.equal(call(db,owner,"decision.record",record(scoped,request.id,"approved",at,[{id:artifact.id,digest:"sha256:"+"e".repeat(64)}])).error.code,"EVIDENCE_INVALID");
+    assert.throws(()=>call(db,rival,"decision.record",record(scoped,request.id,"approved",at)));
+    const deferred=record(scoped,request.id,"deferred",at);
+    const receipt=call(db,ownerMcp,"decision.record",deferred);
+    assert.equal(receipt.resultRef.kind,"decision");assert.equal(receipt.branchRevision,at+1);
+    const view=call(db,owner,"attention.list",live(scoped));
+    assert.match(view.data.items[0].reason,/2095-10-01/);
+    assert.equal(call(db,owner,"attention.list",live(scoped,{minimumSeverity:"critical"})).data.items.length,0);
+    const accept=record(scoped,request.id,"approved",receipt.branchRevision,[{id:artifact.id,digest:"sha256:"+artifact.digest}]);
+    const terminal=call(db,owner,"decision.record",accept);assert.equal(terminal.status,"succeeded");
+    assert.deepEqual(call(db,ownerMcp,"decision.record",accept),terminal);
+    assert.equal(call(db,owner,"attention.list",live(scoped)).data.items.length,0);
+    const old=call(db,owner,"attention.list",{scope:scoped,readPoint:{mode:"at",branchId:scope.branchId,commitSeq:before.readPoint.commitSeq},args:{}});
+    assert.deepEqual(old.data.items,[request]);
+    assert.equal(call(db,owner,"decision.record",record(scoped,request.id,"rejected",terminal.branchRevision)).error.code,"NOT_FOUND");
+    assert.deepEqual(call(db,owner,"operation.get",live(scoped,{operationId:terminal.operationId})).data.receipt,terminal);
+    at=terminal.branchRevision;
+    put("unknown","effect","left",{state:"reconcile"});
+    const effect=call(db,owner,"attention.list",live(scoped,{minimumSeverity:"critical"})).data.items[0];
+    assert.equal(effect.suggestedOperation,"decision.record");
+    const unsupported=call(db,owner,"decision.record",record(scoped,effect.id,"approved",at,[{id:artifact.id,digest:"sha256:"+artifact.digest}]));
+    assert.equal(unsupported.error.code,"EVIDENCE_INVALID");
+    assert.deepEqual(call(db,owner,"attention.list",live(scoped,{minimumSeverity:"critical"})).data.items,[effect]);
+  } finally { db.close(); }
+});

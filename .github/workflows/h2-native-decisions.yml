@@ -1,0 +1,29 @@
+name: Native attention and owner decisions
+on:
+  push:
+    branches: ['work/h2-attention-decisions']
+  pull_request:
+    paths:
+      - product/apps/server/src/sobol/officeAttention.ts
+      - product/apps/server/src/sobol/officeProgram.test.ts
+      - .github/workflows/h2-native-decisions.yml
+permissions:
+  contents: read
+jobs:
+  decision:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            product/apps/server/src/sobol
+            product/packages/contracts
+      - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
+        with:
+          node-version: '26.13.1'
+      - run: |
+          mkdir -p product/node_modules/@t3tools
+          ln -s ../../packages/contracts product/node_modules/@t3tools/contracts
+          node --test --test-name-pattern="decisions consume" product/apps/server/src/sobol/officeProgram.test.ts
