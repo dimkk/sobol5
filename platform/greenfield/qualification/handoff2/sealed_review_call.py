@@ -49,7 +49,8 @@ let retry = null;
 if (initial.status === "rejected" && initial.error?.code === "STALE_REVISION") {
   const current = initial.error.current;
   const previous = input.command.expected;
-  if (sameCut(current, initial.audit.actual) && Number.isSafeInteger(current.branchRevision) &&
+  if (initial.resultRef === null && initial.phase === null && initial.nextAction === null &&
+      sameCut(current, initial.audit.actual) && Number.isSafeInteger(current.branchRevision) &&
       current.branchRevision > previous.branchRevision && current.policyRevision === previous.policyRevision &&
       current.activationGeneration === previous.activationGeneration) {
     retry = await submit({...input.command, requestId: input.retryId,
@@ -87,6 +88,7 @@ def review_response(content, command, retry_id, thread_id):
     prior = command["expected"]
     current = (initial.get("error") or {}).get("current")
     if (initial.get("status") != "rejected" or initial["error"]["code"] != "STALE_REVISION" or
+            any(k not in initial or initial[k] is not None for k in ("resultRef", "phase", "nextAction")) or
             not isinstance(current, dict) or set(current) != {"branchRevision", "policyRevision", "activationGeneration"} or
             current != initial["audit"].get("actual") or type(current["branchRevision"]) is not int or
             current["branchRevision"] <= prior["branchRevision"] or current["policyRevision"] != prior["policyRevision"] or
