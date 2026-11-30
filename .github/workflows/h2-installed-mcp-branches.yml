@@ -14,6 +14,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   observe:
@@ -40,7 +41,7 @@ jobs:
           set -euo pipefail
           mkdir "$RUNNER_TEMP/runtime"
           cd "$RUNNER_TEMP/runtime"
-          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/813515241" > runtime.zip
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15397442241/zip" > runtime.zip
           echo 'c0f58730e9ff920fa6519503cbbb349bcbd34a56993c2784a08fea9cd1e7e9e7  runtime.zip' | sha256sum --strict --check
           unzip -q runtime.zip
           rm runtime.zip
