@@ -9,6 +9,10 @@ permissions:
   contents: read
 jobs:
   packaged-office:
+    strategy:
+      fail-fast: false
+      matrix:
+        campaign: [visual, pressure]
     runs-on: ubuntu-24.04
     timeout-minutes: 170
     steps:
@@ -20,20 +24,21 @@ jobs:
         with:
           name: engineering-runtime-linux-x64
           path: ${{ runner.temp }}/incoming-runtime
-      - name: Run the delivered native Office in Chromium for two hours
+      - name: Measure installed Office on a dedicated Linux receiver
         env:
+          CAMPAIGN: ${{ matrix.campaign }}
           RUNTIME_SHA: ${{ inputs.runtime_sha256 }}
           GENERATION: ${{ inputs.generation }}
           EXTRACTOR_SHA: ${{ inputs.extractor_sha256 }}
         run: |
           bash platform/greenfield/qualification/handoff2/qualify_office_profile.sh \
             "$RUNNER_TEMP/incoming-runtime/sobol-engineering-linux-x64.tar.gz" "$RUNTIME_SHA" "$GENERATION" "$EXTRACTOR_SHA" \
-            "$RUNNER_TEMP/installed-office-profile"
+            "$RUNNER_TEMP/installed-office-profile" "$CAMPAIGN"
       - name: Retain Chromium measurements, stable screenshots and installed generation identity
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: installed-office-browser-profile
+          name: installed-office-browser-${{ matrix.campaign }}
           path: ${{ runner.temp }}/installed-office-profile/
           if-no-files-found: error
           retention-days: 14

@@ -23,7 +23,7 @@ async function output(dir,name,data){
   await mkdir(dir,{recursive:true});
   await writeFile(join(dir,name),JSON.stringify(data,null,2)+"\n");
 }
-function watchSocket(page){
+export function watchSocket(page){
   const metrics={opened:0,closed:0,officeRequests:0,observeRequests:0,bytes:[],maxFrameBytes:0,bootReplyBytes:0,ready:false,queryMs:[]};
   page.on("websocket",socket=>{
     if(new URL(socket.url()).pathname!=="/ws")return;
@@ -154,7 +154,7 @@ async function rpcCall(raw,op,input,write=false){
   if(write)assert.equal(envelope?.status,"succeeded",op+" requires a successful durable receipt");
   return envelope;
 }
-async function seedOffice(raw,baseScope,count){
+export async function seedOffice(raw,baseScope,count){
   assert(Number.isInteger(count)&&count>=4&&count<=500);
   const point={mode:"live"},query=(op,scope,args={})=>rpcCall(raw,op,{scope,readPoint:point,args});
   const policyRevision=baseScope?(await query("capabilities.get",baseScope)).data.policyRevision:1;
