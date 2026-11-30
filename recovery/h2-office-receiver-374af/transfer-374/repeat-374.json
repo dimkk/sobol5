@@ -1,0 +1,26 @@
+{
+  "check": "raise AssertionError(f\"Installed Office phase {message['fault']} failed ({message['errorType']})\")",
+  "completed": [
+    {
+      "nativeProject": "217fc61a-03e0-4ecd-9c4d-e5506373d0df",
+      "nativeRun": "run:thread:mcp%3A13b5b335-0e2b-4123-8a67-ccaa23452d85:ordinal:1",
+      "nativeThread": "mcp:13b5b335-0e2b-4123-8a67-ccaa23452d85",
+      "phase": "installed-standard-provider",
+      "physicalRequests": 1,
+      "providerModel": "release-witness-provider/release-witness-model",
+      "requestSha256": "dbfa5f9275791cc4942d658dc34ac68a42991d27caf0eb02358f0ac8f12768a5",
+      "responseSha256": "386522b780ec4c61abe8b8ae08d3d5918b24eaf44c9b4d5012fdab8ef48a67ee",
+      "scope": "ordinary-T3-thread",
+      "seed": 4387
+    }
+  ],
+  "disposition": "hold",
+  "errorType": "AssertionError",
+  "file": "office_mcp_scenario.py",
+  "generation": "423074f6713ff62f09e5df7f8ee10029275dd77f6b880b1b2728131c91b21d30",
+  "line": 33,
+  "phase": "receive",
+  "reason": "Installed Office phase open-install-and-create-organization failed (TimeoutError)",
+  "runtimeSha256": "1c824415f2ad1b62d534b61dd01d6c4e6066b6ce734bbe68bad64bcca8fd5431",
+  "schema": "sobol.h2.receiver-counterexample.v1"
+}
