@@ -1,3 +1,4 @@
+import {editOffice,editOperations} from "./officeEdits.ts";
 import {publishNative} from "./officeNativeHistory.ts";
 import {createHash,randomUUID} from "node:crypto";
 import {parseSobolInput,parseSobolOutput,canonicalSobolIntent,sobolOperation,type SobolOperation,type SobolInput} from "@t3tools/contracts/sobol-office";
@@ -8,7 +9,7 @@ import {officeRead,available,type ReadInput} from "./officeRead.ts";
 const schemaVersion="sobol.office-mcp.v1";
 type Expected={policyRevision:number;branchRevision:number;activationGeneration:number};
 type Intent={scope?:Scope;requestId:string;expected:Partial<Expected>&{policyRevision:number};args:unknown};
-type Change={scope:Scope;rev:number;kind:string;id:string;key:string|null;digest:string|null;event:string;phase:"paused"|null;relatedScope?:{branch:string;rev:number;generation:number;subject?:string|null}};
+export type Change={scope:Scope;rev:number;kind:string;id:string;key:string|null;digest:string|null;event:string;phase:"paused"|null;relatedScope?:{branch:string;rev:number;generation:number;subject?:string|null}};
 function errorDetail(f:OfficeFault,current:Expected|null=null){
   return {code:f.code,detail:f.message,retryable:false,current,evidenceRef:null};
 }
@@ -31,6 +32,7 @@ function* bootstrap(actor:Actor,intent:Intent):Program<Change>{
     kind:"organization",id:org,key:org,digest:null,event:"entity.changed",phase:"paused"};
 }
 function* mutate(op:SobolOperation,intent:Intent,g:Graph,scope:Scope):Program<Change>{
+  if(editOperations.has(op))return yield* editOffice(op,intent.args,g,scope);
   const root=keyOf(g,scope.rootId);
   if(op==="scope.pause"){
     const pause=yield* orgProgram({op:"pause",branch:g.branch,root,scope:scope.extent,expected:g.at,request:"control."+randomUUID()});
@@ -54,9 +56,10 @@ function* mutate(op:SobolOperation,intent:Intent,g:Graph,scope:Scope):Program<Ch
       criteriaRef={id:instanceId(g.namespace,criteria),digest:"sha256:"+hash(args.criteria.draft),revision:1};
     }else{
       const prior=g.nodes.get(referenced(args.criteria.ref.id,"criteria"));
-      if(!prior?.text?.startsWith('{"officeV1":')||canonical(JSON.parse(prior.text).officeV1?.criteriaRef??null)!==canonical(args.criteria.ref))
+      const observed=prior?.text?.startsWith('{"officeV1":')?JSON.parse(prior.text).officeV1?.criteriaRef:null;
+      if(!observed||observed.digest!==args.criteria.ref.digest||observed.revision!==args.criteria.ref.revision)
         fail("CRITERIA_CHANGED","Criteria reference has no matching retained version.");
-      criteriaRef=args.criteria.ref;
+      criteriaRef={...args.criteria.ref,id:observed.id};
     }
     const result=yield* authorOfficeDraft(g,{key:order,kind:"order",parent,links:assignee?[{rel:"assigned",to:assignee}]:[],refs:[],
       text:JSON.stringify({officeV1:{title:args.title,description:args.description,priority:args.priority,

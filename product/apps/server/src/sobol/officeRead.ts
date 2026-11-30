@@ -1,9 +1,10 @@
+import {editOperations,metadata} from "./officeEdits.ts";
 import {createHmac,randomBytes,randomUUID,timingSafeEqual} from "node:crypto";
 import {sobolOperations,sobolOperation,type SobolOperation} from "@t3tools/contracts/sobol-office";
 import {historicalOrgGraph,instanceId,type Graph,type OrgRow} from "./orgTime.ts";
 import {authorize,contains,fail,hash,keyOf,OfficeFault,rows,type Actor,type Program,type Scope} from "./officeAuthority.ts";
 
-export const available=new Set<SobolOperation>(["organization.create","workOrder.create","scope.pause",
+export const available=new Set<SobolOperation>([...editOperations,"plan.get","dependencies.list","organization.create","workOrder.create","scope.pause",
   "organization.get","entity.get","operation.get","workOrders.list","branches.list","capabilities.get","events.read"]);
 const epoch=randomUUID(), secret=randomBytes(32);
 type Point={mode:"live"}|{mode:"at";branchId:string;commitSeq:number}|{mode:"time";branchId:string;recordedAt:string};
@@ -40,16 +41,22 @@ function entitySummary(g:Graph,e:Entity,visible:Set<string>){
   const paused=[...g.fences.values()].some(s=>s.scope==="self"?s.root===e.key:contains(g,s.root,e.key));
   return {id:instanceId(g.namespace,e.key),originId:e.origin,kind:e.kind,
     parentId:e.parent&&visible.has(e.parent)?instanceId(g.namespace,e.parent):null,role:f?.role??null,
-    title:f?.title??Array.from(e.text||e.key).slice(0,160).join(""),executionState:paused?"paused":"unknown",
+    title:f?.title??Array.from(e.text||e.key).slice(0,160).join(""),executionState:f?.inactive?"idle":paused?"paused":"unknown",
     stateEvidenceRef:null,modelId:e.model??null,runtimeId:null,nativeSessionId:null,activeWorkOrderId:null};
 }
 function orderSummary(g:Graph,e:Entity,visible:Set<string>){
   const f=authored(e);
   if(!f?.criteriaRef) return null;
   const item=entitySummary(g,e,visible);
-  return {id:item.id,originId:item.originId,title:item.title,assigneeId:f.assigneeId??null,
-    parentWorkOrderId:f.parentWorkOrderId??null,status:item.executionState,priority:f.priority,criteriaRef:f.criteriaRef,
-    planRef:null,resultRefs:[],acceptanceState:"none"};
+  const assigned=e.links.find(l=>l.rel==="assigned"&&!l.external&&visible.has(l.to));
+  const parent=e.parent&&visible.has(e.parent)?g.nodes.get(e.parent):null;
+  const criterion=[...g.nodes.values()].find(c=>c.kind==="criteria" && authored(c)?.criteriaRef?.id===f.criteriaRef.id
+    && authored(c)?.criteriaRef?.digest===f.criteriaRef.digest && authored(c)?.criteriaRef?.revision===f.criteriaRef.revision);
+  const criteriaRef=criterion?{...f.criteriaRef,id:instanceId(g.namespace,criterion.key)}:f.criteriaRef;
+  const plan=[...g.nodes.values()].find(n=>n.parent===e.key && n.kind==="plan" && visible.has(n.key) && authored(n)?.version);
+  return {id:item.id,originId:item.originId,title:item.title,assigneeId:assigned?instanceId(g.namespace,assigned.to):null,
+    parentWorkOrderId:parent?.kind==="order"?instanceId(g.namespace,parent.key):null,status:item.executionState,priority:f.priority,criteriaRef,
+    planRef:plan?{id:instanceId(g.namespace,plan.key),digest:"sha256:"+hash(plan)}:null,resultRefs:[],acceptanceState:"none"};
 }
 export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:OrgRow,live:Graph,policy:number):Program<unknown>{
   const {scope,readPoint,args}=req;
@@ -86,7 +93,7 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
     const entities=selected.filter(e=>args.includeInactive!==false||!authored(e)?.inactive).map(e=>entitySummary(g,e,visible));
     const page=paginate(entities), advisor=branch.advisor?String(branch.advisor):null;
     return {...reply({organizationId:scope.organizationId,advisorId:advisor&&visible.has(advisor)?instanceId(g.namespace,advisor):null,
-      entities:page.items,summary:{active:0,blocked:0,inactive:entities.filter(e=>e.executionState==="paused").length,
+      entities:page.items,summary:{active:0,blocked:0,inactive:entities.filter(e=>e.executionState==="paused"||e.executionState==="idle").length,
       unavailable:entities.filter(e=>e.executionState==="unknown").length}}),page:page.page};
   }
   if(op==="entity.get"){
@@ -95,6 +102,28 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
     return reply({entity:entitySummary(g,e,visible),workOrder:e.kind==="order"?orderSummary(g,e,visible):null,
       metrics:{spent:null,reserved:null,tokens:null,elapsedMs:null,coverage:"unavailable",measuredThroughCommitSeq:cut},
       links:[],checkpointRefs:[]});
+  }
+  if(op==="plan.get"){
+    const order=selected.find(n=>n.kind==="order"&&instanceId(g.namespace,n.key)===args.workOrderId);
+    if(!order)fail("NOT_FOUND","Work order is unavailable.");
+    const plans=[...g.nodes.values()].filter(e=>e.parent===order.key && e.kind==="plan" && visible.has(e.key));
+    const retained=plans.filter(e=>authored(e)?.version).sort((a,b)=>Number(metadata(b).version)-Number(metadata(a).version))[0];
+    if(plans.some(e=>!authored(e)?.version))fail("HISTORY_UNAVAILABLE","The retained native plan has no matching step identity.");
+    return reply({workOrderId:args.workOrderId,planRef:retained?{id:instanceId(g.namespace,retained.key),digest:"sha256:"+hash(retained)}:null,
+      planVersion:retained?metadata(retained).version:null,steps:retained?metadata(retained).steps:[]});
+  }
+  if(op==="dependencies.list"){
+    const relations=["depends_on","blocks","delegates_to","requires_review","communicates_with"];
+    const edges=selected.flatMap(node=>{
+      const fromId=instanceId(g.namespace,node.key);
+      if(args.subjectId!==undefined&&fromId!==args.subjectId)return [];
+      return node.links.filter(l=>relations.includes(l.rel)&&(!Array.isArray(args.relations)||args.relations.includes(l.rel))
+        && (l.external? /^[a-f0-9]{32}$/.test(String(l.external)):visible.has(l.to))).map(l=>({
+          id:"link:"+hash([node.origin,l]),fromId,toId:instanceId(typeof l.external==="string"?l.external:g.namespace,l.to),
+          relation:l.rel,external:!!l.external,sourceBranchId:null,state:"unknown"}));
+    });
+    const p=paginate(edges);
+    return {...reply({items:p.items}),page:p.page};
   }
   if(op==="workOrders.list"){
     const orders=selected.filter(e=>e.kind==="order").map(e=>orderSummary(g,e,visible));

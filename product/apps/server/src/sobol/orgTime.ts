@@ -954,6 +954,18 @@ export function* authorOfficeDraft(graph: Graph, entity: Entity) {
     fail("invalid new office draft");
   return yield* save(graph, parseEntity(entity), false, true);
 }
+// Author-only definitions are recognized by their versioned payload. This
+// path cannot edit native observations, review decisions, model selections,
+// external references, budget entries, leases or effect records.
+export function* writeOfficeDefinition(g:Graph, entity:Entity) {
+  const old=g.nodes.get(entity.key);
+  if(!["organization","matryoshka","order","criteria","plan"].includes(entity.kind)
+    || !entity.text?.startsWith('{"officeV1":') || (old && !old.text?.startsWith('{"officeV1":'))
+    || entity.model!==old?.model || entity.state!==old?.state
+    || canonical(entity.refs)!==canonical(old?.refs??[]) || entity.origin!==old?.origin)
+    fail("unsupported office definition");
+  return yield* save(g,parseEntity(entity),false,true);
+}
 function* snapshotFor(checkpoint: string): Program<Snapshot> {
   const p = yield* point(checkpoint);
   const g = yield* graph(p.branch, p.at),
