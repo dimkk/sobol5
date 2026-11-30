@@ -1,0 +1,40 @@
+{
+  "schema": "sobol.h2.native-export-atomic-window.v1",
+  "candidate": "5737e9ddd0a807805f3f10b715b422e6693dfc0d",
+  "qualificationSource": "11f4c7fe081f1b993542a5b3fa00771142dd7d49",
+  "runtimeSha256": "b4be6186d03d2409c85b90a3d12bfd154ebcc37b6d69342121825a0fc512086e",
+  "generation": "f0b470b21d915982f192b479fc9cec9f6d33eb85fcc91bb7b2b5ccbc91ac4a02",
+  "cases": {
+    "mcp": {
+      "evidence": "mcp.json.gz",
+      "sha256": "328b1c0312526ec7cbfdfbec8cbc27b7d729282c22bfb620dafc85d92491e6c1",
+      "rawSha256": "4aa1b73ffad061a1df71d0de9de5fff154d08d2f101d62245dd9045b07834fc1"
+    },
+    "mcp-controls": {
+      "evidence": "mcp-controls.json.gz",
+      "sha256": "bfca8fbab5c5539d8a9457c53eb5e85de423f159adaafe7c7c46739f0107ba18",
+      "rawSha256": "1397dc3fbe5708d826c2fe724411f83bda850b0e5f01ada4740dc26b3bf53901"
+    },
+    "api": {
+      "evidence": "api.json.gz",
+      "sha256": "3d7385c6f34eac25058a08b812b7047da25eef4949f48eba768c04c2f0a6b351",
+      "rawSha256": "51c94ebd1f3f4d36d6ec039304247080ec2617b466e791fed75be2d17909a242"
+    },
+    "api-controls": {
+      "evidence": "api-controls.json.gz",
+      "sha256": "bfca8fbab5c5539d8a9457c53eb5e85de423f159adaafe7c7c46739f0107ba18",
+      "rawSha256": "1397dc3fbe5708d826c2fe724411f83bda850b0e5f01ada4740dc26b3bf53901"
+    },
+    "office": {
+      "evidence": "office.json.gz",
+      "sha256": "83305205aae02f4ed9644a9fbf6603106e927d97393c32b1e368ae404ef545af",
+      "rawSha256": "3e89718b76c4b8cf3dde989cec2fba7426037ba75057c3f160f3e29a45786a26"
+    },
+    "office-controls": {
+      "evidence": "office-controls.json.gz",
+      "sha256": "bfca8fbab5c5539d8a9457c53eb5e85de423f159adaafe7c7c46739f0107ba18",
+      "rawSha256": "1397dc3fbe5708d826c2fe724411f83bda850b0e5f01ada4740dc26b3bf53901"
+    }
+  },
+  "scope": "Three independent small paused native donors on one kernel. An observer captured the verification client operations: the original S09 response, the actual kernel SIGKILL, the replacement native process becoming ready, then the first independent installation identity read. The same original checkpoint and export receipts, signer and manifest are checked against before-crash inputs. The observer records verifier-issued activity; it does not assert that the kernel or Office performed no background traffic. Full E2E-03 remains open."
+}
