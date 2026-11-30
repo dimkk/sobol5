@@ -15,7 +15,29 @@ from office_mcp_scenario import administrative_token, change_grant, owner_comman
 from rendezvous import owner_rpc, public_rpc
 
 
-def observe_settlement(database, order, activation, until):
+def approve_bounded_command(args, origin, bootstrap, row, command, approved):
+    inspected = public_rpc(args, origin, bootstrap, "orchestration.getThreadProjection", {"threadId":row["thread"]})
+    pending = {r["id"]:r for r in inspected["runtimeRequests"] if r["status"]=="pending"}
+    if not pending:
+        return
+    if len(pending)!=1 or len(approved):
+        raise AssertionError("work order requested an unplanned or repeated native permission")
+    rid, request = next(iter(pending.items()))
+    items = [x for x in inspected["turnItems"] if x["threadId"]==row["thread"] and x["runId"]==row["run"]]
+    event = next((x for x in items if x["type"]=="approval_request" and x["requestId"]==rid), None)
+    turn = next((t for t in inspected["providerTurns"] if event and t["id"]==event["providerTurnId"]), None)
+    if not event or not turn or turn["runAttemptId"]!=row["attempt"] or request["providerTurnId"]!=turn["id"] or event.get("fullAccessOverride"):
+        raise AssertionError("native approval does not identify the exact running producer attempt")
+    command_item = next((x for x in items if x["type"]=="command_execution" and x["input"]==command and (
+        x.get("parentItemId")==event["id"] or event.get("parentItemId")==x["id"])), None)
+    if not command_item and not any(event.get(k)==command for k in ("prompt","reason","title")):
+        raise AssertionError("native approval does not identify the exact bounded fixture command")
+    public_rpc(args, origin, bootstrap, "orchestration.dispatchCommand", {"type":"runtime-request.respond",
+           "commandId":request_id(),"threadId":row["thread"],"requestId":rid,"decision":"accept"})
+    approved.append(rid)
+
+
+def observe_settlement(database, order, activation, until, approval=None):
     query = """
       SELECT j.thread,j.run,j.attempt,j.native_session,j.provider_session,j.model,j.settled,
              c.settlement,r.status AS run_status,t.status AS attempt_status
@@ -26,12 +48,16 @@ def observe_settlement(database, order, activation, until):
       WHERE j.order_id=? AND j.activation=?"""
     with contextlib.closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
         db.row_factory = sqlite3.Row
+        next_approval_check = 0
         while time.monotonic() < until:
             rows = db.execute(query, (order, activation)).fetchall()
             if len(rows) > 1:
                 raise AssertionError("one admitted work order spawned multiple native submissions")
             if rows:
                 row = dict(rows[0])
+                if (approval and row["run_status"]=="running" and row["attempt"] and time.monotonic() >= next_approval_check):
+                    approval(row)
+                    next_approval_check = time.monotonic() + 3
                 if row["run_status"] in {"cancelled", "failed"} or row["attempt_status"] in {"cancelled", "failed"}:
                     raise AssertionError("the canonical T3 work order failed following admission")
                 if row["settled"] and row["settlement"] is not None and row["run_status"] == row["attempt_status"] == "completed":
@@ -252,7 +278,11 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
         raise TimeoutError("native activation receipt never observed the admitted T3 turn")
     if receipt["operationId"] != ack["operationId"] or receipt["phase"] != "running":
         raise AssertionError("activation advanced a different work order or failed to reach dispatch")
-    settled = observe_settlement(database, order, ack["operationId"], stop)
+    approved = []
+    def approval(row):
+        if script and not approved:
+            approve_bounded_command(args,origin,bootstrap,row,"mkdir -p results && cp app.mjs results/app.mjs",approved)
+    settled = observe_settlement(database, order, ack["operationId"], stop, approval)
     if len(script) != 2 or "outcomeSha256" not in script[1]:
         raise AssertionError("physical deterministic build did not observe one tool and its result: " + str(script)[:160])
     if (len(witness.request_digests) != before + 2 or json.loads(settled["settlement"]) != [34, 10]
@@ -273,5 +303,5 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
             "attemptId": settled["attempt"], "nativeSessionId": settled["native_session"],
             "providerSessionId": settled["provider_session"], "modelId": model_id,
             "physicalRequestSha256": witness.request_digests[before:], "inputTokens": 34, "outputTokens": 10,
-            "script":script,"frozenProduct":product,
+            "script":script,"frozenProduct":product,"boundedNativeApprovals":approved,
             "settledMoney": account["spent"], "funding": opening["budgetId"], "operator": "independently-granted-external-MCP", "topology":topology}

@@ -9,6 +9,7 @@ on:
       - 'platform/greenfield/qualification/handoff2/handoff_host.py'
       - 'platform/greenfield/qualification/handoff2/rendezvous.py'
       - 'platform/greenfield/qualification/handoff2/execution_scenario.py'
+      - 'platform/greenfield/qualification/handoff2/provider_mcp_scenario.py'
       - 'platform/greenfield/qualification/handoff2/tally_grader.mjs'
       - 'platform/greenfield/qualification/handoff2/tally_grading.py'
       - 'platform/greenfield/qualification/handoff2/office_browser_profile.mjs'
@@ -32,7 +33,7 @@ jobs:
           directory="$RUNNER_TEMP/pre-h2"
           mkdir -m 700 "$directory"
           mkdir -m 700 "$directory/verifier"
-          for file in installed.py native_mcp.py office_mcp_scenario.py installed_office.mjs handoff_host.py rendezvous.py host_exchange.py start_cutover.sh execution_scenario.py office_browser_profile.mjs; do
+          for file in installed.py native_mcp.py office_mcp_scenario.py installed_office.mjs handoff_host.py rendezvous.py host_exchange.py start_cutover.sh execution_scenario.py provider_mcp_scenario.py office_browser_profile.mjs; do
             gh api -H 'Accept: application/vnd.github.raw+json' \
               "repos/$GITHUB_REPOSITORY/contents/platform/greenfield/qualification/handoff2/$file?ref=$GITHUB_SHA" \
               > "$directory/verifier/$file"

@@ -186,10 +186,29 @@ def run(args):
         observation["controlPlaneProviderRequests"] = provider_count() - physical_before
         if witness:
             from execution_scenario import exercise
+            from provider_mcp_scenario import exercise_bound_provider
             active_mcp = Mcp(origin, mcp.token)
             active_mcp.initialize()
-            observation["fundedNativeWorkOrder"] = exercise(args, origin, secret, session_id, active_mcp, specs,
-                    database, standard, witness, observation["testedScope"])
+            probes = {
+                "fundedNativeWorkOrder": lambda: exercise(args, origin, secret, session_id, active_mcp,
+                        specs, database, standard, witness, observation["testedScope"]),
+                "agentNativeMcp": lambda: exercise_bound_provider(args, origin, secret, database, witness, observation["testedScope"]),
+            }
+            failed = []
+            for phase, probe in probes.items():
+                try:
+                    observation[phase] = probe()
+                    args.verified.append(observation[phase])
+                except Exception as exc:
+                    frame = traceback.extract_tb(exc.__traceback__)[-1]
+                    counterexample = {"phase": phase, "disposition":"hold", "errorType":type(exc).__name__,
+                                      "file":Path(frame.filename).name, "line":frame.lineno}
+                    if isinstance(exc,(AssertionError,TimeoutError,ValueError)):
+                        counterexample["reason"] = str(exc)[:220]
+                    args.verified.append(counterexample)
+                    failed.append(phase)
+            if failed:
+                raise AssertionError("installed native scenarios failed: " + ", ".join(failed))
     return {"schema": "sobol.h2.installed-probe.v1", "runtimeSha256": args.runtime_sha256,
             "generation": args.generation, "nativeToolCount": len(catalog), **observation}
 
