@@ -8,7 +8,7 @@ export type OfficeCaller = {channel:"office"|"mcp";sessionId:string}
   | {channel:"mcp";threadId:string;providerInstanceId:string;providerSessionId:string;nativeSessionId?:string;generation?:number;workOrderId?:string};
 export type Program<T> = Generator<OrgQuery,T,OrgRow[]>;
 export type Scope = {organizationId:string;branchId:string;rootId:string|null;extent:"self"|"subtree"};
-export type Actor = {principal:string;owner:boolean;epoch:number;write:boolean;workOrder?:string};
+export type Actor = {principal:string;owner:boolean;epoch:number;write:boolean;workOrder?:string;finalizationThread?:string};
 export class OfficeFault extends Error {
   readonly code:string;
   constructor(code:string,detail:string){super(detail);this.code=code;}
@@ -16,7 +16,7 @@ export class OfficeFault extends Error {
 export function fail(code:string,detail:string):never{throw new OfficeFault(code,detail);}
 export const hash=(value:unknown)=>createHash("sha256").update(canonical(value)).digest("hex");
 export function* rows(sql:string,...params:(string|number|null)[]):Program<OrgRow[]>{return yield {sql,params};}
-export function* identify(caller:OfficeCaller, forOwnerProvisioning=false):Program<Actor>{
+export function* identify(caller:OfficeCaller, forOwnerProvisioning=false, pendingResume?:string):Program<Actor>{
   if ("sessionId" in caller) {
     const [row]=yield* rows(`SELECT subject,scopes FROM auth_sessions WHERE session_id=?
       AND revoked_at IS NULL AND julianday(expires_at)>julianday('now')`,caller.sessionId);
@@ -27,7 +27,7 @@ export function* identify(caller:OfficeCaller, forOwnerProvisioning=false):Progr
     return {owner,epoch:0,write:owner||scopes.includes("orchestration:operate"),principal:owner?"installation-owner":"session:"+hash(caller.sessionId)};
   }
   if ("registryCredentialId" in caller) {
-    const actor = yield* nativeOfficeActor(caller.threadId,caller.providerInstanceId,caller.registryCredentialId);
+    const actor = yield* nativeOfficeActor(caller.threadId,caller.providerInstanceId,caller.registryCredentialId,false,pendingResume);
     return actor ?? fail("BINDING_STALE","No active managed work order for this T3 credential.");
   }
   if (forOwnerProvisioning) {
@@ -80,6 +80,8 @@ function classForPermission(permission:string):string|null {
   return null;
 }
 export function* boundPermission(actor:Actor,permission:string):Program<void>{
+  if(actor.finalizationThread && permission!=="sobol:acceptance:record")
+    fail("FORBIDDEN","A native review finalizer may only publish its sealed decision.");
   if(!actor.workOrder)return;
   const [table]=yield* rows("SELECT 1 FROM sqlite_schema WHERE name='sobol_control_delegate_bounds'");
   if(!table)return;

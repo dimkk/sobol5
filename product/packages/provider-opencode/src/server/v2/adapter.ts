@@ -4647,6 +4647,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
     ) {
       const mcpSession = yield* mcpSessions.read(turnInput.threadId);
+      const name = yield* mcpServerNameFor(turnInput.threadId);
       if (turnInput.sobolPhysicalGrant) {
         if (!connection.physicalChannel || !mcpSession || mcpSession.threadId !== turnInput.threadId ||
             mcpSession.providerInstanceId !== instanceId) throw new Error("Managed dispatch requires the owned native engine.");
@@ -4657,14 +4658,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             endpoint.username || endpoint.password)
           throw new Error("The native physical admission service must use the same local T3 authority.");
         connection.physicalChannel.bind(sessionId, { ...turnInput.sobolPhysicalGrant,
-          endpoint:endpoint.toString(),model:turnInput.modelSelection.model,turnAttempt:turnInput.attemptId });
+          officeMcpServer:name,endpoint:endpoint.toString(),model:turnInput.modelSelection.model,turnAttempt:turnInput.attemptId });
       } else {
         connection.physicalChannel?.bind(sessionId);
       }
       const protectedOffice = !connection.external &&
         bindOfficeSession(instanceId, input.providerSessionId, turnInput.threadId, sessionId, mcpSession);
       const directory = turnInput.runtimePolicy.cwd ?? host.paths.cwd;
-      const name = yield* mcpServerNameFor(turnInput.threadId);
       // An external server may not reach T3's MCP endpoint, as with 1.x.
       const wanted =
         mcpSession === undefined || connection.external || protectedOffice

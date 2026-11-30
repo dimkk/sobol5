@@ -152,6 +152,7 @@ import Migration0138 from "./Migrations/138_SobolHealthRepair.ts";
 import Migration0150 from "./Migrations/150_SobolManagedReview.ts";
 import Migration0151 from "./Migrations/151_SobolNativePhysical.ts";
 import Migration0152 from "./Migrations/152_SobolPhysicalTariffs.ts";
+import Migration0153 from "./Migrations/153_SobolKeeperContinuations.ts";
 import Migration0139 from "./Migrations/139_SobolOfficeControl.ts";
 import Migration0136 from "./Migrations/136_SobolLocalRepairModel.ts";
 import Migration0134 from "./Migrations/134_SobolScopedLineEdit.ts";
@@ -304,6 +305,7 @@ const migrationEntries = [
   [150, "SobolManagedReview", Migration0150],
   [151, "SobolNativePhysical", Migration0151],
   [152, "SobolPhysicalTariffs", Migration0152],
+  [153, "SobolKeeperContinuations", Migration0153],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

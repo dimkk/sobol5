@@ -1,6 +1,7 @@
 import {requestAcceptance,recordAcceptance} from "./officeAcceptance.ts";
 import {commitTransfer,type TransferProof} from "./officePortable.ts";
 import {recordOfficeDecision} from "./officeAttention.ts";
+import {authorizeResume,type ResumeAuthority} from "./officeKeeperRepair.ts";
 import {type ActivationEvidence,activationReceipt,cancelOfficeActivations,enqueueOfficeActivation} from "./officeActivation.ts";
 import { configureOfficeBranch, type ModelCatalog } from "./officeModels.ts";
 import {delegateOffice} from "./officeDelegation.ts";
@@ -54,12 +55,12 @@ function* bootstrap(actor:Actor,intent:Intent):Program<Change>{
   return {scope:{organizationId:org,branchId:branch,rootId:null,extent:"subtree"},rev:Number(pause.at),
     kind:"organization",id:org,key:org,digest:null,event:"entity.changed",phase:"paused"};
 }
-function* mutate(op:SobolOperation,intent:Intent,g:Graph,scope:Scope,actor:Actor,branch:OrgRow,catalog:ModelCatalog):Program<Change>{
-  if(op==="acceptance.request")return yield* requestAcceptance(g,scope,intent.args as SobolInput<"acceptance.request">["args"]);
+function* mutate(op:SobolOperation,intent:Intent,g:Graph,scope:Scope,actor:Actor,branch:OrgRow,catalog:ModelCatalog,evidence:ActivationEvidence):Program<Change>{
+  if(op==="acceptance.request")return yield* requestAcceptance(g,scope,intent.args as SobolInput<"acceptance.request">["args"],actor);
   if(op==="acceptance.record")return yield* recordAcceptance(actor,g,scope,intent.args as SobolInput<"acceptance.record">["args"]);
   if(op==="branch.configure")return yield* configureOfficeBranch(actor,branch,scope,g,intent.args as SobolInput<"branch.configure">["args"],catalog);
   if(op==="decision.record")return yield* recordOfficeDecision(g,scope,intent.args as SobolInput<"decision.record">["args"]);
-  if(editOperations.has(op))return yield* editOffice(op,intent.args,g,scope);
+  if(editOperations.has(op))return yield* editOffice(op,intent.args,g,scope,evidence);
   const root=keyOf(g,scope.rootId);
   if(op==="scope.pause"){
     yield* cancelOfficeActivations(g,scope);
@@ -126,7 +127,11 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
   if(scope)yield* publishNative(scope.branchId);
   const branch=scope?yield* branchFor(scope):null;
   const g=scope?yield* historicalOrgGraph(scope.branchId):null;
-  if(scope&&branch&&g)yield* authorize(actor,branch,scope,spec.neededPermission,g);
+  let resume:ResumeAuthority|undefined;
+  if(scope&&branch&&g){
+    if(op==="scope.resume")resume=yield* authorizeResume(actor,branch,scope,g);
+    else yield* authorize(actor,branch,scope,spec.neededPermission,g);
+  }
   else if(op!=="organization.create"||!actor.owner)fail("FORBIDDEN","Installation owner is required.");
   if(spec.kind==="query"){
     let out;
@@ -159,9 +164,9 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
     else if (op === "result.transfer") result = yield* transferOfficeResult(actor,parsed as SobolInput<"result.transfer">,g!,verifiedRoots);
     else if (op === "checkpoint.create") result = yield* createOfficePoint(actor,parsed as SobolInput<"checkpoint.create">,branch!,g!,operationId,recordedAt,verifiedRoots);
     else if (op === "branch.fork") result = yield* forkOfficePoint(actor,parsed as SobolInput<"branch.fork">,branch!,g!,operationId,verifiedRoots);
-    else if(op==="scope.resume")result=yield* enqueueOfficeActivation(g!,scope!,intent,actor,operationId,policy,{catalog,workspaceRoot,caller,...evidence});
+    else if(op==="scope.resume")result=yield* enqueueOfficeActivation(g!,scope!,intent,actor,operationId,policy,{catalog,workspaceRoot,caller,...evidence,resume});
     else if (op==="state.export" || op==="state.restore") result=yield* commitTransfer(actor,op,parsed,branch!,g!,operationId,transferProof);
-    else result = yield* mutate(op,intent,g!,scope!,actor,branch!,catalog);
+    else result = yield* mutate(op,intent,g!,scope!,actor,branch!,catalog,evidence);
   }catch(e){
     const known=classified(e);if(!known)throw e;
     yield* rows("ROLLBACK TO office_transition");fault=known;
