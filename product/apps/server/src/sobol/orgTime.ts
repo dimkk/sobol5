@@ -976,15 +976,15 @@ export function officeEntityModel(g: Graph, key: string) {
 
 // A paused organization can receive new drafts without admitting runtime effects.
 // Existing entities, model selection, budgets, leases and fences cannot be edited here.
-export function* authorOfficeDraft(graph: Graph, entity: Entity) {
-  if ((entity.kind !== "order" && entity.kind !== "criteria") || graph.nodes.has(entity.key)
+export function* authorOfficeDraft(g: Graph, entity: Entity) {
+  if ((entity.kind !== "order" && entity.kind !== "criteria") || g.nodes.has(entity.key)
       || !entity.parent || entity.model || entity.state || entity.refs.length || entity.origin
       || entity.links.some(link => link.rel !== "assigned" || link.external
-        || graph.nodes.get(link.to)?.kind !== "matryoshka"))
+        || g.nodes.get(link.to)?.kind !== "matryoshka"))
     fail("invalid new office draft");
-  const saved=yield* save(graph,parseEntity(entity),false,true);
+  const saved=yield* save(g,parseEntity(entity),false,true);
   if(entity.kind!=="order")return saved;
-  const current=yield* historicalOrgGraph(graph.branch,saved.at);
+  const current=yield* graph(g.branch,saved.at);
   const at=yield* recordNativeWorkState(current,entity.key,"pending");
   return {...saved,at};
 }
