@@ -54,6 +54,15 @@
     "assertion": "prior branch revision is rejected"
   },
   {
+    "id": "MUT-06",
+    "source": "officeAuthority.ts",
+    "match": "WHERE principal=? AND branch=? AND epoch=? AND permission=?",
+    "replacement": "WHERE principal=? AND branch=? AND epoch<=? AND permission=?",
+    "testFile": "independent/mutation-controls.test.mjs",
+    "testName": "a new binding cannot use an earlier grant",
+    "assertion": "grant from prior epoch conferred authority"
+  },
+  {
     "id": "MUT-07",
     "source": "officeBudget.ts",
     "match": "a.reserved=calc(a.reserved,hold,1);",
@@ -61,6 +70,33 @@
     "testFile": "officeProgram.test.ts",
     "testName": "owner opening, delegated balances, unknown reservations and lossless settlement",
     "assertion": "physical attempt reserves the exact amount"
+  },
+  {
+    "id": "MUT-08",
+    "source": "orgTime.ts",
+    "match": "    if (op === \"compare\") {",
+    "replacement": "    if (op === \"replay\") {\n      for (const entity of g.nodes.values()) {\n        if (entity.kind === \"effect\" && entity.text) {\n          const observed = JSON.parse(entity.text);\n          if (observed.format === \"sobol.native-tool-effect.v1\") yield* sql(\"SELECT qualification_effect_sink(?)\", observed.operationId);\n        }\n      }\n    }\n    if (op === \"compare\") {",
+    "testFile": "independent/mutation-controls.test.mjs",
+    "testName": "historical replay leaves the external witness unchanged",
+    "assertion": "replay delivered an already recorded external operation"
+  },
+  {
+    "id": "MUT-09",
+    "source": "orgTime.ts",
+    "match": "  if (fenced(g, key))\n    return { tracked: true, allowed: false, branch, key, reason: \"paused\" };",
+    "replacement": "  if ([...g.fences.values()].some(fence => fence.root === key))\n    return { tracked: true, allowed: false, branch, key, reason: \"paused\" };",
+    "testFile": "independent/mutation-controls.test.mjs",
+    "testName": "a new admission sees the ancestor pause after an allowed attempt",
+    "assertion": "final native admission admitted a paused descendant"
+  },
+  {
+    "id": "MUT-10",
+    "source": "officeReviewerIdentity.ts",
+    "match": "contains(g,p.key,r.key)||contains(g,r.key,p.key)",
+    "replacement": "contains(g,producer.key,r.key)||contains(g,r.key,p.key)",
+    "testFile": "independent/mutation-controls.test.mjs",
+    "testName": "a signed reviewer cannot accept work from its producing ancestor",
+    "assertion": "signed reviewer from producing lineage accepted"
   },
   {
     "id": "MUT-11",
