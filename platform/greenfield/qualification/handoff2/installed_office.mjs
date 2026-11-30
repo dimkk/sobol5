@@ -22,6 +22,7 @@ const browser = await chromium.launch({
   executablePath, headless: true,
   args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
 });
+let phase = "browser-owner-pairing";
 try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const { origin, bootstrap } = await receive();
@@ -43,6 +44,7 @@ try {
     return { requestId: fields["Запрос"], operationId: fields["Операция"],
       commitSeq: Number(fields["Фиксация"]), digest: fields["Отпечаток"] };
   }
+  phase = "open-install-and-create-organization";
   await page.goto(origin + "/office");
   await page.getByRole("heading", { name: "Соболь Office", exact: true }).waitFor();
   await page.getByLabel("Название", { exact: true }).fill("Engineering office 4387");
@@ -57,6 +59,7 @@ try {
   const location = new URL(page.url());
   const scope = { organizationId: decodeURIComponent(location.pathname.split("/").pop()),
     branchId: location.searchParams.get("branch"), rootId: null, extent: "subtree" };
+  phase = "webgl-to-table";
   const canvas = page.getByRole("region", { name: "Пространство Claw3D" }).locator("canvas");
   await canvas.waitFor({ state: "visible" });
   await click("Повернуть вправо");
@@ -73,12 +76,14 @@ try {
   await table.waitFor({ state: "visible" });
   send({ scope, created, forcedWebGlLossReachedTable: true });
 
+  phase = "live-table-observes-mcp-write";
   const { orderTitle, orderId, writeSeq } = await receive();
   // Keep the tab untouched. An MCP write must appear through its regular live feed.
   await table.getByRole("button", { name: orderTitle, exact: true }).waitFor();
   assert((await table.innerText()).includes(orderId), "Office row identifies a different order");
   const seq = page.getByTestId("office-commit");
   assert(Number(await seq.innerText()) >= writeSeq, "Office rendered an order ahead of its read point");
+  phase = "fixed-cut-hides-later-order";
   await click("История");
   await page.getByLabel("Номер фиксации", { exact: true }).fill(String(created.commitSeq));
   await click("Открыть срез");
@@ -93,6 +98,7 @@ try {
   await click("Обзор");
   await click("Таблица");
   await table.getByRole("button", { name: orderTitle, exact: true }).waitFor();
+  phase = "office-pause-and-receipt";
   await click("Управление");
   await page.getByLabel("Операция", { exact: true }).selectOption("scope.pause");
   await page.getByLabel("Причина", { exact: true }).fill("Independent pause at the live cut.");
@@ -101,6 +107,9 @@ try {
   const paused = await receipt();
   assert(paused.commitSeq > writeSeq);
   send({ paused, fixedCut: created.commitSeq });
+} catch (error) {
+  send({ fault: phase, errorType: error.name });
+  throw error;
 } finally {
   await browser.close();
   stdin.destroy();
