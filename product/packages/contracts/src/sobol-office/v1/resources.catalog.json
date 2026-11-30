@@ -1,0 +1,165 @@
+{
+  "schemaVersion": "sobol.office-mcp.v1",
+  "status": "PROPOSED",
+  "uriVersion": 1,
+  "uriTemplate": "sobol://v1/{kind}/{descriptor}",
+  "descriptorEncoding": "base64url_no_padding(JCS(ResourceDescriptor)); ID is non-secret and conveys no authority",
+  "families": [
+    {
+      "kind": "state",
+      "uriTemplate": "sobol://v1/state/{descriptor}",
+      "queryOperation": "organization.get",
+      "permission": "sobol:read",
+      "subjectRequired": false,
+      "resourcePayloadSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/ResourcePayload"
+    },
+    {
+      "kind": "entity",
+      "uriTemplate": "sobol://v1/entity/{descriptor}",
+      "queryOperation": "entity.get",
+      "permission": "sobol:read",
+      "subjectRequired": true,
+      "resourcePayloadSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/ResourcePayload"
+    },
+    {
+      "kind": "attention",
+      "uriTemplate": "sobol://v1/attention/{descriptor}",
+      "queryOperation": "attention.list",
+      "permission": "sobol:read",
+      "subjectRequired": false,
+      "resourcePayloadSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/ResourcePayload"
+    },
+    {
+      "kind": "operation",
+      "uriTemplate": "sobol://v1/operation/{descriptor}",
+      "queryOperation": "operation.get",
+      "permission": "sobol:read",
+      "subjectRequired": true,
+      "resourcePayloadSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/ResourcePayload"
+    },
+    {
+      "kind": "checkpoint",
+      "uriTemplate": "sobol://v1/checkpoint/{descriptor}",
+      "queryOperation": "checkpoints.list",
+      "permission": "sobol:history:read",
+      "subjectRequired": true,
+      "resourcePayloadSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/ResourcePayload"
+    },
+    {
+      "kind": "acceptance",
+      "uriTemplate": "sobol://v1/acceptance/{descriptor}",
+      "queryOperation": "acceptance.get",
+      "permission": "sobol:evidence:read",
+      "subjectRequired": true,
+      "resourcePayloadSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/ResourcePayload"
+    },
+    {
+      "kind": "artifact",
+      "uriTemplate": "sobol://v1/artifact/{descriptor}",
+      "queryOperation": "artifact.get",
+      "permission": "sobol:evidence:read",
+      "subjectRequired": true,
+      "resourcePayloadSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/ResourcePayload"
+    }
+  ],
+  "read": {
+    "method": "resources/read",
+    "profile": "Sobol no-interaction; no sampling/elicitation or continuation input responses",
+    "schemaBoundary": "References describe JSON-RPC params/result, not the enclosing jsonrpc/id/method message. Native T3 owns framing and errors.",
+    "domainInputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/ResourceReadInput",
+    "domainOutputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/ResourceReadResult",
+    "decodedTextSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/ResourcePayload",
+    "modern": {
+      "protocol": "2026-07-28",
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/ModernResourceReadInput",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/ModernResourceReadResult"
+    },
+    "legacy": {
+      "protocol": "2025-06-18",
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/LegacyResourceReadInput",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/LegacyResourceReadResult"
+    }
+  },
+  "subscriptions": {
+    "capabilityPolicy": "Advertise only modes actually implemented and authorized for the negotiated native protocol. No claim of GET SSE.",
+    "modern": {
+      "protocol": "2026-07-28",
+      "method": "subscriptions/listen",
+      "transport": "SSE response to POST",
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/ModernSubscriptionsListenInput",
+      "acknowledgementMethod": "notifications/subscriptions/acknowledged",
+      "acknowledgementSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/ModernSubscriptionsAcknowledged",
+      "notificationMethod": "notifications/resources/updated",
+      "notificationSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/ModernResourceUpdatedNotification",
+      "completionSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/ModernSubscriptionsComplete"
+    },
+    "legacy": {
+      "protocol": "2025-06-18",
+      "method": "resources/subscribe",
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/LegacyResourceSubscribeInput",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/LegacyResourceSubscribeResult",
+      "unsubscribeMethod": "resources/unsubscribe",
+      "unsubscribeSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/LegacyResourceUnsubscribeInput",
+      "notificationMethod": "notifications/resources/updated",
+      "notificationSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/LegacyResourceUpdatedNotification"
+    },
+    "exactUriMatching": true,
+    "maximumSubscriptionsPerBinding": 16,
+    "nativeGetSseAvailable": false,
+    "binding": {
+      "trustedFields": [
+        "authorityId",
+        "principalId",
+        "providerBindingId",
+        "activationGeneration",
+        "bindingEpoch",
+        "grantEpoch",
+        "policyRevision"
+      ],
+      "fromModelArguments": false,
+      "recheckOn": [
+        "register",
+        "notify",
+        "read",
+        "resume",
+        "reconnect"
+      ]
+    }
+  },
+  "cursor": {
+    "source": "events.read",
+    "schemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Page",
+    "opaque": true,
+    "boundTo": [
+      "serverEpoch",
+      "bindingEpoch",
+      "grantEpoch",
+      "scope",
+      "readPoint",
+      "filters",
+      "policyRevision",
+      "schemaVersion"
+    ],
+    "watermarkField": "deliveredThroughCommitSeq",
+    "rawNotificationContainsCursor": false
+  },
+  "rules": [
+    "URI descriptor is canonical UTF-8 JSON encoded as unpadded base64url; it contains only kind/scope/readPoint/subjectId.",
+    "URI is a selector, never a bearer credential. Decode and schema-validate it, then authorize current trusted binding on every read.",
+    "Check subject-to-scope membership in the pinned canonical state; a self-authored descriptor cannot expand grants.",
+    "Authorize registration, each notification, each read, each cursor resume and reconnect. Close on binding, generation, grant or policy change.",
+    "Native resource registration and Set.has exact URI routing do not perform Sobol authorization; the Sobol adapter must do it.",
+    "Only live resource descriptors can subscribe. Historical descriptors are immutable reads. No implicit prefix or subresource subscription.",
+    "POST subscriptions/listen has a streaming SSE response on the modern protocol; GET SSE remains unavailable.",
+    "Legacy resources/subscribe accepts uri and optional native _meta, returning an empty result. Notify exact URI; read or events.read after advisory updates.",
+    "The domain ResourceReadInput/Result are not full wire envelopes. Version-specific native params/results are catalogued separately; JSON-RPC framing is owned by existing T3 MCP.",
+    "Modern requests require native _meta protocolVersion/clientCapabilities. Metadata extension fields never confer authority and are excluded from canonical Sobol intents.",
+    "Sobol resources use a no-interaction profile: no inputResponses/requestState or input_required result, no sampling or elicitation. Modern read results retain serverInfo, resultType=complete, ttlMs=0, cacheScope=private.",
+    "Modern subscription IDs may be strings or safe integers. Empty honored notifications means no promised resource delivery, not a granted usable subscription.",
+    "Snapshot and commitSeq are read atomically. Subscribe first, read snapshot, then tail events after the resolved watermark.",
+    "Resource notification is advisory, coalescible and non-authoritative. Lost notifications recover by cursor or resnapshot; no inferred events.",
+    "Resource text contains a ResourcePayload JSON value. Enforce 64 KiB on the entire encoded native response including escaping.",
+    "Artifact payload is metadata only. Evidence bytes use an authorized handler that rechecks the current grant on each request.",
+    "No credentials, arbitrary filesystem paths, SQL or caller principal in URI, arguments or returned payload."
+  ]
+}

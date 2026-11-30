@@ -15,8 +15,7 @@ import audit_trial as x
 class SyntheticDomainProducer(unittest.TestCase):
     def test_one_native_grant_per_action_digest(self):
         # Run the production migration's exact DDL. Its constraint survives a new invocation ID.
-        patch=(x.PACKAGE/"patches/t3/0001-sobol-binding.patch").read_text()
-        migration="\n".join(line[1:] for line in patch.splitlines() if line.startswith("+"))
+        migration=(x.PACKAGE.parents[1]/"product/apps/server/src/persistence/Migrations/121_SobolBinding.ts").read_text()
         statement=migration.split("sql`CREATE TABLE sobol_tool_reservations (",1)[1].split("`",1)[0]
         with sqlite3.connect(":memory:") as db:
             db.execute("CREATE TABLE sobol_tool_reservations ("+statement)

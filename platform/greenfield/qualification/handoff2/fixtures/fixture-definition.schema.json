@@ -1,0 +1,88 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:sobol:fixture:organization:design-v1",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "schemaVersion": {
+      "const": "sobol.deterministic-organization.fixture.v1"
+    },
+    "status": {
+      "const": "DESIGN_ONLY_NOT_RUN"
+    },
+    "fixtureId": {
+      "const": "sobol-office-mcp-organization-v1"
+    },
+    "sourcePins": {
+      "type": "object"
+    },
+    "seed": {
+      "type": "object"
+    },
+    "productBoundary": {
+      "type": "object"
+    },
+    "organization": {
+      "type": "object"
+    },
+    "provider": {
+      "type": "object"
+    },
+    "faultCatalog": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "pricing": {
+      "type": "object"
+    },
+    "clocks": {
+      "type": "object"
+    },
+    "parity": {
+      "type": "object"
+    },
+    "invariants": {
+      "type": "object"
+    },
+    "implementationGates": {
+      "type": "object"
+    },
+    "assets": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "externalEffectWitness": {
+      "type": "object"
+    },
+    "authorityProfiles": {
+      "type": "object"
+    }
+  },
+  "required": [
+    "$schema",
+    "schemaVersion",
+    "status",
+    "fixtureId",
+    "sourcePins",
+    "seed",
+    "productBoundary",
+    "organization",
+    "provider",
+    "faultCatalog",
+    "pricing",
+    "clocks",
+    "parity",
+    "invariants",
+    "implementationGates",
+    "assets",
+    "externalEffectWitness",
+    "authorityProfiles"
+  ],
+  "additionalProperties": false
+}

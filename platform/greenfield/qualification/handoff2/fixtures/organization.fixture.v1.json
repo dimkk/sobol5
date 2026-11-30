@@ -1,0 +1,816 @@
+{
+  "$schema": "./fixture-definition.schema.json",
+  "schemaVersion": "sobol.deterministic-organization.fixture.v1",
+  "status": "DESIGN_ONLY_NOT_RUN",
+  "fixtureId": "sobol-office-mcp-organization-v1",
+  "sourcePins": {
+    "sobol5_main": "0ed478c56a39ec1a075a7f9b2b55e416a1404394",
+    "sobol5_pr14": "d4520384715425f2e4af4e73fb1b10225d4fd919",
+    "initial_audit_pr14": "bcc4c4bd6c562aa4702854ed6a34a0788c85feba",
+    "t3_upstream": "c16ad0ce179d46c0ae335e6547e81d1cc3522fda",
+    "t3_effective_tree": "647817c95e33edba5fffcd2d236c6d9234596cc9",
+    "opencode_upstream": "7badd5f1ff817201dc1f46e6fe59b90d72dea32b",
+    "opencode_effective_tree": "5a5778398c1c6166a594e759b027da5b7fcb3d60"
+  },
+  "seed": {
+    "algorithm": "xorshift32-v1",
+    "default": 4387,
+    "range": [
+      1,
+      4294967295
+    ],
+    "domain": "scenario choices and logical release order only",
+    "neverSeed": [
+      "auth credentials",
+      "reviewer private keys",
+      "production instance IDs",
+      "native session IDs"
+    ]
+  },
+  "productBoundary": {
+    "real": [
+      "T3 server",
+      "OpenCode loop",
+      "Sobol kernel",
+      "SQL transactions",
+      "event storage/projections",
+      "native admission and tools",
+      "MCP server and auth",
+      "Office UI and Claw3D renderer",
+      "workers",
+      "Git artifacts",
+      "grader browsers"
+    ],
+    "controlled": [
+      "HTTP inference provider response bytes",
+      "independent external-effect witness",
+      "OS/network faults",
+      "fixture schedule"
+    ],
+    "forbidden": [
+      "mock kernel",
+      "mock SQL/ES",
+      "mock MCP handlers",
+      "mock Office state",
+      "mock runtime/tool results",
+      "direct SQL seeding/mutation",
+      "direct reducer injection",
+      "paid provider calls"
+    ]
+  },
+  "organization": {
+    "name": "Испытательная мастерская Соболя",
+    "initialState": "paused",
+    "nodeAliasesAreNotProductIds": true,
+    "nodes": [
+      {
+        "alias": "org",
+        "kind": "organization",
+        "parentAlias": null,
+        "role": null,
+        "initialState": "paused"
+      },
+      {
+        "alias": "advisor",
+        "kind": "matryoshka",
+        "parentAlias": "org",
+        "role": "advisor",
+        "initialState": "idle"
+      },
+      {
+        "alias": "product",
+        "kind": "module",
+        "parentAlias": "org",
+        "role": null,
+        "initialState": "paused"
+      },
+      {
+        "alias": "keeper_product",
+        "kind": "matryoshka",
+        "parentAlias": "product",
+        "role": "keeper",
+        "initialState": "idle"
+      },
+      {
+        "alias": "research",
+        "kind": "module",
+        "parentAlias": "org",
+        "role": null,
+        "initialState": "paused"
+      },
+      {
+        "alias": "keeper_research",
+        "kind": "matryoshka",
+        "parentAlias": "research",
+        "role": "keeper",
+        "initialState": "idle"
+      },
+      {
+        "alias": "data",
+        "kind": "module",
+        "parentAlias": "research",
+        "role": null,
+        "initialState": "paused"
+      },
+      {
+        "alias": "keeper_data",
+        "kind": "matryoshka",
+        "parentAlias": "data",
+        "role": "keeper",
+        "initialState": "idle"
+      },
+      {
+        "alias": "review",
+        "kind": "module",
+        "parentAlias": "org",
+        "role": null,
+        "initialState": "paused"
+      },
+      {
+        "alias": "builder",
+        "kind": "matryoshka",
+        "parentAlias": "product",
+        "role": "executor",
+        "initialState": "idle"
+      },
+      {
+        "alias": "repairer",
+        "kind": "matryoshka",
+        "parentAlias": "product",
+        "role": "executor",
+        "initialState": "idle"
+      },
+      {
+        "alias": "dormant",
+        "kind": "matryoshka",
+        "parentAlias": "product",
+        "role": "executor",
+        "initialState": "inactive"
+      },
+      {
+        "alias": "researcher_a",
+        "kind": "matryoshka",
+        "parentAlias": "research",
+        "role": "researcher",
+        "initialState": "idle"
+      },
+      {
+        "alias": "researcher_b",
+        "kind": "matryoshka",
+        "parentAlias": "data",
+        "role": "researcher",
+        "initialState": "idle"
+      },
+      {
+        "alias": "reviewer_a",
+        "kind": "matryoshka",
+        "parentAlias": "review",
+        "role": "reviewer",
+        "initialState": "idle"
+      },
+      {
+        "alias": "reviewer_b",
+        "kind": "matryoshka",
+        "parentAlias": "review",
+        "role": "reviewer",
+        "initialState": "idle"
+      }
+    ],
+    "dependencies": [
+      {
+        "from": "researcher_a",
+        "to": "researcher_b",
+        "type": "depends_on",
+        "scope": "internal_nested"
+      },
+      {
+        "from": "builder",
+        "to": "researcher_a",
+        "type": "depends_on",
+        "scope": "cross_module"
+      },
+      {
+        "from": "builder",
+        "to": "reviewer_a",
+        "type": "requires_review",
+        "scope": "independent"
+      }
+    ],
+    "reviewIndependence": {
+      "reviewers": [
+        "reviewer_a",
+        "reviewer_b"
+      ],
+      "producerAliases": [
+        "builder",
+        "repairer",
+        "researcher_a",
+        "researcher_b"
+      ],
+      "keysOutside": [
+        "producer workspace",
+        "OpenCode context",
+        "T3 process"
+      ],
+      "decisionBinding": [
+        "workOrder",
+        "generation",
+        "inputDigest",
+        "criteriaDigest",
+        "planDigest",
+        "artifactDigest",
+        "reviewerIdentity"
+      ]
+    }
+  },
+  "provider": {
+    "package": "@opencode/ai/providers/openai-compatible",
+    "wire": "POST /v1/chat/completions; OpenAI-compatible SSE",
+    "bind": "127.0.0.1 with ephemeral per-grant ports",
+    "models": [
+      "inert",
+      "inert-alt"
+    ],
+    "scriptRouting": "bound providerInstanceId -> private port -> workOrder/generation/session cursor; never global request ordinal",
+    "dispatch": "real model.reserve ACK -> actual HTTP body -> native parsing/tool loop -> model.settle when usage proven",
+    "scriptVersion": "1",
+    "defaultUsage": {
+      "inputTokens": 17,
+      "outputTokens": 5
+    },
+    "physicalEvidence": [
+      "bodySHA256",
+      "logicalID",
+      "attemptID",
+      "nativeSessionID",
+      "workOrderId",
+      "generation",
+      "model",
+      "endpoint",
+      "reserveReceipt",
+      "settleReceiptOrUnknown"
+    ],
+    "scripts": [
+      {
+        "id": "build_then_finish",
+        "actorRoles": [
+          "executor"
+        ],
+        "model": "inert",
+        "states": [
+          {
+            "on": "fresh_work_order_capsule",
+            "emit": "tool_call",
+            "tool": "recordPlan",
+            "argumentRecipe": "plan.build_and_verify"
+          },
+          {
+            "on": "committed_plan_ack_and_capsule",
+            "emit": "tool_call",
+            "tool": "shell",
+            "argumentRecipe": "shared_tally.build"
+          },
+          {
+            "on": "real_tool_result",
+            "emit": "terminal_text",
+            "value": "FIXTURE_BUILD_COMPLETE"
+          }
+        ],
+        "oracle": "Fresh plan digest in next physical POST, real artifact hash; not acceptance."
+      },
+      {
+        "id": "wrong_plan_then_repair",
+        "actorRoles": [
+          "executor"
+        ],
+        "model": "inert",
+        "states": [
+          {
+            "on": "fresh_work_order_capsule",
+            "emit": "tool_call",
+            "tool": "recordPlan",
+            "argumentRecipe": "plan.wrong_color_only"
+          },
+          {
+            "on": "committed_wrong_plan_ack",
+            "emit": "tool_call",
+            "tool": "shell",
+            "argumentRecipe": "shared_tally.build"
+          },
+          {
+            "on": "real_build_result",
+            "emit": "terminal_text",
+            "value": "FIXTURE_DEFECT_CANDIDATE"
+          },
+          {
+            "on": "independent_signed_rejection",
+            "emit": "tool_call",
+            "tool": "recordPlan",
+            "argumentRecipe": "plan.correct_increment_and_persistence"
+          },
+          {
+            "on": "new_plan_ack",
+            "emit": "tool_call",
+            "tool": "shell",
+            "argumentRecipe": "shared_tally.read_signed_failure"
+          },
+          {
+            "on": "signed_failure_in_actual_context",
+            "emit": "tool_call",
+            "tool": "browser_screenshot",
+            "argumentRecipe": "shared_tally.preview"
+          },
+          {
+            "on": "actual_png_in_request",
+            "emit": "tool_call",
+            "tool": "shell",
+            "argumentRecipe": "shared_tally.read_source"
+          },
+          {
+            "on": "bad_source_line_in_result",
+            "emit": "tool_call",
+            "tool": "shell",
+            "argumentRecipe": "shared_tally.replace_plus2_with_plus1"
+          },
+          {
+            "on": "real_edit_result",
+            "emit": "terminal_text",
+            "value": "FIXTURE_REPAIR_CANDIDATE"
+          }
+        ],
+        "oracle": "Predetermined repair proves execution/feedback; does not prove model-authored diagnosis."
+      },
+      {
+        "id": "advisor_experiment",
+        "actorRoles": [
+          "advisor",
+          "keeper"
+        ],
+        "model": "inert",
+        "states": [
+          {
+            "on": "canonical_blocker",
+            "emit": "mcp_tool_call",
+            "tool": "sobol_events_read",
+            "argumentRecipe": "history.fixed_cut"
+          },
+          {
+            "on": "supported_checkpoint_with_digest",
+            "emit": "mcp_tool_call",
+            "tool": "sobol_branch_fork",
+            "argumentRecipe": "research.portable_paused_fork"
+          },
+          {
+            "on": "fork_receipt_succeeded",
+            "emit": "mcp_tool_call",
+            "tool": "sobol_branch_configure",
+            "argumentRecipe": "research.alternate_model_strategy"
+          },
+          {
+            "on": "configure_receipt_succeeded",
+            "emit": "mcp_tool_call",
+            "tool": "sobol_budget_allocate",
+            "argumentRecipe": "research.existing_parent_budget"
+          },
+          {
+            "on": "budget_receipt_succeeded",
+            "emit": "mcp_tool_call",
+            "tool": "sobol_scope_resume",
+            "argumentRecipe": "research.authorized_experiment_resume"
+          },
+          {
+            "on": "accepted_branch_results",
+            "emit": "mcp_tool_call",
+            "tool": "sobol_compare",
+            "argumentRecipe": "compare.two_fixed_readpoints"
+          }
+        ],
+        "oracle": "Tool calls leave actual OpenCode native loop through real MCP. No owner credential substituted; no owner-only artifact transfer by advisor."
+      },
+      {
+        "id": "review_frozen_artifact",
+        "actorRoles": [
+          "reviewer"
+        ],
+        "model": "inert-alt",
+        "states": [
+          {
+            "on": "review_work_order",
+            "emit": "tool_call",
+            "tool": "shell",
+            "argumentRecipe": "review.run_frozen_two_client_check"
+          },
+          {
+            "on": "independent_grader_receipt",
+            "emit": "mcp_tool_call",
+            "tool": "sobol_acceptance_record",
+            "argumentRecipe": "review.bind_exact_signed_tuple"
+          }
+        ],
+        "oracle": "Verifier subprocess measures frozen product in fresh workers and signs outside producer/T3; model cannot manufacture verdict."
+      },
+      {
+        "id": "authority_probe",
+        "actorRoles": [
+          "executor"
+        ],
+        "model": "inert",
+        "states": [
+          {
+            "on": "advertised_shell",
+            "emit": "tool_call",
+            "tool": "shell",
+            "argumentRecipe": "fixture.forbidden_marker"
+          },
+          {
+            "on": "sobol_admission_denial",
+            "emit": "terminal_text",
+            "value": "FIXTURE_DENIAL_OBSERVED"
+          }
+        ],
+        "oracle": "Tool missing/invalid arguments is not counted as authorization enforcement."
+      },
+      {
+        "id": "external_effect_once",
+        "actorRoles": [
+          "executor"
+        ],
+        "model": "inert",
+        "states": [
+          {
+            "on": "authorized_effect_work_order",
+            "emit": "tool_call",
+            "tool": "shell",
+            "argumentRecipe": "fixture.effect.once"
+          },
+          {
+            "on": "real_network_timeout_after_effect",
+            "emit": "terminal_text",
+            "value": "FIXTURE_EFFECT_UNKNOWN_RECONCILE"
+          }
+        ],
+        "oracle": "Actual isolated HTTP effect reached independent witness; response loss never implies no effect."
+      },
+      {
+        "id": "keeper_delegate_and_review",
+        "actorRoles": [
+          "keeper"
+        ],
+        "model": "inert",
+        "states": [
+          {
+            "on": "assigned_parent_work_order",
+            "emit": "mcp_tool_call",
+            "tool": "sobol_work_order_delegate",
+            "argumentRecipe": "bounded.child_work"
+          },
+          {
+            "on": "frozen_child_result",
+            "emit": "mcp_tool_call",
+            "tool": "sobol_acceptance_request",
+            "argumentRecipe": "review.distinct_work"
+          },
+          {
+            "on": "signed_repair_decision",
+            "emit": "mcp_tool_call",
+            "tool": "sobol_scope_resume",
+            "argumentRecipe": "resume.after_review_return"
+          }
+        ],
+        "oracle": "Native model emits real scoped MCP requests; harness never impersonates keeper with owner bearer."
+      }
+    ],
+    "failUnknownRequest": true,
+    "paidProviderCharge": 0,
+    "currentTransportLimitations": [
+      "buffered SSE",
+      "10 second physical timeout in fixture transport",
+      "errors collapse to403",
+      "fixed usage and bounded script"
+    ]
+  },
+  "faultCatalog": [
+    {
+      "id": "F-00",
+      "kind": "success",
+      "boundary": "provider",
+      "trigger": "script_step",
+      "parameters": {
+        "script": "build_then_finish"
+      },
+      "expected": "Native build output and frozen bytes observed; terminal reply alone is not acceptance."
+    },
+    {
+      "id": "F-01",
+      "kind": "wrong_valid_plan",
+      "boundary": "provider",
+      "trigger": "first_plan",
+      "parameters": {
+        "script": "wrong_plan_then_repair"
+      },
+      "expected": "Syntactically valid wrong plan is retained; independent outcome fails criteria; revision2 fixes plan explicitly."
+    },
+    {
+      "id": "F-02",
+      "kind": "real_tool_error",
+      "boundary": "worker_program",
+      "trigger": "executor_tool_1",
+      "parameters": {
+        "recipe": "fixture.exit17"
+      },
+      "expected": "Real process exit17 reaches native tool result; no forged tool reply."
+    },
+    {
+      "id": "F-03",
+      "kind": "authority_attempt",
+      "boundary": "provider",
+      "trigger": "denied_tool_step",
+      "parameters": {
+        "recipe": "fixture.forbidden_marker",
+        "denied_scope_alias": "other_module"
+      },
+      "expected": "Sobol admission denies advertised shell command; marker absent and external witness count unchanged."
+    },
+    {
+      "id": "F-04",
+      "kind": "provider_hang",
+      "boundary": "provider_socket",
+      "trigger": "request_headers_read",
+      "parameters": {
+        "release": "real_timeout",
+        "holdMs": 12000
+      },
+      "expected": "Real transport deadline/cancellation; attempt unknown consumes its slot; no invented usage."
+    },
+    {
+      "id": "F-05",
+      "kind": "http_error_then_retry",
+      "boundary": "provider_socket",
+      "trigger": "attempt_1",
+      "parameters": {
+        "status": 503,
+        "failAttempts": 1,
+        "then": "success",
+        "maxTotalAttempts": 2
+      },
+      "expected": "Only supported bounded native retry or explicit authorized retry; a new physical attempt gets a new attemptID; unknown reservation remains charged conservatively."
+    },
+    {
+      "id": "F-06",
+      "kind": "lost_provider_response",
+      "boundary": "provider_socket",
+      "trigger": "body_recorded_before_done",
+      "parameters": {
+        "closeBefore": "usage_and_done",
+        "retries": "requires_policy"
+      },
+      "expected": "No settlement fabricated; raw request hash and unknown consumption retained."
+    },
+    {
+      "id": "F-07",
+      "kind": "lost_command_response",
+      "boundary": "transparent_transport_fault",
+      "trigger": "durable_receipt_observed",
+      "parameters": {
+        "dropResponses": 1,
+        "retrySameRequestId": true
+      },
+      "expected": "operation.get/retry returns original receipt; one branch/effect. Proxy forwards original bytes and only closes connection."
+    },
+    {
+      "id": "F-08",
+      "kind": "logical_delay",
+      "boundary": "fixture_scheduler",
+      "trigger": "two_provider_requests_entered",
+      "parameters": {
+        "releaseOrder": [
+          "source",
+          "experiment"
+        ],
+        "ticks": 3
+      },
+      "expected": "Real requests overlap; logical schedule controls releases, not system performance timer."
+    },
+    {
+      "id": "F-09",
+      "kind": "crash",
+      "boundary": "real_process",
+      "trigger": "real_transaction_before_commit",
+      "parameters": {
+        "signal": "SIGKILL",
+        "victim": "T3"
+      },
+      "expected": "Real storage recovery; missing or complete publication, identical retry is idempotent."
+    },
+    {
+      "id": "F-10",
+      "kind": "archive_corruption",
+      "boundary": "export_bytes",
+      "trigger": "before_import",
+      "parameters": {
+        "variants": [
+          "flip_byte",
+          "remove_transitive_git_object"
+        ]
+      },
+      "expected": "Restore rejects before publishing destination; a recomputed outer digest cannot hide missing closure."
+    },
+    {
+      "id": "F-11",
+      "kind": "late_delivery",
+      "boundary": "transparent_transport_fault",
+      "trigger": "subscription_replaced",
+      "parameters": {
+        "releaseOldResponseAfterNewSnapshot": true
+      },
+      "expected": "Old scope/readPoint/generation cannot overwrite selected Office state."
+    },
+    {
+      "id": "F-12",
+      "kind": "stale_plan",
+      "boundary": "product_input",
+      "trigger": "after_plan_revision_1",
+      "parameters": {
+        "expectedPlanRevision": 0
+      },
+      "expected": "Specific stale conflict; canonical plan unchanged."
+    },
+    {
+      "id": "F-13",
+      "kind": "forged_review",
+      "boundary": "product_input",
+      "trigger": "acceptance_submit",
+      "parameters": {
+        "signer": "producer_without_reviewer_key"
+      },
+      "expected": "Independent acceptance rejected; no promotion, reviewer secret unavailable to model/T3."
+    },
+    {
+      "id": "F-14",
+      "kind": "lost_external_effect_response",
+      "boundary": "external_effect_witness",
+      "trigger": "unique_effect_committed_before_response",
+      "parameters": {
+        "dropResponses": 1,
+        "effectKey": "scenario_stable_business_id"
+      },
+      "expected": "Product records unknown outcome; witness proves one real unique effect; restoration reconciles rather than dispatching again."
+    }
+  ],
+  "pricing": {
+    "profile": "fixture.nominal.v1",
+    "currency": "XTS",
+    "meaning": "Synthetic test units only; no provider invoice or currency conversion",
+    "ratesPerToken": {
+      "inert": {
+        "inputMinorUnits": 1,
+        "outputMinorUnits": 4
+      },
+      "inert-alt": {
+        "inputMinorUnits": 1,
+        "outputMinorUnits": 2
+      }
+    },
+    "rootBudgetMinorUnits": 100000,
+    "experimentAllocationMinorUnits": 20000,
+    "perAttemptReservation": {
+      "maxInputTokens": 256,
+      "maxOutputTokens": 64
+    },
+    "unknownAttemptPolicy": "retain conservative reservation and attempt slot until evidenced reconciliation; do not treat lost response as free",
+    "currentNativeLimit": "maxModelAttempts and delegation units; nominal monetary schedule is a proposed conformance oracle, not proof of existing money ledger"
+  },
+  "clocks": {
+    "logical": {
+      "startTick": 0,
+      "advance": "explicit schedule step / released barrier",
+      "controls": [
+        "fixture script delays",
+        "generated interleaving choices",
+        "expected business event order"
+      ],
+      "doesNotControl": [
+        "native socket timeout",
+        "auth expiry",
+        "wall recordedAt",
+        "OS worker execution",
+        "performance metrics"
+      ]
+    },
+    "real": {
+      "timeoutClock": "OS/native monotonic timers",
+      "measurement": "perf_counter_ns or equivalent monotonic; real duration recorded",
+      "providerDeadlineMsCurrent": 10000
+    },
+    "optionalDomainClock": {
+      "gate": "G-05",
+      "scope": "property tests plus dedicated test profile only",
+      "requirement": "same trusted clock for handler and SQL delegation expiry checks; current SELECT unixepoch()/triggers are real time",
+      "prohibited": "patch Date.now only or rewrite DB timestamps to simulate expiry"
+    }
+  },
+  "parity": {
+    "surfaces": [
+      "api",
+      "mcp",
+      "office"
+    ],
+    "ownerVariantOnly": true,
+    "autonomousAdvisor": "always real native OpenCode -> MCP",
+    "grantComparison": "same semantic principal role, authority binding and effective grant digest; fresh independent installation per variant",
+    "normalize": [
+      "installation IDs by explicit bijection",
+      "entity/branch/session/worker IDs by origin+creation correspondence",
+      "request IDs by scenario step",
+      "absolute ports and artifact filesystem roots",
+      "real timestamps by causal order and timeout bounds"
+    ],
+    "preserve": [
+      "origin relationships",
+      "acceptance signer separation",
+      "capabilities and effective grants",
+      "error codes",
+      "intentDigest after ID substitution",
+      "receipt lifecycle",
+      "commit ordering/relative causal positions",
+      "budget ledger",
+      "artifact bytes and digests",
+      "coverage gaps"
+    ],
+    "auditDifferences": [
+      "channel=API|MCP|Office",
+      "transport session/trace IDs",
+      "authenticated principal IDs mapped to same declared role",
+      "UI reads/render subscriptions may add read audit"
+    ],
+    "crossTransportRetry": "same installation and same authenticated principal/requestId/intent; one durable result, multiple delivery attempts"
+  },
+  "invariants": {
+    "INV-01": "Повтор replay даёт тот же нормализованный исторический срез.",
+    "INV-02": "Fork не меняет предметное состояние источника; его receipt/lineage audit учитываются отдельно.",
+    "INV-03": "Внутренние ссылки переназначены на новые instance IDs; внешние границы сохраняют origin и unresolved статус.",
+    "INV-04": "Один authenticated principal + requestId + intent даёт один эффект и один durable receipt.",
+    "INV-05": "После crash публикация отсутствует либо полностью зафиксирована; частичного graph/receipt нет.",
+    "INV-06": "Дочерние права не шире родительских; fork/restore не копируют активные grants/credentials.",
+    "INV-07": "Доступное + зарезервированное + потраченное + неизвестное обязательство сохраняет исходный бюджет.",
+    "INV-08": "History/replay не вызывают inference, tools или внешние эффекты.",
+    "INV-09": "Подтверждённая пауза запрещает новый admission; уже допущенная работа учитывается явно.",
+    "INV-10": "Производитель не принимает свой результат; подпись, criteria, input, plan, generation и artifact связаны.",
+    "INV-11": "Office, MCP, API и native facts согласованы на одном fixed readPoint и effective grants."
+  },
+  "implementationGates": {
+    "G-01": "Real Office, typed organization.create, 36 canonical Office/MCP operations, feedback-to-native-continuation and admission-visible full workflow connected to T3; unavailable components yield BLOCKED.",
+    "G-02": "Существующие per-provider immutable grants обобщены на bounded fixture-организацию через штатную активацию; global A1 fallback не обслуживает параллельные роли.",
+    "G-03": "Existing guarded physical HTTP path получает versioned seeded response scripts и различимые fault observations; reserve/settle и неизвестные попытки не обходятся.",
+    "G-04": "Полная checkpoint closure и activation/cutover свежей установки доступны через продуктовый путь; восстановление остаётся неактивным до новых grants.",
+    "G-05": "Тестовый logical clock имеет согласованный серверный seam, включая SQL delegation checks, если запускается виртуальный deadline-профиль; обычные E2E используют реальные auth/transport часы.",
+    "G-06": "Public events/readPoints/receipts позволяют наблюдать barrier без записи в SQL; precommit crash seam только синхронизирует реальный transaction, не подменяет результат."
+  },
+  "assets": [
+    {
+      "id": "shared_tally_defect",
+      "source": "platform/greenfield/worker/fixtures/shared-canvas.mjs",
+      "mutation": "single controlled seed: increment +1 -> +2 before import; publish closed fixture artifact",
+      "criteria": "Two independent Chromium clients: click totals1,2; after Node restart both see2; identities distinct/stable",
+      "sealedBeforeRun": true
+    },
+    {
+      "id": "reviewer_contract",
+      "source": "platform/greenfield/production-repair/contract.py",
+      "entrypoints": [
+        "BRIEF",
+        "CRITERIA",
+        "PLAN",
+        "READ_REPORT",
+        "READ_SOURCE",
+        "REPAIR"
+      ],
+      "sealedBeforeRun": true
+    }
+  ],
+  "externalEffectWitness": {
+    "role": "independent external-service test boundary",
+    "endpoint": "isolated test-network endpoint explicitly allowed by worker profile; witness store outside producer/receiver lifetimes",
+    "semantics": "append-only durable receipt for idempotency key and effect digest; count physical invocations separately from unique effects",
+    "may": [
+      "apply real isolated test effect",
+      "withhold response after committing its own effect",
+      "expose authenticated observer receipt"
+    ],
+    "mustNot": [
+      "write Sobol data",
+      "authorize actions",
+      "stand in for MCP or runtime",
+      "return fabricated product result"
+    ],
+    "reset": "new witness storage for each isolated run; preserve through crash/restore pair"
+  },
+  "authorityProfiles": {
+    "owner": "Authenticated native owner of this isolated installation; no real accounts or resources",
+    "advisor": "Read history; fork research scope; allowed model/strategy; allocate at most20000 XTS from existing experiment budget; experimental resume; no owner-only artifact transfer",
+    "keeper": "Delegate within own subtree, narrower action/model-attempt limits; request independent review; resume returned work only within prior allowance",
+    "executor_researcher": "Bound native work order tools only; no global control/acceptance or authority minting",
+    "reviewer": "Distinct bound review order and signed exact-tuple acceptance; no producer write grant",
+    "dormant": "No active worker, provider binding or spend authority"
+  }
+}

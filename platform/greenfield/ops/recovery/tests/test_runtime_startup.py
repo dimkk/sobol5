@@ -1,4 +1,6 @@
 import io
+import json
+import tempfile
 import sys
 from pathlib import Path
 import unittest
@@ -33,3 +35,21 @@ class Startup(unittest.TestCase):
             with self.assertRaises(ValueError):
                 h.drill(Path("/unused"))
             self.assertEqual(fresh.call_count,1)
+
+    def test_product_serve_preserves_native_provider_configuration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, state = Path(tmp) / "generation", Path(tmp) / "service"
+            home, _, env = h.config(root, state, engineering=False)
+            self.assertNotIn("OPENCODE_CONFIG_CONTENT", env)
+            self.assertNotIn("OPENCODE_DISABLE_MODELS_FETCH", env)
+            settings = home / "userdata" / "settings.json"
+            adjusted = json.loads(settings.read_bytes())
+            adjusted["providerInstances"]["user-driver"] = {
+                "driver": "opencode", "enabled": True, "config": {"serverUrl": "http://127.0.0.1:5555"},
+            }
+            content = json.dumps(adjusted).encode()
+            settings.write_bytes(content)
+            h.config(root, state, engineering=False)
+            self.assertEqual(settings.read_bytes(), content)
+            _, _, engineering = h.config(root, Path(tmp) / "qualification")
+            self.assertEqual(json.loads(engineering["OPENCODE_CONFIG_CONTENT"])["policies"][0]["effect"], "deny")

@@ -1,0 +1,112 @@
+{
+  "$schema": "./generated-campaign.schema.json",
+  "schemaVersion": "sobol.fixture.generated.v1",
+  "status": "DESIGN_ONLY_NOT_RUN",
+  "campaignId": "GEN-ORG-01",
+  "fixtureRef": "organization.fixture.v1.json",
+  "generator": {
+    "algorithm": "xorshift32-v1",
+    "seedSet": [
+      4387,
+      8017,
+      9001,
+      4294967295
+    ],
+    "sequencesPerSeed": 32,
+    "maxCommands": 40,
+    "maxProviderAttemptsPerOrder": 24,
+    "maxNodes": 32,
+    "maxConcurrentNativeTurns": 4,
+    "choiceOrder": "stable sorted eligible operations, index=nextUint32()%count",
+    "stateModel": "small immutable semantic oracle, never product replacement or write source",
+    "operations": [
+      "workOrder.create",
+      "workOrder.delegate",
+      "plan.set",
+      "scope.pause",
+      "scope.resume",
+      "checkpoint.create",
+      "branch.fork",
+      "branch.configure",
+      "budget.allocate",
+      "acceptance.request",
+      "acceptance.record",
+      "result.transfer",
+      "state.export",
+      "state.restore"
+    ],
+    "preconditions": "generate permitted commands and explicit negative variants; record the intended rejection reason",
+    "faults": [
+      "F-01",
+      "F-02",
+      "F-03",
+      "F-04",
+      "F-05",
+      "F-06",
+      "F-07",
+      "F-08",
+      "F-09",
+      "F-10",
+      "F-11",
+      "F-12",
+      "F-13",
+      "F-14"
+    ]
+  },
+  "clocks": {
+    "default": "fixture logical schedule plus real transport/SQL/auth time",
+    "optionalDeadlineCampaign": "G-05 required; otherwise BLOCKED, not fake timer PASS"
+  },
+  "oracles": [
+    "INV-01",
+    "INV-02",
+    "INV-03",
+    "INV-04",
+    "INV-05",
+    "INV-06",
+    "INV-07",
+    "INV-08",
+    "INV-09",
+    "INV-10",
+    "INV-11"
+  ],
+  "shrinking": {
+    "order": [
+      "remove independent suffix",
+      "remove causally independent step",
+      "shrink unrelated subtrees",
+      "reduce parallel participants preserving race pair",
+      "reduce payload and fault count",
+      "minimize logical delays without changing real-time failure class"
+    ],
+    "preserve": [
+      "same invariant and error signature",
+      "setup dependencies",
+      "authenticated grant preconditions",
+      "at least two roles for independence",
+      "source/copy origin relationship",
+      "two distinct hosts for E2E-03",
+      "same real integration boundaries"
+    ],
+    "replay": "fresh installation each attempt; raw receipts retained; normalized digest comparison; never edit production DB to shorten sequence",
+    "limit": {
+      "maxCandidates": 200,
+      "realTimeBudgetSeconds": 900
+    },
+    "output": [
+      "original-seed",
+      "generator-version",
+      "full-expanded-sequence",
+      "minimal-replay-sequence",
+      "schedule-and-fault-barriers",
+      "source-effective-tree-hashes",
+      "normalized-identity-bijection",
+      "canonical-receipts-and-fixed-projections",
+      "provider-and-worker-wire-hashes",
+      "witness-observations",
+      "failure-signature",
+      "screen-or-video-evidence",
+      "real-monotonic-timings"
+    ]
+  }
+}

@@ -1,0 +1,43 @@
+name: Native Office renderer
+on:
+  push:
+    branches: [work/h2-native-office, work/h2-product-integration]
+  pull_request:
+    paths:
+      - product/apps/web/src/office/**
+      - product/apps/web/src/routes/office*
+      - product/packages/contracts/src/sobol-office/**
+      - .github/workflows/office-ui.yml
+permissions:
+  contents: read
+jobs:
+  projection-and-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          submodules: false
+      - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
+        with:
+          node-version: '26.13.1'
+      - name: Install the pinned pnpm and web workspace
+        working-directory: product
+        run: |
+          npm install --global pnpm@12.14.0
+          pnpm --filter '@t3tools/web...' install --frozen-lockfile --reporter=append-only
+      - name: Install Chromium
+        working-directory: product
+        run: pnpm --filter @t3tools/web exec playwright install --with-deps chromium
+      - name: Exercise Office projection and real WebGL
+        working-directory: product
+        run: pnpm --filter @t3tools/web exec vp test run src/office/model.test.ts src/office/read.test.ts src/office/watch.test.ts src/office/Space.browser.test.tsx src/office/Action.browser.test.tsx src/office/Compare.browser.test.tsx
+      - name: Build the native T3 web workspace
+        working-directory: product
+        run: |
+          pnpm --filter @t3tools/web build
+          git diff --exit-code -- apps/web/src/routeTree.gen.ts
+      - name: Typecheck the production web workspace
+        working-directory: product
+        run: pnpm --filter @t3tools/web exec effect-tsgo tsrs --noEmit

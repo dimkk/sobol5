@@ -2,12 +2,14 @@
 import base64
 import contextlib
 import errno
+import hashlib
 import json
 import os
 from pathlib import Path
 import secrets
 import signal
 import socket
+import stat
 import sqlite3
 import subprocess
 import sys
@@ -27,7 +29,7 @@ def port():
         return s.getsockname()[1]
 
 
-def config(root, state, opencode=None):
+def config(root, state, opencode=None, *, engineering=True):
     state.mkdir(mode=0o700, exist_ok=True)
     require(not state.is_symlink() and state.stat().st_uid == os.getuid() and state.stat().st_mode & 0o077 == 0,
             "service state must be a private owned directory")
@@ -43,25 +45,42 @@ def config(root, state, opencode=None):
         subprocess.run(["git", "init", "--bare", "--quiet", artifacts], check=True)
     require(not artifacts.is_symlink() and artifacts.is_dir() and artifacts.stat().st_uid == os.getuid() and
             artifacts.stat().st_mode & 0o077 == 0 and (artifacts / "HEAD").is_file(), "invalid engineering Git store")
+    manifests = state / "manifests"
+    manifests.mkdir(mode=0o700, exist_ok=True)
+    require(not manifests.is_symlink() and manifests.is_dir() and manifests.stat().st_uid == os.getuid()
+            and manifests.stat().st_mode & 0o077 == 0, "invalid private manifest store")
     settings = userdata / "settings.json"
+    bundled = root / "bin/opencode"
+    if engineering and (root / "bin/opencode-fixture").is_file():
+        bundled = root / "bin/opencode-fixture"
     body = canonical({"providerInstances": {"opencode": {"driver":"opencode", "enabled":True,
-                      "config":{"binaryPath":str(opencode or root / "bin/opencode")}}}})
+                      "config":{"binaryPath":str(opencode or bundled)}}}})
     try:
         fd = os.open(settings, os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_WRONLY, 0o600)
     except FileExistsError:
-        require(not settings.is_symlink() and settings.read_bytes() == body,
-                "existing T3 settings differ; use an isolated engineering state")
+        # Product settings belong to the native T3 settings service. Preserve its
+        # provider instances and credential references across service restarts.
+        info = settings.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid(), "invalid native T3 settings")
+        if engineering:
+            require(settings.read_bytes() == body, "existing T3 settings differ; use an isolated engineering state")
     else:
         with os.fdopen(fd,"wb") as out:
             out.write(body)
-    return home, workspace, {
-        "HOME":str(state), "PATH":str(root / "bin")+os.pathsep+os.defpath,
+    env = {
+        "HOME":str(state), "PATH":str(root / "bin")+os.pathsep+(os.defpath if engineering else os.environ.get("PATH", os.defpath)),
         "XDG_CONFIG_HOME":str(state / ".config"), "XDG_DATA_HOME":str(state / ".local/share"),
         "XDG_CACHE_HOME":str(state / ".cache"), "XDG_STATE_HOME":str(state / ".local/state"),
+        "SOBOL_OFFICE_PORTABLE": str(root / "tools/portable.py"), "SOBOL_OFFICE_MANIFEST_DIR": str(manifests),
         "SOBOL_ORG_GIT_DIR":str(artifacts), "LANG":"C.UTF-8", "CI":"1", "T3CODE_HOME":str(home), "NO_PROXY":"127.0.0.1,localhost",
-        "OPENCODE_DISABLE_MODELS_FETCH":"1", "OPENCODE_DISABLE_AUTOUPDATE":"1", "OPENCODE_DISABLE_FFF":"1",
-        "OPENCODE_CONFIG_CONTENT":json.dumps({"automations":False,"share":"disabled","update":"disable",
-            "policies":[{"action":"provider.use","resource":"*","effect":"deny"}]})}
+    }
+    if engineering:
+        env.update({
+            "OPENCODE_DISABLE_MODELS_FETCH":"1", "OPENCODE_DISABLE_AUTOUPDATE":"1", "OPENCODE_DISABLE_FFF":"1",
+            "OPENCODE_CONFIG_CONTENT":json.dumps({"automations":False,"share":"disabled","update":"disable",
+                "policies":[{"action":"provider.use","resource":"*","effect":"deny"}]}),
+        })
+    return home, workspace, env
 
 
 def t3_args(root, home, project, listen):
@@ -70,7 +89,7 @@ def t3_args(root, home, project, listen):
 
 
 def serve(root, state, listen, opencode=None, bootstrap_fd=None):
-    home, project, env = config(root, state, opencode)
+    home, project, env = config(root, state, opencode, engineering=False)
     argv = t3_args(root, home, project, listen)
     if bootstrap_fd is not None:
         require(bootstrap_fd > 2, "invalid bootstrap descriptor")
@@ -182,6 +201,56 @@ def drill(root, owner_tools=None):
         return result
 
 
+def check_office_assets(root, listen):
+    """Read the frozen web entry, Office and scene bytes from the installed T3."""
+    prefix = Path(T3).parent / "client"
+    client = root / "components" / prefix
+    manifest = json.loads((client / ".vite/manifest.json").read_bytes())
+    require("index.html" in manifest, "Vite web entry is missing")
+    seen, pending = set(), ["index.html"]
+    while pending:
+        key = pending.pop()
+        if key in seen:
+            continue
+        seen.add(key)
+        require(key in manifest, "asset manifest points to a missing chunk")
+        entry = manifest[key]
+        pending.extend(entry.get("imports", []))
+        pending.extend(entry.get("dynamicImports", []))
+
+    chunks = ["index.html", "src/office/OfficePage.tsx", "src/office/Space.tsx"]
+    outputs = json.loads((root / "components/subject.json").read_bytes())["qualifiedOutputs"]
+    routes = {"/office": "index.html"}
+    for key in chunks:
+        require(key in seen, f"web entry cannot reach {key}")
+        entry = manifest[key]
+        if key != "index.html":
+            require(entry.get("isDynamicEntry"), f"{key} is missing its lazy bundle")
+        for name in [entry["file"], *entry.get("css", []), *entry.get("assets", [])]:
+            require((prefix / name).as_posix() in outputs, "web asset is outside the tested inventory")
+            routes["/" + urllib.parse.quote(name)] = name
+
+    # Redirects and Vite's successful SPA fallback can both hide a missing asset.
+    class DirectOnly(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), DirectOnly())
+    received = {}
+    for route, name in routes.items():
+        request = urllib.request.Request(f"http://127.0.0.1:{listen}{route}",
+                                         headers={"Accept-Encoding": "identity"})
+        with opener.open(request, timeout=15) as response:
+            require(response.status == 200, "installed T3 did not serve the Office resources")
+            fingerprint = hashlib.sha256()
+            for block in iter(lambda: response.read(65536), b""):
+                fingerprint.update(block)
+        actual = fingerprint.hexdigest()
+        require(actual == outputs[(prefix / name).as_posix()], f"served bytes differ for {name}")
+        received[route] = actual
+    return received
+
+
 def _fresh_drill(root, owner_tools=None):
     with tempfile.TemporaryDirectory(prefix="sobol-installed-health-") as tmp, contextlib.ExitStack() as stack:
         state = Path(tmp)
@@ -249,6 +318,14 @@ def _fresh_drill(root, owner_tools=None):
                     "new native fact was lost during failed recovery")
             retained_fact = True
         owner = check_owner_tools(owner_tools,f"http://127.0.0.1:{t3port}",answer["access_token"],state) if owner_tools else None
-        return {"deliveredOwnerCommands":owner,"t3Authenticated":True,"sobolTables":sorted(required),"openCodeServerInfo":info["version"],
+        lock = json.loads((root / "components/evidence/candidate.lock.json").read_bytes())
+        web = check_office_assets(root, t3port) if lock["sources"]["t3"].get("workspacePath") else None
+        native = None
+        if "productProfile" in lock["sources"]["opencode"]:
+            from native_inference import verify
+            native = verify(root / "bin/opencode")
+            claim = json.loads((root / "components/evidence/native-opencode.json").read_bytes())
+            require(native["executableSha256"] == claim["executableSha256"], "installed native OpenCode differs from qualified output")
+        return {"nativeOpenCodeInference":native, "officeAssetDigests":web, "deliveredOwnerCommands":owner,"t3Authenticated":True,"sobolTables":sorted(required),"openCodeServerInfo":info["version"],
                 "newNativeFactRetained":retained_fact,
                 "modelAttempts":0,"sourceCheckoutRequired":False}

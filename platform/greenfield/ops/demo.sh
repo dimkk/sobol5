@@ -83,10 +83,11 @@ for tool, pin in json.load(open(sys.argv[1]))["toolchain"].items():
 PY
 t3="$source_dir/t3"
 oc="$source_dir/opencode"
-run_stage install-t3 in_dir "$t3" pnpm --filter 't3...' install --frozen-lockfile --reporter=append-only
+run_stage install-t3 in_dir "$t3" pnpm --filter 't3...' --filter '@t3tools/web...' --filter '@t3tools/scripts...' install --frozen-lockfile --reporter=append-only
+run_stage build-native-opencode python3 "$ops/build-native-opencode.py" "$source_dir" "$package/candidate.lock.json" "$output/native-opencode.json"
 run_stage install-opencode in_dir "$oc" bun install --frozen-lockfile
 if [[ $mode == full ]]; then
-  run_stage test-binding in_dir "$t3" node --test apps/server/src/sobol/admission.test.ts apps/server/src/sobol/semanticHistory.test.ts apps/server/src/sobol/plan.test.ts apps/server/src/sobol/orgRuntime.test.ts apps/server/src/sobol/orgRestoreObjects.test.ts apps/server/src/sobol/providerGrant.test.ts apps/server/src/sobol/delegation.test.ts apps/server/src/sobol/visibleTranscript.test.ts apps/server/src/sobol/scopedLineEdit.test.ts
+  run_stage test-binding in_dir "$t3" env SOBOL_OFFICE_REQUEST_VECTORS="$package/qualification/handoff2/contracts/fixtures/requests.valid.json" node --test apps/server/src/sobol/admission.test.ts apps/server/src/sobol/semanticHistory.test.ts apps/server/src/sobol/plan.test.ts apps/server/src/sobol/orgRuntime.test.ts apps/server/src/sobol/orgRestoreObjects.test.ts apps/server/src/sobol/providerGrant.test.ts apps/server/src/sobol/delegation.test.ts apps/server/src/sobol/visibleTranscript.test.ts apps/server/src/sobol/scopedLineEdit.test.ts apps/server/src/sobol/orgTime.test.ts apps/server/src/sobol/officeProgram.test.ts apps/server/src/sobol/officeBranches.test.ts apps/server/src/sobol/officeBranches.native.test.ts
   run_stage history-pruning in_dir "$t3" pnpm --filter t3 exec vp test run --config ../../vite.config.ts src/orchestration-v2/ProjectionMaintenance.test.ts -t 'retains Sobol history'
   run_stage test-model-admission in_dir "$t3" pnpm --filter t3 exec vp test run --config ../../vite.config.ts src/sobol/modelAdmission.test.ts
   run_stage test-signed-review in_dir "$t3" env SOBOL_TEST_REVIEW_OPENCODE="$oc" node --test apps/server/src/sobol/review.test.ts
@@ -95,7 +96,10 @@ if [[ $mode == full ]]; then
   run_stage negative-control python3 "$package/native-smoke/run.py" --negative-only \
     --t3 "$t3" --opencode "$oc" --receipt "$output/negative-a1.json"
 fi
-run_stage build-t3 in_dir "$t3" pnpm --filter t3 run build:bundle
+# Use T3's native target: it builds @t3tools/web, packs the server and copies
+# the matching Vite output into the server's own static directory.
+run_stage build-t3 in_dir "$t3" env T3CODE_WEB_SOURCEMAP=false pnpm exec vp run --filter t3 build
+[[ -s "$t3/apps/server/dist/client/index.html" && -s "$t3/apps/server/dist/client/.vite/manifest.json" ]] || fail "the native build did not produce the web client"
 run_stage build-opencode in_dir "$oc/packages/cli" env OPENCODE_CHANNEL=sobol OPENCODE_VERSION=2.4.3 \
   bun run script/build.ts --single --skip-install --skip-web-ui
 if [[ $mode == build ]]; then

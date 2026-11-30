@@ -3,7 +3,7 @@ on:
   pull_request:
     paths: ['platform/greenfield/ops/release/**', 'platform/greenfield/acceptance/verify.py', '.github/workflows/release-assessment.yml']
   push:
-    branches: [main]
+    branches: [main, qualification/h2-release-dossier]
     paths: ['platform/greenfield/ops/release/**', 'platform/greenfield/acceptance/verify.py', '.github/workflows/release-assessment.yml']
   workflow_dispatch:
 permissions:

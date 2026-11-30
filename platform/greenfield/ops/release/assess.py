@@ -76,10 +76,73 @@ CLOSURE_FILES = {
 }
 
 
-def verify_subject_inputs(dossier, inputs):
-    require(isinstance(inputs,dict) and set(inputs)==SUBJECT_FIELDS,"incomplete release subject")
+def closure_files(files):
+    paths = dict(CLOSURE_FILES)
+    product = "components/opencode-native/cli-linux-x64/bin/opencode"
+    if product in files:
+        paths["openCodeExecutable"] = product
+    return paths
+
+
+H2_PROFILE = "handoff2-linux-x64"
+H2_REGISTRY = HERE / "h2-registry.json"
+
+
+def registry_for(profile):
+    return H2_REGISTRY if profile == H2_PROFILE else REGISTRY
+
+
+def subject_fields(profile):
+    if profile == H2_PROFILE:
+        return SUBJECT_FIELDS | {"runtimeDelivery", "workerDelivery"}
+    return SUBJECT_FIELDS
+
+
+def validate_h2_delivery(dossier, inputs):
+    runtime = object_record(dossier/"objects"/inputs["runtimeDelivery"], inputs["runtimeDelivery"])
+    worker = object_record(dossier/"objects"/inputs["workerDelivery"], inputs["workerDelivery"])
+    require(runtime.get("format") == "sobol.offline-delivery.v1"
+            and runtime.get("generation") == inputs["runtimeClosure"]
+            and type(runtime.get("tarBytes")) is int and runtime["tarBytes"] > 0
+            and all(isinstance(runtime.get(k), str) and HASH.fullmatch(runtime[k])
+                    for k in ("tarSha256", "extractorSha256")), "unexpected H2 runtime delivery")
+    oci = worker.get("restore", {})
+    require(worker.get("verdict") == "pass" and worker.get("runtime", {}).get("chromiumDom") is True
+            and isinstance(oci.get("archiveSha256"), str) and HASH.fullmatch(oci["archiveSha256"])
+            and oci.get("architecture") == "amd64", "unexpected H2 worker OCI delivery")
+    return runtime, oci
+
+
+def validate_h2_observation(dossier, ref, subject, criterion, inputs):
+    record = object_record(dossier/"objects"/ref, ref)
+    runtime, worker = validate_h2_delivery(dossier, inputs)
+    require(record.get("format") == "sobol.h2-execution.v1"
+            and record.get("subject") == subject and record.get("criterion") == criterion
+            and record.get("runtimeSha256") == runtime["tarSha256"]
+            and record.get("workerSha256") == worker["archiveSha256"], "H2 evidence subject mismatch")
+    counts = record.get("counts", {})
+    require(all(type(counts.get(k)) is int for k in ("executed","assertions","failed","skipped"))
+            and counts["executed"] > 0 and counts["assertions"] > 0
+            and counts["failed"] == counts["skipped"] == 0, "H2 required checks failed, skipped or empty")
+    if criterion.startswith(("E2E-", "OF-", "MC-", "LIFE-")):
+        require(record.get("installed") is True, "installed artifact observation required")
+    if criterion.startswith("E2E-"):
+        channels = record.get("channels", {})
+        require(set(channels) == {"api","mcp","office"}
+                and all(type(n) is int and n > 0 for n in channels.values()), "E2E channel evidence incomplete")
+    observations = record.get("observations")
+    require(isinstance(observations,list) and observations and all(isinstance(x,str) for x in observations)
+            and len(set(observations)) == len(observations), "missing H2 observed outputs")
+    for observed in observations:
+        verify_object(dossier, observed)
+
+
+def verify_subject_inputs(dossier, inputs, profile=None):
+    require(isinstance(inputs,dict) and set(inputs)==subject_fields(profile),"incomplete release subject")
     for digest in set(inputs.values()):
         verify_object(dossier,digest)
+    if profile == H2_PROFILE:
+        validate_h2_delivery(dossier, inputs)
     path=dossier/"objects"/inputs["runtimeClosure"]
     closure=json.loads(read_pinned(path,inputs["runtimeClosure"],32<<20))
     require(isinstance(closure,dict) and closure.get("schema")=="sobol.offline-linux-runtime/v1","invalid runtime generation")
@@ -87,7 +150,7 @@ def verify_subject_inputs(dossier, inputs):
     node=files.get("bin/node")
     require(isinstance(node,list) and len(node)==2 and isinstance(node[0],str) and HASH.fullmatch(node[0]) and
             node[1] is True,"missing executable Node in generation")
-    for name,entry in CLOSURE_FILES.items():
+    for name,entry in closure_files(files).items():
         slot=files.get(entry)
         require(isinstance(slot,list) and len(slot)==2 and slot[0]==inputs[name],"release subject differs from installed generation")
 
@@ -101,14 +164,14 @@ def assess(dossier, anchor, trust_file, trust_anchor, expected_profile):
     trust=object_record(trust_file,trust_anchor)
     require(trust.get("format")=="sobol.release-trust/v1" and isinstance(trust.get("reviewers"),dict),"invalid release trust")
     subject=object_record(dossier/"subject.json",index["subject"])
-    registry_bytes=REGISTRY.read_bytes()
+    registry_bytes=registry_for(expected_profile).read_bytes()
     registry=json.loads(registry_bytes)
     require(subject.get("format")=="sobol.release-subject/v1" and subject.get("registry")==sha(registry_bytes),"registry mismatch")
     require(expected_profile in registry["profiles"] and subject.get("profile")==expected_profile,"release profile mismatch")
-    require(set(subject.get("inputs",{}))==SUBJECT_FIELDS,"incomplete release subject")
+    require(set(subject.get("inputs",{}))==subject_fields(expected_profile),"incomplete release subject")
     require(set(subject.get("producerKeys",[])) and all(isinstance(k,str) and HASH.fullmatch(k) for k in subject["producerKeys"]),
             "missing producer identities")
-    verify_subject_inputs(dossier,subject["inputs"])
+    verify_subject_inputs(dossier,subject["inputs"],expected_profile)
     required=set(registry["profiles"][subject["profile"]])
     require(isinstance(index["receipts"],list) and len(index["receipts"])==len(set(index["receipts"])), "duplicate receipt")
     seen={}
@@ -134,6 +197,9 @@ def assess(dossier, anchor, trust_file, trust_anchor, expected_profile):
             require(isinstance(body["evidence"],list) and body["evidence"],"missing criterion evidence")
             for digest in body["evidence"]:
                 verify_object(dossier,digest)
+            if expected_profile == H2_PROFILE and body["outcome"] == "pass":
+                require(len(body["evidence"]) == 1, "expected one H2 execution index per criterion")
+                validate_h2_observation(dossier,body["evidence"][0],index["subject"],ident,subject["inputs"])
             seen[ident]={"outcome":body["outcome"],"receipt":ref}
     missing=sorted(required-set(seen))
     blocked=sorted(k for k,v in seen.items() if v["outcome"]!="pass")
@@ -158,7 +224,7 @@ if __name__ == "__main__":
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("dossier",type=Path)
     p.add_argument("--manifest-sha256",required=True)
-    p.add_argument("--expect-profile",required=True,choices=sorted(json.loads(REGISTRY.read_bytes())["profiles"]))
+    p.add_argument("--expect-profile",required=True,choices=sorted(set(json.loads(REGISTRY.read_bytes())["profiles"]) | {H2_PROFILE}))
     p.add_argument("--trust",required=True,type=Path)
     p.add_argument("--trust-sha256",required=True)
     args=p.parse_args()

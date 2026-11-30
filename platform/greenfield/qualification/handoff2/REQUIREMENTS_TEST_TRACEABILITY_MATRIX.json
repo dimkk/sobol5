@@ -1,0 +1,1648 @@
+{
+  "schemaVersion": "sobol.traceability.v1",
+  "status": "design_mapping_not_product_results",
+  "currentReleaseExcludesFirewallImplementation": true,
+  "requirements": [
+    {
+      "requirementId": "APP-01",
+      "requirement": "Единый repo/source/build и зависимости",
+      "design": "APPLICATION_ARCHITECTURE",
+      "qualityGates": [
+        "QG-01"
+      ],
+      "tests": [
+        "CON-05",
+        "LIFE-01"
+      ],
+      "ciGates": [
+        "G-PR",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "APP-02",
+      "requirement": "Одна установка, запуск, обновление, локальный порт и remote protection",
+      "design": "APPLICATION_ARCHITECTURE",
+      "qualityGates": [
+        "QG-02"
+      ],
+      "tests": [
+        "LIFE-01",
+        "LIFE-03",
+        "LIFE-04",
+        "SEC-08"
+      ],
+      "ciGates": [
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "APP-03",
+      "requirement": "Конкретное переиспользование pinned T3/OpenCode tests/CI/release",
+      "design": "T3_ENGINEERING_REFERENCE",
+      "qualityGates": [
+        "QG-01"
+      ],
+      "tests": [
+        "CON-05",
+        "LIFE-01"
+      ],
+      "ciGates": [
+        "G-PR",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "APP-04",
+      "requirement": "Сравнение queue/fork/monorepo без переписывания и остановки",
+      "design": "APPLICATION_ARCHITECTURE",
+      "qualityGates": [
+        "QG-01"
+      ],
+      "tests": [
+        "CON-05",
+        "INT-01",
+        "E2E-01"
+      ],
+      "ciGates": [
+        "G-INTEGRATION"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "OFF-01",
+      "requirement": "Office L1/L2/L3, recursive modules, stable/inactive entities",
+      "design": "OFFICE_UX",
+      "qualityGates": [
+        "QG-04"
+      ],
+      "tests": [
+        "OF-01",
+        "OF-02",
+        "OF-03",
+        "BR-01",
+        "VIS-01"
+      ],
+      "ciGates": [
+        "G-INTEGRATION",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "OFF-02",
+      "requirement": "Claw3D + Lot Map + полноценный 2D и accessibility",
+      "design": "OFFICE_CLAW3D",
+      "qualityGates": [
+        "QG-04"
+      ],
+      "tests": [
+        "OF-04",
+        "OF-05",
+        "BR-02",
+        "VIS-02"
+      ],
+      "ciGates": [
+        "G-INTEGRATION",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "OFF-03",
+      "requirement": "Историческая структура, timeline/replay без inference/effects",
+      "design": "OFFICE_STATE_AND_CONTROL",
+      "qualityGates": [
+        "QG-03",
+        "QG-04"
+      ],
+      "tests": [
+        "E2E-02",
+        "INV-01",
+        "INV-08",
+        "BR-03"
+      ],
+      "ciGates": [
+        "G-INTEGRATION",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "OFF-04",
+      "requirement": "Поручения/планы/критерии/приоритеты/dependencies/structure",
+      "design": "OFFICE_UX",
+      "qualityGates": [
+        "QG-04"
+      ],
+      "tests": [
+        "E2E-01",
+        "CON-02",
+        "MODEL-01"
+      ],
+      "ciGates": [
+        "G-PR",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "OFF-05",
+      "requirement": "Pause/resume, checkpoint, fork всех scopes, model/budget",
+      "design": "OFFICE_STATE_AND_CONTROL",
+      "qualityGates": [
+        "QG-03",
+        "QG-04"
+      ],
+      "tests": [
+        "E2E-02",
+        "INV-02",
+        "INV-03",
+        "INV-06",
+        "INV-07",
+        "INV-09"
+      ],
+      "ciGates": [
+        "G-INTEGRATION",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "OFF-06",
+      "requirement": "Acceptance/evidence/artifacts/native sessions/attention",
+      "design": "OFFICE_UX",
+      "qualityGates": [
+        "QG-04",
+        "QG-08"
+      ],
+      "tests": [
+        "E2E-01",
+        "INV-10",
+        "SEC-07"
+      ],
+      "ciGates": [
+        "G-INTEGRATION",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "OFF-07",
+      "requirement": "Export/restore/compare/selective transfer",
+      "design": "OFFICE_STATE_AND_CONTROL",
+      "qualityGates": [
+        "QG-09"
+      ],
+      "tests": [
+        "E2E-02",
+        "E2E-03",
+        "LIFE-05"
+      ],
+      "ciGates": [
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "MCP-01",
+      "requirement": "Org/subtree/entities/tasks/plans/dependencies queries",
+      "design": "MCP_TOOL_CATALOG",
+      "qualityGates": [
+        "QG-05"
+      ],
+      "tests": [
+        "CON-01",
+        "CON-02",
+        "MC-01",
+        "MC-02"
+      ],
+      "ciGates": [
+        "G-PR",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "MCP-02",
+      "requirement": "Resources/budgets/queues/blockers/errors/obligations queries",
+      "design": "MCP_TOOL_CATALOG",
+      "qualityGates": [
+        "QG-05"
+      ],
+      "tests": [
+        "CON-02",
+        "MC-03",
+        "MC-04"
+      ],
+      "ciGates": [
+        "G-INTEGRATION",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "MCP-03",
+      "requirement": "History/events/checkpoints/branches/comparison/acceptance artifacts",
+      "design": "MCP_TOOL_CATALOG",
+      "qualityGates": [
+        "QG-05"
+      ],
+      "tests": [
+        "MC-05",
+        "MC-06",
+        "MC-07",
+        "CON-04",
+        "E2E-02"
+      ],
+      "ciGates": [
+        "G-INTEGRATION",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "MCP-04",
+      "requirement": "36 typed tools и schema input/output/errors/resources",
+      "design": "contracts/sobol-office-mcp-v1.schema.json",
+      "qualityGates": [
+        "QG-05"
+      ],
+      "tests": [
+        "CON-01",
+        "CON-02",
+        "CON-03",
+        "CON-04"
+      ],
+      "ciGates": [
+        "G-PR",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "MCP-05",
+      "requirement": "Create/assign/delegate/structure/pause/checkpoint/fork/config/budget",
+      "design": "MCP_IMPLEMENTATION_PLAN",
+      "qualityGates": [
+        "QG-05"
+      ],
+      "tests": [
+        "E2E-01",
+        "E2E-02",
+        "MODEL-01",
+        "MODEL-02"
+      ],
+      "ciGates": [
+        "G-INTEGRATION",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "MCP-06",
+      "requirement": "Export/restore/accepted-result transfer",
+      "design": "MCP_IMPLEMENTATION_PLAN",
+      "qualityGates": [
+        "QG-05",
+        "QG-09"
+      ],
+      "tests": [
+        "E2E-02",
+        "E2E-03",
+        "MC-13"
+      ],
+      "ciGates": [
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "MCP-07",
+      "requirement": "Thin native transport, no SQL/store/loop, bounded reads",
+      "design": "MCP_ARCHITECTURE",
+      "qualityGates": [
+        "QG-05",
+        "QG-10"
+      ],
+      "tests": [
+        "CON-03",
+        "CON-04",
+        "SEC-03",
+        "PERF-01"
+      ],
+      "ciGates": [
+        "G-PR",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "AUTH-01",
+      "requirement": "Trusted runtime identity, role scopes, current authorization",
+      "design": "MCP_AUTHORIZATION",
+      "qualityGates": [
+        "QG-08"
+      ],
+      "tests": [
+        "SEC-01",
+        "SEC-02",
+        "SEC-03",
+        "MC-18"
+      ],
+      "ciGates": [
+        "G-PR",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "AUTH-02",
+      "requirement": "Fork no new grants/budget/irreversible permissions",
+      "design": "MCP_AUTHORIZATION",
+      "qualityGates": [
+        "QG-08"
+      ],
+      "tests": [
+        "INV-06",
+        "INV-07",
+        "MODEL-02",
+        "E2E-02"
+      ],
+      "ciGates": [
+        "G-PR",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "AUTH-03",
+      "requirement": "No self escalation or self acceptance",
+      "design": "MCP_AUTHORIZATION",
+      "qualityGates": [
+        "QG-08"
+      ],
+      "tests": [
+        "INV-06",
+        "INV-10",
+        "SEC-07"
+      ],
+      "ciGates": [
+        "G-PR",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "PAR-01",
+      "requirement": "Office/MCP/API canonical commands, transactions, receipts parity",
+      "design": "OFFICE_STATE_AND_CONTROL",
+      "qualityGates": [
+        "QG-06"
+      ],
+      "tests": [
+        "CON-02",
+        "INV-11",
+        "E2E-01"
+      ],
+      "ciGates": [
+        "G-PR",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "PAR-02",
+      "requirement": "Bidirectional reactivity, read-your-writes, replay frozen",
+      "design": "MCP_ARCHITECTURE",
+      "qualityGates": [
+        "QG-06"
+      ],
+      "tests": [
+        "BR-04",
+        "BR-05",
+        "INV-11",
+        "INT-02"
+      ],
+      "ciGates": [
+        "G-INTEGRATION",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "PAR-03",
+      "requirement": "Snapshot-tail races, scoped ordering, reconnect and backpressure",
+      "design": "OFFICE_STATE_AND_CONTROL",
+      "qualityGates": [
+        "QG-06",
+        "QG-10"
+      ],
+      "tests": [
+        "INT-02",
+        "FAULT-03",
+        "BR-06",
+        "PERF-03"
+      ],
+      "ciGates": [
+        "G-PR",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "EXP-01",
+      "requirement": "Advisor history/fork/model experiment, independent review, owner control",
+      "design": "MCP_ACCEPTANCE",
+      "qualityGates": [
+        "QG-07"
+      ],
+      "tests": [
+        "E2E-02",
+        "MC-26",
+        "MC-27"
+      ],
+      "ciGates": [
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "TST-01",
+      "requirement": "Unit/component/integration/contract",
+      "design": "TEST_ARCHITECTURE",
+      "qualityGates": [
+        "QG-03",
+        "QG-11"
+      ],
+      "tests": [
+        "UT-01",
+        "CMP-01",
+        "INT-01",
+        "CON-01"
+      ],
+      "ciGates": [
+        "G-PR"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "TST-02",
+      "requirement": "Property and model-based valid/invalid generated command sequences",
+      "design": "TEST_ARCHITECTURE",
+      "qualityGates": [
+        "QG-03",
+        "QG-11"
+      ],
+      "tests": [
+        "PROP-01",
+        "PROP-02",
+        "PROP-03",
+        "PROP-04",
+        "MODEL-01",
+        "MODEL-02",
+        "MODEL-03"
+      ],
+      "ciGates": [
+        "G-PR",
+        "G-NIGHTLY",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "TST-03",
+      "requirement": "Browser E2E/visual regression on built app",
+      "design": "TEST_ARCHITECTURE",
+      "qualityGates": [
+        "QG-04",
+        "QG-07"
+      ],
+      "tests": [
+        "BR-01",
+        "BR-02",
+        "BR-03",
+        "BR-04",
+        "BR-05",
+        "BR-06",
+        "VIS-01",
+        "VIS-02",
+        "VIS-03",
+        "VIS-04"
+      ],
+      "ciGates": [
+        "G-INTEGRATION",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "TST-04",
+      "requirement": "Fault injection/crash recovery",
+      "design": "TEST_ARCHITECTURE",
+      "qualityGates": [
+        "QG-03",
+        "QG-09"
+      ],
+      "tests": [
+        "FAULT-01",
+        "FAULT-02",
+        "FAULT-03",
+        "FAULT-04",
+        "FAULT-05",
+        "FAULT-06",
+        "FAULT-07",
+        "FAULT-08"
+      ],
+      "ciGates": [
+        "G-INTEGRATION",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "TST-05",
+      "requirement": "Performance/scalability/soak",
+      "design": "TEST_ARCHITECTURE",
+      "qualityGates": [
+        "QG-10"
+      ],
+      "tests": [
+        "PERF-01",
+        "PERF-02",
+        "PERF-03",
+        "PERF-04",
+        "PERF-05",
+        "PERF-06"
+      ],
+      "ciGates": [
+        "G-NIGHTLY",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "TST-06",
+      "requirement": "Security/isolation actual runtime and alternate paths",
+      "design": "TEST_ARCHITECTURE",
+      "qualityGates": [
+        "QG-08"
+      ],
+      "tests": [
+        "SEC-01",
+        "SEC-02",
+        "SEC-03",
+        "SEC-04",
+        "SEC-05",
+        "SEC-06",
+        "SEC-07",
+        "SEC-08"
+      ],
+      "ciGates": [
+        "G-INTEGRATION",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "TST-07",
+      "requirement": "Migration/install/upgrade/rollback/other-host restore",
+      "design": "TEST_ARCHITECTURE",
+      "qualityGates": [
+        "QG-09"
+      ],
+      "tests": [
+        "LIFE-01",
+        "LIFE-02",
+        "LIFE-03",
+        "LIFE-04",
+        "LIFE-05",
+        "LIFE-06",
+        "E2E-03"
+      ],
+      "ciGates": [
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "FIX-01",
+      "requirement": "Synthetic org advisor/guardians/workers/researchers/reviewers/nested modules",
+      "design": "fixtures/DETERMINISTIC_ORGANIZATION_FIXTURE.md",
+      "qualityGates": [
+        "QG-07"
+      ],
+      "tests": [
+        "E2E-01",
+        "E2E-02",
+        "E2E-03"
+      ],
+      "ciGates": [
+        "G-INTEGRATION",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "FIX-02",
+      "requirement": "Deterministic model same real runtime path, no E2E domain mocks",
+      "design": "fixtures/DETERMINISTIC_ORGANIZATION_FIXTURE.md",
+      "qualityGates": [
+        "QG-07",
+        "QG-11"
+      ],
+      "tests": [
+        "INT-04",
+        "E2E-01",
+        "E2E-02",
+        "E2E-03"
+      ],
+      "ciGates": [
+        "G-PR",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "FIX-03",
+      "requirement": "Errors/wrong plans/unauthorized/hang/repeat/lost replies/delays",
+      "design": "fixtures/DETERMINISTIC_ORGANIZATION_FIXTURE.md",
+      "qualityGates": [
+        "QG-03"
+      ],
+      "tests": [
+        "MODEL-01",
+        "FAULT-01",
+        "FAULT-02",
+        "FAULT-03",
+        "FAULT-04"
+      ],
+      "ciGates": [
+        "G-INTEGRATION",
+        "G-NIGHTLY"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "FIX-04",
+      "requirement": "Seed/time control and same API/MCP/Office scenario",
+      "design": "TEST_ARCHITECTURE",
+      "qualityGates": [
+        "QG-06",
+        "QG-11"
+      ],
+      "tests": [
+        "CON-02",
+        "MODEL-03",
+        "E2E-01",
+        "E2E-02",
+        "E2E-03"
+      ],
+      "ciGates": [
+        "G-PR",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "E2E-REQ-01",
+      "requirement": "Clean install → org → task → delegate → defect → repair → independent accept",
+      "design": "TEST_ARCHITECTURE",
+      "qualityGates": [
+        "QG-07"
+      ],
+      "tests": [
+        "E2E-01"
+      ],
+      "ciGates": [
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "E2E-REQ-02",
+      "requirement": "Working org → historical Claw3D → module fork → MCP experiment → compare",
+      "design": "TEST_ARCHITECTURE",
+      "qualityGates": [
+        "QG-07"
+      ],
+      "tests": [
+        "E2E-02"
+      ],
+      "ciGates": [
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "E2E-REQ-03",
+      "requirement": "Whole org checkpoint → crash → other host restore → safe continuation",
+      "design": "TEST_ARCHITECTURE",
+      "qualityGates": [
+        "QG-07",
+        "QG-09"
+      ],
+      "tests": [
+        "E2E-03"
+      ],
+      "ciGates": [
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "CI-01",
+      "requirement": "Local/PR/full/nightly/release/paid tiers, local reproducibility",
+      "design": "CI_AND_RELEASE_PIPELINE",
+      "qualityGates": [
+        "QG-11",
+        "QG-12"
+      ],
+      "tests": [
+        "CON-05",
+        "LIFE-01"
+      ],
+      "ciGates": [
+        "G-PR",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "CI-02",
+      "requirement": "No paid inference in main engineering qualification",
+      "design": "CI_AND_RELEASE_PIPELINE",
+      "qualityGates": [
+        "QG-11"
+      ],
+      "tests": [
+        "INT-04",
+        "E2E-01",
+        "E2E-02",
+        "E2E-03"
+      ],
+      "ciGates": [
+        "G-PR",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "CI-03",
+      "requirement": "Invariant coverage, critical mutation kills, minimal regressions",
+      "design": "QUALITY_GATES",
+      "qualityGates": [
+        "QG-03",
+        "QG-11"
+      ],
+      "tests": [
+        "PROP-01",
+        "MODEL-01",
+        "MUT-01",
+        "MUT-02",
+        "MUT-03",
+        "MUT-04",
+        "MUT-05",
+        "MUT-06",
+        "MUT-07",
+        "MUT-08",
+        "MUT-09",
+        "MUT-10",
+        "MUT-11"
+      ],
+      "ciGates": [
+        "G-NIGHTLY",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "CI-04",
+      "requirement": "No false PASS by skips, weakened assertions or substituted production path",
+      "design": "QUALITY_GATES",
+      "qualityGates": [
+        "QG-11",
+        "QG-12"
+      ],
+      "tests": [
+        "CON-05",
+        "MUT-11"
+      ],
+      "ciGates": [
+        "G-PR",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "CI-05",
+      "requirement": "Exact artifact promotion and independent scoped release verdict",
+      "design": "CI_AND_RELEASE_PIPELINE",
+      "qualityGates": [
+        "QG-12"
+      ],
+      "tests": [
+        "LIFE-01",
+        "LIFE-06",
+        "CON-05"
+      ],
+      "ciGates": [
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "NEXT-01",
+      "requirement": "Firewall design only; current release compatible hooks and no crypto claim",
+      "design": "QUALITY_GATES",
+      "qualityGates": [
+        "QG-01"
+      ],
+      "tests": [
+        "CON-05"
+      ],
+      "ciGates": [
+        "G-PR"
+      ],
+      "deliveryScope": "current_design_only",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "FW-01",
+      "requirement": "OFF/OBSERVE/ENFORCE policies independent from crypto authorization",
+      "design": "firewall-next/DATA_ACCESS_AND_INFERENCE_POLICY.md",
+      "qualityGates": [
+        "FW-GATE"
+      ],
+      "tests": [
+        "FW-MODE",
+        "FW-POLICY"
+      ],
+      "ciGates": [
+        "G-FW-NEXT"
+      ],
+      "deliveryScope": "next",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "FW-02",
+      "requirement": "Physical key/plaintext unavailability before unauthorized read, shell/MCP bypass",
+      "design": "firewall-next/FIREWALL_THREAT_MODEL.md",
+      "qualityGates": [
+        "FW-GATE"
+      ],
+      "tests": [
+        "FW-BOUNDARY",
+        "FW-BYPASS",
+        "FW-LEAK"
+      ],
+      "ciGates": [
+        "G-FW-NEXT"
+      ],
+      "deliveryScope": "next",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "FW-03",
+      "requirement": "Envelope object/group keys, bounded grants/revoke/rotation/backup",
+      "design": "firewall-next/ENCRYPTED_STORAGE_AND_KEY_MANAGEMENT.md",
+      "qualityGates": [
+        "FW-GATE"
+      ],
+      "tests": [
+        "FW-KEYS",
+        "FW-REVOKE",
+        "FW-RESTORE"
+      ],
+      "ciGates": [
+        "G-FW-NEXT"
+      ],
+      "deliveryScope": "next",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "FW-04",
+      "requirement": "Context/tools/MCP/memory/media/history/compaction/provider final request",
+      "design": "firewall-next/FIREWALL_RUNTIME_INTEGRATION.md",
+      "qualityGates": [
+        "FW-GATE"
+      ],
+      "tests": [
+        "FW-ROUTE",
+        "FW-CONTEXT"
+      ],
+      "ciGates": [
+        "G-FW-NEXT"
+      ],
+      "deliveryScope": "next",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "FW-05",
+      "requirement": "Fork shares ciphertext, current policy in history, model change revalidation",
+      "design": "firewall-next/FIREWALL_TIME_TRAVEL_AND_FORK.md",
+      "qualityGates": [
+        "FW-GATE"
+      ],
+      "tests": [
+        "FW-FORK",
+        "FW-REPLAY",
+        "FW-MODEL"
+      ],
+      "ciGates": [
+        "G-FW-NEXT"
+      ],
+      "deliveryScope": "next",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "FW-06",
+      "requirement": "Office/MCP policy/access requests and no self elevation",
+      "design": "firewall-next/FIREWALL_OFFICE_AND_MCP.md",
+      "qualityGates": [
+        "FW-GATE"
+      ],
+      "tests": [
+        "FW-API",
+        "FW-POLICY"
+      ],
+      "ciGates": [
+        "G-FW-NEXT"
+      ],
+      "deliveryScope": "next",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "FW-07",
+      "requirement": "Auditoria source/postmortem reuse with explicit limits",
+      "design": "firewall-next/AUDITORIA_FIREWALL_REFERENCE.md",
+      "qualityGates": [
+        "FW-GATE"
+      ],
+      "tests": [
+        "FW-REGRESSION"
+      ],
+      "ciGates": [
+        "G-FW-NEXT"
+      ],
+      "deliveryScope": "next",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "INV-REQ-01",
+      "requirement": "Replay reproduces canonical state",
+      "design": "TEST_ARCHITECTURE",
+      "qualityGates": [
+        "QG-03"
+      ],
+      "tests": [
+        "INV-01",
+        "MUT-01",
+        "MODEL-01",
+        "PROP-01"
+      ],
+      "ciGates": [
+        "G-PR",
+        "G-NIGHTLY",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "INV-REQ-02",
+      "requirement": "Fork source immutable",
+      "design": "TEST_ARCHITECTURE",
+      "qualityGates": [
+        "QG-03"
+      ],
+      "tests": [
+        "INV-02",
+        "MUT-02",
+        "MODEL-01",
+        "PROP-02"
+      ],
+      "ciGates": [
+        "G-PR",
+        "G-NIGHTLY",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "INV-REQ-03",
+      "requirement": "Internal links remapped",
+      "design": "TEST_ARCHITECTURE",
+      "qualityGates": [
+        "QG-03"
+      ],
+      "tests": [
+        "INV-03",
+        "MUT-03",
+        "MODEL-01",
+        "PROP-02"
+      ],
+      "ciGates": [
+        "G-PR",
+        "G-NIGHTLY",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "INV-REQ-04",
+      "requirement": "Idempotent retry",
+      "design": "TEST_ARCHITECTURE",
+      "qualityGates": [
+        "QG-03"
+      ],
+      "tests": [
+        "INV-04",
+        "MUT-04",
+        "MODEL-01",
+        "PROP-04"
+      ],
+      "ciGates": [
+        "G-PR",
+        "G-NIGHTLY",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "INV-REQ-05",
+      "requirement": "Atomic crash state",
+      "design": "TEST_ARCHITECTURE",
+      "qualityGates": [
+        "QG-03"
+      ],
+      "tests": [
+        "INV-05",
+        "MUT-05",
+        "MODEL-01",
+        "MODEL-03"
+      ],
+      "ciGates": [
+        "G-PR",
+        "G-NIGHTLY",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "INV-REQ-06",
+      "requirement": "No authority amplification",
+      "design": "TEST_ARCHITECTURE",
+      "qualityGates": [
+        "QG-03"
+      ],
+      "tests": [
+        "INV-06",
+        "MUT-06",
+        "MODEL-01",
+        "PROP-03"
+      ],
+      "ciGates": [
+        "G-PR",
+        "G-NIGHTLY",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "INV-REQ-07",
+      "requirement": "Budget conservation",
+      "design": "TEST_ARCHITECTURE",
+      "qualityGates": [
+        "QG-03"
+      ],
+      "tests": [
+        "INV-07",
+        "MUT-07",
+        "MODEL-01",
+        "PROP-03"
+      ],
+      "ciGates": [
+        "G-PR",
+        "G-NIGHTLY",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "INV-REQ-08",
+      "requirement": "Replay no effects",
+      "design": "TEST_ARCHITECTURE",
+      "qualityGates": [
+        "QG-03"
+      ],
+      "tests": [
+        "INV-08",
+        "MUT-08",
+        "MODEL-01",
+        "PROP-01"
+      ],
+      "ciGates": [
+        "G-PR",
+        "G-NIGHTLY",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "INV-REQ-09",
+      "requirement": "Pause prevents new admission",
+      "design": "TEST_ARCHITECTURE",
+      "qualityGates": [
+        "QG-03"
+      ],
+      "tests": [
+        "INV-09",
+        "MUT-09",
+        "MODEL-01",
+        "PROP-03"
+      ],
+      "ciGates": [
+        "G-PR",
+        "G-NIGHTLY",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "INV-REQ-10",
+      "requirement": "Independent reviewer identity",
+      "design": "TEST_ARCHITECTURE",
+      "qualityGates": [
+        "QG-03"
+      ],
+      "tests": [
+        "INV-10",
+        "MUT-10",
+        "MODEL-01",
+        "PROP-04"
+      ],
+      "ciGates": [
+        "G-PR",
+        "G-NIGHTLY",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    },
+    {
+      "requirementId": "INV-REQ-11",
+      "requirement": "API/MCP/Office consistency",
+      "design": "TEST_ARCHITECTURE",
+      "qualityGates": [
+        "QG-06"
+      ],
+      "tests": [
+        "INV-11",
+        "MUT-11",
+        "MODEL-01",
+        "PROP-04"
+      ],
+      "ciGates": [
+        "G-PR",
+        "G-NIGHTLY",
+        "G-RELEASE"
+      ],
+      "deliveryScope": "current",
+      "status": "DESIGNED_NOT_RUN",
+      "evidenceRequired": [
+        "exact candidate/source/lock/schema hashes",
+        "executed test IDs and seed/fault schedule",
+        "canonical state/receipts/artifact hashes and external observations",
+        "independent verdict where required"
+      ]
+    }
+  ]
+}

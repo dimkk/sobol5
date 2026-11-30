@@ -1,0 +1,802 @@
+{
+  "schemaVersion": "sobol.office-mcp.v1",
+  "status": "PROPOSED",
+  "transport": {
+    "office": "Existing T3 authenticated typed RPC",
+    "mcp": "Existing native T3 /mcp toolkit extension",
+    "mcpProtocolVersionsObserved": [
+      "2025-06-18",
+      "2026-07-28"
+    ],
+    "getSseAvailable": false,
+    "streamingNote": "Use native transport capabilities; no claim of GET SSE. events.read is bounded catch-up/query."
+  },
+  "operationCount": 36,
+  "queryCount": 15,
+  "mutationCount": 21,
+  "operations": [
+    {
+      "operation": "capabilities.get",
+      "mcpName": "sobol_capabilities_get",
+      "kind": "query",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:read",
+      "summary": "Get capabilities available to this authenticated binding.",
+      "restrictions": [
+        "Filter operations and models by effective grants; do not expose secrets."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_capabilities_get",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_capabilities_get",
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": null,
+      "maximumPageSize": null
+    },
+    {
+      "operation": "organization.get",
+      "mcpName": "sobol_organization_get",
+      "kind": "query",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:read",
+      "summary": "Read a coherent organization slice.",
+      "restrictions": [
+        "Server resolves live or time into a fixed commit; pagination stays pinned."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_organization_get",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_organization_get",
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": 50,
+      "maximumPageSize": 200
+    },
+    {
+      "operation": "entity.get",
+      "mcpName": "sobol_entity_get",
+      "kind": "query",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:read",
+      "summary": "Inspect observed entity facts and native links.",
+      "restrictions": [
+        "Only fields visible within the effective scope; no inferred thinking."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_entity_get",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_entity_get",
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": null,
+      "maximumPageSize": null
+    },
+    {
+      "operation": "workOrders.list",
+      "mcpName": "sobol_work_orders_list",
+      "kind": "query",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:read",
+      "summary": "List work orders with criteria and acceptance state.",
+      "restrictions": [
+        "Filter is part of the pinned page cursor."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_workOrders_list",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_workOrders_list",
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": 50,
+      "maximumPageSize": 200
+    },
+    {
+      "operation": "plan.get",
+      "mcpName": "sobol_plan_get",
+      "kind": "query",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:read",
+      "summary": "Read the committed plan for a work order.",
+      "restrictions": [
+        "No generation of a new plan as a read side effect."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_plan_get",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_plan_get",
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": null,
+      "maximumPageSize": null
+    },
+    {
+      "operation": "dependencies.list",
+      "mcpName": "sobol_dependencies_list",
+      "kind": "query",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:read",
+      "summary": "Read dependency and communication links.",
+      "restrictions": [
+        "External references retain source scope and unresolved status."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_dependencies_list",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_dependencies_list",
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": 50,
+      "maximumPageSize": 200
+    },
+    {
+      "operation": "resources.get",
+      "mcpName": "sobol_resources_get",
+      "kind": "query",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:resources:read",
+      "summary": "Read measured usage and authorized limits.",
+      "restrictions": [
+        "Unknown metrics are null with coverage; inherited cost is not new spending."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_resources_get",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_resources_get",
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": 50,
+      "maximumPageSize": 200
+    },
+    {
+      "operation": "attention.list",
+      "mcpName": "sobol_attention_list",
+      "kind": "query",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:read",
+      "summary": "Read factual owner-attention items.",
+      "restrictions": [
+        "Deterministic facts and rules only; no extra inference."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_attention_list",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_attention_list",
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": 50,
+      "maximumPageSize": 200
+    },
+    {
+      "operation": "events.read",
+      "mcpName": "sobol_events_read",
+      "kind": "query",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:history:read",
+      "summary": "Read a bounded retained event page.",
+      "restrictions": [
+        "Only committed facts; never fabricate missing source timestamps.",
+        "Cursor includes server, trusted binding and grant epochs, scope, pinned point, filters, policy and schema.",
+        "Commit-sequence gaps may be filtered; deliveredThrough watermark proves scanning completeness."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_events_read",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_events_read",
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": 50,
+      "maximumPageSize": 500
+    },
+    {
+      "operation": "checkpoints.list",
+      "mcpName": "sobol_checkpoints_list",
+      "kind": "query",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:history:read",
+      "summary": "List canonical supported points and their closure.",
+      "restrictions": [
+        "Checkpoint completeness is per layer; native observed does not mean complete."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_checkpoints_list",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_checkpoints_list",
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": 50,
+      "maximumPageSize": 200
+    },
+    {
+      "operation": "branches.list",
+      "mcpName": "sobol_branches_list",
+      "kind": "query",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:history:read",
+      "summary": "List authorized branch lineage.",
+      "restrictions": [
+        "Selection does not activate execution."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_branches_list",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_branches_list",
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": 50,
+      "maximumPageSize": 200
+    },
+    {
+      "operation": "compare",
+      "mcpName": "sobol_compare",
+      "kind": "query",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:history:read",
+      "summary": "Compare two authorized fixed branch points by origin.",
+      "restrictions": [
+        "Authorize both scopes independently.",
+        "Both inputs use fixed commitSeq; same key never proves shared origin.",
+        "Return both immutable comparison contexts and explicit comparability; missing workload/model/runtime provenance never proves equivalent conditions."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_compare",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_compare",
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": 50,
+      "maximumPageSize": 200
+    },
+    {
+      "operation": "acceptance.get",
+      "mcpName": "sobol_acceptance_get",
+      "kind": "query",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:evidence:read",
+      "summary": "Read exact acceptance evidence and independence.",
+      "restrictions": [
+        "Artifact digest and criteria revision are mandatory; owner acceptance is distinct."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_acceptance_get",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_acceptance_get",
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": null,
+      "maximumPageSize": null
+    },
+    {
+      "operation": "artifact.get",
+      "mcpName": "sobol_artifact_get",
+      "kind": "query",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:evidence:read",
+      "summary": "Read immutable artifact metadata only.",
+      "restrictions": [
+        "No file bytes, filesystem paths, secrets, provider credentials or HTML execution in tool output.",
+        "linkRef resolves through a scoped evidence gateway reauthorizing each read; generic long-lived asset URLs are insufficient."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_artifact_get",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_artifact_get",
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": null,
+      "maximumPageSize": null
+    },
+    {
+      "operation": "operation.get",
+      "mcpName": "sobol_operation_get",
+      "kind": "query",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:read",
+      "summary": "Recover a durable command receipt.",
+      "restrictions": [
+        "Requester or separately authorized observer only; requestId lookup is scoped to the trusted authority/principal, never supplied principal fields."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_operation_get",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_operation_get",
+      "annotations": {
+        "readOnlyHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": null,
+      "maximumPageSize": null
+    },
+    {
+      "operation": "workOrder.create",
+      "mcpName": "sobol_work_order_create",
+      "kind": "mutation",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:work:write",
+      "summary": "Create a canonical work order.",
+      "restrictions": [
+        "Target and parent are inside permitted scope; creation does not grant execution authority."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_workOrder_create",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_workOrder_create",
+      "annotations": {
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": null,
+      "maximumPageSize": null
+    },
+    {
+      "operation": "workOrder.update",
+      "mcpName": "sobol_work_order_update",
+      "kind": "mutation",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:work:write",
+      "summary": "Update task, criteria or priority with optimistic concurrency.",
+      "restrictions": [
+        "A criterion change invalidates acceptance for the previous criterion revision."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_workOrder_update",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_workOrder_update",
+      "annotations": {
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": null,
+      "maximumPageSize": null
+    },
+    {
+      "operation": "workOrder.assign",
+      "mcpName": "sobol_work_order_assign",
+      "kind": "mutation",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:work:write",
+      "summary": "Assign work to an authorized advisor, guardian or matryoshka.",
+      "restrictions": [
+        "Assignment cannot expand the target's delegated rights."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_workOrder_assign",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_workOrder_assign",
+      "annotations": {
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": null,
+      "maximumPageSize": null
+    },
+    {
+      "operation": "workOrder.delegate",
+      "mcpName": "sobol_work_order_delegate",
+      "kind": "mutation",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:work:delegate",
+      "summary": "Create child work with narrower execution bounds.",
+      "restrictions": [
+        "bounds is a requested ceiling, not a grant or caller identity.",
+        "Server intersects scope/actions/budget with trusted parent's remaining authority."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_workOrder_delegate",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_workOrder_delegate",
+      "annotations": {
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": null,
+      "maximumPageSize": null
+    },
+    {
+      "operation": "plan.set",
+      "mcpName": "sobol_plan_set",
+      "kind": "mutation",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:work:write",
+      "summary": "Commit a concrete verifiable plan.",
+      "restrictions": [
+        "Native captured revision and current plan must still match."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_plan_set",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_plan_set",
+      "annotations": {
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": null,
+      "maximumPageSize": null
+    },
+    {
+      "operation": "structure.change",
+      "mcpName": "sobol_structure_change",
+      "kind": "mutation",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:organization:manage",
+      "summary": "Change canonical organization members, subtree descriptors and roles.",
+      "restrictions": [
+        "Module is a canonical subtree descriptor, not a second Office organization model.",
+        "Organizational roles never grant runtime authority; require organization-management permission.",
+        "No cycles, crossed scope, paused-boundary escape, live in-flight deactivation or unintended model change."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_structure_change",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_structure_change",
+      "annotations": {
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": null,
+      "maximumPageSize": null
+    },
+    {
+      "operation": "dependency.change",
+      "mcpName": "sobol_dependency_change",
+      "kind": "mutation",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:structure:write",
+      "summary": "Change an authorized dependency.",
+      "restrictions": [
+        "External links stay explicit; authorization checks both endpoints."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_dependency_change",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_dependency_change",
+      "annotations": {
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": null,
+      "maximumPageSize": null
+    },
+    {
+      "operation": "scope.pause",
+      "mcpName": "sobol_scope_pause",
+      "kind": "mutation",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:control",
+      "summary": "Fence new execution in the selected scope.",
+      "restrictions": [
+        "Existing in-flight effects can still settle; receipt is not proof that they stopped."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_scope_pause",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_scope_pause",
+      "annotations": {
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": null,
+      "maximumPageSize": null
+    },
+    {
+      "operation": "scope.resume",
+      "mcpName": "sobol_scope_resume",
+      "kind": "mutation",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:control",
+      "summary": "Resume an existing scope or prepare an authorized fresh experimental child through native T3 effects.",
+      "restrictions": [
+        "Existing active binding: remove only the matching fence after readiness checks; nested fences remain.",
+        "Fresh experimental child: use the existing T3 prepare/bind pipeline and a separately preauthorized experiment envelope to issue a fresh narrowed binding; never copy source grants.",
+        "Receipt phase preparing -> ready -> running; keep the fence until workspace/context/model/funded budget/binding are ready. Same request crash-retries create no duplicate worker.",
+        "Failure remains paused with failed/unknown receipt. Restore production activation/cutover remains owner-only L1/E2 outside this catalog."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_scope_resume",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_scope_resume",
+      "annotations": {
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": null,
+      "maximumPageSize": null
+    },
+    {
+      "operation": "checkpoint.create",
+      "mcpName": "sobol_checkpoint_create",
+      "kind": "mutation",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:checkpoint:create",
+      "summary": "Create a canonical historical or current supported point.",
+      "restrictions": [
+        "PROPOSED extension: current PR14 only checkpoints current head.",
+        "Historical closure must be provable at the exact point; otherwise CHECKPOINT_INCOMPLETE."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_checkpoint_create",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_checkpoint_create",
+      "annotations": {
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": null,
+      "maximumPageSize": null
+    },
+    {
+      "operation": "branch.fork",
+      "mcpName": "sobol_branch_fork",
+      "kind": "mutation",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:branch:fork",
+      "summary": "Fork the exact supported checkpoint into a paused branch.",
+      "restrictions": [
+        "Fresh IDs; no inherited live permissions, budgets, leases or external-effect replay.",
+        "Native requires genuine native capability; no silent portable downgrade."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_branch_fork",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_branch_fork",
+      "annotations": {
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": null,
+      "maximumPageSize": null
+    },
+    {
+      "operation": "branch.configure",
+      "mcpName": "sobol_branch_configure",
+      "kind": "mutation",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:branch:configure",
+      "summary": "Set permitted model or versioned strategy on a new paused branch.",
+      "restrictions": [
+        "Target must remain paused and never activated; model must be allowed by trusted policy.",
+        "This operation never activates execution."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_branch_configure",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_branch_configure",
+      "annotations": {
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": null,
+      "maximumPageSize": null
+    },
+    {
+      "operation": "budget.allocate",
+      "mcpName": "sobol_budget_allocate",
+      "kind": "mutation",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:budget:allocate",
+      "summary": "Atomically reallocate unreserved parent budget to a child.",
+      "restrictions": [
+        "Outer scope/expected pins the source; targetExpected pins the target. Authorize both sides and validate canonical funding relationship.",
+        "Cross-branch within one trusted authority and SQLite writer is supported; acquire branch locks in sorted ID order and CAS both sides atomically.",
+        "No minting; transfer only unreserved known balance. Unknown spend/reservations are not releasable. No cross-authority funding."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_budget_allocate",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_budget_allocate",
+      "annotations": {
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": null,
+      "maximumPageSize": null
+    },
+    {
+      "operation": "budget.adjust",
+      "mcpName": "sobol_budget_adjust",
+      "kind": "mutation",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:budget:adjust",
+      "summary": "Adjust a child limit through the parent balance.",
+      "restrictions": [
+        "Outer scope/expected pins the parent source; targetExpected and targetBudgetRevision pin the child. Authorize both sides.",
+        "One authority, one SQLite transaction, sorted branch locks. Increase consumes unreserved parent balance; decrease cannot undercut spent/reserved/unknown commitments.",
+        "Return released balance to the same parent; no money minting or cross-authority funding."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_budget_adjust",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_budget_adjust",
+      "annotations": {
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": null,
+      "maximumPageSize": null
+    },
+    {
+      "operation": "state.export",
+      "mcpName": "sobol_state_export",
+      "kind": "mutation",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:state:export",
+      "summary": "Produce an authorized immutable export manifest.",
+      "restrictions": [
+        "Return manifest metadata/ref only; no raw bundle in tool response.",
+        "Never export provider credentials, SSH keys, live grants or opaque native internals."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_state_export",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_state_export",
+      "annotations": {
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": null,
+      "maximumPageSize": null
+    },
+    {
+      "operation": "state.restore",
+      "mcpName": "sobol_state_restore",
+      "kind": "mutation",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:state:restore",
+      "summary": "Verify a trusted portable manifest and restore an inactive branch.",
+      "restrictions": [
+        "Owner-authorized maintenance only; validate provenance, closure and formats before publication.",
+        "Catalog contains no production activation/cutover operation."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_state_restore",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_state_restore",
+      "annotations": {
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": null,
+      "maximumPageSize": null
+    },
+    {
+      "operation": "result.transfer",
+      "mcpName": "sobol_result_transfer",
+      "kind": "mutation",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:result:transfer",
+      "summary": "Publish one exactly accepted artifact into the target branch.",
+      "restrictions": [
+        "Authorize source and target, pin both points, verify independent acceptance and digests.",
+        "No whole-branch merge, budget/authority transfer or target overwrite."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_result_transfer",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_result_transfer",
+      "annotations": {
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": null,
+      "maximumPageSize": null
+    },
+    {
+      "operation": "acceptance.request",
+      "mcpName": "sobol_acceptance_request",
+      "kind": "mutation",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:acceptance:request",
+      "summary": "Create a distinct independent review work order.",
+      "restrictions": [
+        "Server assigns a reviewer independent of producer identity/run/provenance, including producer forks; sharing a module or branch ancestor is allowed.",
+        "A request is not an acceptance decision."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_acceptance_request",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_acceptance_request",
+      "annotations": {
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": null,
+      "maximumPageSize": null
+    },
+    {
+      "operation": "acceptance.record",
+      "mcpName": "sobol_acceptance_record",
+      "kind": "mutation",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:acceptance:record",
+      "summary": "Record a bound independent reviewer's verified decision.",
+      "restrictions": [
+        "Reviewer identity derives only from trusted binding; reject producer identity/run/provenance and its fork, not an independent teammate in the same module.",
+        "Verify signed evidence, assigned review work order, frozen artifact digest and exact criteria revision."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_acceptance_record",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_acceptance_record",
+      "annotations": {
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": null,
+      "maximumPageSize": null
+    },
+    {
+      "operation": "decision.record",
+      "mcpName": "sobol_decision_record",
+      "kind": "mutation",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:decision:record",
+      "summary": "Respond to one canonical decision request with evidence.",
+      "restrictions": [
+        "Authority comes from the current trusted binding and the exact request scope.",
+        "The decision grants no new permissions or budgets and executes no arbitrary irreversible effect."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_decision_record",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_decision_record",
+      "annotations": {
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": null,
+      "maximumPageSize": null
+    },
+    {
+      "operation": "organization.create",
+      "mcpName": "sobol_organization_create",
+      "kind": "mutation",
+      "status": "PROPOSED",
+      "neededPermission": "sobol:organization:create",
+      "summary": "Create a fresh paused organization from a pinned advisor definition.",
+      "restrictions": [
+        "Special closed BootstrapInput has no preexisting scope. Trusted installation owner/bootstrap grant is required.",
+        "Server mints organization, branch and advisor IDs. Receipt resultRef.scope exposes the new scope.",
+        "Initial paused and unfunded state; no inherited execution permissions, external grants or provider secrets.",
+        "A lost bootstrap acknowledgement recovers by retrying the exact requestId and intent; no second organization is created."
+      ],
+      "inputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Input_organization_create",
+      "outputSchemaRef": "sobol-office-mcp-v1.schema.json#/$defs/Output_organization_create",
+      "annotations": {
+        "readOnlyHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "responseBudgetBytes": 65536,
+      "defaultPageSize": null,
+      "maximumPageSize": null
+    }
+  ]
+}

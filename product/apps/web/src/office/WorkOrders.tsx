@@ -1,0 +1,261 @@
+import { useEffect, useState } from "react";
+import type { SobolOperation, SobolOutput } from "@t3tools/contracts/sobol-office";
+import { Action } from "./Action";
+import {
+  checked,
+  type Call,
+  type Expected,
+  type Receipt,
+  type Scope,
+  type Snapshot,
+} from "./model";
+type Work = Extract<SobolOutput<"workOrders.list">, { data: unknown }>["data"]["items"][number];
+type Plan = Extract<SobolOutput<"plan.get">, { data: unknown }>["data"];
+export function WorkOrders({
+  call,
+  scope,
+  snapshot,
+  available,
+  expected,
+  selected,
+  onReceipt,
+}: {
+  call: Call;
+  scope: Scope;
+  snapshot: Snapshot;
+  available: readonly SobolOperation[];
+  expected: Expected | null;
+  selected: string | undefined;
+  onReceipt: (r: Receipt) => void;
+}) {
+  const head = snapshot.readPoint.commitSeq,
+    branch = scope.branchId;
+  const [orders, setOrders] = useState<readonly Work[]>([]),
+    [error, setError] = useState(""),
+    [id, select] = useState("");
+  const [plan, setPlan] = useState<Plan | null>(null),
+    [planError, setPlanError] = useState(""),
+    [mode, setMode] = useState<SobolOperation | null>(null);
+  type Cursor = { token: string; cut: number };
+  const [nextCursor, setNextCursor] = useState<Cursor | null>(null),
+    [cursor, page] = useState<Cursor | null>(null);
+  const listCut = cursor?.cut ?? head;
+  const canList = available.includes("workOrders.list");
+  useEffect(() => {
+    if (!canList) return;
+    let active = true;
+    void call("workOrders.list", {
+      scope,
+      readPoint: { mode: "at", branchId: branch, commitSeq: listCut },
+      args: {},
+      page: { limit: 50, cursor: cursor?.token ?? null },
+    })
+      .then((v) => {
+        const data = checked(v);
+        if (active) {
+          setOrders(data.data.items);
+          setNextCursor(
+            data.page.nextCursor
+              ? { token: data.page.nextCursor, cut: data.readPoint.commitSeq }
+              : null,
+          );
+          setError("");
+        }
+      })
+      .catch((e) => {
+        if (active) {
+          setOrders([]);
+          setNextCursor(null);
+          setError(String(e));
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [call, scope, branch, listCut, cursor, canList]);
+  const current =
+    orders.find((o) => o.id === id) ?? orders.find((o) => o.assigneeId === selected) ?? orders[0];
+  const orderId = current?.id,
+    canPlan = available.includes("plan.get");
+  useEffect(() => {
+    if (!orderId || !canPlan) return;
+    let active = true;
+    void call("plan.get", {
+      scope,
+      readPoint: { mode: "at", branchId: branch, commitSeq: listCut },
+      args: { workOrderId: orderId },
+    })
+      .then((v) => {
+        const data = checked(v);
+        if (active) {
+          setPlan(data.data);
+          setPlanError("");
+        }
+      })
+      .catch((e) => {
+        if (active) {
+          setPlan(null);
+          setPlanError(String(e));
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [call, scope, branch, listCut, orderId, canPlan]);
+  const currentPlan = plan?.workOrderId === orderId ? plan : null;
+  const choices: readonly [SobolOperation, string][] = [
+    ["workOrder.create", "Создать поручение"],
+    ["workOrder.assign", "Назначить исполнителя"],
+    ["workOrder.delegate", "Делегировать"],
+    ["plan.set", "Изменить план"],
+    ["workOrder.update", "Изменить критерии"],
+    ["acceptance.request", "Запросить приёмку"],
+  ];
+  return (
+    <section>
+      <h2>Поручения и планы</h2>
+      {error && <p role="alert">{error}</p>}
+      {canList && (
+        <>
+          <table>
+            <thead>
+              <tr>
+                <th>Поручение</th>
+                <th>Исполнитель</th>
+                <th>Статус</th>
+                <th>Приёмка</th>
+              </tr>
+            </thead>
+            <tbody>
+              {orders.map((o) => (
+                <tr key={o.id} aria-selected={current?.id === o.id}>
+                  <td>
+                    <button
+                      onClick={() => {
+                        select(o.id);
+                        setMode(null);
+                      }}
+                    >
+                      {o.title}
+                    </button>
+                  </td>
+                  <td>{o.assigneeId ?? "—"}</td>
+                  <td>{o.status}</td>
+                  <td>{o.acceptanceState}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="so-toolbar">
+            {cursor && <button onClick={() => page(null)}>Сначала</button>}
+            {nextCursor && <button onClick={() => page(nextCursor)}>Следующие поручения</button>}
+          </div>
+        </>
+      )}
+      {current && (
+        <section>
+          <h3>{current.title}</h3>
+          <dl>
+            <dt>Версия критериев</dt>
+            <dd>
+              {current.criteriaRef
+                ? current.criteriaRef.id +
+                  " · " +
+                  current.criteriaRef.revision +
+                  " · " +
+                  current.criteriaRef.digest
+                : "—"}
+            </dd>
+            <dt>Результаты</dt>
+            <dd>
+              {current.resultRefs.map((r) => (
+                <p key={r.digest}>
+                  {r.id} · {r.digest}
+                </p>
+              ))}
+            </dd>
+          </dl>
+          {currentPlan && (
+            <>
+              <h3>План · {currentPlan.planVersion ?? "—"}</h3>
+              <ol>
+                {currentPlan.steps.map((s) => (
+                  <li key={s.id}>
+                    <strong>{s.text}</strong> · {s.verify}
+                  </li>
+                ))}
+              </ol>
+            </>
+          )}
+          {planError && <p role="alert">{planError}</p>}
+        </section>
+      )}
+      {expected && (
+        <div className="so-toolbar">
+          {choices
+            .filter(
+              ([op]) =>
+                available.includes(op) &&
+                (op === "workOrder.create" || !!current) &&
+                (op !== "plan.set" || !!currentPlan) &&
+                (op !== "workOrder.delegate" || !!current?.criteriaRef) &&
+                (op !== "acceptance.request" ||
+                  (!!current?.criteriaRef && current.resultRefs.length > 0)),
+            )
+            .map(([o, label]) => (
+              <button key={o} aria-pressed={mode === o} onClick={() => setMode(o)}>
+                {label}
+              </button>
+            ))}
+        </div>
+      )}
+      {expected && mode && available.includes(mode) && (
+        <Action
+          key={[mode, orderId].join("/")}
+          op={mode}
+          scope={scope}
+          expected={expected}
+          call={call}
+          defaults={
+            mode === "workOrder.create"
+              ? {
+                  assigneeId: selected ?? null,
+                  criteria: {
+                    kind: "draft",
+                    draft: {
+                      items: [
+                        {
+                          id: "criterion-1",
+                          description: "",
+                          verification: { kind: "test", instruction: "" },
+                          required: true,
+                        },
+                      ],
+                    },
+                  },
+                }
+              : undefined
+          }
+          locked={
+            orderId && mode === "workOrder.delegate" && current?.criteriaRef
+              ? { parentWorkOrderId: orderId, criteriaRef: current.criteriaRef }
+              : orderId && mode === "plan.set"
+                ? { workOrderId: orderId, basedOnPlanVersion: currentPlan?.planVersion ?? null }
+                : orderId && (mode === "workOrder.assign" || mode === "workOrder.update")
+                  ? { workOrderId: orderId }
+                  : orderId && mode === "acceptance.request"
+                    ? {
+                        producerWorkOrderId: orderId,
+                        ...(current?.criteriaRef ? { criteriaRef: current.criteriaRef } : {}),
+                        ...(current?.resultRefs.length === 1
+                          ? { artifactRef: current.resultRefs[0]! }
+                          : {}),
+                      }
+                    : undefined
+          }
+          onReceipt={onReceipt}
+        />
+      )}
+    </section>
+  );
+}

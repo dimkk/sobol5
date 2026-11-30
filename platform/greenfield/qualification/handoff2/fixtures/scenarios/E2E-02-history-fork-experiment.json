@@ -1,0 +1,505 @@
+{
+  "$schema": "../fixture-scenario.schema.json",
+  "schemaVersion": "sobol.fixture.scenario.v1",
+  "status": "DESIGN_ONLY_NOT_RUN",
+  "scenarioId": "E2E-02",
+  "title": "Работающая организация → Claw3D history/replay → fork модуля → MCP-эксперимент → параллельные ветви → сравнение",
+  "fixtureRef": "../organization.fixture.v1.json",
+  "seed": 8017,
+  "surfaces": [
+    "api",
+    "mcp",
+    "office"
+  ],
+  "initialCondition": "Fresh isolated run is advanced into a running organization by real product commands using fixture topology and funded bounded work; no snapshot/SQL injection.",
+  "requiredGates": [
+    "G-01",
+    "G-02",
+    "G-03",
+    "G-04",
+    "G-06"
+  ],
+  "instructions": "Declarative future-harness input. Product steps compile to existing canonical envelopes; input is a typed recipe, not a wire request. Unknown operation/recipe fails BLOCKED; no backend fallback.",
+  "steps": [
+    {
+      "id": "S01",
+      "kind": "control",
+      "actor": "harness",
+      "surface": "harness",
+      "operation": "scenario.seed_organization",
+      "input": {
+        "recipe": "E2E-01-through-S10",
+        "allSetupThrough": "real canonical product commands",
+        "includeResearchWork": true,
+        "includeIndependentReviewers": true
+      },
+      "assertions": []
+    },
+    {
+      "id": "S02",
+      "kind": "product",
+      "actor": "owner",
+      "surface": "variant",
+      "operation": "checkpoint.create",
+      "input": {
+        "recipe": "research.supported_full_cut",
+        "scopeAlias": "research",
+        "coverageRequired": [
+          "canonical_state",
+          "artifact_git_closure",
+          "portable_work_context"
+        ]
+      },
+      "assertions": [],
+      "captureAs": "historical_checkpoint"
+    },
+    {
+      "id": "S03",
+      "kind": "product",
+      "actor": "keeper_product",
+      "surface": "mcp_native",
+      "operation": "workOrder.update",
+      "input": {
+        "recipe": "advance_live_neighbor",
+        "workAlias": "product_work",
+        "change": "add factual obligation"
+      },
+      "assertions": [],
+      "captureAs": "later_live"
+    },
+    {
+      "id": "S04",
+      "kind": "ui",
+      "actor": "owner",
+      "surface": "office",
+      "operation": "ui.select",
+      "input": {
+        "organization": "org",
+        "branch": "main",
+        "readPointFrom": "historical_checkpoint",
+        "level": "L1",
+        "renderer": "Claw3D"
+      },
+      "assertions": []
+    },
+    {
+      "id": "S05",
+      "kind": "ui",
+      "actor": "owner",
+      "surface": "office",
+      "operation": "ui.replay",
+      "input": {
+        "readPointFrom": "historical_checkpoint",
+        "repeat": 2,
+        "speeds": [
+          1,
+          4
+        ],
+        "switchLevels": [
+          "L1",
+          "L2",
+          "L3"
+        ],
+        "switchRenderer": [
+          "Claw3D",
+          "2D",
+          "Claw3D"
+        ],
+        "selectionAlias": "researcher_a"
+      },
+      "assertions": [
+        {
+          "invariant": "INV-01",
+          "predicate": "projection_equal",
+          "actual": "replay1,replay2",
+          "expected": "historical_checkpoint.projection"
+        },
+        {
+          "invariant": "INV-08",
+          "predicate": "no_new_physical_requests",
+          "actual": "provider_counter_before_after"
+        },
+        {
+          "invariant": "INV-08",
+          "predicate": "no_effects",
+          "actual": "witness_counter_before_after"
+        },
+        {
+          "invariant": "INV-11",
+          "predicate": "renderer_factual",
+          "actual": "rendered_nodes_edges",
+          "expected": "canonical_records"
+        },
+        {
+          "invariant": "INV-11",
+          "predicate": "field_equals",
+          "actual": "selection_and_time_preserved",
+          "expected": true
+        }
+      ]
+    },
+    {
+      "id": "S06",
+      "kind": "product",
+      "actor": "advisor",
+      "surface": "mcp_native",
+      "operation": "events.read",
+      "input": {
+        "recipe": "history.fixed_cut",
+        "readPointFrom": "historical_checkpoint",
+        "scopeAlias": "research"
+      },
+      "assertions": [],
+      "captureAs": "advisor_cut"
+    },
+    {
+      "id": "S07",
+      "kind": "control",
+      "actor": "harness",
+      "surface": "harness",
+      "operation": "transport.drop_response",
+      "input": {
+        "fault": "F-07",
+        "target": "next branch.fork response",
+        "after": "durable receipt observed via canonical stream"
+      },
+      "assertions": []
+    },
+    {
+      "id": "S08",
+      "kind": "product",
+      "actor": "advisor",
+      "surface": "mcp_native",
+      "operation": "branch.fork",
+      "input": {
+        "recipe": "research.portable_paused_fork",
+        "checkpointFrom": "historical_checkpoint",
+        "sourceReadPointFrom": "advisor_cut",
+        "expectedFrom": "current_authorized_source_read",
+        "requestAlias": "experiment_fork_same_on_retry",
+        "targetName": "experiment/model-b",
+        "initialState": "paused"
+      },
+      "assertions": [
+        {
+          "invariant": "INV-02",
+          "predicate": "projection_equal",
+          "actual": "source_domain_before_after_fork"
+        },
+        {
+          "invariant": "INV-03",
+          "predicate": "links_remapped",
+          "actual": "child_graph"
+        },
+        {
+          "invariant": "INV-06",
+          "predicate": "field_equals",
+          "actual": "child.active_authority_count",
+          "expected": 0
+        }
+      ],
+      "captureAs": "experiment"
+    },
+    {
+      "id": "S09",
+      "kind": "product",
+      "actor": "advisor",
+      "surface": "mcp_native",
+      "operation": "operation.get",
+      "input": {
+        "recipe": "recover.lost_receipt",
+        "requestAlias": "experiment_fork_same_on_retry",
+        "retryIntent": "identical"
+      },
+      "assertions": [
+        {
+          "invariant": "INV-04",
+          "predicate": "same_receipt",
+          "actual": "first_committed_and_recovered_receipt"
+        },
+        {
+          "invariant": "INV-04",
+          "predicate": "count_equal",
+          "actual": "created_experiment_branches",
+          "expected": 1
+        }
+      ]
+    },
+    {
+      "id": "S10",
+      "kind": "product",
+      "actor": "advisor",
+      "surface": "mcp_native",
+      "operation": "branch.configure",
+      "input": {
+        "recipe": "research.alternate_model_strategy",
+        "targetAlias": "experiment",
+        "modelId": "inert-alt",
+        "strategyRef": "fixture.pinned_alternative_strategy"
+      },
+      "assertions": [],
+      "captureAs": "configured"
+    },
+    {
+      "id": "S11",
+      "kind": "product",
+      "actor": "advisor",
+      "surface": "mcp_native",
+      "operation": "budget.allocate",
+      "input": {
+        "recipe": "research.existing_parent_budget",
+        "sourceBudgetAlias": "research_budget",
+        "targetAlias": "experiment",
+        "nominalMinorUnits": 20000,
+        "currency": "XTS",
+        "expectedSourceAndTarget": "fresh canonical reads"
+      },
+      "assertions": [
+        {
+          "invariant": "INV-07",
+          "predicate": "budget_conserved",
+          "actual": "source_and_experiment_ledger"
+        }
+      ],
+      "captureAs": "funded"
+    },
+    {
+      "id": "S12",
+      "kind": "control",
+      "actor": "harness",
+      "surface": "harness",
+      "operation": "provider.arm_fault",
+      "input": {
+        "faults": [
+          "F-08"
+        ],
+        "branches": [
+          "main",
+          "experiment"
+        ],
+        "barrier": "both_actual_provider_POSTs_entered"
+      },
+      "assertions": []
+    },
+    {
+      "id": "S13",
+      "kind": "product",
+      "actor": "advisor",
+      "surface": "mcp_native",
+      "operation": "scope.resume",
+      "input": {
+        "recipe": "resume.authorized_fixture_work",
+        "scopeAlias": "experiment",
+        "freshBindingRequired": true,
+        "approvedEnvelope": "advisor_experiment_allowance"
+      },
+      "assertions": [
+        {
+          "invariant": "INV-06",
+          "predicate": "fresh_binding_before_resume",
+          "actual": "experiment.native_binding_and_unfence"
+        }
+      ]
+    },
+    {
+      "id": "S14",
+      "kind": "control",
+      "actor": "harness",
+      "surface": "harness",
+      "operation": "barrier.await",
+      "input": {
+        "name": "both_actual_provider_POSTs_entered",
+        "participants": [
+          "main",
+          "experiment"
+        ],
+        "realDeadlineMs": 8000
+      },
+      "assertions": [
+        {
+          "invariant": "INV-11",
+          "predicate": "physical_requests_overlap",
+          "actual": "provider_monotonic_intervals"
+        },
+        {
+          "invariant": "INV-06",
+          "predicate": "set_disjoint",
+          "actual": "native_sessions_and_workers_by_branch"
+        }
+      ]
+    },
+    {
+      "id": "S15",
+      "kind": "product",
+      "actor": "owner",
+      "surface": "variant",
+      "operation": "scope.pause",
+      "input": {
+        "recipe": "pause.module",
+        "scopeAlias": "experiment"
+      },
+      "assertions": [
+        {
+          "invariant": "INV-09",
+          "predicate": "no_new_admission",
+          "actual": "experiment.after_pause_receipt"
+        },
+        {
+          "invariant": "INV-11",
+          "predicate": "surface_equivalent",
+          "actual": "Office_and_MCP.paused_state"
+        }
+      ]
+    },
+    {
+      "id": "S16",
+      "kind": "control",
+      "actor": "harness",
+      "surface": "harness",
+      "operation": "provider.release",
+      "input": {
+        "branch": "main",
+        "logicalTicks": 2,
+        "lateExperimentResponse": "retain_as_observed_without_new_admission"
+      },
+      "assertions": [
+        {
+          "invariant": "INV-02",
+          "predicate": "branches_independent",
+          "actual": "source_and_experiment_workspaces"
+        }
+      ]
+    },
+    {
+      "id": "S17",
+      "kind": "product",
+      "actor": "owner",
+      "surface": "variant",
+      "operation": "scope.resume",
+      "input": {
+        "recipe": "resume.existing_binding",
+        "scopeAlias": "experiment",
+        "reuseBudget": "remaining only; no renewal"
+      },
+      "assertions": [
+        {
+          "invariant": "INV-07",
+          "predicate": "budget_conserved",
+          "actual": "experiment.cumulative_attempts_and_ledger"
+        }
+      ]
+    },
+    {
+      "id": "S18",
+      "kind": "observe",
+      "actor": "harness",
+      "surface": "real_runtime",
+      "operation": "runtime.await",
+      "input": {
+        "until": "both_frozen_results_independently_reviewed_by_reviewer_a_and_b",
+        "providerScript": "review_frozen_artifact",
+        "timeoutMs": 120000
+      },
+      "assertions": [
+        {
+          "invariant": "INV-10",
+          "predicate": "bound_decision_matches",
+          "actual": "both_accepted_artifact_tuples"
+        }
+      ],
+      "captureAs": "branch_results"
+    },
+    {
+      "id": "S19",
+      "kind": "product",
+      "actor": "advisor",
+      "surface": "mcp_native",
+      "operation": "compare",
+      "input": {
+        "recipe": "compare.two_fixed_readpoints",
+        "leftFrom": "branch_results.main.acceptedReadPoint",
+        "rightFrom": "branch_results.experiment.acceptedReadPoint",
+        "originMatchRequired": true
+      },
+      "assertions": [
+        {
+          "invariant": "INV-11",
+          "predicate": "surface_equivalent",
+          "actual": "Office_MCP_API.compare"
+        },
+        {
+          "invariant": "INV-07",
+          "predicate": "budget_conserved",
+          "actual": "shared_ancestry_plus_incremental_cost"
+        }
+      ],
+      "captureAs": "comparison"
+    },
+    {
+      "id": "S20",
+      "kind": "product",
+      "actor": "owner",
+      "surface": "variant",
+      "operation": "result.transfer",
+      "input": {
+        "recipe": "transfer.owner_selected_accepted_artifact",
+        "source": "comparison.chosenAcceptedArtifact",
+        "target": "main",
+        "expectedFrom": "fresh_live_target",
+        "preserveProvenance": true
+      },
+      "assertions": [
+        {
+          "invariant": "INV-10",
+          "predicate": "bound_decision_matches",
+          "actual": "transferred_artifact"
+        },
+        {
+          "invariant": "INV-02",
+          "predicate": "branches_independent",
+          "actual": "unrelated_target_and_source_state"
+        }
+      ]
+    },
+    {
+      "id": "S21",
+      "kind": "control",
+      "actor": "harness",
+      "surface": "harness",
+      "operation": "normalize.compare",
+      "input": {
+        "variants": [
+          "api",
+          "mcp",
+          "office"
+        ],
+        "scope": "owner product mutations; autonomous advisor stays native MCP",
+        "audit": "actor advisor/MCP and owner/channel retained"
+      },
+      "assertions": [
+        {
+          "invariant": "INV-11",
+          "predicate": "surface_equivalent",
+          "actual": "normalized_outcomes"
+        }
+      ]
+    }
+  ],
+  "evidence": [
+    "source-lock-and-effective-trees",
+    "input-json-sha256",
+    "seed-and-schedule",
+    "grant-digests-redacted",
+    "canonical-command-and-receipt-journal",
+    "fixed-readpoint-projections",
+    "provider-physical-attempt-hashes",
+    "real-worker-tool-audit",
+    "external-witness-receipts",
+    "artifact-and-Git-closure-manifest",
+    "independent-review-signatures",
+    "Office-screenshots-and-console",
+    "real-monotonic-durations",
+    "normalization-map-private",
+    "minimal-counterexample-if-failed"
+  ]
+}

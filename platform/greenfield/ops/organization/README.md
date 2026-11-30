@@ -59,3 +59,14 @@ org resume alternative --root work --scope self --expected 2 --request resume-1
 ```
 
 Для всей организации опустите `--root`. Для одной матрёшки задайте `--scope self`, для всех её подчинённых — `--scope subtree`. `--expected` берётся из поля `at` последнего прочитанного состояния. При конфликте прочтите состояние заново. При потере ответа повторите тот же запрос с прежними параметрами и ключом. Для переноса одного принятого артефакта служит `org transfer TARGET --from SOURCE --source-at N --expected M --key ARTIFACT --decision DECISION --request ID`. Выдача нового worker и сохранение изменённых файлов описаны в [инструкции по исполнению](runtime.md).
+
+### Receive a portable Office manifest
+
+On the sending installation, `state.export` returns a manifest ID and its SHA-256 digest in a durable receipt. The complete portable bundle is in `STATE/manifests/MANIFEST_ID.json`. Convey that file and its expected digest to the receiving installation's owner. The target organization and branch must already exist. The receiving owner verifies the bytes and Git closure and issues a receipt for the exact intended Office scope.
+
+```sh
+python3 -I "$GENERATION/tools/portable.py" receive "$BUNDLE" "${DIGEST#sha256:}" \
+  "$STATE/artifacts.git" "$STATE/manifests" "$SCOPE_JSON"
+```
+
+The owner issues `state.restore` through Office or native MCP using the returned `manifestRef`, the same `expectedManifestDigest`, a branch name, `initialState: "paused"` and the target scope's current preconditions. Retrying with the same `requestId` returns the same receipt. The new branch has its own native identity and starts paused. A retained manifest from a successful local export already carries its issuing scope's authorization. The native control surface takes no host file paths.

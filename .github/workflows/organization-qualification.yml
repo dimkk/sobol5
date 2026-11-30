@@ -4,7 +4,7 @@ on:
   pull_request:
     paths:
       - 'platform/greenfield/candidate.lock.json'
-      - 'platform/greenfield/patches/t3/**'
+      - 'product/**'
       - 'platform/greenfield/ops/organization/**'
       - 'platform/greenfield/qualification/organization/**'
       - 'platform/greenfield/ops/migrate/**'
@@ -13,7 +13,7 @@ on:
     branches: [main]
     paths:
       - 'platform/greenfield/candidate.lock.json'
-      - 'platform/greenfield/patches/t3/**'
+      - 'product/**'
       - 'platform/greenfield/ops/organization/**'
       - 'platform/greenfield/qualification/organization/**'
       - 'platform/greenfield/ops/migrate/**'
@@ -36,6 +36,11 @@ jobs:
           package-manager-cache: false
       - name: Prepare source from the pinned T3 and OpenCode commits
         run: python3 platform/greenfield/ops/candidate.py prepare "$RUNNER_TEMP/source"
+      - name: Install the locked native T3 workspace dependencies
+        working-directory: ${{ runner.temp }}/source/t3
+        run: |
+          npm install --global pnpm@12.14.0 --no-audit --no-fund
+          pnpm --filter 't3...' install --frozen-lockfile --reporter=append-only
       - name: Exercise the native organization transaction regressions
         run: node --test "$RUNNER_TEMP/source/t3/apps/server/src/sobol/orgTime.test.ts"
       - name: Exercise accepted home, model data contour and context after restore
@@ -86,6 +91,11 @@ jobs:
           node-version: '26.13.1'
           package-manager-cache: false
       - run: python3 platform/greenfield/ops/candidate.py prepare "$RUNNER_TEMP/source"
+      - name: Install the locked native T3 workspace dependencies
+        working-directory: ${{ runner.temp }}/source/t3
+        run: |
+          npm install --global pnpm@12.14.0 --no-audit --no-fund
+          pnpm --filter 't3...' install --frozen-lockfile --reporter=append-only
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: organization-checkpoint-transport

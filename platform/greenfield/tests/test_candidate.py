@@ -79,6 +79,37 @@ class CandidateTest(unittest.TestCase):
             self.prepare()
         self.assertFalse(self.dest.exists())
 
+    def test_workspace_replaces_queue_and_uses_only_staged_lock_inputs(self):
+        product = self.root / "product"
+        product.mkdir()
+        (product / "main.txt").write_text("canonical source\n")
+        dep = product / "deps.lock"
+        dep.write_text("dependency 1\n")
+        git = lambda *args: candidate.git(self.root, *args)
+        git("init", "--quiet")
+        git("add", "product")
+        spec = json.loads(self.lock.read_bytes())["sources"]["t3"]
+        spec.update(workspacePath="product", patches=[])
+        self.lock.write_text(json.dumps({"sources": {"t3": spec}}))
+
+        dep.write_text("unstaged dependency\n")
+        candidate.pin_workspace(self.lock)
+        git("add", self.lock.name)
+        git("-c", "user.email=t@example.invalid", "-c", "user.name=test", "commit", "-qm", "product")
+        expected = git("rev-parse", "HEAD:product")
+        source = self.prepare()["sources"]["t3"]
+        self.assertEqual(source["patchedTree"], expected)
+        self.assertEqual((self.dest / "t3/deps.lock").read_text(), "dependency 1\n")
+        self.assertEqual(candidate.git(self.dest / "t3", "status", "--porcelain"), "")
+        self.assertEqual(candidate.verify(self.dest, self.lock)["sources"]["t3"], source)
+
+        git("add", "product")
+        git("-c", "user.email=t@example.invalid", "-c", "user.name=test", "commit", "-qm", "changed input")
+        with self.assertRaisesRegex(candidate.CandidateError, "workspace checkout differs"):
+            candidate.verify(self.dest, self.lock)
+        with self.assertRaisesRegex(candidate.CandidateError, "differs from candidate lock"):
+            candidate.prepare(self.root / "stale", self.lock, self.mirrors)
+
     def test_existing_directory_preserved(self):
         self.dest.mkdir()
         sentinel = self.dest / "owner-file"

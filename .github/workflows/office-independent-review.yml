@@ -1,0 +1,43 @@
+name: Independent Office review
+on:
+  push:
+    branches: [work/h2-independent-review]
+  pull_request:
+    paths:
+      - product/apps/server/src/sobol/officeAcceptance*
+      - product/apps/server/src/sobol/officeReviewObjects.ts
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          submodules: false
+      - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
+        with:
+          node-version: '26.13.1'
+      - name: Install pinned T3 server dependencies
+        working-directory: product
+        run: |
+          npm install --global pnpm@12.14.0
+          pnpm --filter 't3...' install --frozen-lockfile --reporter=append-only
+      - name: Obtain the exact stock T3 activation schema used by the managed review fixture
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SCHEMA_COMMIT: e8e7792ba57e46f5168e33bef1f9a88731a067d6
+        run: |
+          if test -f product/apps/server/src/sobol/officeActivationSchema.ts; then
+            cp product/apps/server/src/sobol/officeActivationSchema.ts "$RUNNER_TEMP/officeActivationSchema.ts"
+          else
+            gh api -H 'Accept: application/vnd.github.raw+json' \
+              "repos/$GITHUB_REPOSITORY/contents/product/apps/server/src/sobol/officeActivationSchema.ts?ref=$SCHEMA_COMMIT" > "$RUNNER_TEMP/officeActivationSchema.ts"
+          fi
+      - name: Exercise native signing, independent admission and historical transfer closure
+        working-directory: product/apps/server
+        env:
+          SOBOL_TEST_ACTIVATION_SCHEMA: ${{ runner.temp }}/officeActivationSchema.ts
+        run: node --test src/sobol/officeAcceptance.native.test.ts src/sobol/officeManagedReview.native.test.ts

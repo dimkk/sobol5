@@ -26,6 +26,9 @@ import urllib.error
 from fixture import BUILD_CMD, COMMAND, MARKER, PLAN, LocalModel
 import worker_probe
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ops"))
+import candidate
+
 HERE = Path(__file__).resolve().parent
 T3_PIN = "c16ad0ce179d46c0ae335e6547e81d1cc3522fda"
 OC_PIN = "7badd5f1ff817201dc1f46e6fe59b90d72dea32b"
@@ -60,27 +63,13 @@ def free_port():
 
 
 def source_identity(path, entry, prepared):
-    def git(*args):
-        return subprocess.check_output(["git", "-C", str(path), *args], text=True).strip()
-    require(git("rev-parse", "HEAD") == entry["commit"], "unexpected upstream HEAD")
-    git("diff-files", "--quiet", "--")
-    require(not git("ls-files", "--others", "--exclude-standard"), "unexpected untracked source")
-    tree = git("write-tree")
-    with tempfile.TemporaryDirectory(prefix="sobol-check-index-") as temp:
-        index_env = {**os.environ, "GIT_INDEX_FILE": str(Path(temp) / "index")}
-        def index_git(*args):
-            return subprocess.check_output(["git", "-C", str(path), *args], env=index_env, text=True).strip()
-        index_git("read-tree", entry["commit"])
-        for pin in entry["patches"]:
-            patch = (HERE.parent / pin["path"]).resolve(strict=True)
-            require(patch.is_relative_to((HERE.parent / "patches").resolve())
-                    and file_hash(patch) == pin["sha256"], "patch digest mismatch")
-            index_git("apply", "--cached", "--whitespace=nowarn", str(patch))
-        require(tree == index_git("write-tree") == prepared["patchedTree"],
-                "effective tree differs from the locked patches or sealed receipt")
-    dep = entry["dependencyLock"]
-    require(file_hash(path / dep["path"]) == dep["sha256"], "dependency lock changed")
-    return {"commit": entry["commit"], "patchedTree": tree, "dependencyLockSHA256": dep["sha256"]}
+    try:
+        actual = candidate.verify_source(path, HERE.parent, entry, built=True)
+    except candidate.CandidateError as exc:
+        raise ValueError(str(exc)) from exc
+    require(actual == prepared, "prepared receipt differs from verified source")
+    return {"commit": actual["commit"], "patchedTree": actual["patchedTree"],
+            "dependencyLockSHA256": actual["dependencyLockSha256"]}
 
 
 def verify_db(t3_home, intent, projected, model):
