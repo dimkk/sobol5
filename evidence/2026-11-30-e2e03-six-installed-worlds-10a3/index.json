@@ -1,0 +1,70 @@
+{
+  "cases": {
+    "api": {
+      "counts": {
+        "activeWorkers": 0,
+        "fundingAuthorizations": 0,
+        "grants": 0,
+        "modelCharges": 0
+      },
+      "evidence": "api.json.gz",
+      "sha256": "10dc644c526e4f786d22acec5bb685555bc02055a1a07e7abef01b5cf1389171",
+      "steps": [
+        "S08",
+        "S09",
+        "S14",
+        "S14",
+        "S15",
+        "S22"
+      ],
+      "worlds": 2
+    },
+    "diagnostic-source": {
+      "evidence": "diagnostic-source.json.gz",
+      "sha256": "19f3e458626e473861146a03e5efdaac25bc751d4a1cebb4ad5ee4b963da24a7"
+    },
+    "mcp": {
+      "counts": {
+        "activeWorkers": 0,
+        "fundingAuthorizations": 0,
+        "grants": 0,
+        "modelCharges": 0
+      },
+      "evidence": "mcp.json.gz",
+      "sha256": "be8d721a9eaea619df3058f1d6c7494cb3ddf191272657dc5d1725e2ac88241a",
+      "steps": [
+        "S08",
+        "S09",
+        "S14",
+        "S14",
+        "S15",
+        "S22"
+      ],
+      "worlds": 2
+    },
+    "office": {
+      "counts": {
+        "activeWorkers": 0,
+        "fundingAuthorizations": 0,
+        "grants": 0,
+        "modelCharges": 0
+      },
+      "evidence": "office.json.gz",
+      "sha256": "7610d7a68180c1ac14362f428501264802b40adae5449d505f770ec3d3dfe2ec",
+      "steps": [
+        "S08",
+        "S09",
+        "S14",
+        "S14",
+        "S15",
+        "S22"
+      ],
+      "worlds": 2
+    }
+  },
+  "generation": "9eb3ce1cdbed4725cbde268484427e62b0e320f823360169cb0d08aa4eda95b5",
+  "runtimeSha256": "59f7729ca8b8d253837a217fcc601dbba001f1181939d9d6ee886310740c8015",
+  "schema": "sobol.h2.cutover-scoped-control-evidence.v1",
+  "scope": "Three performed same-boot donor/receiver pairs. SIGKILL after export, independently pinned and signature-verified portable bytes, canonical rejection for both faults, original restore and duplicate, graph/census and original receipt lookup. No distinct-host pass; unrelated E2E03 steps outside this diagnostic.",
+  "sourceSha": "10a3b9b3f0e401ea8000680b245389da206618ef"
+}
