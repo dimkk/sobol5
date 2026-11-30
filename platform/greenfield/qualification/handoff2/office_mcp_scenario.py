@@ -35,7 +35,7 @@ def receive(browser):
 
 
 @contextlib.contextmanager
-def owner_browser(args, origin, credential, *, bootstrap_only=False, restored=None, rpc_only=False):
+def owner_browser(args, origin, credential, *, bootstrap_only=False, restored=None, rpc_only=False, decision=None):
     node = args.kit.resolve() / "generation/bin/node"
     script = Path(__file__).with_name("installed_office.mjs")
     child = subprocess.Popen([node, script, args.playwright_root, args.chromium,
@@ -43,7 +43,7 @@ def owner_browser(args, origin, credential, *, bootstrap_only=False, restored=No
                              text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              start_new_session=True)
     try:
-        send(child, {"origin": origin, "bootstrap": credential, "bootstrapOnly": bootstrap_only, "restored": restored, "rpcOnly": rpc_only})
+        send(child, {"origin": origin, "bootstrap": credential, "bootstrapOnly": bootstrap_only, "restored": restored, "rpcOnly": rpc_only, "visualDecision":decision})
         yield child
     finally:
         import runtime_health

@@ -44,7 +44,7 @@ const browser = await chromium.launch({
 let phase = "browser-owner-pairing";
 try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-  const { origin, bootstrap, bootstrapOnly, restored, rpcOnly } = await receive();
+  const { origin, bootstrap, bootstrapOnly, restored, rpcOnly, visualDecision } = await receive();
   const session = await context.request.post(origin + "/api/auth/browser-session", {
     data: { credential: bootstrap }, maxRedirects: 0,
   });
@@ -63,7 +63,13 @@ try {
     return { requestId: fields["Запрос"], operationId: fields["Операция"],
       commitSeq: Number(fields["Фиксация"]), digest: fields["Отпечаток"] };
   }
-  if (rpcOnly) {
+  if (visualDecision) {
+    phase = "independent-signed-transfer-view";
+    const { captureOfficeDecision } = await import("./office_visual_decision.mjs");
+    const evidence = await captureOfficeDecision({browser, context, origin, ...visualDecision,
+                  outputDirectory:dirname(screenshotPath) + "/signed-transfer-views"});
+    send({ visual:evidence });
+  } else if (rpcOnly) {
     phase = "native-office-owner-read";
     await page.goto(origin + "/api/auth/session");
     send({ ready: true });

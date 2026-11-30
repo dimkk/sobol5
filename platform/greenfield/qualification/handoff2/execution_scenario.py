@@ -39,9 +39,9 @@ def approve_bounded_command(args, origin, bootstrap, row, command, approved):
 
 def observe_settlement(database, order, activation, until, approval=None):
     query = """
-      SELECT j.thread,j.run,j.attempt,j.native_session,j.provider_session,j.model,j.settled,
+      SELECT j.thread,j.run,j.attempt,j.native_session,j.provider_session,j.model,j.settled,a.generation+1 AS generation,
              c.settlement,r.status AS run_status,t.status AS attempt_status
-      FROM sobol_control_native_orders j
+      FROM sobol_control_native_orders j JOIN sobol_control_activations a ON a.id=j.activation
       LEFT JOIN sobol_control_charges c ON c.attempt=j.attempt
       LEFT JOIN orchestration_v2_projection_runs r ON r.run_id=j.run AND r.thread_id=j.thread
       LEFT JOIN orchestration_v2_projection_run_attempts t ON t.attempt_id=j.attempt AND t.run_id=j.run
@@ -161,7 +161,7 @@ def frozen_seed(args):
     return {"app.mjs":good.replace(GOOD,BAD),"reviewer-contract.py":(directory / "tally_contract.py").read_bytes()}
 
 
-def output_artifact(args, database, order, scope, thread, read, expected):
+def output_artifact(args, database, order, scope, thread, read, expected, *, repair=False):
     from tally_grading import grade
     deadline = time.monotonic() + 30
     with contextlib.closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as connection:
@@ -191,14 +191,15 @@ def output_artifact(args, database, order, scope, thread, read, expected):
     artifact = read("artifact.get",scope,arguments={"artifactRef":ref})["data"]["artifact"]
     if artifact["producerWorkOrderId"] != order or artifact["availability"] != "available":
         raise AssertionError("owner and native public artifact disagree on producer or availability")
-    frozen = args.output.with_suffix(".tally.mjs")
+    marker = "fixed" if repair else "defective"
+    frozen = args.output.with_suffix("."+marker+".tally.mjs")
     with frozen.open("xb") as out:
         out.write(blob)
-    location = args.output.with_suffix(".grader")
+    location = args.output.with_suffix("."+marker+".grader")
     observed, _ = grade(frozen,Path(__file__).with_name("shared-canvas.mjs"),location,
                         args.kit/"generation/bin/node",args.playwright_root,args.chromium,"raw-source")
-    if observed["decision"] != "repair" or observed["evidence"]["clickTotals"] != [2,4]:
-        raise AssertionError("actual frozen defective producer passed or failed with the wrong behavior")
+    if (observed["decision"],observed["evidence"]["clickTotals"]) != (("accepted",[1,2]) if repair else ("repair",[2,4])):
+        raise AssertionError("independent physical grader observed the wrong behavior for the native producer phase")
     return {"ref":ref,"workspaceTree":tree,"artifactOid":oid,"observed":observed}
 
 
@@ -230,17 +231,18 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
         raise AssertionError("installed T3 registry did not expose the selected stock deterministic model")
     allowed = sorted({by_op[k]["neededPermission"] for k in ("resources.get", "branches.list", "organization.get",
             "entity.get", "workOrder.create", "operation.get", "scope.resume", "capabilities.get",
-            "structure.change", "dependency.change", "dependencies.list", "artifact.get", "plan.set", "plan.get")})
+            "structure.change", "dependency.change", "dependencies.list", "artifact.get", "plan.set", "plan.get",
+            "workOrder.assign","workOrder.update","acceptance.request","acceptance.record","acceptance.get","scope.pause","checkpoint.create")})
     change_grant(origin, owner, http, session_id, scope, owner_cap["policyRevision"], "control.grant", [*allowed, "sobol:model:select:" + model_id])
     if model_id not in read("capabilities.get", scope)["data"]["allowedModelIds"]:
         raise AssertionError("scoped native MCP did not receive its separately authorized registered selection")
     ids, topology = seed_topology(fixture, scope, mcp, here, read)
     args.verified.append({"phase":"frozen-native-fixture-topology", **topology})
     draft = {"scope": scope, "requestId": request_id(), "expected": branch_expected(read, scope),
-             "args": {"title": "Physically witness authorized model invocation", "description": witness.prompt,
-                      "criteria": {"kind": "draft", "draft": {"items": [{"id": "native-trace",
-                         "description": "Retain the thread, run, attempt and accurate settlement.",
-                         "verification": {"kind": "test", "instruction": "Cross-check native receipts and real HTTP request."},
+             "args": {"title": "Repair the shared tally", "description": witness.prompt + " Every click must add one hit shared by two clients after a Node restart.",
+                      "criteria": {"kind": "draft", "draft": {"items": [{"id": "two-clients",
+                         "description": "Two independent clients score 1 and 2 and both see 2 after a Node restart.",
+                         "verification": {"kind": "test", "instruction": "Click both canvases, restart Node, then verify both totals and distinct stable identities."},
                          "required": True}]}}, "assigneeId": ids["builder"], "parentWorkOrderId": None, "priority": "normal"}}
     work = mcp.call(here("workOrder.create"), draft)
     if work["status"] != "succeeded":
@@ -310,7 +312,13 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
         raise AssertionError("Office projects a different native session from T3")
     product = output_artifact(args,database,order,scope,settled["thread"],read,files["app.mjs"])
     args.verified.append({"phase":"real-producer-frozen-rejection","ref":product["ref"],"clicks":[2,4]})
-    return {"phase": "funded-organizational-native-work-order", "seed": 4387,
+    reviewed = None
+    if args.rendezvous:
+        from signed_scenario import repair_and_review
+        reviewed = repair_and_review(args,origin,bootstrap,database,mcp,here,read,witness,scope,order,ids,files,
+                                     staged,settled,product,plan,draft,session_id,[*allowed,"sobol:model:select:"+model_id])
+        args.verified.append(reviewed)
+    return {"phase": "funded-organizational-native-work-order", "seed": 4387, "signedRepair":reviewed,
             "workOrderId": order, "runtimeId": settled["thread"], "runId": settled["run"],
             "attemptId": settled["attempt"], "nativeSessionId": settled["native_session"],
             "providerSessionId": settled["provider_session"], "modelId": model_id,

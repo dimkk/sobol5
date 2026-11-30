@@ -130,16 +130,48 @@ def attest_effect(work):
     os.replace(tmp,inbox/"effect-attestation.json")
 
 
+def sign_native_reviews(work):
+    from tally_grading import grade, sign
+    here = work/"independent"
+    for slot,decision in (("a","repair"),("b","accepted")):
+        phase="grade-"+slot
+        wait_local(work,phase)
+        raw=(work/"exchange/out"/(phase+".json")).read_bytes()
+        if len(raw)>131072:
+            raise ValueError("unexpected independent grading request size")
+        packet=json.loads(raw)
+        subprocess.run(["sudo","-u","sobol-cutover","--","python3","-I",here/"verify_grading_input.py"],
+                       input=raw,check=True,timeout=15)
+        received=work/"reviewer"/(slot+".mjs")
+        received.write_bytes(base64.b64decode(packet["artifactBase64"],validate=True))
+        out=work/"reviewer"/("grading-"+slot)
+        actual,png=grade(received,here/"shared-canvas.mjs",out,Path(shutil.which("node")),here/"driver",
+                         Path(shutil.which("google-chrome") or shutil.which("chromium")),"raw-source")
+        if actual["decision"]!=decision:
+            raise AssertionError("independent browser grader observed an unexpected " + slot + " result")
+        signed=sign(actual,png,packet["native"],work/"reviewer"/(slot+".pem"),out)
+        response={"verdict":json.loads((out/"verdict.json").read_bytes()),"reviewerKeySha256":signed["reviewerKeySha256"],
+                  "pngBase64":base64.b64encode(png).decode()}
+        directory=work/"exchange/in"
+        tmp=directory/("graded-"+slot+".partial")
+        with tmp.open("xb") as fp:
+            fp.write(canonical(response))
+        tmp.chmod(0o444)
+        os.replace(tmp,directory/("graded-"+slot+".json"))
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("op", choices=["wait", "pack", "receive", "attest"])
-    parser.add_argument("phase", choices=[*FILES, "end", "effect"])
+    parser.add_argument("op", choices=["wait", "pack", "receive", "attest","grade"])
+    parser.add_argument("phase", choices=[*FILES, "end", "effect","reviews"])
     args = parser.parse_args()
     work = Path(os.environ["CUTOVER_WORK"])
     if args.op == "wait":
         wait_local(work, args.phase)
     elif args.op == "pack" and args.phase == "portable":
         publish_donor(work)
+    elif args.op == "grade" and args.phase == "reviews":
+        sign_native_reviews(work)
     elif args.op == "attest" and args.phase == "effect":
         attest_effect(work)
     elif args.op == "receive" and args.phase in FILES:

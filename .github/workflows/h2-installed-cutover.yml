@@ -88,6 +88,9 @@ jobs:
       - name: Supply active receiver receipt to the original donor before its final reboot
         if: matrix.role == 'donor'
         run: python3 "$VERIFIER/host_exchange.py" receive activated
+      - name: Grade both frozen producer outcomes with separate external private keys
+        if: matrix.role == 'donor'
+        run: python3 "$VERIFIER/host_exchange.py" grade reviews
       - name: Require installed program to complete all local and peer checks
         run: python3 "$VERIFIER/host_exchange.py" wait end
       - name: Retain checked phases and first counterexample
