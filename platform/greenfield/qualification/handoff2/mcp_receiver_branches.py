@@ -154,7 +154,10 @@ def qualify(evidence, owner, client, session_id, origin, token, source, book, db
             record("native.runtime-restarted-before-model-response", producerResponseReleased=release.is_set())
             client = Mcp(origin, client.token)
             captured(record, "mcp.reinitialize-after-restart", {"sameIssuedClient": True}, client.initialize)
-            require(assert_held() == held and len(observed) == 1,
+            recovered = assert_held()
+            record("loopback.model-requests-after-recovery", workOrderId=order, ordinals=list(observed),
+                   requestSha256=[witness.request_digests[n - 1] for n in observed], producerResponseReleased=release.is_set())
+            require(recovered == held and len(observed) == 1 and not release.is_set(),
                     "process recovery released or duplicated an unknown physical obligation")
         finally:
             release.set()
