@@ -9,12 +9,12 @@ from office_mcp_scenario import owner_browser, receive
 from signed_scenario import review_frozen_result
 
 
-def build_result(args, origin, secret, database, witness, scope, order, plan, activate, read, expected, slot):
+def build_result(args, origin, secret, database, witness, scope, order, plan, activate, read, expected, slot, wire):
     handler, calls = producer_script(plan)
     approved = []
     if order in witness.routes:
         raise ValueError("branch producer already has an active response schedule")
-    witness.routes[order] = handler
+    witness.routes[order] = wire.receive(handler)
     try:
         operation = activate()
         def approve(row):

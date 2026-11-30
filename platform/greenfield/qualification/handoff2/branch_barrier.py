@@ -22,7 +22,8 @@ def native_attempt(database, order, operation):
     return dict(rows[0])
 
 
-def overlap_and_pause(witness, database, main, experiment, launch_main, launch_experiment, pause, read_paused, main_reply, approve_main):
+def overlap_and_pause(witness, database, main, experiment, launch_main, launch_experiment, pause, read_paused,
+                      main_reply, approve_main, main_wire, experiment_wire):
     """Both launch functions submit native funded canonical commands and return their receipts."""
     if not witness.alternate_selection or witness.selection==witness.alternate_selection:
         raise AssertionError("the stock provider registry needs two distinct permitted model selections")
@@ -49,8 +50,8 @@ def overlap_and_pause(witness, database, main, experiment, launch_main, launch_e
             observations[order]["releasedNs"]=time.monotonic_ns()
             return main_reply(request, ordinal) if order == main else "FIXTURE_BRANCH_MODEL_ONLY_"+branch
         return respond
-    witness.routes[main]=route(main,witness.selection,"main")
-    witness.routes[experiment]=route(experiment,witness.alternate_selection,"experiment")
+    witness.routes[main]=main_wire.receive(route(main,witness.selection,"main"))
+    witness.routes[experiment]=experiment_wire.receive(route(experiment,witness.alternate_selection,"experiment"))
     try:
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as workers:
             source=workers.submit(launch_main)
