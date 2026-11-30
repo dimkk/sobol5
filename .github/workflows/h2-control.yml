@@ -28,7 +28,7 @@ jobs:
         run: |
           test "$(node --version)" = v26.13.1
           test "$(pnpm --version)" = 12.14.0
-          pnpm --filter 't3...' --filter '@t3tools/web...' install --frozen-lockfile --reporter=append-only
+          pnpm --filter '@t3tools/monorepo' --filter 't3...' --filter '@t3tools/web...' install --frozen-lockfile --reporter=append-only
       - name: Exercise public Office transactions on native SQLite
         working-directory: product
         run: node --test apps/server/src/sobol/officeProgram.test.ts apps/server/src/sobol/officeBranches.test.ts apps/server/src/sobol/officeBranches.native.test.ts apps/server/src/sobol/officePortable.test.ts
@@ -36,3 +36,15 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: product
         run: pnpm --filter t3 exec vp test run --config ../../vite.config.ts src/mcp/McpHttpServer.test.ts -t 'MCP bearer schemes|privately provisioned MCP client'
+      - name: Typecheck native TypeScript sources
+        working-directory: product
+        run: |
+          set +e
+          pnpm --filter t3 exec effect-tsgo tsrs --noEmit --pretty false > "$RUNNER_TEMP/server-types.log" 2>&1
+          code=$?
+          set -e
+          if [ "$code" != 0 ]; then
+            rg 'office(Portable|Ingress|Resource|Subscription|Mcp)|McpHttpServer|providerGrant|sobolOfficeConnection' "$RUNNER_TEMP/server-types.log" || true
+            tail -n 6 "$RUNNER_TEMP/server-types.log"
+            exit "$code"
+          fi
