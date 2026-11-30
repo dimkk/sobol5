@@ -193,8 +193,8 @@ def check(args):
             "providers": {"sobol-fixture": {"name": "Local inert fixture",
                 "package": "@opencode/ai/providers/openai-compatible",
                 "settings": {"baseURL": model.url.removesuffix("/chat/completions"), "apiKey": "inert"},
-                "models": {"inert": {"name": "Inert", "modelID": "inert", "package": "@opencode/ai/providers/openai-compatible", "limit": {"context": 128000, "output": 2048},
-                                    "capabilities": {"tools": True, "input": ["text", "image"], "output": ["text"]}}}}}
+                "models": {"inert": {"name": "Inert", "modelID": "inert", "variants": [], "package": "@opencode/ai/providers/openai-compatible", "limit": {"context": 128000, "output": 2048},
+                                    "capabilities": {"reasoning": {"supported": False}, "tools": True, "input": ["text", "image"], "output": ["text"]}}}}}
         }
         (control / "tmp").mkdir()
         env = {"PATH": os.environ["PATH"], "HOME": str(home), "TMPDIR": str(control / "tmp"),
