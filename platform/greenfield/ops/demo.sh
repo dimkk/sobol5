@@ -107,6 +107,7 @@ if [[ $mode == build ]]; then
   exit 0
 fi
 # Native builders may regenerate tracked source. Retain the precise change for repair.
+git -C "$t3" diff --unified=0 -- apps/web/src/routeTree.gen.ts
 for source_root in "$t3" "$oc"; do
   if ! git -C "$source_root" diff --quiet; then
     git -C "$source_root" diff --stat
