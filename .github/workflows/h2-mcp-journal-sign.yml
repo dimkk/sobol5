@@ -1,0 +1,60 @@
+name: Sign independent installed MCP journal
+on:
+  workflow_call:
+    inputs:
+      group: {type: string, required: true}
+      source: {type: string, required: true}
+      subject: {type: string, required: true}
+      manifest: {type: string, required: true}
+      index: {type: string, required: true}
+      artifact: {type: string, required: true}
+    outputs:
+      review_sha256: {value: '${{ jobs.sign.outputs.review }}'}
+      trust_sha256: {value: '${{ jobs.sign.outputs.trust }}'}
+      review_artifact: {value: '${{ jobs.sign.outputs.artifact }}'}
+permissions:
+  contents: read
+jobs:
+  sign:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    outputs:
+      review: ${{ steps.sign.outputs.review }}
+      trust: ${{ steps.sign.outputs.trust }}
+      artifact: ${{ steps.sign.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.source }}
+          persist-credentials: false
+          sparse-checkout: platform/greenfield
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: h2-release-subject
+          path: ${{ runner.temp }}/frozen-input
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ inputs.artifact }}
+          path: ${{ runner.temp }}/incoming
+      - id: sign
+        env:
+          GROUP: ${{ inputs.group }}
+          SUBJECT: ${{ inputs.subject }}
+          MANIFEST: ${{ inputs.manifest }}
+          INDEX: ${{ inputs.index }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir frozen
+          python3 -m tarfile --filter data -e frozen-input/h2-release-subject.tar frozen
+          python3 -B "$GITHUB_WORKSPACE/platform/greenfield/qualification/handoff2/independent/review_mcp.py" \
+            --group "$GROUP" --subject "$SUBJECT" --manifest "$MANIFEST" --index "$INDEX" \
+            --frozen frozen --reports incoming/observed --output public > signed.json
+          jq -er '"review="+.review,"trust="+.trust' signed.json >> "$GITHUB_OUTPUT"
+          echo "artifact=installed-mcp-$GROUP-receipts" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ steps.sign.outputs.artifact }}
+          path: ${{ runner.temp }}/public/
+          if-no-files-found: error
+          retention-days: 30
