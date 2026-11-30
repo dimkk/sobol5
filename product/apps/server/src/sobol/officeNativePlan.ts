@@ -5,7 +5,7 @@ import {contains,fail,keyOf,rows,type Program} from "./officeAuthority.ts";
 import {nativeOfficeActor} from "./officeNativeAdmission.ts";
 import {publishNative} from "./officeNativeHistory.ts";
 import {officePlanAt} from "./officePlans.ts";
-import {canonicalPlan,planIdentifier} from "./planFormat.ts";
+import {canonicalPlan,opaqueAttempt,planIdentifier} from "./planFormat.ts";
 import {historicalOrgGraph,recordManagedPlan,type Graph,type OrgRow} from "./orgTime.ts";
 import {execute} from "./orgRuntime.ts";
 import {isRecord} from "./intent.ts";
