@@ -119,7 +119,7 @@ def run(args):
     if digest(args.archive) != args.runtime_sha256:
         raise ValueError("runtime tar differs from the producing job's digest")
     service = launch(args.kit.resolve(strict=True), args.generation,
-                     bool(args.playwright_root and args.catalog and not args.historical_control))
+                     bool(args.playwright_root and args.catalog and not args.historical_control and not args.transport_in))
     with service as (origin, secret, session_id, mcp, database, crash_and_restart, standard_turn, provider_count):
         def attempts():
             with contextlib.closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
@@ -145,13 +145,20 @@ def run(args):
                 raise ValueError("positive mode requires --chromium, --playwright-root and --catalog")
             from office_mcp_scenario import qualify
             specs = json.loads(args.catalog.read_bytes())
-            standard = standard_turn()
-            before = attempts()
-            physical_before = provider_count()
-            args.verified.append({"phase": "installed-standard-provider", **standard})
-            observation = qualify(args, origin, secret, session_id, mcp, catalog,
-                                  specs if isinstance(specs, list) else specs["operations"], crash_and_restart)
-            observation["ordinaryNativeTurn"] = standard
+            specs = specs if isinstance(specs, list) else specs["operations"]
+            state = database.parents[2]
+            if args.transport_in:
+                if not args.manifest_sha256 or not args.signer_sha256:
+                    raise ValueError("recovery needs independent manifest and signer digest inputs")
+                from handoff_host import accept_export
+                observation = accept_export(args, origin, secret, session_id, mcp, state, specs)
+            else:
+                standard = standard_turn()
+                before = attempts()
+                physical_before = provider_count()
+                args.verified.append({"phase": "installed-standard-provider", **standard})
+                observation = qualify(args, origin, secret, session_id, mcp, catalog, specs, crash_and_restart, state)
+                observation["ordinaryNativeTurn"] = standard
         after = attempts()
         if before != after or physical_before != provider_count():
             raise AssertionError("Control-plane observations issued unexpected inference")
@@ -171,6 +178,11 @@ def main():
     parser.add_argument("--chromium", type=Path)
     parser.add_argument("--playwright-root", type=Path)
     parser.add_argument("--catalog", type=Path, help="independent frozen Handoff 2 operation catalog")
+    transport = parser.add_mutually_exclusive_group()
+    transport.add_argument("--transport-out", type=Path)
+    transport.add_argument("--transport-in", type=Path)
+    parser.add_argument("--manifest-sha256")
+    parser.add_argument("--signer-sha256")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     args.verified = []
@@ -181,7 +193,7 @@ def main():
         stack = traceback.extract_tb(exc.__traceback__)
         location = stack[-1]
         phase = next((frame.name for frame in reversed(stack)
-                      if Path(frame.filename).name in {"installed.py", "office_mcp_scenario.py", "native_mcp.py"}), "launch")
+                      if Path(frame.filename).name in {"installed.py", "office_mcp_scenario.py", "native_mcp.py", "handoff_host.py"}), "launch")
         finding = {"schema": "sobol.h2.receiver-counterexample.v1", "disposition": "hold",
                    "runtimeSha256": args.runtime_sha256, "generation": args.generation,
                    "completed": args.verified, "phase": phase, "errorType": type(exc).__name__, "file": Path(location.filename).name,
