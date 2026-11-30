@@ -103,6 +103,9 @@ def launch(kit, generation, exercise_provider, *, route_provider=True, alternate
             if settings["providerInstances"]["opencode"]["config"]["binaryPath"] != str(runtime / "bin/opencode"):
                 raise AssertionError("ordinary T3 selected a different packaged OpenCode executable")
             primary = settings["providerInstances"]["opencode"]
+            if fresh is not None:
+                primary = {**primary, "config": {**primary["config"], "managedOfficeCodeMode": True}}
+                witness.managed_office_code_mode = True
             if separate_instances:
                 witness.instance_id, witness.alternate_instance_id = "opencode", "opencode_alt"
                 selections = {witness.instance_id:witness.selection, witness.alternate_instance_id:witness.alternate_selection}
@@ -312,6 +315,8 @@ def run(args):
                                                   standard, specs, installation=args.installation,
                                                   providers=args.start_providers)
                 args.verified.append(observation)
+                if (observation.get("forkResponseFault") or {}).get("transportResponseLost") is not True:
+                    raise AssertionError("E2E-02.S07 never lost the branch.fork response on its transparent native transport")
                 if not observation.get("acceptedBranchResults"):
                     raise AssertionError("complete independent branch-result and transfer witnesses are required")
                 return {"schema":"sobol.h2.installed-experiment.v1","runtimeSha256":args.runtime_sha256,

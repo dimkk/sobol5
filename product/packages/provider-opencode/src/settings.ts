@@ -50,13 +50,19 @@ export const OpenCodeSettings = makeProviderSettingsSchema(
         },
       }),
     ),
+    managedOfficeCodeMode: Schema.optionalKey(Schema.Boolean).pipe(
+      Schema.annotateKey({
+        title: "Use Code Mode for Sobol Office tools",
+        description: "Let a managed worker read and update Office through one native tool call.",
+      }),
+    ),
     customModels: Schema.Array(CustomModelSetting).pipe(
       Schema.withDecodingDefault(Effect.succeed([])),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
   },
   {
-    order: ["binaryPath", "serverUrl", "serverPassword"],
+    order: ["binaryPath", "serverUrl", "serverPassword", "managedOfficeCodeMode"],
   },
 );
 export type OpenCodeSettings = typeof OpenCodeSettings.Type;

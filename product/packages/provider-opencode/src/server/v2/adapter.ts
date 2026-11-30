@@ -67,7 +67,7 @@ import * as Stream from "effect/Stream";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as OpenCode2Client from "./OpenCode2Client.ts";
 import * as OpenCode2Server from "./OpenCode2Server.ts";
-import { bindOfficeSession } from "./sobolOfficeConnection.ts";
+import { bindOfficeSession, officeMcpRegistration } from "./sobolOfficeConnection.ts";
 import * as OpenCodeRuntime from "../OpenCodeRuntime.ts";
 import { readableProviderErrorMessage } from "../providerErrorMessage.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
@@ -866,7 +866,10 @@ const turnTokenUsage = (turn: ActiveTurn, status: OrchestrationV2ProviderTurn["s
       };
 };
 
-export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: ProviderInstanceId) {
+export const make = Effect.fn("OpenCode2Adapter.make")(function* (
+  instanceId: ProviderInstanceId,
+  managedOfficeCodeMode = false,
+) {
   const server = yield* OpenCode2Server.OpenCode2Server;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const host = yield* ProviderHost.ProviderHost;
@@ -4688,14 +4691,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           .add({
             server: name,
             location: { directory },
-            config: new Mcp.RemoteConfig({
-              type: "remote",
-              url: mcpSession!.endpoint,
-              headers: { Authorization: wanted.credential },
-              // Sobol workers call the scoped MCP tools by their advertised function names.
-              ...(turnInput.sobolPhysicalGrant ? { codemode: false } : {}),
-              oauth: false,
-            }),
+            config: new Mcp.RemoteConfig(
+              officeMcpRegistration(
+                mcpSession!.endpoint,
+                wanted.credential,
+                turnInput.sobolPhysicalGrant,
+                managedOfficeCodeMode,
+              ),
+            ),
           })
           .pipe(
             Effect.timeout(INVENTORY_TIMEOUT),
