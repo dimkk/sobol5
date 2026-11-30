@@ -1,0 +1,154 @@
+import assert from "node:assert/strict";
+import {createHash,randomUUID} from "node:crypto";
+import {mkdir,writeFile} from "node:fs/promises";
+import {join} from "node:path";
+import {spawnSync} from "node:child_process";
+import {fileURLToPath} from "node:url";
+import {seedOffice} from "../office_browser_profile.mjs";
+
+const sha=b=>createHash("sha256").update(b).digest("hex");
+const ordered=rows=>rows.sort((a,b)=>a.id.localeCompare(b.id));
+const reportCodes=new Set(["AssertionError","TimeoutError","Error"]);
+export async function observeOffice({browser,context,page,origin,bootstrap,outputDirectory,ownerRpc}){
+  await mkdir(outputDirectory,{recursive:true});
+  const evidence={schema:"sobol.h2-office-ui-primary.v1",browser:browser.version(),origin,seed:4387,
+    cases:{},http:[],console:[],websockets:[],shots:[],mutations:[]};
+  const button=name=>page.getByRole("button",{name,exact:true});
+  page.setDefaultTimeout(12000);
+  page.on("response",r=>{
+    const u=new URL(r.url());
+    if(["http:","https:"].includes(u.protocol))evidence.http.push({origin:u.origin,path:u.pathname,status:r.status(),method:r.request().method(),type:r.request().resourceType()});
+  });
+  page.on("console",m=>evidence.console.push({type:m.type(),sha256:sha(m.text())}));
+  page.on("pageerror",e=>evidence.console.push({type:"pageerror",sha256:sha(e.message)}));
+  page.on("websocket",ws=>{const u=new URL(ws.url());evidence.websockets.push({host:u.host,path:u.pathname});});
+  async function shot(id){
+    const name=id+".png",data=await page.screenshot({path:join(outputDirectory,name),animations:"disabled"});
+    evidence.shots.push({name,sha256:sha(data)});
+  }
+  async function check(id,fn){
+    const details={};let stage="begin";
+    try{await fn(details,s=>stage=s);evidence.cases[id]={status:"PASS",details};}
+    catch(e){
+      const msg=String(e.message).split("\n")[0];
+      console.error("case diagnostic",id,stage,msg.replace(/[a-f0-9]{64,}/g,"[digest]").slice(0,200));
+      evidence.cases[id]={status:"FAIL",stage,errorType:reportCodes.has(e.name)?e.name:"Error",details};}
+  }
+  const urlPoint=()=>{
+    const u=new URL(page.url());
+    return {origin:u.origin,path:u.pathname,branch:u.searchParams.get("branch"),cut:u.searchParams.get("cut"),root:u.searchParams.get("root"),selected:u.searchParams.get("selected")};
+  };
+  const navigate=async(root,cut,view,selected)=>{
+    const u=new URL("/office/"+fixture.scope.organizationId,origin);
+    for(const [key,val] of Object.entries({branch:fixture.scope.branchId,root,cut:String(cut),view,selected}))if(val)u.searchParams.set(key,val);
+    await page.goto(u.href);
+    await page.waitForFunction(n=>document.querySelector('[data-testid="office-commit"]')?.textContent===n,String(cut));
+  };
+  async function inspect(id){
+    const section=page.getByRole("complementary",{name:"Инспектор",exact:true});
+
+    await page.waitForFunction(id=>[...document.querySelectorAll('aside[aria-label="Инспектор"] dt')].some(dt=>dt.textContent==="Идентификатор" && dt.nextElementSibling?.textContent===id),id);
+    const fields=await section.locator("dt").evaluateAll(nodes=>Object.fromEntries(nodes.map(n=>[n.textContent,n.nextElementSibling?.textContent])));
+    assert.equal(fields["Идентификатор"],id);assert(fields["Состояние"]);
+    return {id:fields["Идентификатор"],state:fields["Состояние"],title:await section.locator("h2").innerText()};
+  }
+  async function view(name,selected){
+    let nodes=[];
+    if(name==="space"){
+      const space=page.getByRole("region",{name:"Пространство Claw3D"});await space.locator("canvas").waitFor({state:"visible"});
+      const pins=space.locator("button.so-pin");
+      for(let i=0;i<14&&await pins.count()<2;i++)await button("Приблизить").click();
+      const actual=await pins.evaluateAll(p=>p.map(n=>({id:n.title,title:n.textContent,selected:n.getAttribute("aria-pressed")==="true"})));
+      for(const a of actual){await space.getByRole("button",{name:a.title,exact:true}).click();nodes.push({...await inspect(a.id)});}
+      return {nodes:ordered(nodes),priorSelected:actual.filter(a=>a.selected).map(a=>a.id)};
+    }
+    if(name==="graph"){
+      const graph=page.getByRole("list",{name:"Организационные связи"});await graph.waitFor();
+      for(const row of await graph.locator("li").all()){
+        const choose=row.getByRole("button");const title=await choose.innerText();const badge=await row.locator("small").last().innerText();
+        await choose.click();const id=urlPoint().selected;assert(id);
+        const data=await inspect(id);assert.equal(data.title,title);assert(badge.endsWith("· "+data.state));nodes.push(data);
+      }
+    }else{
+      const table=page.getByRole("table").first();await table.waitFor();
+      while(await button("Показать ещё").isVisible())await button("Показать ещё").click();
+      nodes=await table.locator("tbody tr").evaluateAll(rows=>rows.map(row=>({id:row.querySelector("td small")?.textContent,
+        title:row.querySelector("td button")?.textContent,state:row.cells[2]?.textContent})));
+    }
+    return {nodes:ordered(nodes)};
+  }
+  const trace=join(outputDirectory,"browser.private.zip");
+  let fixture;
+  try{
+    await context.tracing.start({screenshots:true,snapshots:false,sources:false});
+    await check("OF-01",async(d,stage)=>{
+      stage("navigate");const response=await page.goto(origin+"/office");assert(response);
+      await page.getByRole("heading",{name:"Соболь Office",exact:true}).waitFor();
+      await page.getByLabel("Название",{exact:true}).waitFor();
+      d.document={origin:new URL(response.url()).origin,path:new URL(response.url()).pathname,status:response.status(),title:await page.title()};
+      d.heading=await page.getByRole("heading",{name:"Соболь Office",exact:true}).innerText();
+      d.creationControl=await button("Проверить команду").isVisible();
+      assert.equal(d.document.status,200);assert.equal(d.creationControl,true);await shot("OF-01-launch");
+    });
+    await page.goto(origin+"/api/auth/session");
+    const raw=async(tag,payload)=>{
+      const reply=await ownerRpc(page,tag,payload);
+      if(tag==="sobol.officeCommand")evidence.mutations.push({op:payload.operation,input:payload.input,response:reply});
+      return reply;
+    };
+    fixture=await seedOffice(raw,null,4);
+    evidence.fixture={scope:fixture.scope,nested:fixture.nested,module:fixture.module,member:fixture.deep,cut:fixture.lastCommitSeq};
+    const setSelected=async id=>{
+      const title=await page.getByRole("complementary",{name:"Инспектор"}).locator("h2").count();
+      const u=new URL(page.url());
+      if(u.searchParams.get("selected")!==id || !title){
+        const target=page.getByRole("button",{name:"Архивист 4387",exact:true}).first();
+        await target.click();
+      }
+      assert.equal(urlPoint().selected,id);return inspect(id);
+    };
+    await check("OF-04",async(d,stage)=>{
+      stage("spatial");const id=fixture.deep; d.modes=[];
+      await navigate(fixture.nested,fixture.lastCommitSeq,"space",id);
+      for(const [mode,label] of [["space",null],["graph","Граф"],["table","Таблица"],["space","Пространство"]]){
+        stage(mode);if(label)await button(label).click();
+        d.lastEntrance={mode,point:urlPoint(),headings:await page.getByRole("heading").allTextContents(),
+          pinCount:await page.locator(".so-pin").count(),asideCount:await page.getByRole("complementary",{name:"Инспектор"}).count()};
+        await setSelected(id);
+        const entrance={point:urlPoint(),inspector:await inspect(id)};
+        const observation=await view(mode,id);await setSelected(id);
+        const image="OF-04-"+d.modes.length+"-"+mode;
+        await shot(image);d.modes.push({mode,entrance,...observation,exit:urlPoint(),image:image+".png"});
+      }
+      assert(d.modes[0].nodes.length>=2);
+      for(const m of d.modes){assert.deepEqual(m.nodes,d.modes[0].nodes);assert.deepEqual(m.entrance,d.modes[0].entrance);assert.deepEqual(m.exit,d.modes[0].entrance.point);}
+    });
+    const change={scope:fixture.scope,requestId:randomUUID(),expected:fixture.last,
+      args:{action:"move",entityId:fixture.deep,newParentId:fixture.module}};
+    const moved=await raw("sobol.officeCommand",{operation:"structure.change",input:change});
+    const durable=moved?._tag==="Success"?moved.value:moved;
+    await check("OF-11",async(d,stage)=>{
+      assert.equal(durable.status,"succeeded");d.move=durable;d.frames=[];
+      for(const [cut,label,root] of [[fixture.lastCommitSeq,"before",fixture.nested],[durable.commitSeq,"after",fixture.nested],[fixture.lastCommitSeq,"before-again",fixture.nested],[durable.commitSeq,"new-parent",fixture.module]]){
+        stage(label);await navigate(root,cut,"table",null);
+        const records=await view("table");assert(records.nodes.length>0);
+        const image="OF-11-"+label;await shot(image);
+        d.frames.push({point:urlPoint(),nodes:records.nodes,image:image+".png"});
+      }
+      assert(d.frames[0].nodes.some(n=>n.id===fixture.deep));assert(!d.frames[1].nodes.some(n=>n.id===fixture.deep));
+      assert.deepEqual(d.frames[0].nodes,d.frames[2].nodes);assert(d.frames[3].nodes.some(n=>n.id===fixture.deep));
+    });
+  } finally {
+    await context.tracing.stop({path:trace});
+    const cookies=await context.cookies();
+    const sanitizer=spawnSync("/usr/bin/python3",["-I",fileURLToPath(new URL("./office_trace.py",import.meta.url)),trace],
+      {input:JSON.stringify([bootstrap,...cookies.map(c=>c.value)]),stdio:["pipe","pipe","pipe"]});
+    if(sanitizer.status!==0){
+      await writeFile(join(outputDirectory,"office.partial.json"),JSON.stringify(evidence)+"\n");
+      const error=sanitizer.stderr.toString().split("\n").filter(v=>/^(TypeError|ValueError|JSONDecodeError|AttributeError|PermissionError|FileNotFoundError):/.test(v)).at(-1)||"sanitizer exit "+sanitizer.status;
+      throw Error("Raw browser trace "+error);
+    }
+    evidence.trace=JSON.parse(sanitizer.stdout.toString());
+    await writeFile(join(outputDirectory,"office.json"),JSON.stringify(evidence)+"\n",{mode:0o600});
+  }
+}
