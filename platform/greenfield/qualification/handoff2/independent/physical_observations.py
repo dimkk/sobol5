@@ -60,7 +60,7 @@ def response_kind(case, req, result):
 
 def trace(case, usage):
     name = case["case"]
-    require(name in CASES and case["nativeWaitCompleted"] is True and case["generation"] == 1, "incomplete physical case")
+    require(name in CASES and case["workOrderId"] == "work-" + name and case["nativeWaitCompleted"] is True and case["generation"] == 1, "incomplete physical case")
     root, child = case["rootSession"], case["exercisedSession"]
     require(isinstance(root, str) and root and isinstance(child, str) and child and (root != child) == (name == "subagent"), "wrong native ancestry")
     reserves, posts, settlements = {}, [], []
@@ -93,6 +93,7 @@ def trace(case, usage):
         require(isinstance(aid, str) and aid and isinstance(req["logicalID"], str) and req["logicalID"]
                 and req["turnAttempt"] == "attempt-" + name and req["rootSession"] == root
                 and TOKEN.fullmatch(req["bodyDigest"]) and loopback(req["endpoint"]), "unbound transport identity")
+        require(isinstance(req["sessionID"],str) and req["sessionID"] in (root,child) and isinstance(req["model"],str) and req["model"] and isinstance(req["requestKind"],str) and req["requestKind"], "unattributed native session, model or request kind")
         require(all(type(req[k]) is int and req[k] > 0 for k in ("maxInputTokens", "maxOutputTokens", "maxWallMs")),
                 "missing physical request ceilings")
         kind = response_kind(case, req, step["response"])
@@ -166,7 +167,7 @@ def verify_wallet(events, fixture, alias="inert", require_settled=True):
                 and len(event["committedReserves"]) == 1, "wire body lacked a uniquely observed pre-existing wallet liability")
         row = event["committedReserves"][0]
         registered = "t3." + sha(json.dumps(["opencode",row["model"]],separators=(",",":"),ensure_ascii=False).encode())
-        require(row["model_id"] == registered and (row["input_rate"],row["output_rate"]) == (rates["inputMinorUnits"],rates["outputMinorUnits"])
+        require(row["body_digest"] == event["bodySha256"] and row["model_id"] == registered and (row["input_rate"],row["output_rate"]) == (rates["inputMinorUnits"],rates["outputMinorUnits"])
                 and (row["max_input"],row["max_output"]) == (cap_input,cap_output) and row["settlement"] is None
                 and json.loads(row["amount"]) == amount(cap_input,cap_output) and loopback(row["endpoint"]) and all(row[k] for k in
                 ("attempt","logical_id","session_id","branch","generation","rev")), "wrong priced native reserve at first provider byte")
@@ -181,14 +182,21 @@ def verify_wallet(events, fixture, alias="inert", require_settled=True):
     return rows
 
 
+def office_entries(record):
+    if record["schema"] == "sobol.h2.installed-probe.v1":
+        return record["verified"]
+    require(record["schema"] == "sobol.h2.receiver-counterexample.v1" and record["disposition"] == "hold",
+            "unknown installed Office receiver")
+    return record["completed"]
+
+
 def verify_office(record, generation, archive, fixture):
     require(record["generation"] == generation and record["runtimeSha256"] == archive, "different installed Office receiver")
-    verified = record["verified"]
+    verified = office_entries(record)
     wire = [v for v in verified if v.get("phase") == "installed-wire-reservation"]
     # There can be other legitimately funded turns in the same Office dossier.
-    # Select the two hashes and the single native execution they belong to.
-    certificates = [v for v in verified if v.get("phase") == "installed-native-wallet-summary"]
-    scoped = certificates or [v for v in verified if v.get("phase") == "funded-organizational-native-work-order"]
+    # Use the actor-bound native summary to select only this turn’s wire bytes.
+    scoped = [v for v in verified if v.get("phase") == "installed-native-wallet-summary"]
     require(len(scoped) == 1, "missing native actor, model and public wallet projection")
     turn = scoped[0]
     bodies = turn["physicalRequestSha256"]
@@ -197,11 +205,16 @@ def verify_office(record, generation, archive, fixture):
     require([v["bodySha256"] for v in events] == bodies, "wallets do not match actual native provider sends")
     rows = verify_wallet(events, fixture)
     model = rows[0]["model"]
-    require(all(row["session_id"] == turn["nativeSessionId"] and row["model"] == model for row in rows)
+    require(all(row["session_id"] == turn["nativeSessionId"] and row["model"] == model
+                and row["work_order_id"] == turn["workOrderId"] and row["run_id"] == turn["runId"]
+                and row["turn_attempt"] == turn["attemptId"] for row in rows)
             and all(turn[k] for k in ("runtimeId","runId","attemptId","providerSessionId","workOrderId")), "unbound managed runner")
     require([turn["inputTokens"],turn["outputTokens"]] == [sum(e["settledUsage"][i] for e in events) for i in range(2)]
             and turn["settledMoney"] == {"currency":fixture["pricing"]["currency"],
                                         "minorUnits":sum(e["settledAmount"]["money"]["minorUnits"] for e in events)}, "public wallet total differs from physical ledger")
+    require(turn["reservedMoney"] == {"currency":fixture["pricing"]["currency"],"minorUnits":0}
+            and turn["account"]["spent"] == turn["settledMoney"] and turn["account"]["reserved"] == turn["reservedMoney"]
+            and turn["wireReservations"] == events, "public native summary differs from wallet or wire records")
     return {"attempts":len(rows),"physicalBodyDigests":bodies,"model":model,"amount":turn["settledMoney"]}
 
 
@@ -221,7 +234,7 @@ def verify_pause(record, generation, archive, elf, fixture):
         require([x["attempt"] for x in c["lastJournal"]["attempts"]]==ids and len(c["lastJournal"]["turns"])==1,
                 "runtime history differs from provider rows")
         turn=c["lastJournal"]["turns"][0]
-        require(all(turn[k] for k in ("thread","run","attempt","native_session")) and all(r["session_id"]==turn["native_session"] for r in rows),"missing native run identity")
+        require(all(turn[k] for k in ("thread","run","attempt","native_session")) and all(r["session_id"]==turn["native_session"] and r["run_id"]==turn["run"] and r["turn_attempt"]==turn["attempt"] and r["work_order_id"]==c["workOrder"] for r in rows),"missing native run identity")
         order=["submit","first-enter",*(["fence-committed"] if paused else []),"first-release",*([] if paused else ["next-enter"]),"terminal"]
         clock=c["boundaries"]
         require([x["phase"] for x in clock]==order and all(i["ns"]<j["ns"] for i,j in zip(clock,clock[1:])),"missing causal fence")

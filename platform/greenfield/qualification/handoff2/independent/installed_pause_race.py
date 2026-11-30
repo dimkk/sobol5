@@ -167,16 +167,17 @@ def main():
     p = argparse.ArgumentParser()
     for name in ("kit","archive","delivery","playwright-root","chromium","output"):
         p.add_argument("--"+name,type=Path,required=True)
+    p.add_argument("--source", help="Git checkout verified by the receiving job before entering its isolated home")
     args = p.parse_args()
-    repo = Path(__file__).resolve().parents[5]
     sources = Path(__file__).resolve().parents[1]
+    source = args.source or subprocess.check_output(["git","-C",str(sources),"rev-parse","HEAD"],text=True).strip()
     delivery = json.loads(args.delivery.read_bytes())
     generation = delivery["generation"]
     ensure(args.archive.stat().st_size == delivery["tarBytes"] and digest(args.archive) == delivery["tarSha256"], "original archive bytes")
     ensure(json.loads((args.kit/"kit.json").read_bytes())["generation"] == generation,"kit generation")
     fixture = sources/"fixtures/organization.fixture.v1.json"
     args.output.parent.mkdir(parents=True,exist_ok=True)
-    args.report = {"format":"sobol.model02.installed.pause.v1","harnessSource":subprocess.check_output(["git","-C",str(repo),"rev-parse","HEAD"],text=True).strip(),
+    args.report = {"format":"sobol.model02.installed.pause.v1","harnessSource":source,
                    "generation":generation,"archiveSha256":delivery["tarSha256"],"deliverySha256":digest(args.delivery),
                    "stockElf":digest(args.kit/"generation/bin/opencode"),"node":digest(args.kit/"generation/bin/node"),
                    "fixtureSha256":digest(fixture),"observerSha256":digest(Path(__file__)),"cases":[],"status":"running"}
