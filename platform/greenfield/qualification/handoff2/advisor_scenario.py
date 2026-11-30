@@ -167,7 +167,8 @@ class NativeOfficeActor:
                             raise AssertionError("mutation result does not identify the provider's native Office call")
                         if current.selected["name"] == "execute" and current.operation in MUTATIONS:
                             current.actual_request = applied_request(current.operation, current.payload, value,
-                                                                     fresh=current.guard is not None)
+                                                                     fresh=current.guard is not None,
+                                                                     thread_id=self.binding["threadId"])
                             evidence["inputSha256"] = hashlib.sha256(canonical(current.actual_request)).hexdigest()
                             if current.guard is not None:
                                 evidence["guardScope"] = current.guard

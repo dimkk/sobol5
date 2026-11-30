@@ -61,11 +61,13 @@ def choose_scoped(request, operation, tool, payload, mutation, guard=None):
     return {"name": "execute", "arguments": {"code": "const input=" + canonical(data).decode() + ";\n" + SCOPED_CALL}}
 
 
-def applied_request(operation, request, receipt, *, fresh):
+def applied_request(operation, request, receipt, *, fresh, thread_id):
     audit = receipt.get("audit") or {}
     seen = audit.get("expected") or {}
     prior = request["expected"]
-    if (audit.get("operation") != operation or audit.get("channel") != "mcp" or
+    if (not thread_id or audit.get("actorRef") != "native:" + thread_id or
+            receipt.get("schemaVersion") != "sobol.office-mcp.v1" or not receipt.get("operationId") or
+            audit.get("operation") != operation or audit.get("channel") != "mcp" or
             audit.get("causationRequestId") != request["requestId"] or receipt.get("requestId") != request["requestId"]):
         raise AssertionError("different native command receipt")
     if fresh:
