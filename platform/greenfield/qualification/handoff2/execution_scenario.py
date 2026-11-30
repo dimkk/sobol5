@@ -338,7 +338,7 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
         missing=sorted(set(permissions)-known)
         if missing:
             change_grant(origin, owner, http, session_id, selected, row["policyRevision"], "control.grant", missing)
-    surface=ScenarioSurface(args,origin,bootstrap,database,mcp,specs,owner_op,grant_mcp=provision,scenario_id="E2E-01")
+    surface=ScenarioSurface(args,origin,bootstrap,database,mcp,specs,owner_op,grant_mcp=provision,scenario_id="E2E-01",role="experiment" if fresh and fresh.get("throughS10") else "standalone")
     if fresh is None:
         surface.prepare("S02","capabilities.get",previous_scope)
         authenticated=surface.invoke("S02","capabilities.get",{"scope":previous_scope,"args":{},"readPoint":{"mode":"live"}})
@@ -398,10 +398,24 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
         return surface.invoke("S06",op,{**payload,"expected":branch_expected(read,scope)})
     ids, topology = seed_topology(fixture, scope, mcp, here, read,owner_write=structure_write,expected_actor=actor)
     args.verified.append({"phase":"frozen-native-fixture-topology", **topology})
-    opening = owner_command(origin, owner, http, {"op": "control.fund", "requestId": request_id(), "scope": scope,
-             "expected": branch_expected(read, scope), "authorizationRef": {"id": "deterministic-4387", "digest": definition["digest"]},
-             "amount": {"money": {"currency": "XTS", "minorUnits": 100000}, "tokens": 100000, "wallTimeMs": None},
-             "tariff": {"inputTokenMinorUnits": 1, "outputTokenMinorUnits": 4, "maxWallMs": 10000}})
+    if fresh is not None:
+        args.verified.append({"phase":"E2E-01.S06","scope":scope,"aliases":ids,"fixture":topology})
+    seed=fresh.get("seed",4387) if fresh else 4387
+    pricing=fixture["pricing"]
+    def price(alias):
+        rate=pricing["ratesPerToken"][alias]
+        return {"inputTokenMinorUnits":rate["inputMinorUnits"],"outputTokenMinorUnits":rate["outputMinorUnits"]}
+    tariff={**price("inert"),"maxWallMs":10000}
+    if fresh:
+        by_instance={p["instanceId"]:p for p in fresh["profiles"]}
+        if set(by_instance)!={"opencode","opencode_alt"}:
+            raise AssertionError("cannot identify the two isolated native model instances")
+        tariff["modelRates"]={"t3."+hashlib.sha256(canonical([instance,by_instance[instance]["selection"]])).hexdigest():price(alias)
+                              for instance,alias in (("opencode","inert"),("opencode_alt","inert-alt"))}
+    approved=pricing["rootBudgetMinorUnits"]
+    opening = owner_command(origin, owner, http, {"op":"control.fund","requestId":request_id(),"scope":scope,
+             "expected":branch_expected(read,scope),"authorizationRef":{"id":"deterministic-"+str(seed),"digest":definition["digest"]},
+             "amount":{"money":{"currency":pricing["currency"],"minorUnits":approved},"tokens":approved,"wallTimeMs":None},"tariff":tariff})
     draft = {"scope": scope, "requestId": request_id(), "expected": branch_expected(read, scope),
              "args": {"title": "Repair the shared tally", "description": witness.prompt + " Every click must add one hit shared by two clients after a Node restart.",
                       "criteria": {"kind": "draft", "draft": {"items": [{"id": "two-clients",
@@ -460,6 +474,17 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
         raise TimeoutError("native activation receipt never observed the admitted T3 turn")
     if receipt["operationId"] != ack["operationId"] or receipt["phase"] != "running":
         raise AssertionError("activation advanced a different work order or failed to reach dispatch")
+    if fresh is not None:
+        from repair_scenario import activation_binding
+        binding=activation_binding(database,order,ack["operationId"],stop)
+        args.verified.append({"phase":"E2E-01.S10","receipt":receipt,"binding":binding,"variant":surface.variant})
+        if fresh.get("throughS10"):
+            from repair_scenario import root_budget
+            budget=root_budget(database,scope,opening)
+            return {"organizationScope":scope,"childScope":child_scope,"aliases":fresh["aliases"],
+                    "openingBudget":budget,"keeperDelegation":delegation,"activation":{"receipt":receipt,"binding":binding},
+                    "workOrderId":order,"providerProfiles":fresh["profiles"],"ownerGrant":fresh["grant"],"assets":fresh["assets"],
+                    "seed":seed,"topology":topology}
     approved = []
     def approval(row):
         if script and not approved:

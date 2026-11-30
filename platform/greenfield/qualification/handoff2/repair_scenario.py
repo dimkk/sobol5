@@ -1,5 +1,7 @@
 """Material observations of a fresh, installed E2E-01 world."""
 import base64
+from copy import copy
+import time
 from collections import Counter
 from contextlib import closing, ExitStack
 import hashlib
@@ -145,6 +147,59 @@ def start_and_import(args, origin, owner, http, database, provider_start, files)
     receipt={**receipt,"retained":public_assets}
     args.verified.append({"phase":"E2E-01.S04","assets":receipt,"graphBefore":before,"graphAfter":after})
     return profiles,receipt
+
+
+def activation_binding(database,order,activation,deadline):
+    with closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db:
+        db.row_factory=sqlite3.Row
+        while time.monotonic()<deadline:
+            job=db.execute("""SELECT j.thread,j.run,j.attempt,j.provider_session,j.native_session,j.provider_thread,
+                j.order_id,j.activation,a.generation+1 AS generation,j.instance,j.model,
+                r.status AS runStatus,t.status AS attemptStatus
+                FROM sobol_control_native_orders j JOIN sobol_control_activations a ON j.activation=a.id
+                JOIN sobol_control_native_grants n ON n.thread=j.thread AND n.turn_attempt=j.attempt
+                JOIN orchestration_v2_projection_runs r ON r.run_id=j.run AND r.thread_id=j.thread
+                JOIN orchestration_v2_projection_run_attempts t ON t.run_id=j.run AND t.attempt_id=j.attempt
+                WHERE j.order_id=? AND j.activation=?""",(order,activation)).fetchall()
+            if len(job)>1: raise AssertionError("one activation issued multiple native builder bindings")
+            if job and all(job[0][k] for k in ("run","attempt","provider_session","native_session","thread","provider_thread")):
+                if job[0]["runStatus"] in ("failed","cancelled") or job[0]["attemptStatus"] in ("failed","cancelled"):
+                    raise AssertionError("scoped T3 work failed before a fresh bound activation was observed")
+                return dict(job[0])
+            time.sleep(.1)
+    raise TimeoutError("the actual bound T3 producer did not appear after S10")
+
+
+def root_budget(database,scope,opening):
+    from signed_scenario import instance_key
+    key=instance_key(opening["budgetId"])
+    with closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db:
+        row=db.execute("""SELECT v.body FROM sobol_org_events e JOIN sobol_org_versions v ON e.value=v.digest
+            WHERE e.branch=? AND e.subject=? AND e.kind='put' ORDER BY e.rev DESC LIMIT 1""",(scope["branchId"],key)).fetchone()
+        count=db.execute("SELECT COUNT(*) FROM sobol_control_opening WHERE branch=?",(scope["branchId"],)).fetchone()[0]
+    if not row or count!=1: raise AssertionError("scoped setup did not retain precisely one opening")
+    wallet=json.loads(json.loads(row[0])["text"])["officeBudget"]
+    if wallet["key"]!=key or wallet["branch"]!=scope["branchId"] or wallet["source"] is not None:
+        raise AssertionError("seed did not return the installation's original root wallet")
+    return {"id":opening["budgetId"],"availableRevision":wallet["revision"],"opening":opening,"current":wallet}
+
+
+def seed_organization_through_s10(args,origin,bootstrap,session_id,mcp,specs,database,standard,witness,*,installation,providers,seed=8017):
+    """Real E2E-02 setup in its own fresh world. It retains the active scoped producer."""
+    from execution_scenario import exercise
+    from repair_worker_witness import forbidden_marker
+    nested=copy(args)
+    nested.verified=[]
+    nested.scenario_id="E2E-01"
+    try:
+        initial(nested,installation)
+        with ExitStack() as stack:
+            fresh={"providers":providers,"arm":lambda:stack.enter_context(forbidden_marker(args.output)),
+                   "seed":seed,"throughS10":True}
+            result=exercise(nested,origin,bootstrap,session_id,mcp,specs,database,standard,witness,None,fresh=fresh)
+    finally:
+        args.verified.append({"phase":"experiment-nested-organization-seed","recipe":"E2E-01-through-S10","seed":seed,"steps":nested.verified})
+    return {**result,"steps":nested.verified}
 
 
 def exercise_fresh(args,origin,bootstrap,session_id,mcp,specs,database,standard,witness,*,installation,providers):
