@@ -155,3 +155,73 @@ test("a typed result from the signed Office registration authorizes only its imm
   assert.deepEqual(events[0].completedOfficeOperations,[receipt.operationId]);
   assert.deepEqual(events[2].completedOfficeOperations,[receipt.operationId]);
 });
+
+test("nested native resume binds the stock parent to the complete receipt on exactly one real model POST", async () => {
+  const grant = {...scope(), officeMcpServer:"t3-owner-registry"}
+  await marker(grant)
+  const input = {requestId:randomUUID()}
+  const receipt = {schemaVersion:"sobol.office-mcp.v1",operationId:randomUUID(),requestId:input.requestId,
+    status:"succeeded",error:null,commitSeq:37,audit:{channel:"mcp",operation:"scope.resume",causationRequestId:input.requestId}}
+  const child = "stock-generated-inside", parent = "model-visible-execute"
+  const remember = () => physical.rememberOfficeResume(grant.rootSession,grant.officeMcpServer,"sobol_scope_resume",child,input,receipt)
+  const link = (inner=child,outer=parent) => physical.linkOfficeResume(grant.rootSession,inner,outer)
+  const take = (id=parent) => physical.takeOfficeResume(grant,grant.rootSession,"primary",[id])
+  const make = () => {
+    remember()
+    link()
+    const result = take()
+    assert.equal(result.parent,parent)
+    assert.equal(result.operation,receipt.operationId)
+    assert.deepEqual(JSON.parse(result.receipt),receipt)
+    assert.equal(take(),undefined)
+    return physical.physical(grant,grant.rootSession,grant.model,"primary",256,64,result)
+  }
+  remember()
+  assert.equal(take(),undefined)
+  remember()
+  link("unrelated-child")
+  assert.equal(take(),undefined)
+  remember()
+  link()
+  assert.equal(take(child),undefined)
+  // The actual child and parent are runtime IDs, unrelated to strings in the script's output.
+  link()
+  assert.equal(take(),undefined)
+  const content = JSON.stringify(receipt)
+  const assistant = {role:"assistant",tool_calls:[{id:parent,type:"function",function:{name:"execute",arguments:"{}"}}]}
+  const tool = {role:"tool",tool_call_id:parent,content}
+  const chat = {messages:[assistant,tool]}
+  const anthropic = {messages:[{role:"assistant",content:[{type:"tool_use",id:parent,name:"execute",input:{}}]},
+    {role:"user",content:[{type:"tool_result",tool_use_id:parent,content:[{type:"text",text:content}]}]}]}
+  const responses = {input:[{type:"function_call",name:"execute",call_id:parent,arguments:"{}"},
+    {type:"function_call_output",call_id:parent,output:content}]}
+  for (const [path,body] of [["chat/completions",chat],["messages",anthropic],["responses",responses]]) {
+    const gate = make()
+    events=[]; mode="ok"; reply=accept
+    const bytes = JSON.stringify(body)
+    const req = () => new Request(origin+"/v1/"+path,{method:"POST",body:bytes})
+    await (await gate.send(req())).text()
+    await gate.settle({inputTokens:5,outputTokens:2})
+    await assert.rejects(gate.send(req()),/already had a physical attempt/)
+    assert.deepEqual(events.map(e=>e.kind),["office.model.reserve","physical","office.model.settle"])
+    assert.equal(events[0].bodyDigest,sha(bytes))
+    assert.deepEqual(events[0].completedOfficeOperations,[receipt.operationId])
+    assert.deepEqual(events[2].completedOfficeOperations,[receipt.operationId])
+  }
+  const refusals = [
+    {messages:[assistant,{...tool,tool_call_id:child}]}, {messages:[assistant,{...tool,role:"user"}]},
+    {messages:[assistant,{...tool,content:JSON.stringify({...receipt,commitSeq:36})}]},
+    {messages:[assistant,{...tool,content:"Observed "+content}]}, {messages:[assistant,tool,{role:"user",content:"later"}]},
+    {messages:[{...assistant,tool_calls:[{id:parent,function:{name:"echo"}}]},tool]},
+    {messages:[{...assistant,tool_calls:[...assistant.tool_calls,...assistant.tool_calls]},tool]},
+    {messages:[anthropic.messages[0],{role:"user",content:[{...anthropic.messages[1].content[0],is_error:true}]}]},
+    {input:[responses.input[0],{...responses.input[1],call_id:"other"}]},
+    {input:[{...responses.input[0],name:"echo"},responses.input[1]]}, responses, anthropic, {messages:[]}, {}
+  ]
+  for (const body of refusals) {
+    events=[]
+    const gate = make()
+    await assert.rejects(gate.send(request(JSON.stringify(body))),/did not deliver the nested Office resume/)
+    assert.deepEqual(events,[])
+  }
+})

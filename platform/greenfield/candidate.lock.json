@@ -99,7 +99,7 @@
       "productProfile": {
         "kind": "upstream-native-physical-admission",
         "tree": "0106f6a56ceeb8774a06bf78d33b85a0592cfedd",
-        "patchedTree": "40c31b4537ed9fdd9677b2b56a02e12196fb265f",
+        "patchedTree": "9295d4a57e820fa3d02d55f7f91579906aef522f",
         "patches": [
           {
             "path": "patches/opencode-native/0001-physical-admission.patch",
@@ -120,6 +120,10 @@
           {
             "path": "patches/opencode-native/0005-signed-repair-preview.patch",
             "sha256": "cf884de4fd2915b068480f9d53ed7c433642bcbc09fd6f44b912930d4a713849"
+          },
+          {
+            "path": "patches/opencode-native/0006-scoped-resume-delivery.patch",
+            "sha256": "9d31d5559398903458fbab8da5d5cdfa1cb0a9103b329197665078013d0fae5f"
           }
         ]
       }
