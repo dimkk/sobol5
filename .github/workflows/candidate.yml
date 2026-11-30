@@ -81,10 +81,18 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/source/opencode"
           bun install --frozen-lockfile
+      - name: Build the T3 server bundle and headless OpenCode CLI
+        run: |
+          cd "$RUNNER_TEMP/source/t3"
+          pnpm --filter t3 run build:bundle
+          cd "$RUNNER_TEMP/source/opencode/packages/cli"
+          OPENCODE_CHANNEL=sobol OPENCODE_VERSION=2.4.3 bun run script/build.ts --single --skip-install --skip-web-ui
+          sha256sum "$RUNNER_TEMP/source/t3/apps/server/dist/bin.mjs" dist/opencode-linux-x64/bin/opencode
       - name: Native loopback session
         run: |
           python3 platform/greenfield/native-smoke/run.py --t3 "$RUNNER_TEMP/source/t3" \
-            --opencode "$RUNNER_TEMP/source/opencode" --receipt "$RUNNER_TEMP/native-a1.json"
+            --opencode "$RUNNER_TEMP/source/opencode" --t3-bundle \
+            --opencode-bin "$RUNNER_TEMP/source/opencode/packages/cli/dist/opencode-linux-x64/bin/opencode" --receipt "$RUNNER_TEMP/native-a1.json"
       - name: Read back native receipt
         if: always()
         run: test ! -f "$RUNNER_TEMP/native-a1.json" || cat "$RUNNER_TEMP/native-a1.json"

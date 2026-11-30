@@ -17,7 +17,7 @@
       "patches": [
         {
           "path": "patches/t3/0001-sobol-binding.patch",
-          "sha256": "e15ab1c3ce9d986984a9a1c2d08c19ae3df39b4f5a1cc1ace0e723ce75e18ee1"
+          "sha256": "fe0d4d437e07312694cf80ece012ba0dd12c9eeaf0f1b76b1dd554b595295c44"
         },
         {
           "path": "patches/t3/0002-sobol-model-admission.patch",
