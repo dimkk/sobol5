@@ -25,3 +25,30 @@ jobs:
           ln -s ../../packages/contracts product/node_modules/@t3tools/contracts
           ln -s ../../packages/shared product/node_modules/@t3tools/shared
           node --test product/apps/server/src/sobol/officeWorktree.test.ts product/apps/server/src/sobol/officeActivation.test.ts product/apps/server/src/sobol/officeProgram.test.ts
+  physical-file-tool:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            platform/greenfield/ops/recovery
+            platform/greenfield/ops/demo-tools
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: anomalyco/opencode
+          ref: 7badd5f1ff817201dc1f46e6fe59b90d72dea32b
+          path: engine
+          persist-credentials: false
+      - name: Run stock OpenCode against a real scoped file and deterministic HTTP stream
+        run: |
+          toolroot="$RUNNER_TEMP/tools"
+          mkdir -p "$toolroot"
+          cp platform/greenfield/ops/demo-tools/package*.json "$toolroot"
+          npm ci --prefix "$toolroot" --include=optional --ignore-scripts --no-audit --no-fund
+          export PATH="$toolroot/node_modules/@oven/bun-linux-x64/bin:$toolroot/node_modules/node-linux-x64/bin:$PATH"
+          test "$(git -C engine rev-parse HEAD^{tree})" = 0106f6a56ceeb8774a06bf78d33b85a0592cfedd
+          (cd engine && bun install --frozen-lockfile)
+          (cd engine/packages/cli && OPENCODE_CHANNEL=sobol OPENCODE_VERSION=2.4.3 bun run script/build.ts --single --skip-install --skip-web-ui --outdir="$RUNNER_TEMP/stock")
+          python3 -B platform/greenfield/ops/recovery/tests/native_tool_loop.py "$RUNNER_TEMP/stock/cli-linux-x64/bin/opencode"
