@@ -46,7 +46,7 @@ def main():
             exit_code, tap = run_test(source, case)
             if exit_code or not re.search(r"^ok \d+ - " + re.escape(target[1]) + r"$", tap, re.M):
                 raise RuntimeError("Unmodified baseline failed or skipped: " + target[1] + "\n" + tap[-5000:])
-            baselines[target] = hashlib.sha256(tap.encode()).hexdigest()
+            baselines[target] = tap
         with tempfile.TemporaryDirectory(prefix=".sobol-qualification-", dir=source.parent) as slot:
             # The sibling directory retains the product module resolution and T3 workspace imports.
             mirror = Path(slot)
@@ -65,7 +65,9 @@ def main():
                             "sourceSha256":hashlib.sha256((source / case["source"]).read_bytes()).hexdigest(),
                             "mutatedSourceSha256":hashlib.sha256(file.read_bytes()).hexdigest(),
                             "testSha256":hashlib.sha256(test_file(source, case).read_bytes()).hexdigest(),
-                            "baselineTapSha256":baselines[target], "mutantTapSha256":hashlib.sha256(tap.encode()).hexdigest()})
+                            "baselineTap":baselines[target], "mutantTap":tap,
+                            "baselineTapSha256":hashlib.sha256(baselines[target].encode()).hexdigest(),
+                            "mutantTapSha256":hashlib.sha256(tap.encode()).hexdigest()})
             print(case["id"], "killed" if killed else "unqualified", flush=True)
             if not killed:
                 print(tap[-5500:], flush=True)
@@ -73,6 +75,8 @@ def main():
     report = {"schema":"sobol.business-source-mutations.v1","commit":commit,
               "registrySha256":hashlib.sha256(registry.read_bytes()).hexdigest(),
               "manifestSha256":hashlib.sha256(manifest.read_bytes()).hexdigest(),
+              "runnerSha256":hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+              "nodeVersion":subprocess.check_output(["node", "--version"], text=True).strip(),
               "baselineTestCount":len(baselines),"results":results}
     args.output.write_text(json.dumps(report, indent=2) + "\n")
     return 0 if all(row["killed"] for row in results) else 1
