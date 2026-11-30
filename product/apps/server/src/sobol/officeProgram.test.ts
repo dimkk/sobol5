@@ -781,7 +781,8 @@ test("a bound module keeper delegates from its own order with a narrowed escrow 
     db.prepare("UPDATE sobol_control_native_orders SET prepared=1 WHERE thread=?").run(job.thread);
     tx(releasePreparedActivation(issued.operationId,catalog));
     const turn:SobolTurn={mcpCredentialId:"child-credential",mcpFingerprint:"b".repeat(64),t3ProviderSessionId:"child-provider-session",
-      nativeMessageId:String(job.message),threadId:String(job.thread),runId:"child-run",attemptId:"child-attempt",
+      nativeMessageId:String(job.message),threadId:String(job.thread),runId:"child-run",
+      attemptId:"run-attempt:run:run%3Athread%3Afixture%3Aordinal%3A1:attempt:1",
       providerThreadId:"child-provider",providerInstanceId:selection.instanceId,model:selection.model,
       driver:"opencode",sessionID:"child-native",catalogSelectionAvailable:true,physicalAdmissionSupported:true};
     const guardian=(guardianId:string)=>structure({action:"set_guardian",moduleRootId:product,guardianId});
