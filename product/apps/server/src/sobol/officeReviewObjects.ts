@@ -1,5 +1,11 @@
+// The synchronous SQLite review reads exact Git object bytes before committing its evidence.
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import { execFileSync } from "node:child_process";
+// Git repositories use native SHA-1 or SHA-256 object identifiers over the Git blob header.
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import { createHash } from "node:crypto";
+// Reject relative Git object-store roots inside the synchronous evidence reader.
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import { isAbsolute } from "node:path";
 import { offlineGitEnv } from "./orgRestoreObjects.ts";
 import { fail } from "./officeAuthority.ts";

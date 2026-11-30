@@ -1,9 +1,17 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
+// Execute Git to produce and verify real immutable blob IDs for this integration test.
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import {execFileSync} from "node:child_process";
+// Generate independent Ed25519 keys and sign the actual Git evidence fixture.
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import {generateKeyPairSync,randomUUID,sign} from "node:crypto";
+// The test owns and cleans up a real SQLite database, Git object store and installed PEM file.
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import {mkdtempSync,rmSync,writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
+// Resolve the native fixture's OS-specific database, PEM and Git-store locations.
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import {join} from "node:path";
 import * as Effect from "effect/Effect";
 import * as NodeSqlite from "@t3tools/shared/nodeSqliteClient";
@@ -17,7 +25,7 @@ import migration150 from "../persistence/Migrations/150_SobolManagedReview.ts";
 import {managedReviewSchema,officeAcceptanceSchema} from "./officeAcceptanceSchema.ts";
 import {resolveArtifactResource,resolveAcceptedResult} from "./officeAcceptance.ts";
 import {officeReviewerContext} from "./officeManagedReview.ts";
-import {rows,type Scope} from "./officeAuthority.ts";
+import {type Scope} from "./officeAuthority.ts";
 import {historicalOrgGraph,parseInstanceId} from "./orgTime.ts";
 import {execute,organizationCommand} from "./orgRuntime.ts";
 import {officeRequest} from "./officeRuntime.ts";

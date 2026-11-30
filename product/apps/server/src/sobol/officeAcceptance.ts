@@ -1,6 +1,10 @@
-import {randomUUID} from "node:crypto";
+import {uuidV4Unsafe as randomUUID} from "effect/crypto/SecureRandom";
+// The transaction rechecks the installed verifier's public key at publication time.
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import {readFileSync} from "node:fs";
 import {installedVerifierKeys} from "./reviewVerifierKeys.ts";
+// Verifier authority must be an absolute installation path.
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import {isAbsolute} from "node:path";
 import type {SobolInput,SobolOutput} from "@t3tools/contracts/sobol-office";
 import {acceptedBinding, authorOfficeDraft, canonical, historicalOrgGraph, instanceId, parseInstanceId, recordOfficeReviewMarker, type Graph, type OrgRow} from "./orgTime.ts";

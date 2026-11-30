@@ -1,5 +1,5 @@
 import {managedWitness,independentReviewIdentity} from "./officeReviewerIdentity.ts";
-import {randomUUID} from "node:crypto";
+import {uuidV4Unsafe as randomUUID} from "effect/crypto/SecureRandom";
 import {canonical as graphJson,historicalOrgGraph,instanceId,recordManagedReviewDecision,type Graph,type OrgRow} from "./orgTime.ts";
 import {fail,hash,rows,type Program} from "./officeAuthority.ts";
 import {fact,reviewCommandId,canonical,shaBytes,type ReviewFact} from "./reviewProof.ts";
