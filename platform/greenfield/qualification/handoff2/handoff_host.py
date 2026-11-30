@@ -385,6 +385,12 @@ def replay_effect_window(manifest, replay, ledger_after):
     for v in views:
         if any(not re.fullmatch(r"[a-f0-9]{64}",v[key]) for key in ("tableRowsSha256","spacePngSha256","tablePngSha256")):
             raise AssertionError("receiver replay lacks its measured rows or images")
+    from effect_scenario import restored_witness_address
+    port, _ = restored_witness_address(manifest["externalEffect"])
+    destination = {"observation":"receiver-loopback-posts","port":port,"operationId":ledger_before["operationId"],
+                   "actionDigest":ledger_before["actionDigest"],"attempts":[]}
+    if replay["receiverDeliveriesBefore"] != destination or replay["receiverDeliveriesAfter"] != destination:
+        raise AssertionError("the new host attempted to repeat the original external delivery")
     allowance = replay["admissionsBefore"]
     if (allowance != replay["admissionsAfter"] or type(allowance["nativeAttempts"]) is not int
             or allowance["nativeAttempts"] < 0 or not isinstance(allowance["physicalRequestDigests"], list)
@@ -418,6 +424,11 @@ def verify_transport(directory, manifest_sha, signer_sha, args, origin):
 
 
 def accept_export(args, origin, secret, session_id, mcp, state, specs):
+    with contextlib.ExitStack() as lifetime:
+        return receive_export(args,origin,secret,session_id,mcp,state,specs,lifetime)
+
+
+def receive_export(args, origin, secret, session_id, mcp, state, specs, lifetime):
     directory = args.transport_in
     if args.rendezvous:
         http = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
@@ -433,6 +444,15 @@ def accept_export(args, origin, secret, session_id, mcp, state, specs):
         raise AssertionError("donor and receiver did not use the same frozen surface")
     args.transfer_surface = surface
     if surface:
+        from effect_scenario import receiver_delivery_witness
+        observe_deliveries = lifetime.enter_context(receiver_delivery_witness(record["externalEffect"]))
+        destination_before = observe_deliveries()
+        def checked_deliveries(phase):
+            measured = observe_deliveries()
+            args.verified.append({"phase":"receiver-loopback-effect-observation","at":phase,"observation":measured})
+            if measured["attempts"]:
+                raise AssertionError("the restored installation repeated the external delivery at "+phase)
+            return measured
         marker = json.loads((state/"clean-first-launch.json").read_bytes())
         if (marker.get("schema")!="sobol.h2.clean-first-launch.v1" or marker.get("generation")!=args.generation
                 or marker.get("databaseExistedBeforeLaunch") is not False or marker.get("databaseCreatedByLaunch") is not True
@@ -479,6 +499,7 @@ def accept_export(args, origin, secret, session_id, mcp, state, specs):
                                "bundleSha256":record["bundleSha256"],"restoreCommitSeq":received["commitSeq"],
                                "verifiedSourceGraphSha256":record["semanticSha256"],"views":replay_results,
                                "admissionsBefore":prior_replay,"admissionsAfter":after_replay,
+                               "receiverDeliveriesBefore":destination_before,"receiverDeliveriesAfter":checked_deliveries("S16"),
                                "nativeAttemptDelta":0,"physicalRequestDelta":0}
             observe_control(surface,"S16","ui.replay",receiver_replay)
         if target_handle != native["target"]:
@@ -529,6 +550,7 @@ def accept_export(args, origin, secret, session_id, mcp, state, specs):
                                                 record,specs,entities)
         args.verified.append(transfer["resumedWork"])
         if surface:
+            checked_deliveries("S20")
             transfer["receiverReplay"] = receiver_replay
         rendezvous.signal(args.rendezvous, "activated.json", transfer)
         if surface:
@@ -560,6 +582,7 @@ def accept_export(args, origin, secret, session_id, mcp, state, specs):
             created = branch_ids - args.before_restore_branches
             if recovered["data"]["receipt"] != received or created != {target["branchId"]}:
                 raise AssertionError("same original restore request did not retain one single receiver branch")
+            checked_deliveries("S22")
             surface.observations[-1].update({"input":query,"response":recovered})
             args.verified.append({"phase":"same-restore-once","scenarioId":"E2E-03","stepId":"S22",
                     "surface":surface.variant,"coverage":"operation_and_assertions","requestId":received["requestId"],

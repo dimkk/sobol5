@@ -17,6 +17,55 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 from handoff_host import canonical
 
 
+def restored_witness_address(effect):
+    """Use exactly the loopback destination of the immutable source action."""
+    physical = effect["physical"]
+    operation = str(uuid5(NAMESPACE_URL,"sobol:h2:E2E-03:9001:external_effect_once"))
+    port = effect["externalWitnessPort"]
+    if physical["operationId"] != operation or type(port) is not int or not 1024 <= port <= 65535:
+        raise AssertionError("restored external action has no valid fixture destination")
+    path = "/effects/" + operation
+    url = f"http://127.0.0.1:{port}{path}"
+    declared = canonical(["command_execution","curl --silent --show-error --max-time 3 --request POST " + url])
+    if (physical["entry"]["path"] != path or "sha256:" + hashlib.sha256(declared).hexdigest() != physical["actionDigest"]):
+        raise AssertionError("receiver witness address differs from the original declared action")
+    return port, path
+
+
+@contextmanager
+def receiver_delivery_witness(effect):
+    """Observe attempts to reach the original loopback destination on the new host."""
+    port, path = restored_witness_address(effect)
+    attempts = []
+    mutex = threading.Lock()
+    class Recorder(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_POST(self):
+            with mutex:
+                attempts.append({"ordinal":len(attempts)+1,"method":"POST","matchesBusinessPath":self.path==path,
+                                 "pathSha256":hashlib.sha256(self.path.encode()).hexdigest()})
+            # A duplicate never performs the real business action.
+            self.send_response(409)
+            self.send_header("Content-Length","0")
+            self.end_headers()
+
+    with ThreadingHTTPServer(("127.0.0.1",port), Recorder) as server:
+        worker = threading.Thread(target=server.serve_forever,daemon=True)
+        worker.start()
+        def snapshot():
+            with mutex:
+                return {"observation":"receiver-loopback-posts","port":server.server_address[1],
+                        "operationId":effect["physical"]["operationId"],"actionDigest":effect["physical"]["actionDigest"],
+                        "attempts":list(attempts)}
+        try:
+            yield snapshot
+        finally:
+            server.shutdown()
+            worker.join(5)
+
+
 @contextmanager
 def lost_ack_witness(*, scenario="E2E-03"):
     """The external ledger commits every physical delivery, including duplicates."""
@@ -116,7 +165,7 @@ def lost_ack_witness(*, scenario="E2E-03"):
             worker=threading.Thread(target=server.serve_forever,daemon=True)
             worker.start()
             try:
-                yield {"endpoint":endpoint,"declaration":declaration,"command":command,"attest":attest,"inspect":inspect,"releaseLate":release_late}
+                yield {"endpoint":endpoint,"port":server.server_port,"declaration":declaration,"command":command,"attest":attest,"inspect":inspect,"releaseLate":release_late}
             finally:
                 release_response.set()
                 server.shutdown()
@@ -304,7 +353,7 @@ def source_order(args, origin, secret, session_id, mcp, state, specs, standard, 
             raise AssertionError("native projection has no single historical external obligation")
         # The sealed native effect (including the invocation's immutable evidence)
         # remains unresolved when viewed from its exact source generation.
-        return scope, {"workOrderId":order,"effectId":effects[0]["id"],"effectOrigin":effects[0]["originId"],
+        return scope, {"externalWitnessPort":open_witness["port"],"workOrderId":order,"effectId":effects[0]["id"],"effectOrigin":effects[0]["originId"],
                       "run":native["run"],"attempt":native["attempt"],"thread":native["thread"],
                       "sessionFingerprints":session_fingerprints(session_id,native,machine(origin)["installationSha256"]),
                       "pauseSeq":paused["commitSeq"],"archivedUserSha256":sorted(archived_user),"lateTool":pending_tool,"sourceApprovalIds":approvals,"admissionFence":fence,"stoppedWorkspace":sealed_workspace,"nativeTool":delivered,"physical":physical,
