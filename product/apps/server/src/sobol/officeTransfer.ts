@@ -3,7 +3,7 @@ import {parseSobolInput} from "@t3tools/contracts/sobol-office";
 import {resolveAcceptedResult} from "./officeAcceptance.ts";
 import {graphAtCut} from "./officeBranches.ts";
 import {OfficeFault,authorize,contains,fail,identify,keyOf,rows,type Actor,type OfficeCaller} from "./officeAuthority.ts";
-import {historicalOrgGraph,publishOfficeArtifact,type Graph} from "./orgTime.ts";
+import {historicalOrgGraph,instanceId,publishOfficeArtifact,type Graph} from "./orgTime.ts";
 
 type Request=SobolInput<"result.transfer">;
 function* selected(actor:Actor, req:Request) {
@@ -20,9 +20,14 @@ function* selected(actor:Actor, req:Request) {
   yield* authorize(actor,sourceBranch,scope,"sobol:evidence:read",graph);
   const accepted=yield* resolveAcceptedResult(actor,scope,graph,args);
   const root=keyOf(graph,scope.rootId);
-  const subjects=[accepted.itemKey,accepted.decisionKey,accepted.criteriaKey];
-  if(subjects.some(key=>!contains(graph,root,key) || (scope.extent==="self" && root!==key)))
-    fail("SCOPE_MISMATCH","A verified result or its evidence lies outside the selected source.");
+  const visible=(key:string)=>scope.extent==="self" ? root===key : contains(graph,root,key);
+  if(!visible(accepted.itemKey))fail("SCOPE_MISMATCH","The result lies outside the selected source.");
+  for(const key of [accepted.decisionKey,accepted.criteriaKey]){
+    if(visible(key))continue;
+    const evidence={...scope,extent:"self" as const,rootId:instanceId(graph.namespace,key)};
+    yield* authorize(actor,sourceBranch,evidence,"sobol:evidence:read",live);
+    yield* authorize(actor,sourceBranch,evidence,"sobol:evidence:read",graph);
+  }
   const item=graph.nodes.get(accepted.itemKey);
   const files=item?.refs.filter(ref=>ref.kind==="artifact")??[];
   if(files.length!==1 || accepted.artifactDigest!==args.artifactRef.digest)

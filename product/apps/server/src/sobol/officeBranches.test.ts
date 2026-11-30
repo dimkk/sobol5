@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { parseSobolOutput, type SobolOperation } from "@t3tools/contracts/sobol-office";
+import { hash } from "./officeAuthority.ts";
 import { officeBranchSchema } from "./officeBranchSchema.ts";
 import { nativeHistorySchema } from "./officeNativeHistory.ts";
 import { officeSchema } from "./officeSchema.ts";
@@ -88,5 +89,17 @@ test("a fixed cut forks into a paused unfunded branch, and a lost acknowledgemen
       checkpointRef:{...fork.args.checkpointRef,digest:"sha256:"+"b".repeat(64)}}});
     assert.equal(stale.status,"rejected");
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sobol_control_lineage").get()?.n,1);
+    db.prepare("INSERT INTO auth_sessions VALUES(?,?,?,?,NULL)").run("child-reader","mcp-client",'["orchestration:read"]',"2100-01-01");
+    db.prepare("INSERT INTO sobol_control_grants VALUES(?,?,?,?,0)").run("session:"+hash("child-reader"),childScope.branchId,"","sobol:history:read");
+    const childBranches=(args:unknown)=>parseSobolOutput("branches.list",runOrg(db,null,
+      officeProgram({channel:"mcp",sessionId:"child-reader"},"branches.list",{...read(childScope),args})));
+    const restricted=childBranches({});
+    assert.ok("data" in restricted);
+    assert.equal(restricted.data.items.length,1);
+    assert.equal(restricted.data.items[0]!.sourceReadPoint,null);
+    assert.equal(restricted.data.items[0]!.parentBranchId,null);
+    const guess=childBranches({parentBranchId:scope.branchId});
+    assert.ok("data" in guess);
+    assert.deepEqual(guess.data.items,[]);
   } finally { db.close(); }
 });
