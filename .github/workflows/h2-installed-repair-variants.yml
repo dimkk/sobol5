@@ -48,7 +48,19 @@ jobs:
             </dev/null >"$work/supervisor.log" 2>&1 &
           nohup python3 "$VERIFIER/host_exchange.py" grade reviews </dev/null >"$work/reviewer-control.log" 2>&1 &
       - name: Require a completed fresh repair world
-        run: python3 "$VERIFIER/host_exchange.py" wait end
+        run: |
+          set -euo pipefail
+          python3 "$VERIFIER/host_exchange.py" wait end
+          [[ $(cat "$CUTOVER_WORK/end") == 0 ]]
+          python3 - "$CUTOVER_WORK/receipt.json" "$SOBOL_SCENARIO_VARIANT" <<'PY'
+          import json, sys
+          from pathlib import Path
+          receipt = json.loads(Path(sys.argv[1]).read_bytes())
+          if receipt.get("schema") != "sobol.h2.installed-repair.v1":
+              raise SystemExit("fresh repair did not produce an installed repair receipt")
+          if receipt.get("variant") != sys.argv[2]:
+              raise SystemExit("fresh repair receipt names a different owner surface")
+          PY
       - name: Preserve original observations from this installation
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -57,5 +69,7 @@ jobs:
           path: |
             ${{ env.CUTOVER_WORK }}/receipt.json
             ${{ env.CUTOVER_WORK }}/public/
+            ${{ env.CUTOVER_WORK }}/supervisor.log
+            ${{ env.CUTOVER_WORK }}/reviewer-control.log
           if-no-files-found: error
           retention-days: 30

@@ -1425,6 +1425,7 @@ function makeLocalCommandHarness(input: {
                 ),
         }),
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+          currentMcpCredential: () => Effect.undefined,
           open,
           get: () =>
             Effect.succeed(
