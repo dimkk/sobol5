@@ -28,7 +28,7 @@ def digest(path):
 
 
 @contextlib.contextmanager
-def launch(kit, generation, exercise_provider):
+def launch(kit, generation, exercise_provider, *, route_provider=True):
     operators = kit / "platform/greenfield/ops/recovery"
     runtime = kit / "generation"
     subprocess.run([sys.executable, "-I", operators / "verify_toolkit.py", runtime,
@@ -54,7 +54,8 @@ def launch(kit, generation, exercise_provider):
                 if len(matches) > 1:
                     raise ValueError("fixture capsule named multiple actively routed work orders")
                 return matches[0](request, ordinal) if matches else None
-            witness = stack.enter_context(deterministic_provider("4387", reply_to_request=respond))
+            fixture = deterministic_provider("4387", reply_to_request=respond) if route_provider else deterministic_provider("4387")
+            witness = stack.enter_context(fixture)
             witness.routes = routes
             settings_file = home / "userdata/settings.json"
             settings = json.loads(settings_file.read_bytes())
