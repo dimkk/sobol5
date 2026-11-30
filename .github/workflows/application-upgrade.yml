@@ -8,7 +8,9 @@ on:
         required: true
   push:
     branches: [qualification/application-upgrade]
-    paths: [platform/greenfield/ops/recovery/application-upgrade-inputs.json]
+    paths:
+      - platform/greenfield/ops/recovery/application-upgrade-inputs.json
+      - platform/greenfield/ops/recovery/application_upgrade.py
 
 permissions:
   actions: read

@@ -93,8 +93,55 @@ def services(gen, state, provider):
             req = urllib.request.Request(origin+"/api/sobol/v1/organization",data=canonical(payload),
                 headers={"Content-Type":"application/json","Authorization":"Bearer "+token})
             return read_when_ready(t3, req, t3_log)
-        yield organization, {"t3NodeSha256":digest(t3_exe), "t3ProcessLoaderVerified":True,
+        def session_api(route, payload=None):
+            req = urllib.request.Request(f"http://127.0.0.1:{ocport}/api/" + route,
+                data=None if payload is None else canonical(payload),
+                headers={"Content-Type":"application/json","Authorization":"Basic "+basic})
+            return read_when_ready(oc, req, oc_log)["data"]
+        yield organization, session_api, {"t3NodeSha256":digest(t3_exe), "t3ProcessLoaderVerified":True,
                              "opencodeRunningSha256":digest(oc_exe), "openCodeVersion":info["version"]}
+
+
+def exercise_session(api, phase, session, workspace, previous_ack):
+    first_id, second_id = "msg_" + session + "_history", "msg_" + session + "_pending"
+    opened = "The prior installation recorded the first measurement."
+    follow_up = "Please compare the second measurement after this update."
+    zero = {"input":0, "output":0, "reasoning":0, "cache":{"read":0,"write":0}}
+    message = {"type":"user", "id":first_id, "time":{"created":1}, "text":opened}
+    route = "session/" + session
+    if phase == 0:
+        imported = api("experimental/session/import", {
+            "info":{"id":session, "projectID":"global", "cost":0, "tokens":zero, "time":{"created":1,"updated":1},
+                    "title":"Isolated upgrade transcript", "location":{"directory":str(workspace)}},
+            "messages":[message]})
+        require(imported["id"] == session, "different OpenCode session was imported")
+    info = api(route)
+    require(info["id"] == session and info["cost"] == 0 and info["tokens"] == zero and
+            "busy" not in info["time"], "unexpected OpenCode execution or session identity")
+    projected = api("experimental/" + route + "/export")
+    require(projected["info"]["id"] == session and projected["messages"] == [message] and
+            api(route + "/message/" + first_id) == message, "projected OpenCode history differs")
+    inbox = api(route + "/inbox")
+    if phase < 2:
+        require(inbox == [], "unexpected OpenCode inbox before append")
+    if phase == 1:
+        previous_ack = api(route + "/prompt", {"id":second_id, "text":follow_up, "resume":False, "delivery":"queue"})
+        inbox = api(route + "/inbox")
+    if phase:
+        require(isinstance(previous_ack, dict) and inbox == [previous_ack] and previous_ack["type"] == "user" and
+                previous_ack["sessionID"] == session and previous_ack["id"] == second_id and
+                previous_ack["delivery"] == "queue" and previous_ack["payload"]["text"] == follow_up,
+                "persisted OpenCode inbox differs from the candidate acknowledgement")
+    checked = api(route)
+    require(checked["id"] == session and checked["cost"] == 0 and checked["tokens"] == zero and
+            "busy" not in checked["time"] and session not in api("session/active"),
+            "OpenCode session started during the no-inference check")
+    return previous_ack, {
+        "sessionId":session, "historyMessageId":first_id, "historyMessageSha256":hashlib.sha256(canonical(message)).hexdigest(),
+        "projectedMessages":len(projected["messages"]), "pendingUserMessages":len(inbox),
+        "inboxMessageId":second_id if inbox else None,
+        "inboxItemSha256":hashlib.sha256(canonical(inbox[0])).hexdigest() if inbox else None,
+        "tokens":checked["tokens"], "cost":checked["cost"], "agentActive":False, "nativeBusyTimestampPresent":False}
 
 
 def exercise(a, b, identities, evidence):
@@ -108,6 +155,8 @@ def exercise(a, b, identities, evidence):
         repo = state / "artifacts.git"
         payload = b"Decision artifact written by the candidate application.\n"
         identity = namespace = None
+        session = "ses_upgrade_" + secrets.token_hex(12)
+        pending = None
         for index, gen in enumerate((a,b,a)):
             label = ("prior","candidate","prior-again")[index]
             if index and identity is None:
@@ -119,8 +168,10 @@ def exercise(a, b, identities, evidence):
             evidence["steps"].append(result)
             result["operation"]="start-and-authenticate-services"
             try:
-                with services(gen, state, provider) as (org, physical):
+                with services(gen, state, provider) as (org, session_api, physical):
                     result.update(physical)
+                    result["operation"]="verify-opencode-session-and-inbox"
+                    pending, result["opencodeSession"] = exercise_session(session_api, index, session, state/"workspace", pending)
                     if index == 0:
                         namespace = org({"op":"init","branch":branch})["namespace"]
                         identity = (database.stat().st_dev, database.stat().st_ino)
