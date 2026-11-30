@@ -69,10 +69,10 @@ def main(raw, secrets):
                                 witnesses[row["callId"]]=kind
                                 row["officeWitness"]=kind
                     if row.get("type")=="after" and "result" in row:
-                        result=row.pop("result")
+                        answer=row.pop("result")
                         kind=witnesses.get(row["callId"])
-                        if kind and "value" in result:
-                            value=unpack(result["value"])
+                        if kind and "value" in answer:
+                            value=unpack(answer["value"])
                             row["officeDom" if kind=="dom" else "officeMove"]=json.loads(value) if kind=="dom" else value
                     entries.append(json.dumps(row,ensure_ascii=False,separators=(",",":")).encode())
                 data=b"\n".join(entries)+b"\n"

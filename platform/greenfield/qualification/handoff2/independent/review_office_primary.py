@@ -178,7 +178,7 @@ def examine(case,meta,doc,trace,shots):
             "native move differs from the browser protocol execution")
     exchange=doc["moveWire"][0];intent=matching[0]["input"];ref=move["resultRef"]
     require(exchange=={"path":"/ws","request":{"tag":"sobol.officeCommand","operation":"structure.change","input":intent},"exit":matching[0]["response"]}
-            and ref["id"]==member and ref["scope"]==scope and intent["scope"]==scope and ref["commitSeq"]==move["commitSeq"]
+            and ref["kind"]=="entity" and ref["id"]==member and re.fullmatch(r"sha256:[0-9a-f]{64}",ref["digest"]) and ref["scope"]==scope and intent["scope"]==scope and ref["commitSeq"]==move["commitSeq"]
             and ref["branchRevision"]==move["branchRevision"] and move["branchRevision"]==intent["expected"]["branchRevision"]+1
             and move["requestId"]==intent["requestId"]==move["audit"]["causationRequestId"] and move["audit"]["operation"]=="structure.change"
             and move["audit"]["expected"]==intent["expected"] and re.fullmatch(r"sha256:[0-9a-f]{64}",move["intentDigest"])
