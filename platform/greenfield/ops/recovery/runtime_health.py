@@ -35,6 +35,12 @@ def config(root, state, opencode=None):
     userdata.mkdir(mode=0o700, parents=True, exist_ok=True)
     workspace = state / "workspace"
     workspace.mkdir(mode=0o700, exist_ok=True)
+    artifacts = state / "artifacts.git"
+    if not artifacts.exists():
+        artifacts.mkdir(mode=0o700)
+        subprocess.run(["git", "init", "--bare", "--quiet", artifacts], check=True)
+    require(not artifacts.is_symlink() and artifacts.is_dir() and artifacts.stat().st_uid == os.getuid() and
+            artifacts.stat().st_mode & 0o077 == 0 and (artifacts / "HEAD").is_file(), "invalid engineering Git store")
     settings = userdata / "settings.json"
     body = canonical({"providerInstances": {"opencode": {"driver":"opencode", "enabled":True,
                       "config":{"binaryPath":str(opencode or root / "bin/opencode")}}}})
@@ -50,7 +56,7 @@ def config(root, state, opencode=None):
         "HOME":str(state), "PATH":str(root / "bin")+os.pathsep+os.defpath,
         "XDG_CONFIG_HOME":str(state / ".config"), "XDG_DATA_HOME":str(state / ".local/share"),
         "XDG_CACHE_HOME":str(state / ".cache"), "XDG_STATE_HOME":str(state / ".local/state"),
-        "LANG":"C.UTF-8", "CI":"1", "T3CODE_HOME":str(home), "NO_PROXY":"127.0.0.1,localhost",
+        "SOBOL_ORG_GIT_DIR":str(artifacts), "LANG":"C.UTF-8", "CI":"1", "T3CODE_HOME":str(home), "NO_PROXY":"127.0.0.1,localhost",
         "OPENCODE_DISABLE_MODELS_FETCH":"1", "OPENCODE_DISABLE_AUTOUPDATE":"1", "OPENCODE_DISABLE_FFF":"1",
         "OPENCODE_CONFIG_CONTENT":json.dumps({"automations":False,"share":"disabled","update":"disable",
             "policies":[{"action":"provider.use","resource":"*","effect":"deny"}]})}

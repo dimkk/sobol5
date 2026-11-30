@@ -2,9 +2,12 @@
 """Exercise two real Node patch releases against one isolated native T3 history."""
 import argparse
 import contextlib
+import hashlib
 import json
 from pathlib import Path
 import secrets
+import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -13,9 +16,50 @@ import urllib.request
 
 sys.dont_write_bytecode = True
 
-from recovery import canonical, digest, require
+from recovery import canonical, closed_database, digest, require, restore, retain
 from runtime_health import port, read_when_ready, stop
 import runtime_switch
+
+
+def failed_schema_trial(database, lock, store, artifacts, oid, payload, branch, expected_versions):
+    """Inject a partially committed migration into a disposable copy of a retained native database."""
+    record = retain(database, lock, store)
+    anchor = record["anchor"]
+    kit = store / anchor
+    shadow = store / "migration-trial.sqlite"
+    shutil.copyfile(kit / "statev2.sqlite", shadow)
+    with contextlib.closing(sqlite3.connect(shadow)) as trial:
+        trial.execute("ALTER TABLE sobol_org_events RENAME TO rejected_events")
+        trial.commit()
+        try:
+            trial.execute("SELECT rev FROM sobol_org_events").fetchall()
+        except sqlite3.OperationalError as error:
+            require("no such table" in str(error), "unexpected migration failure")
+        else:
+            raise ValueError("injected state migration unexpectedly passed")
+    quarantine = store / "recovered"
+    restore(kit, anchor, quarantine)
+    image = quarantine / "statev2.sqlite"
+    require(digest(image) == digest(kit / "statev2.sqlite") != digest(shadow), "wrong restored database image")
+    with closed_database(image) as restored:
+        events = restored.execute(
+            "SELECT e.rev,e.kind,e.subject,e.value,v.body FROM sobol_org_events e "
+            "LEFT JOIN sobol_org_versions v ON e.value=v.digest WHERE e.branch=? ORDER BY e.rev",
+            (branch,)).fetchall()
+        require(len(events) == len(expected_versions) == 2, "failure recovery changed the event count")
+        for revision, (event, expected) in enumerate(zip(events, expected_versions), start=1):
+            number, kind, subject, version, body = event
+            require(number == revision and kind == "put" and subject == expected["key"] and
+                    version == expected["digest"] and hashlib.sha256(body.encode()).hexdigest() == version and
+                    json.loads(body) == expected["entity"], "recovered native fact differs from acknowledged work")
+    pinned = subprocess.check_output(["git","-C",artifacts,"rev-parse","refs/sobol/assets/" + oid], text=True).strip()
+    require(pinned == oid and subprocess.check_output(["git","-C",artifacts,"cat-file","blob",oid]) == payload,
+            "referenced artifact missing after failed migration")
+    return {"failure":"missing native event table after committed rename", "activated":False,
+            "retainedManifestSha256":anchor, "recoveredDatabaseSha256":digest(image),
+            "rejectedDatabaseSha256":digest(shadow), "restoredRevisions":[1,2],
+            "restoredVersions":[item["digest"] for item in expected_versions],
+            "gitArtifact":oid, "artifactSha256":hashlib.sha256(payload).hexdigest()}
 
 
 def drill(a, anchor_a, b, anchor_b):
@@ -26,6 +70,11 @@ def drill(a, anchor_a, b, anchor_b):
         runtime_switch.init(home)
         dbfile = home / "state/t3/userdata/statev2.sqlite"
         versions = []
+        expected_versions = []
+        schema_trial = None
+        artifacts = home / "state/artifacts.git"
+        payload = b"offline engineering artifact at generation B\n"
+        oid = None
         for index, (generation, anchor, other, next_anchor) in enumerate(((a,anchor_a,b,anchor_b),
                                                                            (b,anchor_b,a,anchor_a),
                                                                            (a,anchor_a,b,anchor_b))):
@@ -73,19 +122,39 @@ def drill(a, anchor_a, b, anchor_b):
                 prior = [f"accepted-{i}" for i in range(index)]
                 require(before["at"] == index and sorted(x["key"] for x in before["entities"]) == prior,
                         "earlier native fact missing after generation change")
+                refs = []
+                if index == 1:
+                    oid = subprocess.check_output(["git","-C",artifacts,"hash-object","-w","--stdin"],input=payload).decode().strip()
+                    refs = [{"kind":"artifact","oid":oid}]
                 key = f"accepted-{index}"
-                organization({"op":"put","branch":branch,"request":key,"expected":index,
-                     "entity":{"key":key,"kind":"decision","parent":None,"state":"recorded"}})
+                entity = {"key":key,"kind":"decision","parent":None,"state":"recorded","refs":refs,"links":[]}
+                ack = organization({"op":"put","branch":branch,"request":key,"expected":index,"entity":entity})
+                expected = {**entity, "origin":ack["id"]}
+                expected_sha = hashlib.sha256(json.dumps(expected,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+                require(ack["digest"] == expected_sha, "T3 acknowledged a different entity than requested")
+                expected_versions.append({"key":key,"digest":expected_sha,"entity":expected})
                 after = organization({"op":"view","branch":branch})
                 require(after["at"] == index+1 and sorted(x["key"] for x in after["entities"]) == prior + [key],
                         "native history failed to advance")
+                expected_projection = [
+                    {**item["entity"],"id":item["entity"]["origin"],"parentId":None} for item in expected_versions]
+                require(sorted(after["entities"],key=lambda item:item["key"]) == expected_projection,
+                        "replayed entity differs from the frozen accepted decision")
+                if index == 1:
+                    schema_trial = failed_schema_trial(dbfile, generation / "components/evidence/candidate.lock.json",
+                        Path(tmp) / "retained",artifacts,oid,payload,branch,expected_versions)
+                    require(organization({"op":"replay","branch":branch}) == after,
+                            "active writer changed after failed shadow migration")
+                if index == 2:
+                    recovered = next(item for item in after["entities"] if item["key"] == "accepted-1")
+                    require(recovered["refs"] == [{"kind":"artifact","oid":oid}], "binary rollback lost the artifact")
                 steps.append({"epoch":current["epoch"],"generation":anchor,"nodeVersion":version,"nodeSha256":binary,
                               "revisionBefore":index,"revisionAfter":after["at"],"liveSwitchFenced":True})
         require(versions == ["v26.13.0","v26.13.1","v26.13.0"] and
                 steps[0]["nodeSha256"] == steps[2]["nodeSha256"] != steps[1]["nodeSha256"] and anchor_a != anchor_b,
                 "upgrade drill requires physically distinct locked Node releases")
     return {"verdict":"pass","changed":"node-linux-x64 patch","sameQualifiedNativeTrees":True,
-            "sameDatabaseInode":True,"modelCalls":0,"steps":steps}
+            "sameDatabaseInode":True,"modelCalls":0,"failedSchemaTrial":schema_trial,"steps":steps}
 
 
 if __name__ == "__main__":

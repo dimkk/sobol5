@@ -263,7 +263,7 @@ jobs:
     needs: native
     if: ${{ !cancelled() && needs.native.outputs.org_manifest != '' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 28
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -280,10 +280,18 @@ jobs:
         env:
           EXPECTED_MANIFEST: ${{ needs.native.outputs.org_manifest }}
         run: |
-          python3 platform/greenfield/ops/candidate.py prepare "$RUNNER_TEMP/candidate"
+          package=platform/greenfield
+          python3 "$package/ops/candidate.py" prepare "$RUNNER_TEMP/candidate"
+          python3 "$package/ops/candidate.py" verify "$RUNNER_TEMP/candidate"
+          mkdir -p "$RUNNER_TEMP/receiver-tools"
+          cp "$package/ops/demo-tools/"{package.json,package-lock.json} "$RUNNER_TEMP/receiver-tools/"
+          npm ci --prefix "$RUNNER_TEMP/receiver-tools" --include=optional --ignore-scripts --no-audit --no-fund
+          modules="$RUNNER_TEMP/receiver-tools/node_modules"
+          export PATH="$modules/node-linux-x64/bin:$modules/@pnpm/exe.linux-x64:$modules/@oven/bun-linux-x64/bin:$modules/.bin:$PATH"
+          (cd "$RUNNER_TEMP/candidate/t3" && pnpm --filter 't3...' install --frozen-lockfile --reporter=append-only && pnpm --filter t3 run build:bundle)
           python3 platform/greenfield/qualification/organization/physical_restore.py \
             --input "$RUNNER_TEMP/incoming-org" --manifest-sha256 "$EXPECTED_MANIFEST" \
-            --t3 "$RUNNER_TEMP/candidate/t3" --receipt "$RUNNER_TEMP/recovered-worker.json"
+            --compiled-owner --t3 "$RUNNER_TEMP/candidate/t3" --receipt "$RUNNER_TEMP/recovered-worker.json"
       - name: Preserve independent physical recovery receipt
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
