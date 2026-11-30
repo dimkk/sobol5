@@ -119,3 +119,39 @@ test("a redirect cannot produce an unreserved second POST",async()=>{
   await assert.rejects(create(scope()).send(request("{}")))
   assert.deepEqual(events.map(x=>x.kind),["office.model.reserve","physical"])
 })
+
+test("a typed result from the signed Office registration authorizes only its immediately following root model step", async () => {
+  const grant={...scope(),officeMcpServer:"t3-owner-registry"};
+  await marker(grant);
+  const req={requestId:randomUUID()};
+  const receipt={schemaVersion:"sobol.office-mcp.v1",operationId:randomUUID(),requestId:req.requestId,status:"accepted",error:null,
+    audit:{channel:"mcp",operation:"scope.resume",causationRequestId:req.requestId}};
+  const call="tool-195";
+  const last={role:"tool",content:[{type:"tool-result",id:call,result:{type:"text",value:"display text"}}]};
+  const remember=(server=grant.officeMcpServer,tool="sobol_scope_resume",output=receipt,session=grant.rootSession) =>
+    physical.rememberOfficeResume(session,server,tool,call,req,output);
+  const take=(message=last) => physical.takeOfficeResume(grant,grant.rootSession,"primary",physical.nativeResultIds(message));
+  for (const wrong of [
+    () => remember("another-server"), () => remember(undefined,"shell"), () => remember(undefined,undefined,JSON.stringify(receipt)),
+    () => remember(undefined,undefined,{...receipt,error:{code:"FORBIDDEN"}}), () => remember(undefined,undefined,{...receipt,status:"rejected"}),
+    () => remember(undefined,undefined,{...receipt,requestId:randomUUID()}), () => remember(undefined,undefined,receipt,"subagent"),
+    () => remember(undefined,undefined,{...receipt,audit:{...receipt.audit,channel:"office"}}),
+  ]) { wrong(); assert.equal(take(),undefined); }
+  for (const wrong of [
+    {...last,role:"user"}, {role:"tool",content:[{...last.content[0],id:"other-call"}]},
+    {role:"tool",content:[{...last.content[0],providerExecuted:true}]}, {role:"tool",content:[{...last.content[0],result:{type:"error"}}]},
+  ]) { remember(); assert.equal(take(wrong),undefined); assert.equal(take(),undefined); }
+  remember();
+  assert.equal(physical.takeOfficeResume({...grant,turnAttempt:randomUUID()},grant.rootSession,"primary",physical.nativeResultIds(last)),undefined);
+  remember();
+  assert.equal(physical.takeOfficeResume(grant,"subagent","primary",physical.nativeResultIds(last)),undefined);
+  assert.equal(physical.takeOfficeResume(grant,grant.rootSession,"title",physical.nativeResultIds(last)),undefined);
+  const completed=take();
+  assert.deepEqual(completed,[receipt.operationId]); assert.equal(take(),undefined);
+  events=[];mode="ok";reply=accept;
+  const gate=physical.physical(grant,grant.rootSession,grant.model,"primary",256,64,completed);
+  await (await gate.send(request("{}"))).text(); await gate.settle({inputTokens:5,outputTokens:2});
+  assert.deepEqual(events.map(e=>e.kind),["office.model.reserve","physical","office.model.settle"]);
+  assert.deepEqual(events[0].completedOfficeOperations,[receipt.operationId]);
+  assert.deepEqual(events[2].completedOfficeOperations,[receipt.operationId]);
+});
