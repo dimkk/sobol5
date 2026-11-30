@@ -258,6 +258,40 @@ jobs:
           name: frozen-tally-trial
           path: ${{ runner.temp }}/tally
           if-no-files-found: error
+      - name: Exercise both native root dispatch boundaries on the exact prepared T3 tree
+        if: ${{ !cancelled() && steps.prerequisites.outputs.qualified_build == 'true' }}
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/sobol-a1"
+          modules="$output/tools/node_modules"
+          export PATH="$modules/node-linux-x64/bin:$modules/@pnpm/exe.linux-x64:$PATH"
+          cd "$output/source/t3"
+          pnpm --filter t3 exec vp test run --config ../../vite.config.ts \
+            src/orchestration-v2/ProviderTurnStartService.test.ts src/orchestration-v2/RunExecutionService.test.ts \
+            --reporter=json --outputFile="$output/physical-root-dispatch.json"
+          python3 - "$output/physical-root-dispatch.json" <<'PY_DISPATCH'
+          import json, sys
+          from pathlib import Path
+          report = json.loads(Path(sys.argv[1]).read_bytes())
+          suites = {Path(suite["name"]).name: suite for suite in report["testResults"]}
+          required = {
+              "ProviderTurnStartService.test.ts": [
+                  "passes an issued physical grant into a fresh root run without a context handoff",
+                  "refuses missing and foreign physical grants before provider send (handoff=false)",
+                  "refuses missing and foreign physical grants before provider send (handoff=true)",
+              ],
+              "RunExecutionService.test.ts": [
+                  "passes private physical admission and safe MCP app context to the provider independently",
+              ],
+          }
+          if not report["success"] or set(suites) != set(required):
+              raise SystemExit("one or both native dispatch suites did not pass")
+          for name, titles in required.items():
+              for title in titles:
+                  results = [case["status"] for case in suites[name]["assertionResults"] if case["title"] == title]
+                  if results != ["passed"]:
+                      raise SystemExit("missing or unsuccessful native dispatch observation: " + title)
+          PY_DISPATCH
       - name: Preserve qualification receipts
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -276,6 +310,7 @@ jobs:
             ${{ runner.temp }}/sobol-a1/offline-install.json
             ${{ runner.temp }}/sobol-a1/routine-update.json
             ${{ runner.temp }}/sobol-a1/runtime-closure.json
+            ${{ runner.temp }}/sobol-a1/physical-root-dispatch.json
             ${{ runner.temp }}/sobol-a1/negative-a1.json
             ${{ runner.temp }}/sobol-a1/build-inventory/
 

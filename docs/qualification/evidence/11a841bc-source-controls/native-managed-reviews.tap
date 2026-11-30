@@ -1,0 +1,12 @@
+✔ native managed submission requires terminal producer + reviewer T3 projections, immutable issued input, direct criteria, plan and accepted result (owner) (578.736419ms)
+✔ native managed submission requires terminal producer + reviewer T3 projections, immutable issued input, inherited criteria, plan and accepted result (reviewer) (913.362471ms)
+✔ native managed submission requires terminal producer + reviewer T3 projections, immutable issued input, inherited criteria, plan and repair result (reviewer) (2475.029872ms)
+✔ native managed submission requires terminal producer + reviewer T3 projections, immutable issued input, inherited criteria, plan and accepted result (different worker) (552.757129ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 7077.965114

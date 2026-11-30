@@ -48,6 +48,9 @@ jobs:
           set -euo pipefail
           work=$(mktemp -d /tmp/s5kit-XXXXXXXX)
           echo "CUTOVER_WORK=$work" >> "$GITHUB_ENV"
+          if [[ -n "$CUTOVER_SURFACE" ]]; then
+            CUTOVER_WORK="$work" python3 "$VERIFIER/host_exchange.py" runner "$ROLE"
+          fi
           nohup env -u GH_TOKEN bash "$VERIFIER/start_cutover.sh" "$ROLE" "$RUNTIME_SHA" "$GENERATION" "$EXTRACTOR_SHA" "$work" \
             < /dev/null > "$work/supervisor.log" 2>&1 &
           echo "$!" > "$work/supervisor.pid"
@@ -128,4 +131,5 @@ jobs:
           path: |
             ${{ env.CUTOVER_WORK }}/receipt.json
             ${{ env.CUTOVER_WORK }}/public/
+            ${{ env.CUTOVER_WORK }}/runner-identity.json
           if-no-files-found: warn

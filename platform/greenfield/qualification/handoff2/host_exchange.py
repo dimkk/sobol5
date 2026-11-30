@@ -29,6 +29,54 @@ def gh_api(route):
     return subprocess.check_output(["gh", "api", route], timeout=60)
 
 
+def assigned_runner(jobs, repository, run, attempt, variant, role, runner_name):
+    if role not in ("donor","receiver") or variant not in ("api","mcp","office"):
+        raise ValueError("invalid installed E2E-03 runner role or surface")
+    expected = f"physical-installation ({role}, {variant})"
+    candidates = [job for job in jobs if job["name"].split(" / ")[-1]==expected
+                  and job.get("run_id")==run and job.get("run_attempt",attempt)==attempt]
+    if len(candidates)>1:
+        raise ValueError("more than one job claims the same installed role and surface")
+    if not candidates:
+        return None
+    job = candidates[0]
+    if job.get("status")!="in_progress" or not runner_name or job.get("runner_name")!=runner_name:
+        return None
+    if type(job.get("id")) is not int or job["id"]<1:
+        raise ValueError("assigned runner has no numeric Actions job ID")
+    runner_id = job.get("runner_id")
+    if runner_id is not None and (type(runner_id) is not int or runner_id<0):
+        raise ValueError("invalid Actions runner ID")
+    return {"schema":"sobol.h2.actions-runner.v1","repository":repository,"runId":run,"attempt":attempt,
+            "variant":variant,"role":role,"jobId":job["id"],"jobName":job["name"],"runnerId":runner_id,
+            "runnerName":runner_name,"environment":"github-hosted"}
+
+
+def save_runner(work, role):
+    if os.environ.get("RUNNER_ENVIRONMENT")!="github-hosted":
+        raise ValueError("physical cutover qualification requires an independently hosted Actions runner")
+    repository = os.environ["GITHUB_REPOSITORY"]
+    run,attempt = int(os.environ["GITHUB_RUN_ID"]),int(os.environ["GITHUB_RUN_ATTEMPT"])
+    prefix = f"repos/{repository}/actions/runs/{run}/attempts/{attempt}/jobs?per_page=100&page="
+    until = time.monotonic()+90
+    while True:
+        page,jobs = 1,[]
+        while True:
+            response = json.loads(gh_api(prefix+str(page)))
+            batch = response["jobs"]
+            jobs.extend(batch)
+            if len(jobs)>=response["total_count"] or not batch: break
+            page+=1
+        proof = assigned_runner(jobs,repository,run,attempt,os.environ["CUTOVER_SURFACE"],role,os.environ.get("RUNNER_NAME"))
+        if proof:
+            (work/"runner-identity.json").write_bytes(canonical(proof)+b"\n")
+            (work/"runner-identity.json").chmod(0o444)
+            return
+        if time.monotonic()>=until:
+            raise RuntimeError("Actions did not verify the assigned runner for this surface and attempt")
+        time.sleep(3)
+
+
 def wait_local(work, phase):
     marker = work / "exchange/out" / (phase + ".json") if phase != "end" else work / "end"
     expires = time.monotonic() + 960
@@ -269,11 +317,13 @@ def sign_native_reviews(work, decisions):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("op", choices=["wait", "pack", "receive", "attest","grade","regrade"])
-    parser.add_argument("phase", choices=[*FILES, "end", "effect","reviews","experiment","recovered"])
+    parser.add_argument("op", choices=["wait", "pack", "receive", "attest","grade","regrade","runner"])
+    parser.add_argument("phase", choices=[*FILES, "end", "effect","reviews","experiment","recovered","donor","receiver"])
     args = parser.parse_args()
     work = Path(os.environ["CUTOVER_WORK"])
-    if args.op == "wait":
+    if args.op == "runner" and args.phase in {"donor","receiver"}:
+        save_runner(work,args.phase)
+    elif args.op == "wait":
         wait_local(work, args.phase)
     elif args.op == "pack" and args.phase == "portable":
         publish_donor(work)
