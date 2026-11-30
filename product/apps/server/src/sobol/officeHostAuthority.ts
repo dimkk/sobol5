@@ -64,20 +64,27 @@ function* fresh(scope:Scope, stamp:Expected, branch:OrgRow):Program<Graph>{
 }
 // Retirement cannot race a live provider loop. A native turn may issue more
 // HTTP requests before terminal notification; a queued cancel is not quiescence.
-function* requireQuiescence(graph:Graph):Program<void>{
+export function* requireOfficeHostQuiescence(graph:Graph):Program<void>{
   const blocked=()=>fail("EXTERNAL_EFFECT_UNRESOLVED","Wait for terminal native attempts, settled reservations and evidenced effects");
-  if([...graph.nodes.values()].some(e=>(e.kind==="effect" && !["settled","cancelled","historical"].includes(e.state??""))
+  // An uncertain external outcome travels in the exact checkpoint. It issues no
+  // resend authority. The physical attempts and holds below must still be drained.
+  const retainedEffects = new Set(["unknown","reconcile","settled","cancelled","historical"]);
+  if([...graph.nodes.values()].some(e=>(e.kind==="effect" && !retainedEffects.has(e.state??""))
     || (e.kind==="lease" && !["ungranted","released","expired","cancelled"].includes(e.state??""))))blocked();
   const tables=new Set((yield* rows("SELECT name FROM sqlite_schema WHERE type='table'")).map(r=>r.name));
   if(tables.has("sobol_control_charges") && (yield* rows("SELECT 1 FROM sobol_control_charges WHERE branch=? AND settlement IS NULL LIMIT 1",graph.branch)).length)blocked();
   if(tables.has("sobol_control_native_orders")){
-    const jobs=yield* rows(`SELECT a.status,n.submitted,n.settled,r.status AS run_status,t.status AS attempt_status
+    const columns=yield* rows("PRAGMA table_info(sobol_control_native_orders)");
+    // Older source generations cannot attest a completed workspace. A prior
+    // admission remains unreconciled until a trusted seal has been recorded.
+    const tree=columns.some(c=>c.name==="sealed_tree")?"n.sealed_tree":"NULL";
+    const jobs=yield* rows(`SELECT a.status,n.attempt,n.submitted,n.settled,${tree} AS sealed_tree,r.status AS run_status,t.status AS attempt_status
       FROM sobol_control_native_orders n JOIN sobol_control_activations a ON a.id=n.activation
       LEFT JOIN orchestration_v2_projection_runs r ON r.run_id=n.run
       LEFT JOIN orchestration_v2_projection_run_attempts t ON t.attempt_id=n.attempt AND t.run_id=n.run WHERE a.branch=?`,graph.branch);
     const terminal=new Set(["completed","failed","cancelled","interrupted","rolled_back"]);
-    for(const j of jobs)if(!(j.status==="cancelled" && j.submitted===0) &&
-       !(j.settled===1 && terminal.has(String(j.run_status)) && terminal.has(String(j.attempt_status))))blocked();
+    for(const j of jobs)if(!(j.status==="cancelled" && j.submitted===0 && j.attempt===null) &&
+       !(j.settled===1 && typeof j.sealed_tree==="string" && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(j.sealed_tree) && terminal.has(String(j.run_status)) && terminal.has(String(j.attempt_status))))blocked();
   }
   if(tables.has("sobol_control_activations") && (yield* rows("SELECT 1 FROM sobol_control_activations WHERE branch=? AND status IN ('preparing','ready') LIMIT 1",graph.branch)).length)blocked();
   // Namespaces are branch-local. A scope filter using org-wide names would
@@ -156,7 +163,7 @@ export function* ownerCutover(sessionId:string, raw:unknown):Program<unknown>{
     }
     const g=yield* fresh(scope,stamp,branch);
     yield* assertOfficeHostCanRun(scope.branchId);
-    yield* requireQuiescence(g);
+    yield* requireOfficeHostQuiescence(g);
     const [point]=yield* rows(`SELECT p.* FROM sobol_control_exports x JOIN sobol_control_points p ON p.id=x.checkpoint_id AND p.branch=x.branch
       JOIN sobol_control_commits c ON c.operation_id=x.publication_id AND c.branch=x.branch
       WHERE x.branch=? AND x.manifest_digest=? AND p.root IS NULL AND p.extent='subtree'`,scope.branchId,raw.manifestDigest);

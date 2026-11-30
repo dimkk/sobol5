@@ -1354,6 +1354,11 @@ function* mutate(
       prior = g.nodes.get(key);
     if (prior?.kind !== "effect" || prior.state !== "reconcile")
       fail("only unresolved inherited effects can be reconciled");
+    // Portable production recovery requires the independently verified, scope-bound
+    // observation consumed by decision.record. A raw object ref cannot establish its outcome.
+    if ((yield* sql("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='sobol_control_restores'")).length &&
+      (yield* sql("SELECT 1 FROM sobol_control_restores WHERE branch=?",branch)).length)
+      fail("portable recovery requires a verified effect decision");
     if (c.state !== "settled" && c.state !== "cancelled")
       fail("invalid reconciliation outcome");
     const e = parseEntity({ ...prior, refs: c.refs, state: c.state });
