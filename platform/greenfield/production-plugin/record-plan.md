@@ -26,4 +26,6 @@ bash platform/greenfield/production-plugin/test-plan.sh /path/to/prepared/t3 /pa
 
 The runner starts an isolated T3 HTTP listener with the native admission module, synthetic active-session projections and a fresh SQLite database. It drives the native OpenCode model-request formatter, plugin registry, final tool guard and tool executor. A test proxy discards the first committed write response. Checks cover receipt recovery, replay across later revisions, stale and forged commands, unavailable capture, and the separation of transcript diagnostics from system instructions. No model endpoint is contacted.
 
-The provider decision to choose and update a plan, the full compiled T3 turn, visual quality and a matched B/C product comparison require separate runs. This patch carries no activation or product acceptance.
+The native CI job also runs the compiled T3 server and headless OpenCode with a deterministic loopback model. The fixture emits one `recordPlan` call, then checks the tool ACK and next capsule on the raw provider request. The runner joins the canonical plan blob and version to the native event and receipt in the completed turn's database. Its artifact is `native-a2-plan.json`. The receipt includes `plan.revision`, `plan.digest`, `plan.receiptAndEvent` and `plan.ackAndCapsuleAtModel`.
+
+Whether a model independently chooses an effective plan, visual quality and a matched B/C product comparison require separate experiments. This prototype carries no activation or product acceptance.

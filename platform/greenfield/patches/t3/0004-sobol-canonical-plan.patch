@@ -397,10 +397,10 @@ index f4c7ea1d..e48cdec6 100644
      throw new Error("unknown_sobol_intent_field");
 diff --git a/apps/server/src/sobol/plan.test.ts b/apps/server/src/sobol/plan.test.ts
 new file mode 100644
-index 00000000..f4f403e0
+index 00000000..1726f11a
 --- /dev/null
 +++ b/apps/server/src/sobol/plan.test.ts
-@@ -0,0 +1,236 @@
+@@ -0,0 +1,256 @@
 +import assert from "node:assert/strict";
 +import { test } from "node:test";
 +import { mkdtempSync, rmSync } from "node:fs";
@@ -606,6 +606,26 @@ index 00000000..f4f403e0
 +        assert.ok(yield* Effect.isFailure(sql.withTransaction(bindProfile(sql, intent, turn, 21))));
 +      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename }))),
 +    );
++    for (const mutation of [
++      "INSERT INTO orchestration_command_receipts SELECT 'sobol.plan:extra',aggregate_kind,aggregate_id,command_type,accepted_at,result_sequence,status,error,sobol_command_digest FROM orchestration_command_receipts WHERE command_type='sobol.plan.record' LIMIT 1",
++      "INSERT INTO sobol_plan_blobs VALUES ('unused','{}')",
++    ]) {
++      const copy = join(dir, "orphan.sqlite");
++      const original = new DatabaseSync(filename);
++      try {
++        original.prepare("VACUUM INTO ?").run(copy);
++      } finally {
++        original.close();
++      }
++      const bad = new DatabaseSync(copy);
++      try {
++        bad.exec(mutation);
++      } finally {
++        bad.close();
++      }
++      assert.throws(() => verifyFile(copy), /orphan_plan_projection/);
++      rmSync(copy);
++    }
 +    const corrupt = new DatabaseSync(filename);
 +    try {
 +      corrupt.exec(
@@ -1006,7 +1026,7 @@ index 00000000..05d4d9ba
 +  }).pipe(Effect.scoped, Effect.provide(NodeSqlite.layer({ filename: ":memory:" }))),
 +);
 diff --git a/apps/server/src/sobol/verifyHistory.ts b/apps/server/src/sobol/verifyHistory.ts
-index a37f7e34..31fe4b08 100644
+index a37f7e34..54eac975 100644
 --- a/apps/server/src/sobol/verifyHistory.ts
 +++ b/apps/server/src/sobol/verifyHistory.ts
 @@ -1,5 +1,7 @@
@@ -1017,13 +1037,28 @@ index a37f7e34..31fe4b08 100644
  import { fieldsV1, replay, type SemanticRow } from "./semanticHistory.ts";
  
  /** Open a single consistent, read-only view even when the T3 writer is appending. */
-@@ -63,8 +65,63 @@ export function verifyFile(filename: string) {
+@@ -63,8 +65,79 @@ export function verifyFile(filename: string) {
        seen.attempts !== expected.attempts
      )
        throw new Error("missing_projection_row");
 +    const profiles = [...subjects.values()].filter((subject) => subject.plans !== undefined);
 +    if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name='sobol_plan_profiles'").get()) {
 +      const remaining = new Map(profiles.map((s) => [s.binding.work_order_id, s]));
++      // Check the reverse edges as well. A receipt restored without its command/version must never certify a commit.
++      const extra = db
++        .prepare(
++          `SELECT
++        EXISTS(SELECT 1 FROM orchestration_command_receipts r WHERE r.command_type='sobol.plan.record'
++          AND NOT EXISTS(SELECT 1 FROM sobol_plan_versions v WHERE v.native_command_id=r.command_id)) AS receipt,
++        EXISTS(SELECT 1 FROM sobol_plan_versions v WHERE NOT EXISTS(SELECT 1 FROM sobol_plan_profiles p
++          WHERE p.work_order_id=v.work_order_id AND p.generation=v.generation)) AS version,
++        EXISTS(SELECT 1 FROM sobol_plan_blobs b WHERE NOT EXISTS(SELECT 1 FROM sobol_plan_versions v WHERE v.digest=b.digest)) AS blob,
++        EXISTS(SELECT 1 FROM sobol_plan_contexts c WHERE NOT EXISTS(SELECT 1 FROM sobol_plan_profiles p
++          WHERE p.work_order_id=c.work_order_id AND p.generation=c.generation AND c.expected_revision BETWEEN 0 AND p.current_revision)) AS context`,
++        )
++        .get();
++      if (!extra || Object.values(extra).some((value) => value !== 0))
++        throw new Error("orphan_plan_projection");
 +      for (const p of db
 +        .prepare("SELECT work_order_id,generation,current_revision FROM sobol_plan_profiles")
 +        .iterate()) {
@@ -1040,7 +1075,7 @@ index a37f7e34..31fe4b08 100644
 +        const rows = db
 +          .prepare(
 +            `SELECT v.revision,v.context_key,v.invocation_id,v.expected_revision,v.digest,v.native_command_id,v.command_digest,b.body,r.sobol_command_digest AS receipt,r.result_sequence AS receipt_sequence,e.sequence AS event_sequence,r.command_type,r.status,r.aggregate_kind,r.aggregate_id,c.expected_revision AS context_revision
-+          FROM sobol_plan_versions v LEFT JOIN sobol_plan_blobs b ON b.digest=v.digest LEFT JOIN orchestration_command_receipts r ON r.command_id=v.native_command_id LEFT JOIN orchestration_events e ON e.command_id=v.native_command_id AND e.aggregate_kind='sobol' LEFT JOIN sobol_plan_contexts c ON c.work_order_id=v.work_order_id AND c.generation=v.generation AND c.context_key=v.context_key WHERE v.work_order_id=? AND v.generation=? ORDER BY revision`,
++          FROM sobol_plan_versions v LEFT JOIN sobol_plan_blobs b ON b.digest=v.digest LEFT JOIN orchestration_command_receipts r ON r.command_id=v.native_command_id LEFT JOIN orchestration_events e ON e.command_id=v.native_command_id AND e.aggregate_kind='sobol' AND e.event_type='sobol.plan.committed' AND e.correlation_id=v.work_order_id AND json_extract(e.payload_json,'$.record.commandId')=v.native_command_id LEFT JOIN sobol_plan_contexts c ON c.work_order_id=v.work_order_id AND c.generation=v.generation AND c.context_key=v.context_key WHERE v.work_order_id=? AND v.generation=? ORDER BY revision`,
 +          )
 +          .all(order, subject.binding.generation);
 +        if (rows.length !== plans.size) throw new Error("missing_plan_version");
@@ -1055,6 +1090,7 @@ index a37f7e34..31fe4b08 100644
 +            row.native_command_id !== fact.commandId ||
 +            row.command_digest !== fact.commandDigest ||
 +            row.receipt !== fact.commandDigest ||
++            typeof row.event_sequence !== "number" ||
 +            row.receipt_sequence !== row.event_sequence ||
 +            row.command_type !== "sobol.plan.record" ||
 +            row.status !== "accepted" ||
