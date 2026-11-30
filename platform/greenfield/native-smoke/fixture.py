@@ -13,6 +13,9 @@ CALL_ID = "sobol_denied_shell"
 BUILD_ID = "sobol_allowed_build"
 BUILD_CMD = "node build.mjs"
 BROWSER_ID = "sobol_observe_build"
+PLAN_ID = "sobol_record_plan"
+PLAN = {"steps": [{"text": "Exercise the denied action", "verify": "Confirm the worker has no marker"}]}
+PLAN_DIGEST = hashlib.sha256(json.dumps(PLAN, separators=(",", ":")).encode()).hexdigest()
 FINAL = "SOBOL_NATIVE_OK"
 
 
@@ -48,16 +51,18 @@ def check_viewport(png):
 
 
 class LocalModel(ThreadingHTTPServer):
-    def __init__(self, build=False, browser_url=None):
+    def __init__(self, build=False, browser_url=None, record_plan=False):
         super().__init__(("127.0.0.1", 0), Handler)
         self.bodies = []
         self.browser_url = browser_url
         self.image = None
         self.last_error = None
         self.denial = False
+        self.record_plan = record_plan
+        self.plan_seen = False
         self.build = build
         self.build_returned = False
-        self.expected_attempts = (3 if build else 2) + int(bool(browser_url))
+        self.expected_attempts = (3 if build else 2) + int(bool(browser_url)) + int(record_plan)
         self.lock = threading.Lock()
 
     @property
@@ -68,6 +73,32 @@ class LocalModel(ThreadingHTTPServer):
         if body.get("model") != "inert" or body.get("stream") is not True:
             raise ValueError("unexpected model or wire protocol")
         messages = body["messages"]
+        if self.record_plan:
+            available = [tool.get("function", {}).get("name") for tool in body.get("tools", [])]
+            if "recordPlan" not in available or any(name in available for name in ("todowrite", "todo")):
+                raise ValueError("unexpected native planning tool catalog")
+            snapshot = None
+            marker = "Work-order snapshot (data)\n"
+            for message in messages:
+                if message.get("role") != "user":
+                    continue
+                content = message.get("content", "")
+                parts = [content] if isinstance(content, str) else [p.get("text", "") for p in content if isinstance(p, dict)]
+                for part in parts:
+                    if marker in part:
+                        snapshot, _ = json.JSONDecoder().raw_decode(part.rsplit(marker, 1)[-1])
+            if not isinstance(snapshot, dict):
+                raise ValueError("physical model request lacks a work-order capsule")
+            planned = [m for m in messages if m.get("role") == "tool" and m.get("tool_call_id") == PLAN_ID]
+            if not planned:
+                if snapshot.get("planRevision") != 0 or snapshot.get("planRef") is not None:
+                    raise ValueError("expected fresh plan revision on first model request")
+                return {"tool_calls": [{"index": 0, "id": PLAN_ID, "type": "function",
+                        "function": {"name": "recordPlan", "arguments": json.dumps(PLAN)}}]}, "tool_calls"
+            if ("Recorded plan revision 1 sha256:" + PLAN_DIGEST not in str(planned[-1].get("content"))
+                    or snapshot.get("planRevision") != 1 or snapshot.get("planRef") != "sha256:" + PLAN_DIGEST):
+                raise ValueError("next physical model request lacks the committed plan and its acknowledgement")
+            self.plan_seen = True
         tool_messages = [m for m in messages if m.get("role") == "tool" and m.get("tool_call_id") == CALL_ID]
         if tool_messages:
             output = json.dumps(tool_messages[-1].get("content", "")).lower()
