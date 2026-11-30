@@ -59,9 +59,15 @@ function entitySummary(g:Graph,e:Entity,visible:Set<string>,observations:Map<str
   const observed=own??(active.length===1?active[0]?.[1]:undefined);
   const f=authored(e);
   const paused=pauses.has(e.key);
+  // Deactivation retains the worker and fences its subtree. The explicit idle
+  // identity remains visible even when the entire branch is also paused.
+  const inactiveWorker=paused && e.kind==="matryoshka" && f?.inactive===true;
+  const executionState=paused
+    ? inactiveWorker ? "idle" : "paused"
+    : observed?.state??(f?.inactive?"idle":"unknown");
   return {id:instanceId(g.namespace,e.key),originId:e.origin,kind:e.kind,
     parentId:e.parent&&visible.has(e.parent)?instanceId(g.namespace,e.parent):null,role:e.kind==="matryoshka"&&["advisor","guardian","worker"].includes(f?.role)?f.role:null,
-    title:f?.title??e.kind,executionState:paused?"paused":observed?.state??(f?.inactive?"idle":"unknown"),
+    title:f?.title??e.kind,executionState,
     stateEvidenceRef:observed?.evidence??null,modelId:observed?.modelId??officeEntityModel(g,e.key)??null,
     runtimeId:observed?.thread??null,nativeSessionId:observed?.nativeSession??null,
     activeWorkOrderId:observed?.state==="running"&&!paused?instanceId(g.namespace,own?e.key:active[0]![0]):null};
