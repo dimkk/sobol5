@@ -5,20 +5,24 @@ on:
       runtime_sha256: {type: string, required: true}
       generation: {type: string, required: true}
       extractor_sha256: {type: string, required: true}
+      scenario_variant: {type: string, required: false, default: ''}
 permissions:
   contents: read
   actions: read
 jobs:
   physical-installation:
+    name: ${{ inputs.scenario_variant && format('physical-installation ({0}, {1})', matrix.role, inputs.scenario_variant) || format('physical-installation ({0})', matrix.role) }}
     strategy:
       fail-fast: false
       matrix:
-        role: [donor, receiver, experiment]
+        role: ${{ fromJSON(inputs.scenario_variant && '["donor","receiver"]' || '["donor","receiver","experiment","experiment-mcp","experiment-office"]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 37
     env:
       VERIFIER: platform/greenfield/qualification/handoff2
       GH_TOKEN: ${{ github.token }}
+      EXPERIMENT_SURFACE: ${{ matrix.role == 'experiment-mcp' && 'mcp' || matrix.role == 'experiment-office' && 'office' || 'api' }}
+      CUTOVER_SURFACE: ${{ inputs.scenario_variant }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -33,7 +37,7 @@ jobs:
           RUNTIME_SHA: ${{ inputs.runtime_sha256 }}
           EXTRACTOR_SHA: ${{ inputs.extractor_sha256 }}
           GENERATION: ${{ inputs.generation }}
-          ROLE: ${{ matrix.role }}
+          ROLE: ${{ startsWith(matrix.role, 'experiment') && 'experiment' || matrix.role }}
         run: |
           set -euo pipefail
           work=$(mktemp -d /tmp/sobol-cutover-XXXXXXXX)
@@ -42,7 +46,7 @@ jobs:
             < /dev/null > "$work/supervisor.log" 2>&1 &
           echo "$!" > "$work/supervisor.pid"
       - name: Start independently keyed native grading service
-        if: matrix.role == 'donor' || matrix.role == 'experiment'
+        if: matrix.role == 'donor' || startsWith(matrix.role, 'experiment')
         env:
           GRADING: ${{ matrix.role == 'donor' && 'reviews' || 'experiment' }}
         run: |
@@ -54,7 +58,7 @@ jobs:
         if: matrix.role == 'receiver'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: h2-cutover-target-${{ github.run_attempt }}
+          name: h2-cutover-${{ inputs.scenario_variant && format('{0}-', inputs.scenario_variant) || '' }}target-${{ github.run_attempt }}
           path: ${{ env.CUTOVER_WORK }}/exchange/out/target.json
           if-no-files-found: error
       - name: Supply receiver reservation and await source retirement
@@ -67,14 +71,14 @@ jobs:
         if: matrix.role == 'donor'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: h2-cutover-portable-${{ github.run_attempt }}
+          name: h2-cutover-${{ inputs.scenario_variant && format('{0}-', inputs.scenario_variant) || '' }}portable-${{ github.run_attempt }}
           path: ${{ env.CUTOVER_WORK }}/staged/
           if-no-files-found: error
       - name: Publish donor's independently pinned seal and manifest
         if: matrix.role == 'donor'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: h2-cutover-source-${{ github.run_attempt }}
+          name: h2-cutover-${{ inputs.scenario_variant && format('{0}-', inputs.scenario_variant) || '' }}source-${{ github.run_attempt }}
           path: ${{ env.CUTOVER_WORK }}/exchange/out/source.json
           if-no-files-found: error
       - name: Deliver source and await native activation on the reserved installation
@@ -89,7 +93,7 @@ jobs:
         if: matrix.role == 'receiver'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: h2-cutover-activated-${{ github.run_attempt }}
+          name: h2-cutover-${{ inputs.scenario_variant && format('{0}-', inputs.scenario_variant) || '' }}activated-${{ github.run_attempt }}
           path: ${{ env.CUTOVER_WORK }}/exchange/out/activated.json
           if-no-files-found: error
       - name: Supply active receiver receipt to the original donor before its final reboot
@@ -101,7 +105,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: h2-installed-${{ matrix.role }}-${{ github.run_attempt }}
+          name: h2-installed-${{ inputs.scenario_variant && format('{0}-', inputs.scenario_variant) || '' }}${{ matrix.role }}-${{ github.run_attempt }}
           path: |
             ${{ env.CUTOVER_WORK }}/receipt.json
             ${{ env.CUTOVER_WORK }}/public/

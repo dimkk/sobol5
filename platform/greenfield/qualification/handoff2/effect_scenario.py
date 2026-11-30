@@ -70,6 +70,9 @@ def source_order(args, origin, secret, session_id, mcp, state, specs, standard, 
     from office_mcp_scenario import administrative_token, change_grant, owner_command, request_id
     from rendezvous import owner_rpc, public_rpc
     import base64
+    from transfer_surface import admission_snapshot, connect, product_command, stopped_effect_workspace
+    surface = connect(args, origin, secret, state, mcp, session_id, specs, role="donor")
+    args.transfer_surface = surface
     catalog={spec["operation"]:spec for spec in specs}
     def read(op,scope,point=None,arguments=None,page=None):
         query={"scope":scope,"args":arguments or {},"readPoint":point or {"mode":"live"}}
@@ -79,6 +82,10 @@ def source_order(args, origin, secret, session_id, mcp, state, specs, standard, 
     def write(op,scope,arguments):
         return mcp.call(catalog[op]["mcpName"],{"scope":scope,"args":arguments,
             "requestId":request_id(),"expected":branch_expected(read,scope)})
+    def action(step, op, scope, arguments):
+        receipt, _ = product_command(surface, step, op, scope, arguments, lambda: branch_expected(read,scope),
+                                     lambda payload: mcp.call(catalog[op]["mcpName"],payload))
+        return receipt
     http=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
     owner=administrative_token(origin,secret,http)
     cap=owner_rpc(args,origin,secret,"Query","capabilities.get",{"scope":previous,"args":{},"readPoint":{"mode":"live"}})["data"]
@@ -127,7 +134,7 @@ def source_order(args, origin, secret, session_id, mcp, state, specs, standard, 
         return "Stopped at an unexpected effect boundary."
     witness.routes[order]=model
     try:
-        issued=write("scope.resume",local_scope,{"reason":"One authorized declared external effect"})
+        issued=action("S05","scope.resume",local_scope,{"reason":"One authorized declared external effect"})
         approvals=[]
         def approve(row):
             if delivered and not approvals:
@@ -136,9 +143,13 @@ def source_order(args, origin, secret, session_id, mcp, state, specs, standard, 
         physical=open_witness["attest"]()
         if len(delivered)!=2 or "outcome" not in delivered[1]:
             raise AssertionError("T3 did not return the lost external reply to its ordinary provider")
-        paused=write("scope.pause",scope,{"reason":"Preserve the unknown external delivery before host transfer"})
+        paused=action("S07","scope.pause",scope,{"reason":"Preserve the unknown external delivery before host transfer"})
         if paused["status"]!="succeeded":
             raise AssertionError("whole active source could not be paused for physical export")
+        fence = admission_snapshot(state,scope["branchId"])
+        if fence["runningThreads"] or fence["openReservations"] or not any(a[0]==native["thread"] for a in fence["nativeAttempts"]):
+            raise AssertionError("whole source fence did not retain the completed effect and drain its actual holds")
+        sealed_workspace = stopped_effect_workspace(state,order,native["thread"])
         # Carry an actual pending obligation with its own portable input. Finished
         # source work and its already-applied external action must remain historical.
         obligation=write("workOrder.create",scope,{"title":"Verify the transferred recovery descriptor",
@@ -168,7 +179,7 @@ def source_order(args, origin, secret, session_id, mcp, state, specs, standard, 
         # remains unresolved when viewed from its exact source generation.
         return scope, {"workOrderId":order,"effectId":effects[0]["id"],"effectOrigin":effects[0]["originId"],
                       "run":native["run"],"attempt":native["attempt"],"thread":native["thread"],
-                      "pauseSeq":paused["commitSeq"],"nativeTool":delivered,"physical":physical,
+                      "pauseSeq":paused["commitSeq"],"admissionFence":fence,"stoppedWorkspace":sealed_workspace,"nativeTool":delivered,"physical":physical,
                       "pending":{"origin":pending["originId"],"tree":portable["tree"],"inputOid":portable["inputs"][0]["oid"],
                                  "inputSha256":digest,"descriptor":descriptor}}
     finally:
@@ -201,16 +212,21 @@ def reconcile_receiver(args,origin,secret,owner,http,target,read,record,restored
     verified=owner_command(origin,owner,http,stage)
     if verified["decisionRequestId"]!=issue["id"] or verified["effectOrigin"]!=source["effectOrigin"]:
         raise AssertionError("receiving owner admitted evidence for another obligation")
-    decision={"scope":target,"requestId":request_id(),"expected":branch_expected(read,target),
-              "args":{"decisionRequestId":issue["id"],"decision":"approved","rationale":"Applied once; retain the result and do not repeat.",
-                      "evidenceRefs":[verified["evidenceRef"]],"deferUntil":None}}
-    receipt=owner_rpc(args,origin,secret,"Command","decision.record",decision)
-    if receipt["status"]!="succeeded" or owner_rpc(args,origin,secret,"Command","decision.record",decision)!=receipt:
+    decision={"decisionRequestId":issue["id"],"decision":"approved","rationale":"Applied once; retain the result and do not repeat.",
+              "evidenceRefs":[verified["evidenceRef"]],"deferUntil":None}
+    from transfer_surface import product_command, receipt_query
+    surface = getattr(args, "transfer_surface", None)
+    native = lambda payload: owner_rpc(args,origin,secret,"Command","decision.record",payload)
+    receipt, dispatched = product_command(surface, "S18", "decision.record", target, decision,
+                                           lambda: branch_expected(read,target), native)
+    checked = (receipt_query(surface, {"scope":target, "args":{"requestId":dispatched["requestId"]},
+                                      "readPoint":{"mode":"live"}})["data"]["receipt"] if surface else native(dispatched))
+    if receipt["status"]!="succeeded" or checked!=receipt:
         raise AssertionError("receiver did not idempotently discharge its independently witnessed obligation")
     left=owner_rpc(args,origin,secret,"Query","attention.list",query)["data"]["items"]
     if any(r["subjectId"]==entity["id"] and r["id"]==issue["id"] for r in left):
         raise AssertionError("acknowledged receiver reconciliation left the original decision open")
-    return {"phase":"independent-restored-effect-reconciliation","scenarioId":"E2E-03","stepId":"S18","surface":"api",
+    return {"phase":"independent-restored-effect-reconciliation","scenarioId":"E2E-03","stepId":"S18","surface":surface.variant if surface else "api",
             "coverage":"partial","receipt":receipt,"commitSeq":receipt["commitSeq"],"nativeEffect":entity["id"],
             "operationId":physical["operationId"],"evidenceRef":verified["evidenceRef"],"uniqueEffects":1}
 
@@ -251,6 +267,17 @@ def resume_receiver(args,origin,secret,owner,http,mcp,session_id,scope,seed,read
               "amount":{"money":{"currency":"XTS","minorUnits":20000},"tokens":20000,"wallTimeMs":None}})
     if allocation["status"]!="succeeded":
         raise AssertionError("restored installation did not receive its own budget")
+    def fresh_wallets():
+        result = {}
+        for label, area, cap in (("opening",seed,80000),("restored",scope,20000)):
+            view = read("resources.get",area)["data"]
+            limits = [row["limit"] for row in view["groups"] if row["limit"]]
+            if (sum(item["money"]["minorUnits"] for item in limits) != cap or
+                    sum(item["tokens"] for item in limits) != cap or any(item["money"]["currency"] != "XTS" for item in limits)):
+                raise AssertionError("the funding source and fresh restored allocation do not conserve their total limits")
+            result[label] = {"limit":cap,"metrics":view["total"]}
+        return result
+    opening_balances = fresh_wallets()
     physical=[]
     command="sha256sum recovery-context.json && cat recovery-context.json"
     def restored_call(request, ordinal):
@@ -278,7 +305,11 @@ def resume_receiver(args,origin,secret,owner,http,mcp,session_id,scope,seed,read
         return "FIXTURE_RESTORED_FRESH_SESSION"
     local.routes[order["id"]]=restored_call
     try:
-        issued=call("scope.resume",scope,{"reason":"Verify the pending portable obligation after external reconciliation"})
+        from transfer_surface import product_command
+        surface = getattr(args, "transfer_surface", None)
+        issued, _ = product_command(surface, "S20", "scope.resume", scope,
+                {"reason":"Verify the pending portable obligation after external reconciliation"},
+                lambda: branch_expected(read,scope), lambda payload: mcp.call(name("scope.resume"),payload))
         approvals=[]
         def approve(row):
             if physical and not approvals:
@@ -297,6 +328,26 @@ def resume_receiver(args,origin,secret,owner,http,mcp,session_id,scope,seed,read
         pinned=prompt.get("reviewInput") or {}
         if prompt.get("workspaceTree")!=pending["tree"] or pinned.get("oid")!=pending["inputOid"] or pinned.get("digest")!="sha256:"+pending["inputSha256"]:
             raise AssertionError("T3 receiving context differs from the sealed source obligation")
+        closing_balances = fresh_wallets()
+        with contextlib.closing(sqlite3.connect(args.receiver_database.as_uri()+"?mode=ro",uri=True)) as db:
+            charges = db.execute("""SELECT c.attempt,c.settlement,p.input_rate,p.output_rate FROM sobol_control_charges c
+                  JOIN sobol_control_native_prices p ON p.attempt=c.attempt WHERE c.branch=? ORDER BY c.attempt""",
+                  (scope["branchId"],)).fetchall()
+        spent = tokens = 0
+        for _, settlement, input_rate, output_rate in charges:
+            used_input,used_output = json.loads(settlement)
+            tokens += used_input + used_output
+            spent += used_input*input_rate + used_output*output_rate
+        metrics = closing_balances["restored"]["metrics"]
+        if (not charges or min(tokens,spent)<=0 or max(tokens,spent)>20000 or
+                metrics["spent"]!={"currency":"XTS","minorUnits":spent} or metrics["reserved"]!={"currency":"XTS","minorUnits":0}
+                or metrics["tokens"]!=tokens or closing_balances["opening"]["metrics"]["spent"]!=opening_balances["opening"]["metrics"]["spent"]):
+            raise AssertionError("fresh restored usage, tariff, released reservations and opening balance did not reconcile")
+        args.verified.append({"phase":"reconciled-receiver-budget","scenarioId":"E2E-03","stepId":"S20",
+                "surface":surface.variant if surface else "mcp","coverage":"operation_and_assertions",
+                "receipt":issued,"funding":funding["budgetId"],"allocation":allocation["operationId"],
+                "freshBinding":{"run":completed["run"],"attempt":completed["attempt"],"thread":completed["thread"]},
+                "opening":opening_balances,"closing":closing_balances,"settledCharges":charges})
         return {"phase":"restored-fresh-native-run","order":order["id"],"run":completed["run"],"attempt":completed["attempt"],
                 "thread":completed["thread"],"providerRequestSha256":[local.request_digests[i["ordinal"]-1] for i in physical],
                 "workspaceTree":pending["tree"],"readDescriptorSha256":pending["inputSha256"],"physicalRequests":2,

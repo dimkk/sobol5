@@ -6,6 +6,10 @@ generation=$3
 extractor_sha=$4
 case "$role" in donor|receiver|experiment) ;; *) exit 2 ;; esac
 work=$5
+variant=${CUTOVER_SURFACE:-}
+experiment_surface=${EXPERIMENT_SURFACE:-api}
+case "$experiment_surface" in api|mcp|office) ;; *) exit 2 ;; esac
+case "$variant" in ""|api|mcp|office) ;; *) exit 2 ;; esac
 user="sobol-cutover"
 finish() {
   rc=$?
@@ -82,7 +86,7 @@ sudo unshare --mount --net -- bash -euc '
   mount -t tmpfs -o size=1m tmpfs /home/runner
   cd "$1/home"
   exec setpriv --reuid="$2" --regid="$2" --init-groups --no-new-privs \
-    env -i HOME="$1/home" PATH=/usr/bin:/bin /bin/bash -euc '\''
+    env -i HOME="$1/home" PATH=/usr/bin:/bin SOBOL_E2E03_SURFACE="$7" SOBOL_SCENARIO_VARIANT="$8" /bin/bash -euc '\''
       work=$1
       python3 -I "$work/extract.py" extract "$work/runtime.tar.gz" "$2" "$HOME/kit" >/dev/null
       cd "$HOME/kit"
@@ -95,7 +99,7 @@ sudo unshare --mount --net -- bash -euc '
         --runtime-sha256 "$2" --generation "$3" --chromium "$4" --playwright-root "$work/independent/driver" \
         --catalog "$work/independent/catalog.json" --output "$HOME/receipt.json" --rendezvous "$work/exchange" "${transfer[@]}"
     '\'' _ "$1" "$3" "$4" "$5" "$6"
-' _ "$work" "$user" "$runtime_sha" "$generation" "$chrome" "$role" &
+' _ "$work" "$user" "$runtime_sha" "$generation" "$chrome" "$role" "$variant" "$experiment_surface" &
 pid=$!
 wait "$pid"
 rc=$?
