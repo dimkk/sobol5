@@ -106,6 +106,13 @@ if [[ $mode == build ]]; then
   printf 'Pinned runtime compiled in %s. Qualification is a separate step.\n' "$output"
   exit 0
 fi
+# Native builders may regenerate tracked source. Retain the precise change for repair.
+for source_root in "$t3" "$oc"; do
+  if ! git -C "$source_root" diff --quiet; then
+    git -C "$source_root" diff --stat
+    git -C "$source_root" diff --no-ext-diff | head -n 160 || true
+  fi
+done
 run_stage compiled-plan python3 "$package/native-smoke/run.py" --negative-only --record-plan --t3 "$t3" --opencode "$oc" \
   --t3-bundle --opencode-bin "$oc/packages/cli/dist/cli-linux-x64/bin/opencode" --receipt "$output/native-a2-plan.json"
 run_stage native-observation python3 "$package/native-smoke/run.py" --t3 "$t3" --opencode "$oc" \
