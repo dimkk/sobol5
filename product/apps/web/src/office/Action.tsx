@@ -98,7 +98,7 @@ export function Action({
       if (!("requestId" in parsed)) throw Error("Требуется операция записи");
       setPending(parsed);
     } catch (e) {
-      setError(String(e));
+      setError(e instanceof Error ? e.message : String(e));
     }
   }
   async function submit() {
@@ -113,7 +113,7 @@ export function Action({
       setPending(null);
       onReceipt(result);
     } catch (e) {
-      setError(String(e));
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
       sending.current = false;
       setWorking(false);
@@ -135,7 +135,7 @@ export function Action({
       setError("");
       onReceipt(out.data.receipt);
     } catch (e) {
-      setError(String(e));
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
       sending.current = false;
       setWorking(false);
