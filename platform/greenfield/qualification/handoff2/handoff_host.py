@@ -97,6 +97,37 @@ def machine(origin):
             "installationSha256": hashlib.sha256(environment.encode()).hexdigest()}
 
 
+def checked_runner(runner, variant, role):
+    if (runner.get("schema")!="sobol.h2.actions-runner.v1" or runner.get("role")!=role or runner.get("variant")!=variant
+            or runner.get("environment")!="github-hosted" or not runner.get("runnerName") or not runner.get("repository")
+            or runner.get("jobName","").split(" / ")[-1]!=f"physical-installation ({role}, {variant})"
+            or any(type(runner.get(key)) is not int or runner[key]<1 for key in ("runId","attempt","jobId"))
+            or (runner.get("runnerId") is not None and (type(runner["runnerId"]) is not int or runner["runnerId"]<0))):
+        raise AssertionError("runner identity does not match its named hosted job")
+    return runner
+
+
+def distinct_runners(source, target, variant):
+    checked_runner(source,variant,"donor")
+    checked_runner(target,variant,"receiver")
+    if any(source[key]!=target[key] for key in ("repository","runId","attempt")) or source["jobId"]==target["jobId"]:
+        raise AssertionError("source and receiver need separate jobs in the same Actions attempt")
+    if source.get("runnerId") and target.get("runnerId"):
+        same_runner = source["runnerId"]==target["runnerId"]
+    else:
+        same_runner = source["runnerName"]==target["runnerName"]
+    if same_runner:
+        raise AssertionError("the two job assignments do not establish different hosted runners")
+    return {"donor":source,"receiver":target}
+
+
+def local_runner(args, variant, role):
+    path = args.rendezvous.parent/"runner-identity.json"
+    if path.is_symlink() or not path.is_file():
+        raise AssertionError("host did not supply its authenticated Actions runner assignment")
+    return checked_runner(json.loads(path.read_bytes()),variant,role)
+
+
 def branch_expected(read, scope):
     snapshot = read("organization.get", scope)
     branch = next(b for b in read("branches.list", scope)["data"]["items"] if b["id"] == scope["branchId"])
@@ -211,6 +242,8 @@ def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart
                 "exportOperation": receipt["operationId"], "exportCommitSeq": receipt["commitSeq"]}
     if surface:
         manifest["scenarioVariant"] = surface.variant
+        if args.rendezvous:
+            manifest["producerRunner"] = local_runner(args,surface.variant,"donor")
     if native:
         manifest["nativeCutover"] = native
         manifest["externalEffect"] = args.external_effect
@@ -323,7 +356,9 @@ def accept_export(args, origin, secret, session_id, mcp, state, specs):
                         "receiver":here})
     observe_control(surface,"S11","host.transfer_bundle",{"authenticatedFiles":{f.name:file_sha(f) for f in directory.iterdir()},
             "separatelyPinnedManifest":args.manifest_sha256,"separatelyPinnedSigner":args.signer_sha256})
-    observe_control(surface,"S12","host.assert_distinct",{"donor":record["producer"],"receiver":here})
+    if surface:
+        assignments = distinct_runners(record["producerRunner"],local_runner(args,surface.variant,"receiver"),surface.variant)
+        observe_control(surface,"S12","host.assert_distinct",{"donor":record["producer"],"receiver":here,"actions":assignments})
     args.verified.append({"phase": "separate-machine-trust", **here, "digest": record["bundleSha256"]})
     target, received, entities, owner, http, read, bootstrap_scope = restore(args, origin, secret, session_id, mcp, state, specs, directory, record, surface=surface)
     replay = {"scope": target, "commitSeq": received["commitSeq"],
