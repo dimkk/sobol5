@@ -112,6 +112,7 @@ def _receivers(seed, providers, reply_to_request):
             with sequence:
                 observed.append(hashlib.sha256(raw).hexdigest())
                 ordinal = len(observed)
+                event["acceptedOrdinal"] = ordinal
             # The receiving test can choose a single actual tool from this request
             # and await its owner-controlled gate. A default witness returns text.
             selected = reply_to_request(request, ordinal) if reply_to_request is not None else None
