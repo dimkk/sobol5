@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Called inside the isolated receiving account, before starting Office.
+set -euo pipefail
+archive=$1; expected=$2; worker=$3; operator=$4; output=$5
+# The same account and local store are used by the service after its private HOME is selected.
+mkdir -p "$HOME/.config/containers"
+cat > "$HOME/.config/containers/containers.conf" <<'CONF'
+[engine]
+cgroup_manager="cgroupfs"
+events_logger="file"
+CONF
+python3 -B "$operator" install "$archive" --expect "$expected" > "$output/oci-image.json"
+
+pin=$(jq -er .imageId "$output/oci-image.json")
+# Confirm service HOME isolation does not select a second Podman store.
+mkdir -m 700 "$HOME/worker-service-state"
+export SOBOL_WORKER_ACCOUNT_STORE=1
+account_home=$HOME
+bind_worker() { HOME="$account_home/worker-service-state" python3 -I "$worker" "$@"; }
+container=$(bind_worker start receiver-install 1 "$pin")
+[[ "$container" =~ ^[a-f0-9]{64}$ ]]
+trap 'bind_worker retire "$container" receiver-install 1' EXIT
+bind_worker exec "$container" receiver-install 1 -- /usr/local/bin/node -e '
+const fs=require("node:fs"),p=require("node:path"),cp=require("node:child_process");
+const stack=["/ms-playwright"]; let chrome;
+while(stack.length&&!chrome){const d=stack.pop();for(const e of fs.readdirSync(d,{withFileTypes:true})){const f=p.join(d,e.name);if(e.isDirectory())stack.push(f);else if(e.isFile()&&["chrome","headless_shell","chrome-headless-shell"].includes(e.name)){chrome=f;break;}}}
+const dom=cp.execFileSync(chrome,["--no-sandbox","--disable-gpu","--headless","--disable-dev-shm-usage","--user-data-dir=/tmp/kit-prof","--dump-dom","data:text/html,<p>sobol-delivered</p>"],{encoding:"utf8",timeout:45000});
+if(!dom.includes("sobol-delivered"))throw Error("restored Chromium DOM unavailable"); console.log(process.version);
+' > "$output/browser.txt"
+bind_worker retire "$container" receiver-install 1
+trap - EXIT
+python3 - "$output" <<'REPORT'
+import json, os, pathlib, sys
+out = pathlib.Path(sys.argv[1])
+info = json.loads((out / "oci-image.json").read_bytes())
+assert info["scope"] == "receiving-account-rootless-store"
+node = (out / "browser.txt").read_text().strip()
+assert node.startswith("v") and node[1].isdigit()
+info.update({"receiverUid": os.getuid(), "privateServiceHome": True, "workerStarted": True,
+             "workerRetired": True, "networkInterfaces": sorted(os.listdir("/sys/class/net")),
+             "independentRootlessChromiumDom": True, "workerNode": node})
+assert info["receiverUid"] and info["networkInterfaces"] == ["lo"]
+(out / "oci.json").write_text(json.dumps(info, sort_keys=True) + "\n")
+REPORT

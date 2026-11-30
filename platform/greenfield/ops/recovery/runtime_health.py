@@ -75,6 +75,16 @@ def config(root, state, opencode=None, *, engineering=True):
         "SOBOL_OFFICE_PORTABLE": str(root / "tools/portable.py"), "SOBOL_OFFICE_MANIFEST_DIR": str(manifests),
         "SOBOL_ORG_GIT_DIR":str(artifacts), "LANG":"C.UTF-8", "CI":"1", "T3CODE_HOME":str(home), "NO_PROXY":"127.0.0.1,localhost",
     }
+    worker_cli = root / "worker/worker.py"
+    if worker_cli.is_file():
+        env["SOBOL_WORKER_CLI"] = str(worker_cli.resolve(strict=True))
+        env["SOBOL_WORKER_ACCOUNT_STORE"] = "1"
+        runtime_dir = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
+        if runtime_dir.is_absolute() and not runtime_dir.is_symlink() and runtime_dir.is_dir():
+            permissions = runtime_dir.stat()
+            require(permissions.st_uid == os.getuid() and not permissions.st_mode & 0o077,
+                    "worker runtime directory must be owned and private")
+            env["XDG_RUNTIME_DIR"] = str(runtime_dir)
     if engineering:
         env.update({
             "OPENCODE_DISABLE_MODELS_FETCH":"1", "OPENCODE_DISABLE_AUTOUPDATE":"1", "OPENCODE_DISABLE_FFF":"1",

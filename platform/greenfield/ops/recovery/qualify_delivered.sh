@@ -9,7 +9,6 @@ manifest_sha=${SOBOL_H2_MANIFEST_SHA:-}
 signer_sha=${SOBOL_H2_SIGNER_SHA:-}
 tools=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d /tmp/s5kit-XXXXXXXX)
-store=$(mktemp -d /tmp/s5oc-XXXXXXXX)
 user="sobol-recv-${work##*-}"; user=${user,,}; created=0
 cleanup() {
   if sudo test -s "$work/home/native-physical.json"; then
@@ -21,13 +20,23 @@ cleanup() {
   if sudo test -s "$work/home/delivery-controls.json"; then
     sudo cat "$work/home/delivery-controls.json" > "$(dirname "$output")/installed-delivery-controls.json"
   fi
-  podman unshare rm -rf -- "$store"
+  if sudo test -s "$work/home/oci.json"; then
+    sudo jq --arg runtime "$expected_tar" --arg generation "$generation" \
+      '. + {runtimeSha256:$runtime, generation:$generation}' "$work/home/oci.json" > "$(dirname "$output")/installed-worker-store.json"
+  elif sudo test -s "$work/home/oci-image.json"; then
+    sudo jq --arg runtime "$expected_tar" --arg generation "$generation" \
+      '. + {runtimeSha256:$runtime, generation:$generation, workerBrowserQualification:"incomplete"}' \
+      "$work/home/oci-image.json" > "$(dirname "$output")/installed-worker-store.json"
+  fi
   if (( created )); then sudo userdel "$user"; fi
   sudo rm -rf -- "$work"
 }
 trap cleanup EXIT
 # Move from the runner-owned download directory into a new user's accessible mount.
 mv -- "$runtime" "$work/runtime.tar.gz"
+mv -- "$archive" "$work/worker.oci.tar"
+archive="$work/worker.oci.tar"
+chmod 444 "$archive"
 bootstrap=$(dirname "$runtime")/extract_kit.py
 [[ $(sha256sum "$bootstrap" | cut -d" " -f1) == "$expected_extractor" ]]
 cmp -- "$bootstrap" "$tools/offline_bundle.py"
@@ -35,6 +44,7 @@ install -m 444 "$bootstrap" "$work/extract.py"
 # The receiver owns its driver and oracle. They stay outside the artifact.
 verifier="$work/independent"
 install -d -m 755 "$verifier" "$verifier/driver" "$verifier/physical"
+install -m 444 "$tools/qualify_receiver_worker.sh" "$verifier/"
 install -m 444 "$tools/"{native_admission_smoke.py,native_inference.py,runtime_health.py,component_stage.py,recovery.py} "$verifier/physical/"
 bash "$tools/../../qualification/handoff2/stage_receiver.sh" "$verifier"
 install -m 444 "$tools/../../qualification/handoff2/fixtures/organization.fixture.v1.json" "$tools/../../worker/fixtures/shared-canvas.mjs" "$verifier/"
@@ -46,7 +56,11 @@ install -m 444 "$tools/../release/h2-registry.json" "$verifier/h2-registry.json"
 chromium=$(command -v google-chrome || command -v chromium)
 test -x "$chromium"
 sudo useradd --no-create-home --home-dir "$work/home" --user-group "$user"; created=1
-mkdir -m 700 "$work/home"; chmod 711 "$work"; sudo chown "$user:$user" "$work/home"
+chmod 711 "$work"
+sudo install -d -m 700 -o "$user" -g "$user" "$work/home" "$work/run"
+for mapping in /etc/subuid /etc/subgid; do
+  awk -F: -v user="$user" '$1 == user && $3 >= 65536 { found=1 } END {exit !found}' "$mapping"
+done
 chmod 444 "$work/runtime.tar.gz"
 if [[ "$role" == recipient ]]; then
   [[ "$manifest_sha" =~ ^[0-9a-f]{64}$ && "$signer_sha" =~ ^[0-9a-f]{64}$ ]]
@@ -57,33 +71,31 @@ if [[ "$role" == recipient ]]; then
     install -m 444 "$incoming/$name" "$work/handoff/$name"
   done
 fi
-sudo unshare --mount --net -- bash -euc '
-  mount --make-rprivate /
-  ip link set lo up
-  mount -t tmpfs -o size=1m tmpfs /home/runner
-  cd "$1/home"
-  exec setpriv --reuid="$2" --regid="$2" --init-groups env -i HOME="$1/home" PATH=/usr/bin:/bin \
-    /bin/bash -euc '\''python3 -I "$1/extract.py" extract "$1/runtime.tar.gz" "$2" "$HOME/kit" > extracted.json
-      cd "$HOME/kit"
-      cmp "$1/independent/h2-registry.json" platform/greenfield/ops/release/h2-registry.json
-      python3 -I platform/greenfield/ops/recovery/verify_toolkit.py generation --expect "$3"
-      if [[ "$5" == donor ]]; then
-        python3 -I "$1/independent/installed_delivery_controls.py" "$1/extract.py" "$1/runtime.tar.gz" "$2" \
-          "$HOME/kit" "$3" > "$HOME/delivery-controls.json"
-      fi
-      if [[ "$5" != recipient ]]; then
-        python3 -B "$1/independent/physical/native_admission_smoke.py" --installed-generation generation \
-          --generation-sha256 "$3" --runtime-sha256 "$2" --output "$HOME/native-physical.json"
-      fi
-      python3 -B platform/greenfield/ops/recovery/runtime_generation.py health generation --expect "$3" --owner-tools "$HOME/kit/platform/greenfield/ops/organization" > "$HOME/health.json"
-      transfer=()
-      if [[ "$5" == donor ]]; then transfer=(--transport-out "$HOME/handoff-export"); fi
-      if [[ "$5" == recipient ]]; then transfer=(--transport-in "$1/handoff" --manifest-sha256 "$6" --signer-sha256 "$7"); fi
-      python3 -B "$1/independent/installed.py" --kit "$HOME/kit" --archive "$1/runtime.tar.gz" \
-        --runtime-sha256 "$2" --generation "$3" --chromium "$4" --playwright-root "$1/independent/driver" \
-        --catalog "$1/independent/catalog.json" --output "$HOME/office-mcp.json" "${transfer[@]}"
-    '\'' _ "$1" "$3" "$4" "$5" "$6" "$7" "$8"
-' _ "$work" "$user" "$expected_tar" "$generation" "$chromium" "$role" "$manifest_sha" "$signer_sha"
+bash "$tools/receiver_namespace.sh" "$work" "$user" "$work" "$expected_tar" "$generation" \
+  "$chromium" "$role" "$manifest_sha" "$signer_sha" "$expected_oci" <<'RECEIVER'
+[[ $(ls /sys/class/net) == lo ]]
+python3 -I "$1/extract.py" extract "$1/runtime.tar.gz" "$2" "$HOME/kit" > extracted.json
+cd "$HOME/kit"
+cmp "$1/independent/h2-registry.json" platform/greenfield/ops/release/h2-registry.json
+python3 -I platform/greenfield/ops/recovery/verify_toolkit.py generation --expect "$3"
+bash "$1/independent/qualify_receiver_worker.sh" "$1/worker.oci.tar" "$8" \
+  "$HOME/kit/generation/worker/worker.py" "$HOME/kit/platform/greenfield/ops/recovery/worker_image.py" "$HOME"
+if [[ "$5" == donor ]]; then
+  python3 -I "$1/independent/installed_delivery_controls.py" "$1/extract.py" "$1/runtime.tar.gz" "$2" \
+    "$HOME/kit" "$3" > "$HOME/delivery-controls.json"
+fi
+if [[ "$5" != recipient ]]; then
+  python3 -B "$1/independent/physical/native_admission_smoke.py" --installed-generation generation \
+    --generation-sha256 "$3" --runtime-sha256 "$2" --output "$HOME/native-physical.json"
+fi
+python3 -B platform/greenfield/ops/recovery/runtime_generation.py health generation --expect "$3" --owner-tools "$HOME/kit/platform/greenfield/ops/organization" > "$HOME/health.json"
+transfer=()
+if [[ "$5" == donor ]]; then transfer=(--transport-out "$HOME/handoff-export"); fi
+if [[ "$5" == recipient ]]; then transfer=(--transport-in "$1/handoff" --manifest-sha256 "$6" --signer-sha256 "$7"); fi
+python3 -B "$1/independent/installed.py" --kit "$HOME/kit" --archive "$1/runtime.tar.gz" \
+  --runtime-sha256 "$2" --generation "$3" --chromium "$4" --playwright-root "$1/independent/driver" \
+  --catalog "$1/independent/catalog.json" --output "$HOME/office-mcp.json" "${transfer[@]}"
+RECEIVER
 if [[ "$role" == donor ]]; then
   outbox="$(dirname "$output")/qualified-handoff"
   mkdir -m 700 "$outbox"
@@ -100,24 +112,8 @@ if [[ "$role" == donor ]]; then
     echo "${kind}_sha=$actual" >> "$GITHUB_OUTPUT"
   done
 fi
-# A different rootless store is selected explicitly for this physical receiving host.
-# The Actions user has configured subordinate UIDs for rootless Podman. Use the
-# delivered operator code, copied out of the private health user's verified kit.
-for file in ops/recovery/worker_image.py ops/recovery/recovery.py worker/worker.py worker/image.lock.json; do
-  mkdir -p "$work/platform/greenfield/$(dirname "$file")"
-  sudo cat "$work/home/kit/platform/greenfield/$file" > "$work/platform/greenfield/$file"
-done
-python3 -B "$work/platform/greenfield/ops/recovery/worker_image.py" restore "$archive" "$store" --expect "$expected_oci" > "$work/oci.json"
-pin=$(jq -er .imageId "$work/oci.json")
-engine=(podman --remote=false --root "$store/images" --runroot "$store/run" --storage-driver=vfs --events-backend=file)
-"${engine[@]}" run --rm --pull=never --network=none --cap-drop=all --security-opt=no-new-privileges \
-  --user=1000:1000 --read-only --tmpfs /tmp:rw,mode=1777 --env HOME=/tmp --entrypoint /usr/local/bin/node "$pin" -e '
-const fs=require("node:fs"),p=require("node:path"),cp=require("node:child_process");
-const stack=["/ms-playwright"]; let chrome;
-while(stack.length&&!chrome){const d=stack.pop();for(const e of fs.readdirSync(d,{withFileTypes:true})){const f=p.join(d,e.name);if(e.isDirectory())stack.push(f);else if(e.isFile()&&["chrome","headless_shell","chrome-headless-shell"].includes(e.name)){chrome=f;break;}}}
-const dom=cp.execFileSync(chrome,["--no-sandbox","--disable-gpu","--headless","--disable-dev-shm-usage","--user-data-dir=/tmp/kit-prof","--dump-dom","data:text/html,<p>sobol-delivered</p>"],{encoding:"utf8",timeout:45000});
-if(!dom.includes("sobol-delivered"))throw Error("restored Chromium DOM unavailable"); console.log(process.version);
-' > "$work/browser.txt"
+sudo cat "$work/home/oci.json" > "$work/oci.json"
+sudo cat "$work/home/browser.txt" > "$work/browser.txt"
 sudo cat "$work/home/extracted.json" > "$work/extracted.json"
 sudo cat "$work/home/health.json" > "$work/health.json"
 sudo cat "$work/home/office-mcp.json" > "$work/office-mcp.json"
