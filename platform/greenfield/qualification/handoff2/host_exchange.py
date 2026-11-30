@@ -246,7 +246,7 @@ def sign_native_reviews(work, decisions):
         if len(raw)>131072:
             raise ValueError("unexpected independent grading request size")
         packet=json.loads(raw)
-        subprocess.run(["sudo","-u","sobol-cutover","--","python3","-I",here/"verify_grading_input.py"],
+        subprocess.run(["sudo","-u",f"#{(work / 'home').lstat().st_uid}","--","python3","-I",here/"verify_grading_input.py"],
                        input=raw,check=True,timeout=15)
         received=work/"reviewer"/(slot+".mjs")
         received.write_bytes(base64.b64decode(packet["artifactBase64"],validate=True))
