@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 import {execFileSync} from "node:child_process";
 import {generateKeyPairSync,randomUUID,sign} from "node:crypto";
-import {mkdtempSync,rmSync,writeFileSync} from "node:fs";
+import {cpSync,mkdirSync,mkdtempSync,rmSync,writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import * as Effect from "effect/Effect";
@@ -203,6 +203,18 @@ test(`native managed submission requires terminal producer + reviewer T3 project
         assert.equal((yield* record(yield* command(recordArgs))).error.code,"ARTIFACT_CHANGED");
         yield* put("result","artifact","produce",{state:"produced",refs:[{kind:"artifact",oid:resultOid}]});
         const payload=yield* command(recordArgs);
+        const raceRoot=process.env.SOBOL_H2_REVIEW_RACE_FIXTURES;
+        if(raceRoot){
+          // Take a SQLite snapshot before the first valid publication. Independent
+          // workers reopen it with the same public Git evidence and native actors.
+          const into=join(raceRoot,verdict);
+          mkdirSync(into,{mode:0o700});
+          yield* sql.unsafe("VACUUM INTO ?",[join(into,"state.sqlite")]);
+          cpSync(git,join(into,"objects.git"),{recursive:true});
+          cpSync(pem,join(into,"trust.pem"));
+          writeFileSync(join(into,"input.json"),JSON.stringify({caller:native,ownerScope:scope,command:payload,
+            original:stored.eventId,reviewerIdentity:reviewerWorker.id,signature:signed.signature,signedBody:body}));
+        }
         claimed=yield* record(payload);
         assert.equal(claimed.status,"succeeded",JSON.stringify(claimed));
         assert.equal(claimed.audit.actorRef,"native:fin-thread");

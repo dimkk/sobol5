@@ -3,7 +3,7 @@ import {execFileSync} from "node:child_process";
 import {createHash, randomUUID} from "node:crypto";
 import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
-import {join} from "node:path";
+import {join,resolve} from "node:path";
 import {DatabaseSync} from "node:sqlite";
 import {fileURLToPath, pathToFileURL} from "node:url";
 import {Worker, isMainThread, parentPort, workerData} from "node:worker_threads";
@@ -83,7 +83,7 @@ if(!isMainThread){
   });
 }
 
-class Lane{
+export class Lane{
   constructor(file){
     this.worker=new Worker(new URL(import.meta.url),{workerData:{file}});
     this.history=[];this.queue=[];this.wake=null;this.fatal=null;
@@ -297,4 +297,4 @@ async function main(){
   }
 }
 
-if(isMainThread)await main();
+if(isMainThread && process.argv[1] && pathToFileURL(resolve(process.argv[1])).href===import.meta.url)await main();
