@@ -19,7 +19,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api -H 'Accept: application/octet-stream' repos/dimkk/sobol5/actions/artifacts/15395783032/zip > "$RUNNER_TEMP/oci.zip"
+          gh api repos/dimkk/sobol5/actions/artifacts/15395783032/zip > "$RUNNER_TEMP/oci.zip"
           echo "7453252ea3b59c4ab0176559293dbb865a131411386552fd24e8737f08a1324b  $RUNNER_TEMP/oci.zip" | sha256sum -c -
           unzip -p "$RUNNER_TEMP/oci.zip" worker.oci.tar > "$RUNNER_TEMP/worker.oci.tar"
           echo "1b59e03b1041d6261b56d45b33e9fdbdbd5c54e448d012dbca16d79e604ce701  $RUNNER_TEMP/worker.oci.tar" | sha256sum -c -
