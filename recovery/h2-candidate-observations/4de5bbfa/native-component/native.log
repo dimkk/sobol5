@@ -1,0 +1,44 @@
+✔ frozen authority, escrow, concurrent siblings, duplicate retry and late settlement (183.310485ms)
+✔ expiry and closure return only unused units, including nested child cost (12.346881ms)
+✔ T3 binding, final native tool policy, physical model attempts and late accounting use escrow (77.671431ms)
+✔ H2 accepted verdict binds a separate native reviewer and exact Git bytes across current and historical Office reads (590.966932ms)
+✔ H2 rejected verdict binds a separate native reviewer and exact Git bytes across current and historical Office reads (597.060135ms)
+✔ drafts and a missing budget never dispatch; a revoked launch cannot survive pause/retry (49.675603ms)
+✔ parent resume prepares its eligible sibling and preserves the independent child pause (24.463397ms)
+✔ native identity, grant, physical reservation, receipt and terminal usage share a writer (114.317759ms)
+✔ incomplete and over-budget native telemetry preserve the physical attempt and its full reservation (32.172759ms)
+✔ owner-scoped input import binds the exact paused order and preserves a retry (17.059429ms)
+✔ native managed submission requires terminal producer + reviewer T3 projections, immutable issued input, direct criteria, plan and accepted result (owner) (450.889015ms)
+✔ native managed submission requires terminal producer + reviewer T3 projections, immutable issued input, inherited criteria, plan and accepted result (reviewer) (520.808998ms)
+✔ native managed submission requires terminal producer + reviewer T3 projections, immutable issued input, inherited criteria, plan and repair result (reviewer) (547.611917ms)
+✔ native managed submission requires terminal producer + reviewer T3 projections, immutable issued input, inherited criteria, plan and accepted result (different worker) (275.967531ms)
+✔ one bootstrap survives a lost acknowledgement, restart and a change of transport (32.909947ms)
+✔ frozen org cut, native pause guard, operation log and CAS share one writer (41.359186ms)
+✔ failure after entity writes cannot commit half a draft or acknowledgement (12.424016ms)
+✔ a native CLI transaction becomes a coherent fixed publication on the next read (20.82613ms)
+✔ owner opening, delegated balances, unknown reservations and lossless settlement (31.468535ms)
+✔ decisions consume only open scoped requests and retain historical deferrals and immutable evidence (62.442979ms)
+✔ revoking an issued scope invalidates a live and a historical grant (13.779395ms)
+✔ delegated action classes and child funding narrow the existing D1 escrow atomically (52.111889ms)
+✔ stream survives a native write between snapshot and catch-up, resumes once and detects invalid cursors (15.606118ms)
+✔ reassigning a draft changes its actual native home, preserves its logical parent and retains every pause fence (30.086514ms)
+✔ an organization wallet pays a specific worker and preserves its true charge on every fixed cut (13.445123ms)
+✔ owner selection grants require an exact native instance and model, survive acknowledgement loss and revoke offline (6.508707ms)
+✔ an Office self read projects the exact captured native plan, stable steps and earlier generations (14.45083ms)
+✔ every frozen Office and native MCP operation reaches its registered handler with a canonical request (77.924316ms)
+✔ a scoped MCP observer sees another principal's committed work without its private receipt or sibling details (10.930584ms)
+✔ generated fork budgets conserve holdings across allocations, retries and physical settlement (6948.863364ms)
+ℹ {"seed":4387,"schedules":8,"steps":256,"counts":{"adjusted":37,"refused":52,"reserved":88,"settled":79,"retried":168,"unfundedResume":8}}
+ℹ {"seed":8017,"schedules":8,"steps":256,"counts":{"adjusted":48,"refused":51,"reserved":82,"settled":75,"retried":174,"unfundedResume":8}}
+ℹ {"seed":9001,"schedules":8,"steps":256,"counts":{"adjusted":31,"refused":48,"reserved":93,"settled":84,"retried":163,"unfundedResume":8}}
+ℹ {"seed":42539,"schedules":8,"steps":256,"counts":{"adjusted":41,"refused":52,"reserved":87,"settled":76,"retried":169,"unfundedResume":8}}
+✔ a bound module keeper delegates from its own order with a narrowed escrow and current assignment (110.69013ms)
+✔ selective publication preserves the source and copies only signed artifact bytes into the chosen parent (58.555319ms)
+ℹ tests 32
+ℹ suites 0
+ℹ pass 32
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 8101.033249

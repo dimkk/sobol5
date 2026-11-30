@@ -1,0 +1,3 @@
+Operator toolkit verified
+{"activated": false, "anchor": "9eb3ce1cdbed4725cbde268484427e62b0e320f823360169cb0d08aa4eda95b5", "bytes": 1102536445, "componentAnchor": "3614e6daa1cfeac10493dd2b84a100073a8f5adf5fc6d28be5a0f4f146d05d0b", "modules": 18, "node": "v26.13.1", "schema": "sobol.offline-linux-runtime/v1"}
+{"receipt": "/tmp/office-keeper-10a3/evidence/installed-keeper.json", "phases": ["native-stock-T3", "frozen-native-fixture-topology", "E2E-01.S07"], "reason": null, "error": "HTTPError"}

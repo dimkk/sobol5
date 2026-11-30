@@ -1,0 +1,169 @@
+{
+  "completed": [
+    {
+      "nativeProject": "aefe67f0-b852-498c-91dd-56c2d589e19a",
+      "nativeRun": "run:thread:mcp%3A0fc7995e-12f4-46fc-a080-e0e0064811f5:ordinal:1",
+      "nativeThread": "mcp:0fc7995e-12f4-46fc-a080-e0e0064811f5",
+      "phase": "native-stock-T3",
+      "physicalRequests": 1,
+      "providerModel": "release-witness-provider/release-witness-model",
+      "requestSha256": "2c1cf7c76ea9b79cf75de5a1aea0bbfe9ab2ba933c8f73d2597f31a8b79d23e6",
+      "responseSha256": "386522b780ec4c61abe8b8ae08d3d5918b24eaf44c9b4d5012fdab8ef48a67ee",
+      "scope": "ordinary-T3-thread",
+      "seed": 4387
+    },
+    {
+      "commitSeq": 27,
+      "dependencies": 3,
+      "fixtureDigest": "4201d0628c0ec46a8a8e4a3e489793e03a305d759edbc1e9c5afaaa9d684b32d",
+      "members": 16,
+      "nativeMutations": 24,
+      "phase": "frozen-native-fixture-topology"
+    },
+    {
+      "criteriaRef": {
+        "digest": "sha256:7f9b14a649f7cdb0304e026f1453f663ecc6ab1ee8f1ed9265180f63d6ce4eff",
+        "id": "s5.BuG8wcmiQ53uZHkMCX_JMw.ZTU3MzgyNmYtNjNkYS00OTQyLTk2MTItM2Q2MDIyY2FjYjEw",
+        "revision": 1
+      },
+      "keeperId": "s5.BuG8wcmiQ53uZHkMCX_JMw.YTMyYWU1ZTUtMjRjYy00NWIzLWIxN2QtNDFjOGYyOThiODY1",
+      "ownerReceipt": {
+        "audit": {
+          "actorRef": "installation-owner",
+          "actual": {
+            "activationGeneration": 1,
+            "branchRevision": 29,
+            "policyRevision": 13
+          },
+          "causationRequestId": "76245d48-0706-4087-82a4-2420b9bda858",
+          "channel": "office",
+          "expected": {
+            "activationGeneration": 1,
+            "branchRevision": 29,
+            "policyRevision": 13
+          },
+          "operation": "workOrder.create",
+          "recordedAt": "2026-11-30T16:25:59.089Z"
+        },
+        "branchRevision": 31,
+        "commitSeq": 29,
+        "error": null,
+        "intentDigest": "sha256:882dd124f7675bf4f0ed0540b40e1b1c9cb72d548376bdd0782ba0084115d82d",
+        "nextAction": null,
+        "operationId": "6e8dc39c-fa12-4c11-ac2c-b52ecb6d1107",
+        "phase": null,
+        "requestId": "76245d48-0706-4087-82a4-2420b9bda858",
+        "resultRef": {
+          "branchRevision": 31,
+          "commitSeq": 29,
+          "digest": "sha256:b6b8a9ef5e458564162f5ae47aafd09d377fd6b4fe01512d35f182c48a5e45d9",
+          "id": "s5.BuG8wcmiQ53uZHkMCX_JMw.MWZmNmU0ZTctM2NiMS00NWY2LWJhZmUtODJmM2E3NzU0NDA5",
+          "kind": "workOrder",
+          "scope": {
+            "branchId": "8d7210be-fefe-40b9-8788-d3e6558271e5",
+            "extent": "subtree",
+            "organizationId": "7f9feb94-71a9-4a83-bce8-231a20536b32",
+            "rootId": null
+          }
+        },
+        "schemaVersion": "sobol.office-mcp.v1",
+        "status": "succeeded"
+      },
+      "parentOrderId": "s5.BuG8wcmiQ53uZHkMCX_JMw.MWZmNmU0ZTctM2NiMS00NWY2LWJhZmUtODJmM2E3NzU0NDA5",
+      "phase": "E2E-01.S07",
+      "stagedInput": {
+        "activationGeneration": 1,
+        "branchRevision": 34,
+        "commitSeq": 30,
+        "declaredEffects": [],
+        "inputs": [
+          {
+            "digest": "sha256:b47eab8c7d4ae18fc6ae5fc62808a427de82be4a61f95f0ec858e9dbf97930c6",
+            "id": "s5.BuG8wcmiQ53uZHkMCX_JMw.aS44NTViMzUxY2RkOTc2YjY1OGRhZTM5MmQwMDE2ZWVlOTcxMzU0MQ",
+            "oid": "1c75736768c3e8c37f29a639435a86a5ae6c22cc",
+            "path": "app.mjs"
+          },
+          {
+            "digest": "sha256:378ecf032c19f220ffca7e7b796f42e0eacb8bdde14c61526df4cb04c6e12254",
+            "id": "s5.BuG8wcmiQ53uZHkMCX_JMw.aS5iNmYwZjlhMWMxMjVlOGQ1OWJlMzQwNDdkZjg1OTc1YjQ3N2NmOQ",
+            "oid": "c0b152af6bff56234d5e47e2bfa7059d55a572f1",
+            "path": "reviewer-contract.py"
+          }
+        ],
+        "policyRevision": 13,
+        "requestId": "301b1b80-ca0a-4319-bee6-595628f40cb8",
+        "reviewInputPath": "app.mjs",
+        "scope": {
+          "branchId": "8d7210be-fefe-40b9-8788-d3e6558271e5",
+          "extent": "subtree",
+          "organizationId": "7f9feb94-71a9-4a83-bce8-231a20536b32",
+          "rootId": "s5.BuG8wcmiQ53uZHkMCX_JMw.MWZmNmU0ZTctM2NiMS00NWY2LWJhZmUtODJmM2E3NzU0NDA5"
+        },
+        "tree": "643e8c5af064f5510bd676bf1ddf3d8755d5062a",
+        "workOrderId": "s5.BuG8wcmiQ53uZHkMCX_JMw.MWZmNmU0ZTctM2NiMS00NWY2LWJhZmUtODJmM2E3NzU0NDA5",
+        "workspaceId": "s5.BuG8wcmiQ53uZHkMCX_JMw.Y2E5ZTg3NjItODI3NC00ODM3LTlmZTctNTAxODY5YTBjNmU1"
+      }
+    }
+  ],
+  "disposition": "hold",
+  "errorType": "HTTPError",
+  "file": "request.py",
+  "generation": "9eb3ce1cdbed4725cbde268484427e62b0e320f823360169cb0d08aa4eda95b5",
+  "harness": "1090e669e0213eed312426560caa69021a3ff348",
+  "httpStatus": 409,
+  "line": 613,
+  "nativeError": "organization_command_rejected",
+  "path": [
+    {
+      "file": "probe.py",
+      "function": "<module>",
+      "line": 33
+    },
+    {
+      "file": "execution_scenario.py",
+      "function": "exercise",
+      "line": 350
+    },
+    {
+      "file": "execution_scenario.py",
+      "function": "delegate_fixture_work",
+      "line": 256
+    },
+    {
+      "file": "office_mcp_scenario.py",
+      "function": "owner_command",
+      "line": 78
+    },
+    {
+      "file": "request.py",
+      "function": "open",
+      "line": 495
+    },
+    {
+      "file": "request.py",
+      "function": "http_response",
+      "line": 604
+    },
+    {
+      "file": "request.py",
+      "function": "error",
+      "line": 533
+    },
+    {
+      "file": "request.py",
+      "function": "_call_chain",
+      "line": 466
+    },
+    {
+      "file": "request.py",
+      "function": "http_error_default",
+      "line": 613
+    }
+  ],
+  "runtimeSha256": "59f7729ca8b8d253837a217fcc601dbba001f1181939d9d6ee886310740c8015",
+  "schema": "sobol.h2.installed-keeper-diagnostic.v1",
+  "source": "10a3b9b3f0e401ea8000680b245389da206618ef",
+  "wirePostSha256": [
+    "2c1cf7c76ea9b79cf75de5a1aea0bbfe9ab2ba933c8f73d2597f31a8b79d23e6"
+  ]
+}
