@@ -1,0 +1,24 @@
+name: Historical 10a3 Office receiver
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/h2-office-primary-review.yml'
+      - '.github/workflows/h2-office-historical-calibration.yml'
+      - 'platform/greenfield/qualification/handoff2/independent/*office*'
+      - 'platform/greenfield/qualification/handoff2/installed_office.mjs'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  measure:
+    if: ${{ github.head_ref == 'work/h2-independent-office-browser' && github.event.pull_request.head.repo.full_name == github.repository }}
+    uses: ./.github/workflows/h2-office-primary-review.yml
+    with:
+      donor_run: "46454831809"
+      source: "10a3b9b3f0e401ea8000680b245389da206618ef"
+      verifier: ${{ github.event.pull_request.head.sha }}
+      subject: "40fdb9d4dcdaf1305f21febebad3fec9226ee6e3b301e9088d59ad9c0d531156"
+      manifest: "fd342c1d2c5be4abd82cb0b515fd97972eea1337f930fdd72d4ec79eb4c889ca"
+      runtime: "59f7729ca8b8d253837a217fcc601dbba001f1181939d9d6ee886310740c8015"
+      generation: "9eb3ce1cdbed4725cbde268484427e62b0e320f823360169cb0d08aa4eda95b5"
+      extractor: "df9fab57b7f8ac7641b691ebb0dcc4899d7cf820951b08ce10c7b931b2672c29"

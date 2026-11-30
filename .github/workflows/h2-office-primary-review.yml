@@ -1,0 +1,163 @@
+name: Independent signed Office browser observations
+
+on:
+  workflow_call:
+    inputs:
+      source: {type: string, required: true}
+      subject: {type: string, required: true}
+      manifest: {type: string, required: true}
+      runtime: {type: string, required: true}
+      generation: {type: string, required: true}
+      extractor: {type: string, required: true}
+      verifier: {type: string, required: false, default: ""}
+      donor_run: {type: string, required: false, default: ""}
+
+    outputs:
+      review_sha256: {value: '${{ jobs.sign.outputs.review }}'}
+      trust_sha256: {value: '${{ jobs.sign.outputs.trust }}'}
+      review_artifact: {value: '${{ jobs.sign.outputs.artifact }}'}
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  observe:
+    outputs:
+      index: ${{ steps.index.outputs.sha }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.verifier || inputs.source }}
+          persist-credentials: false
+          sparse-checkout: |
+            platform/greenfield/qualification/handoff2
+            platform/greenfield/qualification/owner-ui
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: engineering-runtime-linux-x64
+          github-token: ${{ inputs.donor_run && github.token || '' }}
+          run-id: ${{ inputs.donor_run || github.run_id }}
+          path: ${{ runner.temp }}/runtime
+      - name: Prepare a locked browser and bind the delivered bytes to the subject
+        env:
+          SOURCE: ${{ inputs.source }}
+          VERIFIER: ${{ inputs.verifier || inputs.source }}
+          SUBJECT: ${{ inputs.subject }}
+          MANIFEST_SHA: ${{ inputs.manifest }}
+          RUNTIME_SHA: ${{ inputs.runtime }}
+          GENERATION: ${{ inputs.generation }}
+          EXTRACTOR_SHA: ${{ inputs.extractor }}
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d /tmp/sobol-office-primary-XXXXXXXX)
+          echo "OFFICE_WORK=$work" >> "$GITHUB_ENV"
+          mkdir "$work/public"
+          chmod 755 "$work"
+          cp -R platform/greenfield/qualification/{handoff2,owner-ui} "$work/"
+          mv "$RUNNER_TEMP/runtime/sobol-engineering-linux-x64.tar.gz" "$work/runtime.tar.gz"
+          cp "$RUNNER_TEMP/runtime/extract_kit.py" "$work/"
+          cd "$work"
+          echo "$EXTRACTOR_SHA  extract_kit.py" | sha256sum --check --strict
+          echo "$RUNTIME_SHA  runtime.tar.gz" | sha256sum --check --strict
+          npm ci --prefix owner-ui --ignore-scripts --no-audit --no-fund
+          export PLAYWRIGHT_BROWSERS_PATH="$work/browsers"
+          owner-ui/node_modules/.bin/playwright install chromium
+          chrome=$(node -p 'require("./owner-ui/node_modules/playwright").chromium.executablePath()')
+          test -x "$chrome"
+          printf '%s\n' "$chrome" > browser-path
+          jq -n --arg source "$SOURCE" --arg subject "$SUBJECT" --arg manifest "$MANIFEST_SHA" \
+            --arg verifier "$VERIFIER" --arg runtime "$RUNTIME_SHA" --arg generation "$GENERATION" --arg extractor "$EXTRACTOR_SHA" \
+            --arg browser "$("$chrome" --version)" --arg chromium "$(sha256sum "$chrome" | cut -d' ' -f1)" \
+            --arg playwright "$(node -p 'require("./owner-ui/node_modules/playwright/package.json").version')" \
+            --arg packageLock "$(sha256sum owner-ui/package-lock.json | cut -d' ' -f1)" \
+            '{source:$source,verifier:$verifier,subject:$subject,manifestSha256:$manifest,runtimeSha256:$runtime,generation:$generation,
+              extractorSha256:$extractor,browser:$browser,chromiumSha256:$chromium,playwright:$playwright,ownerUiLockSha256:$packageLock}' \
+            > public/subject.json
+      - name: Observe the native Office, historical membership and view transitions in a clean receiver
+        env:
+          RUNTIME_SHA: ${{ inputs.runtime }}
+          GENERATION: ${{ inputs.generation }}
+        run: |
+          set -euo pipefail
+          sudo unshare --mount --net -- bash -euc '
+            mount --make-rprivate /
+            ip link set lo up
+            mount -t tmpfs -o size=1m tmpfs /home/runner
+            cd "$1"
+            exec setpriv --reuid="$2" --regid="$3" --init-groups --no-new-privs env -i HOME="$1" PATH=/usr/bin:/bin bash -euc '\''
+              python3 -I extract_kit.py extract runtime.tar.gz "$1" kit
+              python3 -B handoff2/independent/installed_office_primary.py --kit kit --archive runtime.tar.gz \
+                --runtime-sha256 "$1" --generation "$2" --chromium "$(cat browser-path)" \
+                --source "$(jq -r .source public/subject.json)" --verifier "$(jq -r .verifier public/subject.json)" \
+                --playwright-root "$PWD/owner-ui" --output public/observed
+            '\'' _ "$4" "$5"
+          ' _ "$OFFICE_WORK" "$(id -u)" "$(id -g)" "$RUNTIME_SHA" "$GENERATION"
+          cd "$OFFICE_WORK/public/observed"
+          jq -e --arg sha "$RUNTIME_SHA" --arg gen "$GENERATION"             '.subject.runtimeSha256 == $sha and .subject.generation == $gen' index.json
+          jq -e '(.cases|keys)==["OF-01","OF-04","OF-11"]' office.json
+      - name: Pin the receiver index before upload
+        id: index
+        if: ${{ !cancelled() }}
+        run: |
+          if [[ -n "$OFFICE_WORK" && -s "$OFFICE_WORK/public/observed/index.json" ]]; then
+            echo "sha=$(sha256sum "$OFFICE_WORK/public/observed/index.json" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          fi
+      - if: ${{ !cancelled() && env.OFFICE_WORK != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: installed-office-primary-raw
+          path: ${{ env.OFFICE_WORK }}/public/
+          retention-days: 30
+          if-no-files-found: error
+
+  sign:
+    needs: observe
+    if: ${{ !cancelled() && inputs.subject != '' && needs.observe.outputs.index != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    outputs:
+      review: ${{ steps.sign.outputs.review }}
+      trust: ${{ steps.sign.outputs.trust }}
+      artifact: ${{ steps.sign.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.verifier || inputs.source }}
+          persist-credentials: false
+          sparse-checkout: platform/greenfield
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: h2-release-subject
+          github-token: ${{ inputs.donor_run && github.token || '' }}
+          run-id: ${{ inputs.donor_run || github.run_id }}
+          path: ${{ runner.temp }}/frozen-input
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: installed-office-primary-raw
+          path: ${{ runner.temp }}/incoming
+      - id: sign
+        env:
+          SOURCE: ${{ inputs.source }}
+          VERIFIER: ${{ inputs.verifier || inputs.source }}
+          SUBJECT: ${{ inputs.subject }}
+          MANIFEST: ${{ inputs.manifest }}
+          INDEX: ${{ needs.observe.outputs.index }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir frozen
+          python3 -m tarfile --filter data -e frozen-input/h2-release-subject.tar frozen
+          python3 -B "$GITHUB_WORKSPACE/platform/greenfield/qualification/handoff2/independent/review_office_primary.py" \
+            --source "$SOURCE" --verifier "$VERIFIER" --subject "$SUBJECT" --manifest "$MANIFEST" --index "$INDEX" \
+            --frozen frozen --reports incoming/observed --output public > signed.json
+          jq -er '"review="+.review,"trust="+.trust' signed.json >> "$GITHUB_OUTPUT"
+          echo "artifact=installed-office-primary-receipts" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ steps.sign.outputs.artifact }}
+          path: ${{ runner.temp }}/public/
+          if-no-files-found: error
+          retention-days: 30
