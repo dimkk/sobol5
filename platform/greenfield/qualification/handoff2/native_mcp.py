@@ -9,10 +9,6 @@ class ProtocolFailure(RuntimeError):
     pass
 
 
-class CatalogIncomplete(AssertionError):
-    """The server ran and advertised native T3 tools, but the frozen contract is absent."""
-
-
 def rpc_message(response, message_id):
     if response.headers.get_content_type() == "application/json":
         message = json.load(response)
@@ -50,7 +46,7 @@ class Mcp:
         self.session = None
         self.protocol = None
 
-    def post(self, method, params=None, *, notify=False):
+    def post(self, method, params=None, *, notify=False, discard_after=None):
         message = {"jsonrpc": "2.0", "method": method}
         if not notify:
             self.sequence += 1
@@ -66,6 +62,10 @@ class Mcp:
         request = urllib.request.Request(self.url, data=json.dumps(message).encode(), headers=headers)
         with self.http.open(request, timeout=30) as response:
             self.session = response.headers.get("Mcp-Session-Id", self.session)
+            if discard_after is not None:
+                # A separate connection observes a durable commit while this response is
+                # still unread. Closing the original stream simulates a lost acknowledgement.
+                return discard_after()
             if notify:
                 if response.status not in (200, 202, 204):
                     raise ProtocolFailure("MCP notification was not accepted")
@@ -96,6 +96,9 @@ class Mcp:
             if cursor in seen_cursors:
                 raise ProtocolFailure("native MCP repeated a pagination cursor")
             seen_cursors.add(cursor)
+
+    def lose_reply_after(self, name, arguments, committed):
+        return self.post("tools/call", {"name": name, "arguments": arguments}, discard_after=committed)
 
     def call(self, name, arguments):
         reply = self.post("tools/call", {"name": name, "arguments": arguments})
