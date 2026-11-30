@@ -16,7 +16,7 @@ const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 type Caller = Parameters<typeof officeRequest>[1];
-const currentCaller = (writes: boolean): Effect.Effect<Caller, McpSchema.InvalidParams> =>
+export const currentCaller = (writes: boolean): Effect.Effect<Caller, McpSchema.InvalidParams> =>
   Effect.withFiber((fiber) => {
     // The native HTTP middleware authenticates each invocation. Sender headers, arguments
     // and resource locators are never used to construct an organization caller.
