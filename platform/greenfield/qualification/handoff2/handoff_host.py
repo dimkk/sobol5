@@ -443,6 +443,9 @@ def accept_export(args, origin, secret, session_id, mcp, state, specs):
                 raise AssertionError("S22 lacks the retired donor's observed earlier S21 tool response refusal")
             from late_tool_scenario import verify_retired_result
             verify_retired_result(peer["observation"],record["externalEffect"])
+            fence = peer["observation"]["sourceAdmissions"]
+            if (fence!=record["externalEffect"]["admissionFence"] or fence["runningThreads"] or fence["openReservations"]):
+                raise AssertionError("S22 lacks a matching quiescent source fence for the original delayed response")
             args.verified.append({"phase":"peer-retired-response-refusal",**peer})
             surface.prepare("S22","operation.get",bootstrap_scope)
             point = read("organization.get",bootstrap_scope)["readPoint"]
