@@ -13,16 +13,19 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - name: Fetch preserved pre-Handoff generation
+      - name: Download receiver scripts and preserved pre-Handoff generation
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           directory="$RUNNER_TEMP/pre-h2"
           mkdir -m 700 "$directory"
+          mkdir -m 700 "$directory/verifier"
+          for file in installed.py native_mcp.py; do
+            gh api -H 'Accept: application/vnd.github.raw+json' \
+              "repos/$GITHUB_REPOSITORY/contents/platform/greenfield/qualification/handoff2/$file?ref=$GITHUB_SHA" \
+              > "$directory/verifier/$file"
+          done
           gh release download engineering-offline-46420133150-f0730436a504 --repo "$GITHUB_REPOSITORY" \
             --pattern 'sobol-engineering-linux-x64.tar.gz' --pattern extract_kit.py --dir "$directory"
       - name: Verify independent digest and exercise the supplied client and service offline
@@ -31,7 +34,7 @@ jobs:
           RUNTIME_SHA: 70da0e38f5058ab86d3ac3c45d2d27c4e0ba851b5d5d088519538a80a23aa7e8
         run: |
           set -euo pipefail
-          driver="$GITHUB_WORKSPACE/platform/greenfield/qualification/handoff2/installed.py"
+          driver="$RUNNER_TEMP/pre-h2/verifier/installed.py"
           cd "$RUNNER_TEMP/pre-h2"
           echo 'cdbd8939538cf37f121a549cfba41855af537f4f64cbc39941c09f770bd9f4aa  extract_kit.py' | sha256sum --check --strict
           python3 -I extract_kit.py extract sobol-engineering-linux-x64.tar.gz "$RUNTIME_SHA" "$PWD/kit"
