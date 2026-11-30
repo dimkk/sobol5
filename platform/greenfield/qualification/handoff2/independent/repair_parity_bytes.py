@@ -148,6 +148,57 @@ def verify_ed25519(pem, body, signature):
         return sha(der)
 
 
+def advisor_bytes(raw, fixture):
+    envelope = parse(raw)
+    require(set(envelope) == {"body", "signature", "spki"}, "invalid signed advisor definition")
+    key = base64.b64decode(envelope["spki"], validate=True)
+    expected = {
+        "schema":"sobol.advisor-definition.v1", "role":"advisor",
+        "authorityProfile":fixture["authorityProfiles"]["advisor"],
+        "node":next(n for n in fixture["organization"]["nodes"] if n["alias"] == "advisor"),
+        "source":{"fixtureId":fixture["fixtureId"], "schemaVersion":fixture["schemaVersion"],
+                  "seed":fixture["seed"]["default"],
+                  "fixtureSha256":"0bbcc3818b6ac024926ec29b757cb053c9d4f8b29eaf413bcfa41f2336af9ca2"},
+    }
+    require(envelope["body"] == expected and sha(key) ==
+            "abdc55db4d9f535db1689dfef74dcbc6cb5bda027fcb43fb74804d8e2bd2c967", "untrusted advisor identity or frozen role")
+    pem = b"-----BEGIN PUBLIC KEY-----\n" + base64.b64encode(key) + b"\n-----END PUBLIC KEY-----\n"
+    signer = verify_ed25519(pem, canonical(expected), envelope["signature"])
+    require(sha(raw) == "1c40cb48c02be0dd06f5852d0c1fe390130e07d411afd824be492c5c1b04167b",
+            "signed definition bytes differ from seed 4387")
+    return signer
+
+
+def imported_advisor(store, assets, bootstrap, operation, terminal, fixture):
+    definition = assets["advisorDefinition"]
+    blob = definition["blob"]
+    raw = store.retained(blob)
+    signer = advisor_bytes(raw, fixture)
+    ref = {"id":"sobol.definition.git."+blob["gitOid"], "digest":"sha256:"+sha(raw)}
+    tree_body = b"100644 advisor-definition.json\x00" + bytes.fromhex(blob["gitOid"])
+    tree = hashlib.new("sha1" if len(blob["gitOid"]) == 40 else "sha256",
+                       b"tree " + str(len(tree_body)).encode() + b"\x00" + tree_body).hexdigest()
+    advisor = bootstrap["advisor"]
+    denied = bootstrap["wrongDigest"]
+    receipt = bootstrap["receipt"]
+    require(definition["ref"] == advisor["definitionRef"] == operation["request"]["args"]["advisorDefinitionRef"] == ref
+            and definition["tree"] == tree and blob == advisor["retainedBlob"] and
+            definition["signerSha256"] == advisor["signerSha256"] == signer and
+            receipt == operation["response"] and receipt["phase"] == "paused"
+            and advisor["actualCreator"] == "installation-owner" and type(advisor["grantsAtBootstrap"]) is int
+            and advisor["grantsAtBootstrap"] == 0 and denied["status"] == "rejected" and denied["commitSeq"] == 0
+            and denied["error"]["code"] == "EVIDENCE_INVALID" and denied["audit"]["actorRef"] == "installation-owner",
+            "signed advisor was substituted, reassigned or granted privileges during bootstrap")
+    birth = [entry for entry in terminal["nativeBirths"] if entry["key"] == advisor["advisorKey"]]
+    require(len(birth) == 1 and birth[0]["revision"] <= receipt["branchRevision"], "missing original advisor birth")
+    value = parse(birth[0]["body"])
+    meta = parse(value["text"])["officeV1"]
+    require(value["key"] == advisor["advisorKey"] and value["parent"] == receipt["resultRef"]["scope"]["organizationId"]
+            and meta["role"] == "advisor" and meta["definitionRef"] == ref and
+            {"kind":"advisor-definition","oid":blob["gitOid"]} in value["refs"], "advisor birth differs from signed definition")
+    return {"sourceSha256":sha(raw), "signerSha256":signer, "tree":tree}
+
+
 def normalized_screenshot(evidence, raw):
     png(raw, (640, 360))
     ids = evidence["clientIds"]

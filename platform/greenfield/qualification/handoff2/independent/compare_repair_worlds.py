@@ -7,7 +7,7 @@ import re
 import subprocess
 
 from repair_correspondence import semantic
-from repair_parity_bytes import HEX, Originals, canonical, grade, parse, require, sha
+from repair_parity_bytes import HEX, Originals, canonical, grade, imported_advisor, parse, require, sha
 from repair_parity_world import identity, owner_operations, routes, single, terminal_view, worker_capture
 
 HERE = Path(__file__).resolve().parent
@@ -87,6 +87,7 @@ def per_world(store, runtime, generation, worker, fixture, scenario, clean):
     ops = owner_operations(rows, o, world, parse(scenario)["steps"])
     require(single(ops,"stepId","S05")["response"] == phases["S05"]["receipt"] and
             single(ops,"stepId","S07")["response"] == phases["S07"]["ownerReceipt"], "detached owner operation reassigned")
+    advisor = imported_advisor(store, o["assets"], phases["S05"], single(ops, "stepId", "S05"), point, fixture)
     grades = {}
     for slot, name, step in (("a","rejection","S13"), ("b","acceptance","S18")):
         grades[name] = grade(store, slot, o["awards"][name], phases[step], clean)
@@ -100,6 +101,7 @@ def per_world(store, runtime, generation, worker, fixture, scenario, clean):
     native = routes(o, o["providers"], fixture)
     effect = worker_capture(store, rows, o, before, after)
     normalized, bijection = semantic(o, point, phases, ops, graph, grades, native)
+    normalized["advisorDefinition"] = advisor
     normalized["worker"] = {k:v for k,v in effect.items() if k not in ("signedReport",)}
     return {"world":world,"receiptSha256":store.entries["receipt.json"]["sha256"], "normalized":normalized,
             "bijection":bijection, "graders":grades, "worker":effect,
