@@ -68,6 +68,60 @@ class ReleaseAssessment(unittest.TestCase):
         anchor=self.json(self.bundle/"manifest.json",{"format":"sobol.release-dossier/v1","subject":self.subject_digest,"receipts":self.refs})
         return assess.assess(self.bundle,anchor,self.trust_path,self.trust_sha,profile or self.subject["profile"])
 
+    def test_handoff2_binds_exact_distribution_and_all_frozen_observations(self):
+        profile = assess.H2_PROFILE
+        registry = json.loads(assess.registry_for(profile).read_bytes())
+        required = registry["profiles"][profile]
+        self.assertEqual(len(required),146)
+        self.assertEqual(len(set(required)),146)
+        handoff=assess.HERE.parents[1]/"qualification"/"handoff2"/"TEST_CASE_REGISTRY.json"
+        prescribed={case["id"] for case in json.loads(handoff.read_bytes())["testCases"]}
+        self.assertEqual(set(required),prescribed | {f"OF-{i:02d}" for i in range(1,37)} | {f"MC-{i:02d}" for i in range(1,31)})
+        self.assertIn("OF-36",required)
+        self.assertIn("MC-30",required)
+        self.assertIn("E2E-03",required)
+        self.subject.update(profile=profile,registry=assess.sha(assess.registry_for(profile).read_bytes()))
+        inputs = self.subject["inputs"]
+        runtime = {"format":"sobol.offline-delivery.v1","generation":inputs["runtimeClosure"],
+                   "tarSha256":"a"*64,"tarBytes":125,"extractorSha256":"b"*64}
+        oci = {"verdict":"pass","runtime":{"chromiumDom":True},
+               "restore":{"architecture":"amd64","archiveSha256":"c"*64}}
+        inputs["runtimeDelivery"] = self.object(assess.canonical(runtime))
+        inputs["workerDelivery"] = self.object(assess.canonical(oci))
+        self.subject_digest = self.json(self.bundle/"subject.json",self.subject)
+        self.trust["reviewers"][self.reviewer]["criteria"] = required
+        self.trust_sha = self.json(self.trust_path,self.trust)
+        self.assertEqual(self.run_assessment()["missing"], sorted(required))
+        criterion = "E2E-02"
+        observed = self.object(b"independent stock execution, synthetic unit fixture")
+        index = {"format":"sobol.h2-execution.v1","subject":self.subject_digest,"criterion":criterion,
+                 "runtimeSha256":runtime["tarSha256"],"workerSha256":oci["restore"]["archiveSha256"],
+                 "installed":True,"channels":{"api":1,"mcp":1,"office":1},
+                 "counts":{"executed":3,"assertions":7,"skipped":0,"failed":0},"observations":[observed]}
+
+        def verify(record):
+            self.refs.clear()
+            self.signed(criterion,evidence=[self.object(assess.canonical(record))])
+            return self.run_assessment()
+
+        result = verify(index)
+        self.assertEqual(len(result["missing"]),145)
+        self.assertEqual(result["decision"],"hold")
+        self.assertEqual(result["verified"][criterion]["outcome"],"pass")
+        for altered, reason in [
+            ({"runtimeSha256":"d"*64},"subject mismatch"),
+            ({"workerSha256":"d"*64},"subject mismatch"),
+            ({"subject":"e"*64},"subject mismatch"),
+            ({"criterion":"E2E-03"},"subject mismatch"),
+            ({"installed":False},"installed artifact"),
+            ({"counts":dict(index["counts"],executed=0)},"failed, skipped or empty"),
+            ({"counts":dict(index["counts"],skipped=1)},"failed, skipped or empty"),
+            ({"channels":{"api":1,"mcp":1}},"channel evidence incomplete"),
+            ({"observations":["e"*64]},"missing release evidence")
+        ]:
+            with self.subTest(changes=altered), self.assertRaisesRegex(ValueError,reason):
+                verify({**index,**altered})
+
     def test_complete_fixture_is_scoped_and_does_not_activate(self):
         for name in self.registry["profiles"]["organization-fixture"]:self.signed(name)
         result=self.run_assessment()

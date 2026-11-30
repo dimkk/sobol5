@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 
-from assess import REGISTRY, SUBJECT_FIELDS, bounded, canonical, key_identity, regular, require, sha
+from assess import registry_for, subject_fields, bounded, canonical, key_identity, regular, require, sha
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "recovery"))
 from recovery import flush, publish
@@ -51,8 +51,8 @@ def assemble(descriptor, destination):
     require(spec.get("format") == "sobol.release-inputs/v1" and
             set(spec) == {"format", "profile", "inputs", "producerPublicKeys", "receipts", "evidence"},
             "invalid release input description")
-    require(set(spec["inputs"]) == SUBJECT_FIELDS, "incomplete release input paths")
-    require(spec["profile"] in json.loads(REGISTRY.read_bytes())["profiles"], "unknown profile")
+    require(set(spec["inputs"]) == subject_fields(spec["profile"]), "incomplete release input paths")
+    require(spec["profile"] in json.loads(registry_for(spec["profile"]).read_bytes())["profiles"], "unknown profile")
     for name in ("producerPublicKeys", "receipts", "evidence"):
         require(isinstance(spec[name], list) and all(isinstance(p, str) and p for p in spec[name]),
                 "expected an explicit list of input files")
@@ -72,7 +72,7 @@ def assemble(descriptor, destination):
         hashes = sorted(collect(descriptor.parent / path, receipts) for path in spec["receipts"])
         require(len(hashes) == len(set(hashes)), "duplicate receipt")
         subject = record(stage, "subject.json", {"format": "sobol.release-subject/v1", "profile": spec["profile"],
-                         "registry": sha(REGISTRY.read_bytes()), "producerKeys": keys, "inputs": pins})
+                         "registry": sha(registry_for(spec["profile"]).read_bytes()), "producerKeys": keys, "inputs": pins})
         manifest = record(stage, "manifest.json", {"format":"sobol.release-dossier/v1", "subject":subject,
                                                    "receipts":hashes})
         for path in (objects, receipts, stage):
