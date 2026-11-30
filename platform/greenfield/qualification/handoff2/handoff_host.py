@@ -323,7 +323,7 @@ def restore(args, origin, secret, session_id, mcp, state, specs, directory, reco
         if browser.wait(timeout=30):
             raise RuntimeError("receiver bootstrap browser did not close normally")
     owner = administrative_token(origin, secret, http)
-    rights = sorted({by_op[k]["neededPermission"] for k in ("branches.list", "organization.get", "state.restore")})
+    rights = sorted({by_op[k]["neededPermission"] for k in ("branches.list", "organization.get", "operation.get", "state.restore")})
     policy = change_grant(origin, owner, http, session_id, destination, 1, "control.grant", rights)["policyRevision"]
     portable = args.kit / "generation/tools/portable.py"
     def stage(path, check, expected=record["bundleSha256"]):
@@ -364,8 +364,13 @@ def restore(args, origin, secret, session_id, mcp, state, specs, directory, reco
                        "args":{"manifestRef":invalid_ref,"expectedManifestDigest":invalid_ref["digest"],
                                "name":"Invalid incomplete closure 9001","initialState":"paused"}}
             assert_denied(mcp, name("state.restore"), invalid, "MANIFEST_INVALID")
-            denied = rendezvous.owner_rpc(args, origin, secret, "Query", "operation.get", {
-                "scope":destination,"readPoint":{"mode":"live"},"args":{"requestId":invalid["requestId"]}})["data"]["receipt"]
+            # Receipts are scoped to the issuing principal. Reconnect a separate
+            # native MCP client with its existing, explicitly granted session.
+            from native_mcp import Mcp
+            observer = Mcp(origin, mcp.token)
+            observer.initialize()
+            denied = observer.call(name("operation.get"), {"scope":destination,"readPoint":{"mode":"live"},
+                                   "args":{"requestId":invalid["requestId"]}})["data"]["receipt"]
             if denied["status"] != "rejected" or denied["error"]["code"] != "MANIFEST_INVALID" or denied["resultRef"] is not None:
                 raise AssertionError("native writer failed to retain the rejected incomplete restore")
     if ({p.name for p in (state/"manifests").iterdir()} != manifests_before or

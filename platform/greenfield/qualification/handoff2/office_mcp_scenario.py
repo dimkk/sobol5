@@ -5,10 +5,12 @@ import json
 from pathlib import Path
 import select
 import subprocess
+import threading
 import time
 import urllib.parse
 import urllib.request
 from uuid import uuid4
+from weakref import WeakValueDictionary
 
 from native_mcp import Mcp, NoRedirect, ProtocolFailure
 
@@ -63,20 +65,43 @@ def assert_denied(mcp, name, arguments, expected):
         raise AssertionError(f"{name} succeeded when {expected} was required")
 
 
+class OwnerBearer:
+    def __init__(self, origin):
+        self.origin = origin
+        self.value = None
+
+
+# A bootstrap exchange rotates the installation's previous administrative bearer.
+# Nested verifier roles with the same bootstrap must observe its current value.
+_owner_bearers = WeakValueDictionary()
+_owner_exchange = threading.Lock()
+
+
 def administrative_token(origin, bootstrap, http):
+    identity = (origin, hashlib.sha256(bootstrap.encode()).digest())
     form = urllib.parse.urlencode({"grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
                 "subject_token_type": "urn:t3:params:oauth:token-type:environment-bootstrap",
                 "requested_token_type": "urn:ietf:params:oauth:token-type:access_token",
                 "subject_token": bootstrap}).encode()
-    with http.open(urllib.request.Request(origin + "/oauth/token", data=form), timeout=20) as reply:
-        return json.load(reply)["access_token"]
+    with _owner_exchange:
+        with http.open(urllib.request.Request(origin + "/oauth/token", data=form), timeout=20) as reply:
+            token = json.load(reply)["access_token"]
+        owner = _owner_bearers.get(identity)
+        if owner is None:
+            owner = OwnerBearer(origin)
+            _owner_bearers[identity] = owner
+        owner.value = token
+        return owner
 
 
 def owner_command(origin, owner, http, command):
-    req = urllib.request.Request(origin + "/api/sobol/v1/organization", data=json.dumps(command).encode(),
-          headers={"Authorization": "Bearer " + owner, "Content-Type": "application/json"})
-    with http.open(req, timeout=30) as reply:
-        return json.load(reply)
+    if owner.origin != origin:
+        raise ValueError("owner token belongs to a different installation")
+    with _owner_exchange:
+        req = urllib.request.Request(origin + "/api/sobol/v1/organization", data=json.dumps(command).encode(),
+              headers={"Authorization": "Bearer " + owner.value, "Content-Type": "application/json"})
+        with http.open(req, timeout=30) as reply:
+            return json.load(reply)
 
 
 def change_grant(origin, owner, http, session_id, scope, expected, op, permissions):
