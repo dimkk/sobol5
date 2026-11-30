@@ -6,7 +6,7 @@ import {OfficeFault} from "./officeAuthority.ts";
 import {requirePortable} from "./officeBranches.ts";
 import {checkRestoreObjects,offlineGitEnv} from "./orgRestoreObjects.ts";
 import {parsedSnapshot} from "./orgTime.ts";
-import type {TransferOrigin,TransferPlan,TransferProof} from "./officeTransfer.ts";
+import type {TransferOrigin,TransferPlan,TransferProof} from "./officePortable.ts";
 
 const run=promisify(execFile);
 const limit=32*1024*1024;

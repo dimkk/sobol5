@@ -1,5 +1,5 @@
-import {planTransfer,type TransferProof} from "./officeTransfer.ts";
-import {verifyTransfer} from "./officeTransferHost.ts";
+import {planTransfer,type TransferProof} from "./officePortable.ts";
+import {verifyTransfer} from "./officePortableHost.ts";
 import * as Effect from "effect/Effect";
 import { officeClosurePlan, verifyOfficeRoots } from "./officeBranches.ts";
 import type * as SqlClient from "effect/sql/SqlClient";

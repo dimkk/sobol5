@@ -16,8 +16,8 @@ import {orgSchema} from "./orgSchema.ts";
 import {authorOfficeDraft,historicalOrgGraph,runOrg} from "./orgTime.ts";
 import {officeProgram} from "./officeProgram.ts";
 import {officeClosurePlan,verifyOfficeRoots} from "./officeBranches.ts";
-import {planTransfer,type TransferProof} from "./officeTransfer.ts";
-import {verifyTransfer} from "./officeTransferHost.ts";
+import {planTransfer,type TransferProof} from "./officePortable.ts";
+import {verifyTransfer} from "./officePortableHost.ts";
 
 const portable=fileURLToPath(new URL("../../../../../platform/greenfield/ops/organization/portable.py",import.meta.url));
 const owner={channel:"office",sessionId:"owner"} as const;
@@ -80,6 +80,9 @@ test("exported closure moves to a separately authorized store and restores exact
     assert.ok(out.resultRef?.digest);
     assert.deepEqual(await source.call("state.export",send),out);
     const manifestRef={id:out.resultRef.id,digest:out.resultRef.digest};
+    const saved=source.db.prepare("SELECT checkpoint_id,branch FROM sobol_control_exports WHERE manifest_digest=?").get(manifestRef.digest)!;
+    assert.equal(saved.checkpoint_id,cp.resultRef.id);
+    assert.equal(saved.branch,scope.branchId);
     const restore={scope:to,expected:{...expected,branchRevision:dest.branchRevision},requestId:randomUUID(),args:{
       manifestRef,expectedManifestDigest:manifestRef.digest,name:"Restored branch",initialState:"paused"}};
     const archive=join(source.store,manifestRef.id+".json"),accepted=join(target.store,manifestRef.id+".json");

@@ -1,4 +1,4 @@
-import {commitTransfer,type TransferProof} from "./officeTransfer.ts";
+import {commitTransfer,type TransferProof} from "./officePortable.ts";
 import {publishNative} from "./officeNativeHistory.ts";
 import {createHash,randomUUID} from "node:crypto";
 import {parseSobolInput,parseSobolOutput,canonicalSobolIntent,sobolOperation,type SobolOperation,type SobolInput} from "@t3tools/contracts/sobol-office";

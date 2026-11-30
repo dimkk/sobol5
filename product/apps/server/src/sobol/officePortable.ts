@@ -84,6 +84,8 @@ export function* commitTransfer(actor:Actor, op:TransferOp, input:unknown, branc
     const point=yield* exportPoint(actor,branch,graph,req);
     if (proof?.kind!=="export" || proof.nativeDigest!==point.nativeDigest)
       fail("ASSET_CLOSURE_INCOMPLETE","The portable closure has no durable verified bytes.");
+    yield* rows(`INSERT INTO sobol_control_exports(manifest_digest,branch,checkpoint_id,publication_id)
+      VALUES(?,?,?,?) ON CONFLICT(manifest_digest) DO NOTHING`,proof.digest,graph.branch,req.args.checkpointRef.id,operationId);
     return {scope:req.scope,rev:graph.at,kind:"manifest",id:"manifest-"+proof.digest.slice(7),key:point.selected,
       digest:proof.digest,event:"operation.changed",phase:null};
   }
