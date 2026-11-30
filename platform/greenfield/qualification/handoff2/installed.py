@@ -148,7 +148,7 @@ def run(args):
             specs = specs if isinstance(specs, list) else specs["operations"]
             state = database.parents[2]
             if args.transport_in:
-                if not args.manifest_sha256 or not args.signer_sha256:
+                if not args.rendezvous and (not args.manifest_sha256 or not args.signer_sha256):
                     raise ValueError("recovery needs independent manifest and signer digest inputs")
                 from handoff_host import accept_export
                 observation = accept_export(args, origin, secret, session_id, mcp, state, specs)
@@ -181,6 +181,7 @@ def main():
     transport = parser.add_mutually_exclusive_group()
     transport.add_argument("--transport-out", type=Path)
     transport.add_argument("--transport-in", type=Path)
+    parser.add_argument("--rendezvous", type=Path, help="public receipt exchange directory for two simultaneously running hosts")
     parser.add_argument("--manifest-sha256")
     parser.add_argument("--signer-sha256")
     parser.add_argument("--output", type=Path, required=True)
@@ -193,7 +194,7 @@ def main():
         stack = traceback.extract_tb(exc.__traceback__)
         location = stack[-1]
         phase = next((frame.name for frame in reversed(stack)
-                      if Path(frame.filename).name in {"installed.py", "office_mcp_scenario.py", "native_mcp.py", "handoff_host.py"}), "launch")
+                      if Path(frame.filename).name in {"installed.py", "office_mcp_scenario.py", "native_mcp.py", "handoff_host.py", "rendezvous.py"}), "launch")
         finding = {"schema": "sobol.h2.receiver-counterexample.v1", "disposition": "hold",
                    "runtimeSha256": args.runtime_sha256, "generation": args.generation,
                    "completed": args.verified, "phase": phase, "errorType": type(exc).__name__, "file": Path(location.filename).name,

@@ -6,6 +6,11 @@ on:
       - 'platform/greenfield/qualification/handoff2/native_mcp.py'
       - 'platform/greenfield/qualification/handoff2/office_mcp_scenario.py'
       - 'platform/greenfield/qualification/handoff2/installed_office.mjs'
+      - 'platform/greenfield/qualification/handoff2/handoff_host.py'
+      - 'platform/greenfield/qualification/handoff2/rendezvous.py'
+      - 'platform/greenfield/qualification/handoff2/host_exchange.py'
+      - 'platform/greenfield/qualification/handoff2/start_cutover.sh'
+      - '.github/workflows/h2-installed-cutover.yml'
       - '.github/workflows/h2-receiver-controls.yml'
   workflow_dispatch:
 permissions:
@@ -23,12 +28,13 @@ jobs:
           directory="$RUNNER_TEMP/pre-h2"
           mkdir -m 700 "$directory"
           mkdir -m 700 "$directory/verifier"
-          for file in installed.py native_mcp.py office_mcp_scenario.py installed_office.mjs; do
+          for file in installed.py native_mcp.py office_mcp_scenario.py installed_office.mjs handoff_host.py rendezvous.py host_exchange.py start_cutover.sh; do
             gh api -H 'Accept: application/vnd.github.raw+json' \
               "repos/$GITHUB_REPOSITORY/contents/platform/greenfield/qualification/handoff2/$file?ref=$GITHUB_SHA" \
               > "$directory/verifier/$file"
           done
           python3 -m py_compile "$directory"/verifier/*.py
+          bash -n "$directory/verifier/start_cutover.sh"
           node --check "$directory/verifier/installed_office.mjs"
           gh release download engineering-offline-46420133150-f0730436a504 --repo "$GITHUB_REPOSITORY" \
             --pattern 'sobol-engineering-linux-x64.tar.gz' --pattern extract_kit.py --dir "$directory"

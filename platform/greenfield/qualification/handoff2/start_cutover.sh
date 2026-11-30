@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+set -euo pipefail
+role=$1
+runtime_sha=$2
+generation=$3
+extractor_sha=$4
+case "$role" in donor|receiver) ;; *) exit 2 ;; esac
+work=$5
+user="sobol-cutover"
+finish() {
+  rc=$?
+  if sudo test -s "$work/home/receipt.json"; then
+    sudo cat "$work/home/receipt.json" > "$work/receipt.json"
+  elif [[ ! -s $work/receipt.json ]]; then
+    jq -n --arg digest "$runtime_sha" --arg generation "$generation" --arg phase "$phase" --argjson code "$rc" \
+      '{schema:"sobol.h2.receiver-counterexample.v1",disposition:"hold",runtimeSha256:$digest,generation:$generation,phase:$phase,exitCode:$code}' > "$work/receipt.json"
+  fi
+  printf '%s\n' "$rc" > "$work/end.partial"
+  mv -- "$work/end.partial" "$work/end"
+}
+phase=preparation
+trap finish EXIT
+install -d -m 755 "$work/independent" "$work/independent/driver" "$work/exchange" "$work/exchange/in" "$work/handoff"
+chmod 711 "$work"
+sudo useradd --no-create-home --home-dir "$work/home" --user-group "$user"
+sudo install -d -m 700 -o "$user" -g "$user" "$work/home"
+sudo install -d -m 755 -o "$user" -g "$user" "$work/exchange/out"
+here=$(cd "$(dirname "$0")" && pwd)
+install -m 444 "$here"/{installed.py,native_mcp.py,office_mcp_scenario.py,installed_office.mjs,handoff_host.py,rendezvous.py} "$work/independent/"
+install -m 444 "$here/contracts/mcp-tool-catalog.v1.json" "$work/independent/catalog.json"
+install -m 444 "$here/../owner-ui"/{package.json,package-lock.json} "$work/independent/driver/"
+npm ci --prefix "$work/independent/driver" --ignore-scripts --no-fund --no-audit
+incoming="$RUNNER_TEMP/incoming-runtime"
+echo "$extractor_sha  $incoming/extract_kit.py" | sha256sum --check --strict
+install -m 444 "$incoming/extract_kit.py" "$work/extract.py"
+mv -- "$incoming/sobol-engineering-linux-x64.tar.gz" "$work/runtime.tar.gz"
+chmod 444 "$work/runtime.tar.gz"
+chrome=$(command -v google-chrome || command -v chromium)
+phase=isolated-installation
+set +e
+sudo unshare --mount --net -- bash -euc '
+  mount --make-rprivate /
+  ip link set lo up
+  mount -t tmpfs -o size=1m tmpfs /home/runner
+  cd "$1/home"
+  exec setpriv --reuid="$2" --regid="$2" --init-groups --no-new-privs \
+    env -i HOME="$1/home" PATH=/usr/bin:/bin /bin/bash -euc '\''
+      work=$1
+      python3 -I "$work/extract.py" extract "$work/runtime.tar.gz" "$2" "$HOME/kit" >/dev/null
+      cd "$HOME/kit"
+      if [[ $5 == receiver ]]; then transfer=(--transport-in "$work/handoff"); else transfer=(--transport-out "$HOME/export"); fi
+      exec python3 -B "$work/independent/installed.py" --kit "$HOME/kit" --archive "$work/runtime.tar.gz" \
+        --runtime-sha256 "$2" --generation "$3" --chromium "$4" --playwright-root "$work/independent/driver" \
+        --catalog "$work/independent/catalog.json" --output "$HOME/receipt.json" --rendezvous "$work/exchange" "${transfer[@]}"
+    '\'' _ "$1" "$3" "$4" "$5" "$6"
+' _ "$work" "$user" "$runtime_sha" "$generation" "$chrome" "$role" &
+pid=$!
+wait "$pid"
+rc=$?
+exit "$rc"

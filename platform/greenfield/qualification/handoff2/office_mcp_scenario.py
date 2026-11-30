@@ -1,5 +1,6 @@
 """Independent two-client checks on an installed organization writer."""
 import contextlib
+import hashlib
 import json
 from pathlib import Path
 import select
@@ -34,7 +35,7 @@ def receive(browser):
 
 
 @contextlib.contextmanager
-def owner_browser(args, origin, credential, *, bootstrap_only=False, restored=None):
+def owner_browser(args, origin, credential, *, bootstrap_only=False, restored=None, rpc_only=False):
     node = args.kit.resolve() / "generation/bin/node"
     script = Path(__file__).with_name("installed_office.mjs")
     child = subprocess.Popen([node, script, args.playwright_root, args.chromium,
@@ -42,7 +43,7 @@ def owner_browser(args, origin, credential, *, bootstrap_only=False, restored=No
                              text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                              start_new_session=True)
     try:
-        send(child, {"origin": origin, "bootstrap": credential, "bootstrapOnly": bootstrap_only, "restored": restored})
+        send(child, {"origin": origin, "bootstrap": credential, "bootstrapOnly": bootstrap_only, "restored": restored, "rpcOnly": rpc_only})
         yield child
     finally:
         import runtime_health
@@ -71,15 +72,18 @@ def administrative_token(origin, bootstrap, http):
         return json.load(reply)["access_token"]
 
 
+def owner_command(origin, owner, http, command):
+    req = urllib.request.Request(origin + "/api/sobol/v1/organization", data=json.dumps(command).encode(),
+          headers={"Authorization": "Bearer " + owner, "Content-Type": "application/json"})
+    with http.open(req, timeout=30) as reply:
+        return json.load(reply)
+
+
 def change_grant(origin, owner, http, session_id, scope, expected, op, permissions):
     command = {"op": op, "requestId": request_id(), "scope": scope,
                "expected": {"policyRevision": expected}, "target": {"sessionId": session_id},
                "permissions": permissions}
-    req = urllib.request.Request(origin + "/api/sobol/v1/organization",
-          data=json.dumps(command).encode(),
-          headers={"Authorization": "Bearer " + owner, "Content-Type": "application/json"})
-    with http.open(req, timeout=20) as reply:
-        result = json.load(reply)
+    result = owner_command(origin, owner, http, command)
     if result["requestId"] != command["requestId"] or result["policyRevision"] <= expected:
         raise AssertionError("native grant failed to advance the current policy")
     return result
@@ -125,7 +129,7 @@ def qualify_fork(args, origin, mcp, owner, http, session_id, scope, work, draft,
     assert read("organization.get", scope)["data"] == source["data"], "fork modified the source organization"
     assert_denied(mcp, name("organization.get"), {"scope": child, "readPoint": {"mode": "live"}, "args": {}}, "FORBIDDEN")
     child_rights = sorted({by_op[k]["neededPermission"] for k in
-                             ("organization.get", "branches.list", "compare", "workOrder.create")})
+                             ("organization.get", "branches.list", "compare", "workOrder.create", "resources.get", "budget.allocate")})
     change_grant(origin, owner, http, session_id, child, expected["policyRevision"], "control.grant", child_rights)
     offspring = read("organization.get", child)
     child_entities = offspring["data"]["entities"]
@@ -160,7 +164,35 @@ def qualify_fork(args, origin, mcp, owner, http, session_id, scope, work, draft,
     changes = compared["data"]
     assert changes["commonAncestorReadPoint"]["commitSeq"] == at["commitSeq"]
     assert any(x["rightId"] == child_receipt["resultRef"]["id"] for x in changes["items"]), "comparison omitted new work"
-    return {"phase": "installed-subtree-fork-and-compare", "checkpoint": ref["digest"],
+    args.verified.append({"phase": "fixed-subtree-fork", "checkpointDigest": ref["digest"],
+                          "sourceCut": at["commitSeq"], "child": child["branchId"], "entities": len(mapped)})
+    from handoff_host import branch_expected
+    child_target = {**child, "rootId": mapped[subtree["rootId"]]}
+    assert not read("resources.get", child_target)["data"]["groups"], "fork inherited source funding"
+    ceiling = {"money": {"currency": "XTS", "minorUnits": 100000}, "tokens": 100000, "wallTimeMs": None}
+    opening = {"op": "control.fund", "requestId": request_id(), "scope": subtree,
+               "expected": branch_expected(read, subtree), "amount": ceiling,
+               "authorizationRef": {"id": "qualification-8017",
+                                    "digest": "sha256:" + hashlib.sha256(b"fixture funding 8017").hexdigest()},
+               "tariff": {"inputTokenMinorUnits": 1, "outputTokenMinorUnits": 4}}
+    funded = owner_command(origin, owner, http, opening)
+    assert owner_command(origin, owner, http, opening) == funded, "opening retry minted a second test envelope"
+    split = {"scope": subtree, "requestId": request_id(), "expected": branch_expected(read, subtree),
+             "args": {"sourceScope": subtree, "sourceBudgetId": funded["budgetId"],
+                      "sourceBudgetRevision": funded["budgetRevision"], "targetScope": child_target,
+                      "targetExpected": branch_expected(read, child_target),
+                      "amount": {"money": {"currency": "XTS", "minorUnits": 20000},
+                                 "tokens": 20000, "wallTimeMs": None}}}
+    allocation = mcp.call(name("budget.allocate"), split)
+    assert allocation["status"] == "succeeded" and mcp.call(name("budget.allocate"), split) == allocation
+    donor_limits = read("resources.get", subtree)["data"]["groups"]
+    child_limits = read("resources.get", child_target)["data"]["groups"]
+    assert len(donor_limits) == len(child_limits) == 1
+    for row, expected_units in [(donor_limits[0], 80000), (child_limits[0], 20000)]:
+        assert row["limit"]["money"] == {"minorUnits": expected_units, "currency": "XTS"}
+        assert row["limit"]["tokens"] == expected_units
+    return {"allocationCommitSeq": allocation["commitSeq"], "limitsXTS": [80000, 20000],
+            "phase": "installed-subtree-fork-and-compare", "checkpoint": ref["digest"],
             "sourceCut": at["commitSeq"], "sourceBranch": scope["branchId"], "childBranch": child["branchId"],
             "childOrder": child_receipt["resultRef"]["id"], "sourceProjectionUnchanged": True,
             "remappedEntities": len(mapped), "lostReplyRecovered": True, "freshGrantRequired": True}
@@ -192,7 +224,7 @@ def qualify(args, origin, bootstrap, session_id, mcp, catalog, specs, crash_and_
         live = {"scope": scope, "args": {}, "readPoint": {"mode": "live"}}
         assert_denied(mcp, name("organization.get"), live, "FORBIDDEN")
         ops = ("organization.get", "workOrders.list", "branches.list", "workOrder.create",
-               "operation.get", "events.read", "checkpoint.create", "branch.fork", "compare", "state.export")
+               "operation.get", "events.read", "checkpoint.create", "branch.fork", "compare", "state.export", "resources.get", "budget.allocate", "scope.resume")
         permissions = sorted({by_op[op]["neededPermission"] for op in ops})
         owner = administrative_token(origin, bootstrap, http)
         grant = change_grant(origin, owner, http, session_id, scope, 1, "control.grant", permissions)
@@ -252,17 +284,15 @@ def qualify(args, origin, bootstrap, session_id, mcp, catalog, specs, crash_and_
         owner = administrative_token(origin, bootstrap, http)
         fork = qualify_fork(args, origin, mcp, owner, http, session_id, scope, work, draft, specs, read)
         args.verified.append(fork)
-        if args.transport_out:
-            from handoff_host import create_export
-            exported = create_export(args, origin, mcp, state, scope, name, read, crash_and_restart)
-            args.verified.append(exported)
-            mcp = Mcp(origin, mcp.token)
-            mcp.initialize()
-            owner = administrative_token(origin, bootstrap, http)
         latest = read("branches.list", scope)
         final_policy = next(b for b in latest["data"]["items"] if b["id"] == scope["branchId"])["policyRevision"]
         revoke = change_grant(origin, owner, http, session_id, scope, final_policy, "control.revoke", permissions)
         assert_denied(mcp, name("organization.get"), {"scope": scope, "args": {}, "readPoint": cut}, "FORBIDDEN")
+        if args.transport_out:
+            from handoff_host import create_export
+            change_grant(origin, owner, http, session_id, scope, revoke["policyRevision"], "control.grant", permissions)
+            exported = create_export(args, origin, mcp, state, scope, name, read, crash_and_restart, bootstrap)
+            args.verified.append(exported)
     return {"scope": "installed-office-mcp-draft-and-history", "elapsedNs": time.monotonic_ns() - started,
             "catalog": sorted(required), "created": created, "grantCommitSeq": grant["commitSeq"],
             "work": {k: draft[k] for k in ("requestId", "operationId", "intentDigest", "commitSeq", "branchRevision")},
