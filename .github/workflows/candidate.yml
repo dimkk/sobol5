@@ -64,6 +64,7 @@ jobs:
           bun check -b --no-script --threads=2 -p tsconfig.tests.json
   native:
     outputs:
+      org_manifest: ${{ steps.org-checkpoint.outputs.manifest }}
       product_ready: ${{ steps.product-upload.outcome }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -71,8 +72,49 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - name: Prepare the owner settings browser qualification
+        id: owner_ui_tools
+        continue-on-error: true
+        run: |
+          deps="$RUNNER_TEMP/sobol-owner-ui-tools"
+          mkdir -p "$deps"
+          cp platform/greenfield/qualification/owner-ui/package*.json "$deps/"
+          npm ci --prefix "$deps" --no-audit --no-fund
+          browser=$(command -v google-chrome || command -v chromium || true)
+          if [[ -z "$browser" ]]; then "$deps/node_modules/.bin/playwright" install chromium; fi
+          echo "SOBOL_OWNER_UI_DEPS=$deps" >> "$GITHUB_ENV"
+          echo "SOBOL_OWNER_UI_BROWSER=$browser" >> "$GITHUB_ENV"
       - name: Reproduce the candidate from a clean checkout
+        env:
+          SOBOL_QUALIFICATION_EXPORT_DIR: ${{ runner.temp }}/sobol-a1/organization-checkpoint
         run: bash platform/greenfield/ops/demo.sh "$RUNNER_TEMP/sobol-a1"
+      - name: Attest the synthetic checkpoint of the native child workspace
+        id: org-checkpoint
+        if: ${{ !cancelled() }}
+        run: |
+          directory="$RUNNER_TEMP/sobol-a1/organization-checkpoint"
+          if [[ -s "$directory/manifest.json" && -s "$directory/organization.sobol" ]]; then
+            digest=$(sha256sum "$directory/manifest.json" | cut -d' ' -f1)
+            echo "manifest=$digest" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Transfer native child workspace and checkpoint
+        if: ${{ !cancelled() && steps.org-checkpoint.outputs.manifest != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-child-checkpoint
+          path: ${{ runner.temp }}/sobol-a1/organization-checkpoint/
+          if-no-files-found: error
+      - name: Verify owner settings ran against compiled T3
+        if: ${{ !cancelled() }}
+        run: |
+          python3 - <<'PYUI'
+          import json, os
+          from pathlib import Path
+          path = Path(os.environ["RUNNER_TEMP"]) / "sobol-a1" / "native-organization.json"
+          value = json.loads(path.read_text())
+          proof = value["ownerDesktopUI"]
+          assert proof and proof["status"] == "PASS" and proof["scopes"] == 4 and proof["transport"].startswith("compiled T3")
+          PYUI
       - name: Read completed setup prerequisites
         if: ${{ !cancelled() }}
         id: prerequisites
@@ -146,4 +188,36 @@ jobs:
         with:
           name: independent-product-verdicts
           path: ${{ runner.temp }}/independent
+          if-no-files-found: error
+
+  independent-restored-workspace:
+    needs: native
+    if: ${{ !cancelled() && needs.native.outputs.org_manifest != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
+        with:
+          node-version: '26.13.1'
+          package-manager-cache: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: native-child-checkpoint
+          path: ${{ runner.temp }}/incoming-org
+      - name: Recover the native worker product on this separately booted machine
+        env:
+          EXPECTED_MANIFEST: ${{ needs.native.outputs.org_manifest }}
+        run: |
+          python3 platform/greenfield/ops/candidate.py prepare "$RUNNER_TEMP/candidate"
+          python3 platform/greenfield/qualification/organization/physical_restore.py \
+            --input "$RUNNER_TEMP/incoming-org" --manifest-sha256 "$EXPECTED_MANIFEST" \
+            --t3 "$RUNNER_TEMP/candidate/t3" --receipt "$RUNNER_TEMP/recovered-worker.json"
+      - name: Preserve independent physical recovery receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: independently-recovered-native-workspace
+          path: ${{ runner.temp }}/recovered-worker.json
           if-no-files-found: error

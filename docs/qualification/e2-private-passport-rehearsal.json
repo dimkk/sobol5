@@ -1,0 +1,16 @@
+{
+  "codec": "sobol.e2.private-passports-rehearsal.v1",
+  "reconciledSourceFacts": 82,
+  "verifiedSourceMutationReceipts": 82,
+  "restoredDisabledInstances": 82,
+  "verifiedFreshInstanceIds": 82,
+  "comparedProtectedObjectReferences": 164,
+  "attemptedIdenticalRestores": 2,
+  "resultingRestoredBranches": 1,
+  "testWriterTransitions": 2,
+  "missingTargetPinBlocked": 1,
+  "independentChildFactsPreservedAfterReturn": 1,
+  "unverifiedCurrentInventoryContours": 5,
+  "liveWritersTouched": 0,
+  "productionCutovers": 0
+}

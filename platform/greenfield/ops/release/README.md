@@ -29,3 +29,13 @@ python3 platform/greenfield/ops/release/assemble.py private-inputs.json /private
 ```
 
 Передайте проверяющим хеш `subject` из вывода. Получив подписанные квитанции, добавьте их пути и исходные файлы доказательств в JSON и соберите новое досье в новом каталоге. При неизменных входах `subject` сохранится. Проверяющий сверяет новый якорь `manifest`, внешний trust и возвращённое `assess.py` решение. Команда сборки только упаковывает байты. Она не выдаёт полномочий подписантам.
+
+Независимый проверяющий закрепляет собственное наблюдение командой ниже. Входы досье перепроверяются по хешам. Закрытый ключ принадлежит проверяющему. Исходы `fail` и `not_run` так же сохраняют привязку к доказательству.
+
+```sh
+python3 platform/greenfield/ops/release/attest.py /private/candidate-before-review /private/verdict.json \
+  --subject "$EXPECTED_SUBJECT" --expect-profile organization-fixture \
+  --trust /private/authorities.json --trust-sha256 "$TRUST_DIGEST" \
+  --signer "$REVIEWER_KEY_ID" --private-key /private/reviewer.key \
+  --criterion ORG-08 --outcome pass --evidence /private/observed-fork-retry.json
+```

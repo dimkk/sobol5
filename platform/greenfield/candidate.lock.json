@@ -110,9 +110,13 @@
         {
           "path": "patches/t3/0011a-scoped-native-resume.patch",
           "sha256": "143be8253789caa17fb20395ee7289f744e7f1cb1dd8ed9e7c65bc6382e0813b"
+        },
+        {
+          "path": "patches/t3/0012-desktop-owner-history.patch",
+          "sha256": "88e2ae55fe89c2fd308cff9083b6d916f33f24d4945e30663ccb417b1fd2983b"
         }
       ],
-      "patchedTree": "5e0f4341c68e84baeea084a591179488e7be0d14"
+      "patchedTree": "abe72f6dc87cb768889f9e8be9e23de987eb9f74"
     },
     "opencode": {
       "url": "https://github.com/anomalyco/opencode.git",

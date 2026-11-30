@@ -10,7 +10,7 @@
 - [Запись плана в T3](platform/greenfield/t3-domain/canonical-plan.md) и [инструмент OpenCode](platform/greenfield/production-plugin/record-plan.md)
 - [Приёмка замороженных байтов](platform/greenfield/acceptance/README.md) · [Инвентаризация Git](platform/greenfield/ops/migrate/README.md)
 - [История организации, поддеревьев и поручений](platform/greenfield/t3-domain/organization-time.md) · [Перенос снимка](platform/greenfield/ops/organization/README.md)
-- [Команды владельца для рабочего T3](platform/greenfield/ops/organization/README.md#команды-работающей-организации) · [Видимая история диалога](platform/greenfield/t3-domain/visible-history.md)
+- [Панель истории в T3 Desktop](platform/greenfield/qualification/owner-ui/README.md) · [Команды владельца для рабочего T3](platform/greenfield/ops/organization/README.md#команды-работающей-организации) · [Видимая история диалога](platform/greenfield/t3-domain/visible-history.md)
 - [Дом и знания матрёшки](platform/greenfield/ops/home/README.md) · [Делегирование и бюджеты](platform/greenfield/qualification/delegation/README.md)
 - [Офлайн-восстановление](platform/greenfield/ops/recovery/README.md) · [Проверка локальной модели](platform/greenfield/qualification/local-model/README.md)
 - [Учёт физических запросов модели](platform/greenfield/model-attempt/README.md)

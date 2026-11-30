@@ -440,6 +440,16 @@ def check(args):
                     else:
                         check_original()
                     proof["nativeVisibleTranscript"] = org_branch.visible_history(origin,bearer,git_dir)
+                    if not args.organization_parallel and os.environ.get("SOBOL_OWNER_UI_DEPS"):
+                        ui = HERE.parent / "qualification" / "owner-ui" / "run.mjs"
+                        receipt = control / "owner-ui.json"
+                        browser = os.environ.get("SOBOL_OWNER_UI_BROWSER")
+                        cli_args = [node, str(ui), "--t3", str(t3), "--deps", os.environ["SOBOL_OWNER_UI_DEPS"],
+                                    "--origin", origin, "--receipt", str(receipt)]
+                        if browser:
+                            cli_args.extend(["--chromium", browser])
+                        subprocess.run(cli_args,input=bearer,check=True,timeout=120)
+                        proof["ownerDesktopUI"] = json.loads(receipt.read_text())
                     proof["organizationFork"] = {**fork, "sourceWorkspaceIsolated":True, "contextAtModel":True,
                         "wireModel":model.model_name, "distinctWorkers":True, "freshNativeSession":proof["binding"]["native_session_id"],
                         "externalInference":False}

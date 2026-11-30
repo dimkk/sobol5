@@ -1,0 +1,20 @@
+{
+  "status": "PASS",
+  "browser": "158.0.8127.0",
+  "nativePage": "T3 Settings SobolOrganizationPanel",
+  "transport": "native SQLite orgProgram, loopback HTTP fixture through main transport",
+  "desktopBridge": "main-frame adapter under Chromium",
+  "bundledIntegrationEntrypoints": [
+    "apps/web/src/components/settings/SettingsPanels.tsx",
+    "apps/desktop/src/ipc/DesktopIpcHandlers.ts",
+    "apps/desktop/src/preload.ts"
+  ],
+  "scopes": 4,
+  "replayedRevision": 4,
+  "staleRevisionRejected": true,
+  "pauseResume": true,
+  "checkpointFork": true,
+  "observedBranchDifference": true,
+  "persistedRendererCredentials": 0,
+  "rendererHttpRequests": 0
+}
