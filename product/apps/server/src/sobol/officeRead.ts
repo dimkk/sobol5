@@ -1,3 +1,5 @@
+import {compareOffice} from "./officeCompare.ts";
+import type {SobolInput} from "@t3tools/contracts/sobol-office";
 import {createHmac,randomBytes,randomUUID,timingSafeEqual} from "node:crypto";
 import {sobolOperations,sobolOperation,type SobolOperation} from "@t3tools/contracts/sobol-office";
 import {visibleBranches,visiblePoints} from "./officeBranches.ts";
@@ -5,7 +7,7 @@ import {historicalOrgGraph,instanceId,type Graph,type OrgRow} from "./orgTime.ts
 import {authorize,contains,fail,hash,keyOf,OfficeFault,rows,type Actor,type Program,type Scope} from "./officeAuthority.ts";
 
 export const available=new Set<SobolOperation>(["organization.create","workOrder.create","scope.pause",
-  "organization.get","entity.get","operation.get","workOrders.list","branches.list","checkpoints.list","checkpoint.create","branch.fork","capabilities.get","events.read"]);
+  "organization.get","entity.get","operation.get","workOrders.list","branches.list","compare","checkpoints.list","checkpoint.create","branch.fork","capabilities.get","events.read"]);
 const epoch=randomUUID(), secret=randomBytes(32);
 type Point={mode:"live"}|{mode:"at";branchId:string;commitSeq:number}|{mode:"time";branchId:string;recordedAt:string};
 export type ReadInput={scope:Scope;readPoint:Point;page?:{cursor?:string;limit?:number};args:Record<string,unknown>};
@@ -111,6 +113,11 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
       (byId?"c.operation_id=?":"c.request=?"),scope.branchId,actor.principal,cut,String(byId?args.operationId:args.requestId));
     if(!r?.receipt||(root!==null&&!visible.has(String(r.subject))))fail("NOT_FOUND","Receipt is unavailable.");
     return reply({receipt:JSON.parse(String(r.receipt))});
+  }
+  if (op === "compare") {
+    const comparison = yield* compareOffice(actor,scope,args as SobolInput<"compare">["args"],cut);
+    const p=paginate(comparison.items);
+    return {...reply({...comparison,items:p.items}),page:p.page};
   }
   if (op === "branches.list" || op === "checkpoints.list") {
     if (op === "checkpoints.list") {

@@ -69,6 +69,22 @@ test("a fixed cut forks into a paused unfunded branch, and a lost acknowledgemen
     assert.ok("data" in listed);
     assert.deepEqual(listed.data.items.map(b=>[b.id,b.sourceCheckpoint?.digest,b.sourceReadPoint?.commitSeq]),
       [[childScope.branchId,point.resultRef.digest,org.commitSeq]]);
+    const sides = {left:{scope,readPoint:{mode:"at",branchId:scope.branchId,commitSeq:late.commitSeq}},
+      right:{scope:childScope,readPoint:{mode:"at",branchId:childScope.branchId,commitSeq:child.commitSeq}},
+      dimensions:["structure","state","results","cost","performance"]};
+    const compared = call("compare",{...read(scope),args:sides});
+    assert.ok("data" in compared);
+    assert.equal(compared.data.commonAncestorReadPoint?.commitSeq,org.commitSeq);
+    assert.equal(compared.data.items.filter(e=>e.change==="removed").length,2);
+    assert.ok(compared.data.items.some(e=>e.leftId && e.rightId && e.leftId!==e.rightId));
+    assert.equal(compared.data.leftIncrementalMetrics.spent,null);
+    assert.equal(compared.data.comparability.status,"unknown");
+    const future = call("compare",{scope,readPoint:sourceCut,args:sides});
+    assert.ok("error" in future);
+    assert.equal(future.error.code,"READ_POINT_MISMATCH");
+    const crossed = call("compare",{...read(scope),args:{...sides,right:{...sides.right,scope:{...childScope,organizationId:"alternate"}}}});
+    assert.ok("error" in crossed);
+    assert.equal(crossed.error.code,"FORBIDDEN");
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sobol_control_grants WHERE branch=?").get(childScope.branchId)?.n,0);
     const stale = call("branch.fork",{...fork,requestId:randomUUID(),args:{...fork.args,
       checkpointRef:{...fork.args.checkpointRef,digest:"sha256:"+"b".repeat(64)}}});

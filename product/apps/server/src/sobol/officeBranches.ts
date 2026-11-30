@@ -11,7 +11,7 @@ type SourceCut = Descriptor["readPoint"];
 type ForkInput = SobolInput<"branch.fork">;
 type PointInput = SobolInput<"checkpoint.create">;
 
-function* graphAtCut(scope: Scope, source: PointInput["args"]["fromReadPoint"], live: Graph) {
+export function* graphAtCut(scope: Scope, source: PointInput["args"]["fromReadPoint"], live: Graph) {
   if (source.branchId !== scope.branchId) fail("READ_POINT_MISMATCH", "The cut belongs to another branch.");
   const [global] = yield* rows("SELECT COALESCE(MAX(seq),0) AS head FROM sobol_control_commits");
   const head = Number(global!.head);
