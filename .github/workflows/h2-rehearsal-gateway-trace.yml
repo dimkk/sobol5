@@ -1,0 +1,25 @@
+name: Rehearsal gateway diagnostic control
+on:
+  push:
+    branches: [qualification/h2-routine-gateway-trace]
+permissions:
+  contents: read
+jobs:
+  classify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Observe the real fenced Python child and the post-exec Node exit
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B -m unittest discover -v -s platform/greenfield/ops/recovery/tests -p 'test_runtime*.py' 2>&1 | tee "$RUNNER_TEMP/routine-startup-controls.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: routine-startup-controls
+          path: ${{ runner.temp }}/routine-startup-controls.txt
+          if-no-files-found: error
