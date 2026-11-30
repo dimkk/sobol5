@@ -1,0 +1,58 @@
+{
+  "distinctRequestIds": true,
+  "historicalArchiveSource": "5737e9ddd0a807805f3f10b715b422e6693dfc0d",
+  "initialReason": "STALE_REVISION",
+  "initialStatus": "rejected",
+  "nativeReceiptsEqualModelValues": true,
+  "observedMethod": "workOrder.update",
+  "originalObservationSha256": "c9671db792dc184b342c13aecc2a5e607554f9dbacae5e3bf0e83a0fffb7b212",
+  "originalWireSha256": "915528599ab0edb7865bf073d72f1813db998d646db2e0eb105b0d1a3c0f3020",
+  "ownerReadBackPersistedValue": true,
+  "physicalPosts": 2,
+  "presentationOverlay": true,
+  "releaseQualification": false,
+  "retryExpected": {
+    "activationGeneration": 5,
+    "branchRevision": 57,
+    "policyRevision": 2
+  },
+  "retryStatus": "succeeded",
+  "schema": "sobol.h2.sealed-review-calibration.v1",
+  "separateSignedWriterControl": {
+    "actual": 24,
+    "cases": 2,
+    "expected": 23,
+    "outcomes": [
+      "accepted",
+      "repair"
+    ],
+    "reason": "STALE_REVISION",
+    "sourceDeltaSha256": "d93f8f65111cf326bf2f7d5ad550259beb9835cadc6e4b52fc4fcec3950de80c",
+    "tapSha256": "77156ee671e8180d3b6142538216223e7d5795b7ad7c99743029827e95213395",
+    "writeOnly": true
+  },
+  "settings": {
+    "baselineCompiledChunkSha256": "00e1ec42efa93a9202db686bdbe87f75763e91c0bbb5d76a129e53e1103839a4",
+    "changedCompiledChunks": 2,
+    "diagnosticCompiledChunkSha256": "a3acfb99a7f852b05b6064dfe1e548990e964badb6916fc99f2df0da2aec1e99",
+    "installedQualification": false,
+    "presentationBundleAfterSha256": "9bbbb08a87090270effe3ed2f8e9f67ea179152fdec489e2253997d2f421d763",
+    "presentationBundleBeforeSha256": "842bf23a65dd39f2b0396b51b22ed98ef2e0730d0b9752728e87784abb9a64e8",
+    "presentationOption": "stock OpenCode codemode:true for owned managed MCP",
+    "schema": "sobol.h2.localized-diagnostic-build.v1",
+    "sourceSubject": "5737e9ddd0a807805f3f10b715b422e6693dfc0d",
+    "stockRuntimeGeneration": "f0b470b21d915982f192b479fc9cec9f6d33eb85fcc91bb7b2b5ccbc91ac4a02"
+  },
+  "soleNativeActor": true,
+  "writeOnlyNativeRole": true,
+  "writerActual": {
+    "activationGeneration": 5,
+    "branchRevision": 57,
+    "policyRevision": 2
+  },
+  "writerExpected": {
+    "activationGeneration": 5,
+    "branchRevision": 56,
+    "policyRevision": 2
+  }
+}

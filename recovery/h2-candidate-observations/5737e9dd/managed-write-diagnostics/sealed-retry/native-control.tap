@@ -1,0 +1,12 @@
+SEALED_WRITE_ONLY_GUARD={"original":"rejected","reason":"STALE_REVISION","expected":23,"current":24,"readDenied":true,"visibleTupleCountUnchanged":true}
+✔ native managed submission requires terminal producer + reviewer T3 projections, immutable issued input, inherited criteria, plan and accepted result (reviewer) (1314.801197ms)
+SEALED_WRITE_ONLY_GUARD={"original":"rejected","reason":"STALE_REVISION","expected":23,"current":24,"readDenied":true,"visibleTupleCountUnchanged":true}
+✔ native managed submission requires terminal producer + reviewer T3 projections, immutable issued input, inherited criteria, plan and repair result (reviewer) (2125.992278ms)
+ℹ tests 2
+ℹ suites 0
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 6427.873723

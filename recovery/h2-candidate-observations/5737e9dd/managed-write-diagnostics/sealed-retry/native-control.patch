@@ -1,0 +1,24 @@
+--- a/product/apps/server/src/sobol/officeManagedReview.native.test.ts
++++ b/product/apps/server/src/sobol/officeManagedReview.native.test.ts
+@@ -215,6 +215,21 @@
+           writeFileSync(join(into,"input.json"),JSON.stringify({caller:native,ownerScope:scope,command:payload,
+             original:stored.eventId,reviewerIdentity:reviewerWorker.id,signature:signed.signature,signedBody:body}));
+         }
++        // An actual stale, scoped signed command must remain side-effect-free and expose only the verified preconditions.
++        const expired={...payload,requestId:randomUUID(),expected:{...payload.expected,branchRevision:payload.expected.branchRevision-1}};
++        const retainedBefore=(yield* sql.unsafe("SELECT COUNT(*) n FROM sobol_office_review_records"))[0]!.n;
++        const first=yield* record(expired);
++        assert.equal(first.status,"rejected");assert.equal(first.error.code,"STALE_REVISION");
++        assert.equal(first.audit.actorRef,"native:fin-thread");assert.deepEqual(first.audit.expected,expired.expected);
++        assert.deepEqual(first.audit.actual,first.error.current);assert.equal(first.error.current.policyRevision,payload.expected.policyRevision);
++        assert.equal(first.error.current.activationGeneration,payload.expected.activationGeneration);
++        assert.deepEqual(yield* record(expired),first);
++        assert.equal((yield* sql.unsafe("SELECT COUNT(*) n FROM sobol_office_review_records"))[0]!.n,retainedBefore);
++        assert.ok(yield* Effect.isFailure(officeRequest(sql,native,"capabilities.get",{scope:finalScope,readPoint:{mode:"live"},args:{}})));
++        const retry={...payload,expected:{...expired.expected,branchRevision:first.error.current.branchRevision}};
++        assert.deepEqual(retry,payload);
++        console.log("SEALED_WRITE_ONLY_GUARD="+JSON.stringify({original:first.status,reason:first.error.code,
++          expected:first.audit.expected.branchRevision,current:first.error.current.branchRevision,readDenied:true,visibleTupleCountUnchanged:true}));
+         claimed=yield* record(payload);
+         assert.equal(claimed.status,"succeeded",JSON.stringify(claimed));
+         assert.equal(claimed.audit.actorRef,"native:fin-thread");
