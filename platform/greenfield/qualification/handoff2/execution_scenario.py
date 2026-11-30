@@ -317,6 +317,11 @@ def delegate_fixture_work(args, origin, bootstrap, database, witness, scope, ids
 
 
 def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard, witness, previous_scope, *, fresh=None):
+    with contextlib.ExitStack() as login:
+        return _exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard, witness, previous_scope, login, fresh)
+
+
+def _exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard, witness, previous_scope, login, fresh):
     fixture = json.loads(Path(__file__).with_name("organization.fixture.v1.json").read_bytes())
     by_op = {op["operation"]: op for op in specs}
     here = lambda op: by_op[op]["mcpName"]
@@ -363,6 +368,9 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
         grant={**grant,"approvedOwnerIntent":consent}
     args.verified.append({"phase":"E2E-01.S02","variant":surface.variant,"actorRef":actor,
                           "grantDigest":"sha256:"+hashlib.sha256(canonical(grant)).hexdigest(),"capabilities":grant})
+    if not getattr(args,"owner_channel",None):
+        from rendezvous import use_owner_rpc_channel
+        login.enter_context(use_owner_rpc_channel(args, origin, bootstrap))
     files=frozen_seed(args)
     if fresh is not None:
         fresh["grant"]=grant
@@ -478,7 +486,13 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
                           "budget": opening["budgetId"], "operation": ack["operationId"]})
     stop = time.monotonic() + 150
     while time.monotonic() < stop:
-        receipt = read("operation.get", scope, arguments={"requestId": command["requestId"]})["data"]["receipt"]
+        lookup={"scope":child_scope,"args":{"operationId":ack["operationId"]},"readPoint":{"mode":"live"}}
+        status=(mcp.call(here("operation.get"),lookup) if surface.variant=="mcp" else
+                owner_op("Query","operation.get",lookup))
+        receipt=(status.get("data") or {}).get("receipt")
+        if not receipt or receipt["audit"]["actorRef"]!=actor or receipt["requestId"]!=ack["requestId"]:
+            raise AssertionError("activation issuer could not read its own exact native operation receipt")
+
         if receipt["status"] == "succeeded":
             break
         if receipt["status"] in {"rejected", "failed", "unknown"}:
