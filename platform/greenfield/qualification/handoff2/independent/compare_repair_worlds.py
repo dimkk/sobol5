@@ -7,8 +7,9 @@ import re
 import subprocess
 
 from repair_correspondence import semantic
+from repair_seed import delegation, topology
 from repair_parity_bytes import HEX, Originals, canonical, grade, imported_advisor, parse, require, sha
-from repair_parity_world import identity, owner_operations, routes, single, terminal_view, worker_capture
+from repair_parity_world import first_plan, identity, owner_operations, routes, single, terminal_view, worker_capture
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[4]
@@ -45,7 +46,7 @@ def source_files(source):
         raw = path.read_bytes()
         require(raw == subprocess.check_output(["git","-C",REPO,"show",source+":"+str(rel)]), "untracked or stale " + rel.name)
         return raw
-    for path in [Path(__file__), HERE/"repair_correspondence.py", HERE/"repair_parity_bytes.py",
+    for path in [Path(__file__), HERE/"repair_correspondence.py", HERE/"repair_seed.py", HERE/"repair_parity_bytes.py",
                  HERE/"repair_parity_world.py", HERE.parent/"tally_grader.mjs", HERE.parent/"tally_grading.py"]:
         pinned(path)
     fixture = pinned(HERE.parent/"fixtures/organization.fixture.v1.json")
@@ -71,7 +72,7 @@ def per_world(store, runtime, generation, worker, fixture, scenario, clean):
             and comparison["sha256"] == sha(canonical(o)) and o["organization"] == point and
             single(rows, "phase", "repair-world-comparison-input") == {"phase":"repair-world-comparison-input",
             "sha256":comparison["sha256"], "observation":o}, "terminal comparison bytes differ from primary rows")
-    phases = {s:single(rows, "phase", "E2E-01." + s) for s in ("S01","S02","S03","S04","S05","S07","S08",
+    phases = {s:single(rows, "phase", "E2E-01." + s) for s in ("S01","S02","S03","S04","S05","S06","S07","S08",
               "S09","S11","S12","S13","S14","S15","S16","S17","S18","S19","S20")}
     require(phases["S20"] == point and phases["S03"]["profiles"] == o["providers"] and
             phases["S04"]["assets"] == o["assets"] and phases["S04"]["graphBefore"] == phases["S04"]["graphAfter"]
@@ -88,6 +89,14 @@ def per_world(store, runtime, generation, worker, fixture, scenario, clean):
     require(single(ops,"stepId","S05")["response"] == phases["S05"]["receipt"] and
             single(ops,"stepId","S07")["response"] == phases["S07"]["ownerReceipt"], "detached owner operation reassigned")
     advisor = imported_advisor(store, o["assets"], phases["S05"], single(ops, "stepId", "S05"), point, fixture)
+    seeded = phases["S06"]
+    topology(fixture, seeded["scope"], seeded["aliases"], seeded["fixture"])
+    require(seeded["scope"] == phases["S05"]["receipt"]["resultRef"]["scope"]
+            and all(o["aliases"].get(k) == v for k,v in seeded["aliases"].items())
+            and seeded["fixture"]["commitSeq"] == max(r["commitSeq"] for r in ops if r["stepId"] == "S06")
+            and seeded["fixture"]["nativeMutations"] == sum(r["stepId"] == "S06" for r in ops),
+            "fixed seed topology differs from its selected-surface publications")
+    delegation(phases["S08"], seeded["scope"], o["aliases"])
     grades = {}
     for slot, name, step in (("a","rejection","S13"), ("b","acceptance","S18")):
         grades[name] = grade(store, slot, o["awards"][name], phases[step], clean)
@@ -99,6 +108,7 @@ def per_world(store, runtime, generation, worker, fixture, scenario, clean):
             "signed repair did not get a fresh producer attempt and independent reviewer")
     graph = terminal_view(point, single(ops,"stepId","S20"), after)
     native = routes(o, o["providers"], fixture)
+    first_plan(o, phases["S11"], before["producer"])
     effect = worker_capture(store, rows, o, before, after)
     normalized, bijection = semantic(o, point, phases, ops, graph, grades, native)
     normalized["advisorDefinition"] = advisor

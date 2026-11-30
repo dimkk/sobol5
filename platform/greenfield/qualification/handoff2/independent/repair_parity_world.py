@@ -234,11 +234,34 @@ def committed_plan_ack(observation, series, at, digests, who, plan):
     payload = parse(birth["body"])
     graph_plan = parse(payload["text"])
     require(birth["kind"] == payload["kind"] == "plan" and payload["state"] == "committed"
+            and birth["body"] == native["graph_body"] and payload["parent"] == native["order_key"]
+            and native["native_session"] == who["nativeSessionId"]
             and birth["parentId"] == graph_plan["orderOrigin"] == who["workOrderId"] and
             birth["revision"] == native["graph_revision"] and birth["bodySha256"] == native["graph_value"] == sha(birth["body"].encode())
             and graph_plan["revision"] == revision and graph_plan["generation"] == who["generation"]
             and graph_plan["sha256"] == native["digest"] and graph_plan["plan"] == {"steps":plan["steps"]},
             "native plan graph birth differs from the physical acknowledgement")
+
+
+def first_plan(observation, phase, producer):
+    plan, public = phase["actualPhysicalRequests"], phase["plan"]
+    series, wire = plan["requests"], phase["physicalRequestSha256"]
+    wallet = single(observation["physical"], "phase", "installed-native-wallet-summary")
+    require(plan["workOrderId"] == public["workOrderId"] == wallet["workOrderId"] == producer["workOrderId"]
+            and phase["orderId"] == producer["workOrderId"] and wallet["attemptId"] == producer["attemptId"]
+            and plan["revision"] == public["planVersion"] == 1 and len(series) == len(wire) >= 2
+            and wallet["physicalRequestSha256"] == wire and plan["planRef"] == public["planRef"]["digest"]
+            and plan["steps"] == [{"text":v["text"],"verify":v["verify"]} for v in public["steps"]],
+            "first producer's physical plan differs from its public work order")
+    require(series[0]["capture"]["requiresPlan"] is True and series[0]["capture"]["planRevision"] == 0
+            and series[0]["tools"] == ["recordPlan"] and
+            all(row["capture"]["planRevision"] == 1 and row["capture"]["requiresPlan"] is False
+                and row["capture"]["planRef"] == plan["planRef"] and row["capture"]["steps"] == plan["steps"]
+                for row in series[1:]), "first native model did not record and consume its plan")
+    for row, digest, reserved in zip(series, wire, wallet["wireReservations"], strict=True):
+        require(row["ordinal"] == reserved["ordinal"] and digest == reserved["bodySha256"],
+                "first producer's physical plan is attached to another POST")
+    committed_plan_ack(observation, series, 1, wire, producer, plan)
 
 
 def repair_order(rows, observation, phase, screenshot, denial, signed_digest):
