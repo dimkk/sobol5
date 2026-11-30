@@ -1,0 +1,12 @@
+{
+  "check": "raise CalledProcessError(retcode, process.args,",
+  "completed": [],
+  "disposition": "hold",
+  "errorType": "CalledProcessError",
+  "file": "subprocess.py",
+  "generation": "ade640c52154d921bb535fba1a97e9535d719f85f9861d092bb5a79cce477455",
+  "line": 577,
+  "phase": "invoke",
+  "runtimeSha256": "bc9ff4b1e67ef8338d664f71241b378430fc9ca433b875c9b3dffb441ccd9a73",
+  "schema": "sobol.h2.receiver-counterexample.v1"
+}

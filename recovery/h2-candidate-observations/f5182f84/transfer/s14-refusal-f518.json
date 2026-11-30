@@ -1,0 +1,51 @@
+{
+  "coverage": "partial",
+  "generation": "ade640c52154d921bb535fba1a97e9535d719f85f9861d092bb5a79cce477455",
+  "publishedInvalidTargets": 0,
+  "receipt": {
+    "audit": {
+      "actorRef": "session:8aafc28c742f3da9da89950875f8e7b994fb55ac5471e85827f9a3fa4253a0e3",
+      "actual": {
+        "activationGeneration": 0,
+        "branchRevision": 3,
+        "policyRevision": 4
+      },
+      "causationRequestId": "34f1c814-1a74-4513-ba47-d1db4c25f803",
+      "channel": "mcp",
+      "expected": {
+        "activationGeneration": 0,
+        "branchRevision": 3,
+        "policyRevision": 4
+      },
+      "operation": "state.restore",
+      "recordedAt": "2026-11-30T16:10:12.488Z"
+    },
+    "branchRevision": 3,
+    "commitSeq": 3,
+    "error": {
+      "code": "MANIFEST_INVALID",
+      "current": {
+        "activationGeneration": 0,
+        "branchRevision": 3,
+        "policyRevision": 4
+      },
+      "detail": "No matching verified manifest is available.",
+      "evidenceRef": null,
+      "retryable": false
+    },
+    "intentDigest": "sha256:3e6c1fb0cbc2d00e0e74d1029bd67daf33b84070f704468dcfef851827c68363",
+    "nextAction": null,
+    "operationId": "e8cab3cf-0d46-49aa-bd80-cdf881e339c7",
+    "phase": null,
+    "requestId": "34f1c814-1a74-4513-ba47-d1db4c25f803",
+    "resultRef": null,
+    "schemaVersion": "sobol.office-mcp.v1",
+    "status": "rejected"
+  },
+  "scenarioId": "E2E-03",
+  "schema": "sobol.h2.independent-native-refusal.v1",
+  "scope": "S14 product writer and isolated receipt visibility; missing public manifest reference only",
+  "source": "f5182f848ec1694cd3aece2c4f65eff8bce45a61",
+  "stepId": "S14",
+  "surface": "mcp"
+}

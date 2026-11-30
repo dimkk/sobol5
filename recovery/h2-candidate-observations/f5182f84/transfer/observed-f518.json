@@ -1,0 +1,33 @@
+{
+  "check": "raise HTTPError(req.full_url, code, msg, hdrs, fp)",
+  "completed": [
+    {
+      "nativeProject": "126eaeaa-6aa8-495e-abd9-7f870b77d53a",
+      "nativeRun": "run:thread:mcp%3A547d1be9-dc24-4344-8e05-45da38402fea:ordinal:1",
+      "nativeThread": "mcp:547d1be9-dc24-4344-8e05-45da38402fea",
+      "phase": "installed-standard-provider",
+      "physicalRequests": 1,
+      "providerModel": "release-witness-provider/release-witness-model",
+      "requestSha256": "3a83e1092d87bb3bf67ba19de0db6a270994bc9ff8e2d5c740d43700edf8ea1f",
+      "responseSha256": "386522b780ec4c61abe8b8ae08d3d5918b24eaf44c9b4d5012fdab8ef48a67ee",
+      "scope": "ordinary-T3-thread",
+      "seed": 4387
+    },
+    {
+      "commitSeq": 25,
+      "dependencies": 3,
+      "fixtureDigest": "4201d0628c0ec46a8a8e4a3e489793e03a305d759edbc1e9c5afaaa9d684b32d",
+      "members": 16,
+      "nativeMutations": 24,
+      "phase": "research-fixture-native-owner"
+    }
+  ],
+  "disposition": "hold",
+  "errorType": "HTTPError",
+  "file": "request.py",
+  "generation": "ade640c52154d921bb535fba1a97e9535d719f85f9861d092bb5a79cce477455",
+  "line": 613,
+  "phase": "owner_command",
+  "runtimeSha256": "bc9ff4b1e67ef8338d664f71241b378430fc9ca433b875c9b3dffb441ccd9a73",
+  "schema": "sobol.h2.receiver-counterexample.v1"
+}
