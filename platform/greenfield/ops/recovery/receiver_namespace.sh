@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 work=$(realpath "$1"); user=$2; shift 2
-[[ "$user" =~ ^sobol-recv-[a-z0-9]+$ ]]
+[[ "$user" == sobol-cutover || "$user" =~ ^sobol-recv-[a-z0-9]+$ ]]
 unit="$user.service"
 cleanup() {
   status=$?
@@ -17,10 +17,14 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+privilege_flags=()
+if [[ ${SOBOL_RECEIVER_NO_NEW_PRIVILEGES:-0} == 1 ]]; then
+  privilege_flags=(--property=NoNewPrivileges=yes)
+fi
 # Give the new account its own delegated cgroup and network namespace. No user
 # session bus is shared with the receiver; its Podman starts containers locally.
 sudo systemd-run --quiet --pipe --wait --collect --service-type=exec --unit="$unit" \
-  --uid="$user" --gid="$user" --property=Delegate=yes --property=PrivateNetwork=yes \
+  "${privilege_flags[@]}" --uid="$user" --gid="$user" --property=Delegate=yes --property=PrivateNetwork=yes \
   --property=KillMode=control-group --property=TimeoutStopSec=30s --property=RuntimeMaxSec=45min \
   --property=PrivateMounts=yes --property=InaccessiblePaths=/home/runner \
   --working-directory="$work/home" /usr/bin/env -i HOME="$work/home" XDG_RUNTIME_DIR="$work/run" \
