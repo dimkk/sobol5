@@ -1,0 +1,15 @@
+{
+  "format": "sobol.application-upgrade-inputs.v1",
+  "prior": {
+    "run": 46416176371,
+    "commit": "d57ec37cea58125ddf598ad9007a7abf47ebfb8e",
+    "receiver": "8347c8383900a69c76f56345171edb92e7b62f28e576fc3bf733084140ac389f",
+    "runtime": "c806e5e1e68e968451111857201902a4d0b66755f85793cd21a08c3a000e9b16"
+  },
+  "candidate": {
+    "run": 46420133150,
+    "commit": "f0730436a504067e5b6e881de51004421d58ddc7",
+    "receiver": "5f2d57530a8883af3ea5784d6bf1c876ea364a5eae608440ec9d9e6d87b535af",
+    "runtime": "70da0e38f5058ab86d3ac3c45d2d27c4e0ba851b5d5d088519538a80a23aa7e8"
+  }
+}
