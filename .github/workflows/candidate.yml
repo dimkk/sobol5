@@ -1,0 +1,17 @@
+name: Linux candidate
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s platform/greenfield/tests -v
+      - run: python3 platform/greenfield/ops/candidate.py prepare "$RUNNER_TEMP/sobol-source"
+      - run: python3 platform/greenfield/ops/candidate.py verify "$RUNNER_TEMP/sobol-source"

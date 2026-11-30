@@ -1,0 +1,29 @@
+{
+  "format": 1,
+  "profile": "isolated-engineering-candidate",
+  "toolchain": {
+    "node": "26.13.1",
+    "pnpm": "12.14.0",
+    "bun": "1.4.4"
+  },
+  "sources": {
+    "t3": {
+      "url": "https://github.com/pingdotgg/t3code.git",
+      "commit": "c16ad0ce179d46c0ae335e6547e81d1cc3522fda",
+      "dependencyLock": {
+        "path": "pnpm-lock.yaml",
+        "sha256": "4fba318d44b84cc6af5c6e70b65560ac0d72486fe033fe2efc835566d641a876"
+      },
+      "patches": []
+    },
+    "opencode": {
+      "url": "https://github.com/anomalyco/opencode.git",
+      "commit": "7badd5f1ff817201dc1f46e6fe59b90d72dea32b",
+      "dependencyLock": {
+        "path": "bun.lock",
+        "sha256": "cab0132d3fac82815af76cdb4d627e7451cc5269cc4f81563fd5ddfb42767a6c"
+      },
+      "patches": []
+    }
+  }
+}
