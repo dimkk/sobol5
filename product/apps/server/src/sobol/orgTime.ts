@@ -1158,7 +1158,7 @@ function* retainOrganizationPoint(g: Graph, p: Point): Program<Reply> {
 // Called inside the native attempt writer, or after its terminal workspace was
 // observed twice and pinned by the host. Only this issuer can attach the bytes.
 export const officeFileKey=(order:string,name:string,oid:string,input=false)=>(input?"i.":"r.")+digest([order,name,oid]).slice(0,38);
-export function* recordNativeOrderWorkspace(g:Graph,order:string,workspace:string,tree?:string,files:readonly {name:string;oid:string}[]=[],input=false){
+export function* recordNativeOrderWorkspace(g:Graph,order:string,workspace:string,tree?:string,files:readonly {name:string;oid:string;digest?:string;reviewInput?:boolean}[]=[],input=false){
   if(g.nodes.get(order)?.kind!=="order" || (tree!==undefined&&!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(tree)))fail("invalid native work order workspace");
   const prior=g.nodes.get(workspace);
   if(prior && (prior.kind!=="workspace" || prior.parent!==order))fail("native work order workspace conflict");
@@ -1173,7 +1173,7 @@ export function* recordNativeOrderWorkspace(g:Graph,order:string,workspace:strin
     if((!input&&!file.name.startsWith("results/"))||!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(file.oid))fail("invalid native result file");
     const key=officeFileKey(order,file.name,file.oid,input);
     const artifact:Entity={key,kind:"artifact",parent:order,links:[],refs:[{kind:"artifact",oid:file.oid}],state:input?"input":"produced",
-      text:JSON.stringify({officeV1:{title:Array.from(file.name).slice(0,160).join(""),path:file.name,role:input?"input":"result"}})};
+      text:JSON.stringify({officeV1:{title:Array.from(file.name).slice(0,160).join(""),path:file.name,role:input?"input":"result",...(input?{digest:file.digest??null,reviewInput:!!file.reviewInput}:{})}})};
     const known=current.nodes.get(key);
     if(known){
       if(canonical({...artifact,origin:known.origin})!==canonical(known))fail("conflicting native result artifact");

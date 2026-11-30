@@ -1,3 +1,4 @@
+import { officeReviewerContext } from "./officeManagedReview.ts";
 import { officeRepairEvidence } from "./officeRepairEvidence.ts";
 import { officePlanAt } from "./officePlans.ts";
 import { ServerConfig } from "../config.ts";
@@ -33,7 +34,7 @@ export function officeRequest(sql:SqlClient.SqlClient, caller:OfficeCaller, oper
     const cwd = yield* Effect.withFiber(f => Effect.succeed(Context.getOrUndefined(f.context,ServerConfig)?.cwd));
     const outbox = yield* Effect.withFiber(f => Effect.succeed(Context.getOrUndefined(f.context,EffectOutboxV2)));
     return yield* sql.withTransaction(Effect.gen(function*(){
-      const result = yield* execute(sql, officeProgram(caller,operation,input,nativeSelectionCatalog(providers),verified,cwd,{repair:officeRepairEvidence,plan:officePlanAt}));
+      const result = yield* execute(sql, officeProgram(caller,operation,input,nativeSelectionCatalog(providers),verified,cwd,{repair:officeRepairEvidence,plan:officePlanAt,review:officeReviewerContext}));
       if(operation==="scope.resume" && result && typeof result==="object" && "status" in result && result.status==="accepted"
           && "operationId" in result && typeof result.operationId==="string"){
         if(!outbox)return yield* Effect.fail("TEMPORARILY_UNAVAILABLE");

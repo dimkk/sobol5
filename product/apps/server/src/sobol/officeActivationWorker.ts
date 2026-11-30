@@ -1,3 +1,4 @@
+import { officeReviewerContext } from "./officeManagedReview.ts";
 import { CommandId, MessageId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -7,7 +8,7 @@ import { officeRepairEvidence } from "./officeRepairEvidence.ts";
 import { prepareRepairAttachments } from "./officeRepairAttachments.ts";
 import { ServerConfig } from "../config.ts";
 import { attachNativeWorkspace, terminalWorkspace } from "./officeNativeAdmission.ts";
-import { prepareOfficeWorktree, sealOfficeWorktree } from "./officeWorktree.ts";
+import { prepareOfficeWorktree, sealOfficeWorktree, prepareReviewerTree } from "./officeWorktree.ts";
 import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
@@ -21,12 +22,12 @@ export class OfficeActivationWorker extends Context.Service<OfficeActivationWork
   seal:(thread:string)=>Effect.Effect<void,unknown>;
   stop:(thread:string,run:string,command:string)=>Effect.Effect<void,unknown>;
   run:(operation:string,willRetry:boolean)=>Effect.Effect<void,unknown>
-}>()("sobol/OfficeActivationWorker") {}
+}>()("t3/sobol/officeActivationWorker") {}
 export const activationWorkerLayer=Layer.effect(OfficeActivationWorker,Effect.gen(function*(){
   const config=yield* ServerConfig;
   const sql=yield* SqlClient.SqlClient, launch=yield* ThreadLaunchService, orchestrator=yield* OrchestratorV2, registry=yield* ProviderRegistry;
   const tx=<T>(g:Program<T>)=>sql.withTransaction(execute(sql,g));
-  const lookup=(id:string)=>Effect.flatMap(registry.getProviders,providers=>tx(readActivation(id,nativeSelectionCatalog(providers),officeRepairEvidence)));
+  const lookup=(id:string)=>Effect.flatMap(registry.getProviders,providers=>tx(readActivation(id,nativeSelectionCatalog(providers),officeRepairEvidence,officeReviewerContext)));
   const process=Effect.fn("sobol.activateNativeOrders")(function*(id:string) {
     const current=yield* lookup(id);
     if(!current)return;
@@ -34,7 +35,17 @@ export const activationWorkerLayer=Layer.effect(OfficeActivationWorker,Effect.ge
       for (const j of current.jobs) {
         if(j.prepared)continue;
         if(!(yield* lookup(id)))return;
-        const worktreePath=yield* Effect.tryPromise(()=>prepareOfficeWorktree(String(j.thread),j.tree_oid===null?null:String(j.tree_oid)));
+        let tree=j.tree_oid===null?null:String(j.tree_oid);
+        if(j.review_context){
+          const review=JSON.parse(String(j.review_context));
+          const prompt=JSON.parse(String(j.prompt));
+          // The original workspace and reviewed leaf bytes were selected by the
+          // Office transaction. Local copies are created only from those Git OIDs.
+          tree=yield* Effect.tryPromise(()=>prepareReviewerTree(review,prompt.reviewBaseTree??null));
+          yield* sql`UPDATE sobol_control_native_orders SET tree_oid=${tree},prompt=json_set(prompt,'$.workspaceTree',${tree})
+            WHERE thread=${String(j.thread)} AND prepared=0`;
+        }
+        const worktreePath=yield* Effect.tryPromise(()=>prepareOfficeWorktree(String(j.thread),tree));
         yield* launch.launch({commandId:CommandId.make(String(j.create_id)),threadId:ThreadId.make(String(j.thread)),
           projectId:ProjectId.make(String(j.project)),title:String(j.title),generateTitle:false,titleRenamed:true,
           workspaceStrategy:{type:"existing_worktree",worktreePath,branch:"main"},modelSelection:{instanceId:ProviderInstanceId.make(String(j.instance)),model:String(j.model)},
@@ -42,10 +53,14 @@ export const activationWorkerLayer=Layer.effect(OfficeActivationWorker,Effect.ge
         yield* sql`UPDATE sobol_control_native_orders SET prepared=1 WHERE thread=${String(j.thread)}`;
       }
       const catalog=nativeSelectionCatalog(yield* registry.getProviders);
-      yield* tx(releasePreparedActivation(id,catalog,officeRepairEvidence));
+      yield* tx(releasePreparedActivation(id,catalog,officeRepairEvidence,officeReviewerContext));
       yield* Effect.sync(notifyOfficeCommit);
     }
-    for (const j of current.jobs) {
+    // Preparation may have pinned the reviewer workspace and updated its
+    // issued prompt. Reload the committed bytes before the native command.
+    const ready=yield* lookup(id);
+    if(!ready)return;
+    for (const j of ready.jobs) {
       if(j.settled)continue;
       if(j.submitted || j.attempt)return;
       if(!(yield* lookup(id)))return;
@@ -74,10 +89,11 @@ export const activationWorkerLayer=Layer.effect(OfficeActivationWorker,Effect.ge
     yield* Effect.sync(notifyOfficeCommit);
   });
   return OfficeActivationWorker.of({seal,stop,run:(id,willRetry)=>process(id).pipe(Effect.catch(error=>{
-    if(willRetry && !(error instanceof OfficeFault))return Effect.fail(error);
+    const detail=error instanceof OfficeFault?error:typeof error==="object" && error!==null && "cause" in error && error.cause instanceof OfficeFault?error.cause:undefined;
+    if(willRetry && !detail)return Effect.fail(error);
     return tx((function*():Program<void>{
       const [a]=yield* rows("SELECT * FROM sobol_control_activations WHERE id=?",id);
-      if(a)yield* failPendingActivation(a,error instanceof OfficeFault?error.code:"TEMPORARILY_UNAVAILABLE");
+      if(a)yield* failPendingActivation(a,detail?.code??"TEMPORARILY_UNAVAILABLE");
     })()).pipe(Effect.tap(()=>Effect.sync(notifyOfficeCommit)));
   }))});
 }));
