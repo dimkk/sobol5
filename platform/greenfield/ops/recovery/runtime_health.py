@@ -16,12 +16,27 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
 
 from component_stage import T3
 from recovery import canonical, require, retain, restore
+
+
+START_FILES = ("runtime_switch.py", "runtime_generation.py", "runtime_health.py", "component_stage.py", "recovery.py")
+START_FRAME = re.compile(r"^SOBOL_START_FRAME ((?:" + "|".join(map(re.escape, START_FILES)) + r"):[1-9][0-9]{0,4})$", re.MULTILINE)
+
+
+def report_start_frames(error):
+    if os.environ.get("SOBOL_RUNTIME_START_DIAGNOSTICS") != "1":
+        return
+    source = Path(__file__).resolve().parent
+    for frame, line in traceback.walk_tb(error.__traceback__):
+        location = Path(frame.f_code.co_filename)
+        if location.name in START_FILES and location.resolve().parent == source:
+            print(f"SOBOL_START_FRAME {location.name}:{line}", file=sys.stderr, flush=True)
 
 
 def port():
@@ -107,6 +122,8 @@ def serve(root, state, listen, opencode=None, bootstrap_fd=None):
         os.set_inheritable(bootstrap_fd, True)
         argv[-1:-1] = ["--bootstrap-fd", str(bootstrap_fd)]
     os.chdir(project)
+    if os.environ.get("SOBOL_RUNTIME_START_DIAGNOSTICS") == "1":
+        print("SOBOL_START_EXEC_NODE", file=sys.stderr, flush=True)
     os.execve(argv[0], argv, env)
 
 
@@ -141,6 +158,10 @@ def read_when_ready(proc, request, log, *, replayable=False):
             details = [outcome, *codes]
             if "worker runtime directory must be owned and private" in diagnostic:
                 details.append("invalid worker runtime directory owner or mode")
+            if os.environ.get("SOBOL_RUNTIME_START_DIAGNOSTICS") == "1":
+                if "SOBOL_START_EXEC_NODE" in diagnostic.splitlines():
+                    details.append("reached packaged Node exec")
+                details.extend(START_FRAME.findall(diagnostic)[-6:])
             if missing:
                 details.append("missing " + missing.group(1))
             raise RuntimeError(f"{program} exited during health probe ({', '.join(details)})")

@@ -15,7 +15,7 @@ sys.dont_write_bytecode = True
 
 from recovery import canonical, flush, publish, require
 from runtime_generation import check
-from runtime_health import serve
+from runtime_health import report_start_frames, serve
 
 
 PROFILE = b"sobol.offline-engineering-install/v1\n"
@@ -188,7 +188,11 @@ def main():
         elif args.action == "select":
             result = select(root, args.generation, args.expect, args.epoch)
         else:
-            start(root, args.epoch, args.expect, args.port, args.bootstrap_fd)
+            try:
+                start(root, args.epoch, args.expect, args.port, args.bootstrap_fd)
+            except Exception as error:
+                report_start_frames(error)
+                raise
             return
         print(json.dumps(result, sort_keys=True))
     except (ValueError, KeyError, TypeError, OSError, RuntimeError) as exc:
