@@ -2,6 +2,7 @@ import {randomUUID} from "node:crypto";
 import type {SobolInput,SobolOperation} from "@t3tools/contracts/sobol-office";
 import {canonical,historicalOrgGraph,instanceId,orgProgram,writeOfficeDefinition,type Graph} from "./orgTime.ts";
 import {contains,fail,hash,keyOf,rows,type Program,type Scope} from "./officeAuthority.ts";
+import type {ActivationEvidence} from "./officeActivation.ts";
 import type {Change} from "./officeProgram.ts";
 
 type Entity=Graph["nodes"] extends Map<string,infer E>?E:never;
@@ -16,20 +17,20 @@ function selected(g:Graph,s:Scope,id:string,kind?:string){
   if(kind&&kind!==e.kind)fail("INVALID_ARGUMENT","Entity kind does not match this operation.");
   return e;
 }
-function* mutableOrder(g:Graph,order:Entity){
-  // Installed legacy bindings and frozen results are retained permanently.
-  // Changes to a bound plan must go through its native plan/review pipeline.
-  const [table]=yield* rows("SELECT 1 FROM sqlite_schema WHERE name='sobol_bindings'");
-  if(table&&(yield* rows("SELECT 1 FROM sobol_bindings WHERE work_order_id=? LIMIT 1",instanceId(g.namespace,order.key))).length)
-    fail("UNSUPPORTED_CAPABILITY","The order already has native execution evidence.");
+function* mutableOrder(g:Graph,order:Entity,plan?:Pick<ActivationEvidence,"repair">){
   const id=instanceId(g.namespace,order.key);
-  const tables=yield* rows("SELECT name FROM sqlite_schema WHERE name IN ('sobol_control_native_orders','sobol_control_delegate_bounds')");
-  if(tables.some(t=>t.name==="sobol_control_native_orders")&&(yield* rows("SELECT 1 FROM sobol_control_native_orders WHERE order_id=? LIMIT 1",id)).length)
-    fail("BINDING_STALE","The native activation already owns this work order.");
-  if(tables.some(t=>t.name==="sobol_control_delegate_bounds")&&(yield* rows("SELECT 1 FROM sobol_control_delegate_bounds WHERE work=? OR parent=? LIMIT 1",id,id)).length)
+  const tables=new Set((yield* rows("SELECT name FROM sqlite_schema WHERE name IN ('sobol_bindings','sobol_control_native_orders','sobol_control_delegate_bounds')")).map(r=>r.name));
+  if(tables.has("sobol_bindings") && (yield* rows("SELECT 1 FROM sobol_bindings WHERE work_order_id=? LIMIT 1",id)).length)
+    fail("UNSUPPORTED_CAPABILITY","The order already has native execution evidence.");
+  if([...g.nodes.values()].some(e=>e.kind==="acceptance" && contains(g,order.key,e.key)))
+    fail("CRITERIA_CHANGED","Accepted work is frozen.");
+  if(!plan && tables.has("sobol_control_delegate_bounds") && (yield* rows("SELECT 1 FROM sobol_control_delegate_bounds WHERE work=? OR parent=? LIMIT 1",id,id)).length)
     fail("FORBIDDEN","The native delegation has a pinned parent and assignee.");
-  if([...g.nodes.values()].some(e=>contains(g,order.key,e.key)&&e.kind==="acceptance"))
-    fail("CRITERIA_CHANGED","Reviewed work is frozen.");
+  if(!tables.has("sobol_control_native_orders"))return;
+  const [job]=yield* rows("SELECT thread,settled,sealed_tree FROM sobol_control_native_orders WHERE order_id=? ORDER BY rowid DESC LIMIT 1",id);
+  if(!job)return;
+  if(plan?.repair && job.settled && job.sealed_tree && (yield* plan.repair(g,order.key,String(job.thread))))return;
+  fail("BINDING_STALE","The native activation already owns this work order.");
 }
 function saved(scope:Scope,obj:{at:number;id:string;key:string;digest:string},kind:string,event:string):Change{
   return {scope,rev:obj.at,key:obj.key,id:obj.id,digest:"sha256:"+obj.digest,kind,event,phase:null};
@@ -38,7 +39,7 @@ const content=(f:Record<string,unknown>)=>JSON.stringify({officeV1:f});
 const newDefinition=(key:string,parent:string,kind:string,f:Record<string,unknown>)=>({key,parent,kind,text:content(f),links:[],refs:[]});
 function byRel(e:Entity,rel:string){return e.links.filter(l=>l.rel!==rel);}
 export const editOperations=new Set<SobolOperation>(["structure.change","workOrder.assign","workOrder.update","dependency.change","plan.set"]);
-export function* editOffice(op:SobolOperation,input:unknown,g:Graph,scope:Scope):Program<Change>{
+export function* editOffice(op:SobolOperation,input:unknown,g:Graph,scope:Scope,evidence:ActivationEvidence={}):Program<Change>{
   if(op==="structure.change"){
     const a=input as SobolInput<"structure.change">["args"];
     let entity:Entity;
@@ -94,7 +95,7 @@ export function* editOffice(op:SobolOperation,input:unknown,g:Graph,scope:Scope)
   }
   if(op==="plan.set"){
     const a=input as SobolInput<"plan.set">["args"],order=selected(g,scope,a.workOrderId,"order");
-    yield* mutableOrder(g,order);
+    yield* mutableOrder(g,order,evidence);
     if(new Set(a.steps.map(s=>s.id)).size!==a.steps.length)fail("INVALID_ARGUMENT","Plan step IDs must be unique.");
     const prior=[...g.nodes.values()].find(e=>e.kind==="plan"&&e.parent===order.key&&e.text?.startsWith('{"officeV1":'));
     const version=prior?Number(metadata(prior).version):null;

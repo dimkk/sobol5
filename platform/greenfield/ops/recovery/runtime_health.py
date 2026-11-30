@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import signal
 import socket
@@ -116,14 +117,21 @@ def read_when_ready(proc, request, log, *, replayable=False):
     replayable = replayable or request.get_method() in {"GET", "HEAD"}
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     for _ in range(180):
-        if proc.poll() is not None:
-            log.seek(0)
-            # Logs belong to this synthetic home. Identify module-resolution failures
-            # without exposing bootstrap credentials or printing raw service logs.
-            import re
-            diagnostic = log.read().decode(errors="replace")
-            matched = re.search(r"Cannot find (?:module|package) ['\"]([@\w./-]+)", diagnostic)
-            raise RuntimeError("service exited during health probe" + (": missing " + matched.group(1) if matched else ""))
+        status = proc.poll()
+        if status is not None:
+            log.seek(0, os.SEEK_END)
+            log.seek(max(0, log.tell() - 65536))
+            # Only report known system codes and Node's bounded module name.
+            # Native logs may contain temporary credentials or application data.
+            diagnostic = log.read(65536).decode(errors="replace")
+            codes = sorted(set(re.findall(r"\b(?:EACCES|EPERM|EADDRINUSE|ENOSPC|ENOMEM|EPIPE|EMFILE|SQLITE_BUSY|SQLITE_CANTOPEN)\b", diagnostic)))
+            missing = re.search(r"Cannot find (?:module|package) ['\"]([@\w./-]{1,160})['\"]", diagnostic)
+            program = Path(proc.args[0]).name
+            outcome = f"signal {-status}" if status < 0 else f"exit {status}"
+            details = [outcome, *codes]
+            if missing:
+                details.append("missing " + missing.group(1))
+            raise RuntimeError(f"{program} exited during health probe ({', '.join(details)})")
         try:
             with opener.open(request, timeout=3) as response:
                 return json.load(response)

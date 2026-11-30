@@ -129,6 +129,7 @@ export function Compare({
           <label>
             Источник результата
             <select
+              aria-label="Источник результата"
               disabled={busy}
               value={other.id}
               onChange={(e) => {
@@ -204,6 +205,7 @@ export function Compare({
               <label>
                 Принятое поручение
                 <select
+                  aria-label="Принятое поручение"
                   value={orderId}
                   onChange={(e) => {
                     selectOrder(e.target.value);
@@ -221,7 +223,7 @@ export function Compare({
               {order && (
                 <label>
                   Артефакт
-                  <select value={artifactId} onChange={(e) => selectArtifact(e.target.value)}>
+                  <select aria-label="Артефакт" value={artifactId} onChange={(e) => selectArtifact(e.target.value)}>
                     <option value="">Выберите артефакт</option>
                     {order.resultRefs.map((r) => (
                       <option key={r.id} value={r.id}>
@@ -356,7 +358,7 @@ export function AcceptedTransfer({
       >
         <fieldset disabled={busy}>
           <legend>Квитанция независимой приёмки</legend>
-          {candidates.length>0 && <label>Решение из журнала источника<select value={candidates.some(c=>c.id===id&&c.digest===digest)?id:""}
+          {candidates.length>0 && <label>Решение из журнала источника<select aria-label="Решение из журнала источника" value={candidates.some(c=>c.id===id&&c.digest===digest)?id:""}
             onChange={e=>{const found=candidates.find(c=>c.id===e.target.value);setId(found?.id??"");setDigest(found?.digest??"");approve(null);}}>
               <option value="">Выберите решение</option>{candidates.map(c=><option key={c.id} value={c.id}>{c.id}</option>)}</select></label>}
           {discovery && <p role="status">{discovery}</p>}

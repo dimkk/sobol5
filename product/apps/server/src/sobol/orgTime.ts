@@ -1849,6 +1849,7 @@ export function* recordOrgDelegationFact(
   branch: string,
   expected: number,
   entity: unknown,
+  prepareRootFunding = false,
 ): Program<Reply> {
   const g = yield* graph(token(branch)),
     e = parseEntity(entity);
@@ -1862,7 +1863,11 @@ export function* recordOrgDelegationFact(
     !["enrolled", "closed"].includes(e.state ?? "")
   )
     fail("invalid delegation fact");
-  return yield* save(g, e, false, e.state === "closed");
+  // An explicitly funded root escrow may be provisioned before the first
+  // native activation. Publishing its retained envelope does not lift any fence.
+  if (prepareRootFunding && (e.state !== "enrolled" || e.links.length !== 0))
+    fail("invalid root funding fact");
+  return yield* save(g, e, false, e.state === "closed" || prepareRootFunding);
 }
 export function* orgProgram(input: unknown): Program<Reply> {
   return yield* commandsProgram(input);

@@ -1,0 +1,97 @@
+name: Installed Office and native MCP reactions
+
+on:
+  workflow_call:
+    inputs:
+      source: {type: string, required: true}
+      subject: {type: string, required: true}
+      manifest: {type: string, required: true}
+      runtime: {type: string, required: true}
+      generation: {type: string, required: true}
+      extractor: {type: string, required: true}
+
+permissions:
+  contents: read
+
+jobs:
+  observe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.source }}
+          persist-credentials: false
+          sparse-checkout: |
+            platform/greenfield/qualification/handoff2
+            platform/greenfield/qualification/owner-ui
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: engineering-runtime-linux-x64
+          path: ${{ runner.temp }}/runtime
+      - name: Prepare a locked browser and bind the delivered bytes to the subject
+        env:
+          SOURCE: ${{ inputs.source }}
+          SUBJECT: ${{ inputs.subject }}
+          MANIFEST_SHA: ${{ inputs.manifest }}
+          RUNTIME_SHA: ${{ inputs.runtime }}
+          GENERATION: ${{ inputs.generation }}
+          EXTRACTOR_SHA: ${{ inputs.extractor }}
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d /tmp/sobol-mcp-browser-XXXXXXXX)
+          echo "MCP_BROWSER_WORK=$work" >> "$GITHUB_ENV"
+          mkdir "$work/public"
+          chmod 755 "$work"
+          cp -R platform/greenfield/qualification/{handoff2,owner-ui} "$work/"
+          mv "$RUNNER_TEMP/runtime/sobol-engineering-linux-x64.tar.gz" "$work/runtime.tar.gz"
+          cp "$RUNNER_TEMP/runtime/extract_kit.py" "$work/"
+          cd "$work"
+          echo "$EXTRACTOR_SHA  extract_kit.py" | sha256sum --check --strict
+          echo "$RUNTIME_SHA  runtime.tar.gz" | sha256sum --check --strict
+          npm ci --prefix owner-ui --ignore-scripts --no-audit --no-fund
+          export PLAYWRIGHT_BROWSERS_PATH="$work/browsers"
+          owner-ui/node_modules/.bin/playwright install chromium
+          chrome=$(node -p 'require("./owner-ui/node_modules/playwright").chromium.executablePath()')
+          test -x "$chrome"
+          printf '%s\n' "$chrome" > browser-path
+          jq -n --arg source "$SOURCE" --arg subject "$SUBJECT" --arg manifest "$MANIFEST_SHA" \
+            --arg runtime "$RUNTIME_SHA" --arg generation "$GENERATION" --arg extractor "$EXTRACTOR_SHA" \
+            --arg browser "$("$chrome" --version)" --arg chromium "$(sha256sum "$chrome" | cut -d' ' -f1)" \
+            --arg playwright "$(node -p 'require("./owner-ui/node_modules/playwright/package.json").version')" \
+            --arg packageLock "$(sha256sum owner-ui/package-lock.json | cut -d' ' -f1)" \
+            '{source:$source,subject:$subject,manifestSha256:$manifest,runtimeSha256:$runtime,generation:$generation,
+              extractorSha256:$extractor,browser:$browser,chromiumSha256:$chromium,playwright:$playwright,ownerUiLockSha256:$packageLock}' \
+            > public/subject.json
+      - name: Run the installed browser and directed native MCP on an isolated receiver
+        env:
+          RUNTIME_SHA: ${{ inputs.runtime }}
+          GENERATION: ${{ inputs.generation }}
+        run: |
+          set -euo pipefail
+          sudo unshare --mount --net -- bash -euc '
+            mount --make-rprivate /
+            ip link set lo up
+            mount -t tmpfs -o size=1m tmpfs /home/runner
+            cd "$1"
+            exec setpriv --reuid="$2" --regid="$3" --init-groups --no-new-privs env -i HOME="$1" PATH=/usr/bin:/bin bash -euc '\''
+              python3 -I extract_kit.py extract runtime.tar.gz "$1" kit
+              python3 -B handoff2/installed_mcp_cases.py --browser-only --kit kit --archive runtime.tar.gz \
+                --runtime-sha256 "$1" --generation "$2" --chromium "$(cat browser-path)" \
+                --playwright-root "$PWD/owner-ui" --output public/observed
+            '\'' _ "$4" "$5"
+          ' _ "$MCP_BROWSER_WORK" "$(id -u)" "$(id -g)" "$RUNTIME_SHA" "$GENERATION"
+          cd "$MCP_BROWSER_WORK/public/observed"
+          jq -e --arg sha "$RUNTIME_SHA" --arg gen "$GENERATION" \
+            '.subject.runtimeSha256 == $sha and .subject.generation == $gen and
+             .cases["MC-16"].status == "PASS" and .cases["MC-17"].status == "PASS"' index.json
+          for id in MC-16 MC-17; do
+            jq -er --arg id "$id" '.cases[$id] | .sha256+"  "+.evidence' index.json | sha256sum --check --strict
+          done
+      - if: ${{ !cancelled() && env.MCP_BROWSER_WORK != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: installed-mcp-browser-raw
+          path: ${{ env.MCP_BROWSER_WORK }}/public/
+          retention-days: 30
+          if-no-files-found: error

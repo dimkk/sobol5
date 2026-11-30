@@ -110,8 +110,12 @@ def pack(demo,gen,receipt,prior_node,output):
                      "recovery.py","runtime_switch.py","runtime_upgrade_drill.py","node_patch.py","worker_image.py","native_inference.py"):
             shutil.copyfile(TOOLS/name,ops/name)
         release=package/"ops/release";release.mkdir()
-        for name in ("select_routine.py","assess.py","attest.py","assemble.py","registry.json","h2-registry.json","README.md"):
+        for name in ("select_routine.py","assess.py","attest.py","assemble.py","scenario_evidence.py","invariant_evidence.py",
+                     "registry.json","h2-registry.json","README.md"):
             shutil.copyfile(TOOLS.parent/"release"/name,release/name)
+        coverage_registry=Path("qualification/handoff2/TEST_CASE_REGISTRY.json")
+        (package/coverage_registry.parent).mkdir(parents=True)
+        shutil.copyfile(TOOLS.parents[1]/coverage_registry,package/coverage_registry)
         acceptance=package/"acceptance";acceptance.mkdir()
         for name in ("freeze.py","verify.py"):
             shutil.copyfile(TOOLS.parents[1]/"acceptance"/name,acceptance/name)

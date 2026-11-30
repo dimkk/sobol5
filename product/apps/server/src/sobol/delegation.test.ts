@@ -21,6 +21,8 @@ import {
   recognizedDelegation,
 } from "./delegation.ts";
 
+import { officePhysicalSchema } from "./officePhysicalSchema.ts";
+
 const ability = digest(JSON.stringify(["shell", "node --version"]));
 const hierarchy = [
   ["advisor", "matryoshka", null],
@@ -73,6 +75,35 @@ function fixture(path: string) {
     id: (key: string) => instanceId(String(init.namespace), key),
   };
 }
+
+test("historical and managed physical spends share a delegated allowance; a failed reserve leaves no charge", () => {
+  const {db,modify,call,id}=fixture(":memory:");
+  try {
+    modify("delegation.fund",{order:"chief",units:4,actions:[ability]});
+    modify("delegation.allocate",{parent:"chief",order:"left",units:2,actions:[ability]});
+    db.exec("CREATE TABLE sobol_control_native_orders(thread TEXT PRIMARY KEY); CREATE TABLE sobol_control_charges(attempt TEXT PRIMARY KEY)");
+    for (const statement of officePhysicalSchema) db.exec(statement);
+    db.exec("INSERT INTO sobol_control_native_orders VALUES('thread')");
+    db.prepare("INSERT INTO sobol_control_native_grants VALUES('thread','turn',?,NULL)").run("a".repeat(64));
+    db.prepare("INSERT INTO sobol_model_attempts VALUES(?,?,'unknown',1)").run(id("left"),"legacy");
+    const reserve = (attempt:string) => {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        db.prepare("INSERT INTO sobol_control_charges VALUES(?)").run(attempt);
+        db.prepare(`INSERT INTO sobol_control_native_physical VALUES(?,'turn',?,1,'logical','session','provider/model',
+          'http://127.0.0.1:8081/v1/chat/completions','primary',?,256,64,10000)`).run(attempt,id("left"),"b".repeat(64));
+        db.exec("COMMIT");
+      } catch(error) { db.exec("ROLLBACK"); throw error; }
+    };
+    reserve("managed");
+    assert.equal(call("delegation.inspect",{order:"left"}).spent,2);
+    assert.throws(()=>reserve("denied"),/exhausted/);
+    assert.equal(db.prepare("SELECT * FROM sobol_control_charges WHERE attempt='denied'").get(),undefined);
+    assert.throws(()=>db.prepare("INSERT INTO sobol_model_attempts VALUES(?,?,'unknown',1)").run(id("left"),"late-old"),/exhausted/);
+    assert.equal(call("delegation.inspect",{order:"left"}).spent,2);
+    assert.equal(call("delegation.inspect",{order:"chief"}).available,2);
+  } finally { db.close(); }
+});
 
 test("frozen authority, escrow, concurrent siblings, duplicate retry and late settlement", async () => {
   const dir = mkdtempSync(join(tmpdir(), "sobol-delegation-")),
