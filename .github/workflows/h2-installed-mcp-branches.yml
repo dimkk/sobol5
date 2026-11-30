@@ -1,0 +1,98 @@
+name: Installed native MCP branch authorization and reservation
+
+on:
+  pull_request:
+    branches: [work/h2-product-integration]
+    paths: ['platform/greenfield/qualification/handoff2/mcp_receiver_branches.py', '.github/workflows/h2-installed-mcp-branches.yml']
+  workflow_call:
+    inputs:
+      source: {type: string, required: true}
+      subject: {type: string, required: true}
+      runtime: {type: string, required: true}
+      generation: {type: string, required: true}
+      extractor: {type: string, required: true}
+
+permissions:
+  contents: read
+
+jobs:
+  observe:
+    if: inputs.source != '' || github.head_ref == 'qualification/h2-mcp-branch-receiver'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.source || github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            platform/greenfield/qualification/handoff2
+      - if: inputs.source != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: engineering-runtime-linux-x64
+          path: ${{ runner.temp }}/runtime
+      - name: Restore the preserved 10a3 receiver subject
+        if: inputs.source == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/runtime"
+          cd "$RUNNER_TEMP/runtime"
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/813515241" > runtime.zip
+          echo 'c0f58730e9ff920fa6519503cbbb349bcbd34a56993c2784a08fea9cd1e7e9e7  runtime.zip' | sha256sum --strict --check
+          unzip -q runtime.zip
+          rm runtime.zip
+      - name: Verify installed subject and stage the receiver
+        env:
+          SOURCE: ${{ inputs.source || github.event.pull_request.head.sha || github.sha }}
+          SUBJECT: ${{ inputs.subject || '10a3b9b3f0e401ea8000680b245389da206618ef' }}
+          RUNTIME_SHA: ${{ inputs.runtime || '59f7729ca8b8d253837a217fcc601dbba001f1181939d9d6ee886310740c8015' }}
+          GENERATION: ${{ inputs.generation || '9eb3ce1cdbed4725cbde268484427e62b0e320f823360169cb0d08aa4eda95b5' }}
+          EXTRACTOR_SHA: ${{ inputs.extractor || 'df9fab57b7f8ac7641b691ebb0dcc4899d7cf820951b08ce10c7b931b2672c29' }}
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d /tmp/sobol-mcp-branched-XXXXXXXX)
+          echo "BRANCH_WORK=$work" >> "$GITHUB_ENV"
+          echo "OBSERVED_RUNTIME_SHA=$RUNTIME_SHA" >> "$GITHUB_ENV"
+          echo "OBSERVED_GENERATION=$GENERATION" >> "$GITHUB_ENV"
+          mkdir "$work/public"
+          chmod 755 "$work"
+          cp -R platform/greenfield/qualification/handoff2 "$work/"
+          mv "$RUNNER_TEMP/runtime/sobol-engineering-linux-x64.tar.gz" "$work/runtime.tar.gz"
+          cp "$RUNNER_TEMP/runtime/extract_kit.py" "$work/"
+          cd "$work"
+          echo "$EXTRACTOR_SHA  extract_kit.py" | sha256sum --check --strict
+          echo "$RUNTIME_SHA  runtime.tar.gz" | sha256sum --check --strict
+          jq -n --arg source "$SOURCE" --arg subject "$SUBJECT" --arg runtime "$RUNTIME_SHA" \
+            --arg generation "$GENERATION" --arg extractor "$EXTRACTOR_SHA" \
+            '{source:$source,subject:$subject,runtimeSha256:$runtime,generation:$generation,extractorSha256:$extractor}' > public/subject.json
+      - name: Verify holds through a real process cut and authorize a fresh branch
+        run: |
+          set -euo pipefail
+          sudo unshare --mount --net -- bash -euc '
+            mount --make-rprivate /
+            ip link set lo up
+            mount -t tmpfs -o size=1m tmpfs /home/runner
+            cd "$1"
+            exec setpriv --reuid="$2" --regid="$3" --init-groups --no-new-privs env -i HOME="$1" PATH=/usr/bin:/bin bash -euc '\''
+              python3 -I extract_kit.py extract runtime.tar.gz "$1" kit
+              python3 -B handoff2/installed_mcp_cases.py --branch-only --kit kit --archive runtime.tar.gz \
+                --runtime-sha256 "$1" --generation "$2" --output public/observed
+            '\'' _ "$4" "$5"
+          ' _ "$BRANCH_WORK" "$(id -u)" "$(id -g)" "$OBSERVED_RUNTIME_SHA" "$OBSERVED_GENERATION"
+          cd "$BRANCH_WORK/public/observed"
+          jq -e --arg sha "$OBSERVED_RUNTIME_SHA" --arg gen "$OBSERVED_GENERATION" \
+            '.subject.runtimeSha256 == $sha and .subject.generation == $gen and
+             .cases["MC-09"].status == "PASS" and .cases["MC-10"].status == "PASS"' index.json
+          for id in MC-09 MC-10; do
+            jq -er --arg id "$id" '.cases[$id] | .sha256+"  "+.evidence' index.json | sha256sum --check --strict
+          done
+      - if: ${{ !cancelled() && env.BRANCH_WORK != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: installed-mcp-branch-raw
+          path: ${{ env.BRANCH_WORK }}/public/
+          retention-days: 30
+          if-no-files-found: error
