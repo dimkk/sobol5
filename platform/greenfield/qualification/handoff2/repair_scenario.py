@@ -1,5 +1,6 @@
 """Material observations of a fresh, installed E2E-01 world."""
 import base64
+from collections import Counter
 from contextlib import closing, ExitStack
 import hashlib
 import json
@@ -168,16 +169,45 @@ def exercise_fresh(args,origin,bootstrap,session_id,mcp,specs,database,standard,
     with closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db:
         db.row_factory=sqlite3.Row
         attempts=[dict(v) for v in db.execute("""SELECT p.attempt,p.turn_attempt,p.work_order_id,p.session_id,p.generation,
-            p.model,p.endpoint,p.kind,p.body_digest,w.account,w.hold,w.settlement FROM sobol_control_native_physical p
-            JOIN sobol_control_charges w ON w.attempt=p.attempt ORDER BY p.rowid""")]
+            p.model,p.endpoint,p.kind,p.body_digest,w.account,w.hold,w.settlement,price.model_id,price.input_rate,price.output_rate,
+            h.rev AS reservedRev,h.amount AS reservedAmount,z.rev AS settledRev,z.amount AS settledAmount
+            FROM sobol_control_native_physical p
+            LEFT JOIN sobol_control_charges w ON w.attempt=p.attempt
+            LEFT JOIN sobol_control_native_prices price ON price.attempt=p.attempt
+            LEFT JOIN sobol_control_charge_evidence h ON h.attempt=p.attempt AND h.account=w.account AND h.branch=w.branch AND h.action='reserve'
+            LEFT JOIN sobol_control_charge_evidence z ON z.attempt=p.attempt AND z.account=w.account AND z.branch=w.branch AND z.action='settle'
+            ORDER BY p.rowid""")]
     def origin_tuple(url):
         addr=urllib.parse.urlsplit(url)
         return addr.scheme,addr.hostname,addr.port
-    routes={(p["selection"],origin_tuple(p["baseUrl"])) for p in fresh["profiles"]}
-    if not attempts or any((r["model"],origin_tuple(r["endpoint"])) not in routes or not r["settlement"] for r in attempts):
-        raise AssertionError("the installation contains an unsettled or unaccounted model route")
+    profiles=fresh["profiles"]
+    routes={(p["selection"],origin_tuple(p["baseUrl"])):p for p in profiles}
+    external=[dict(e) for e in witness.received]
+    if (not attempts or not external or len({r["attempt"] for r in attempts})!=len(attempts) or
+            [e["ordinal"] for e in external]!=list(range(1,len(external)+1)) or
+            sorted(e.get("acceptedOrdinal",0) for e in external)!=list(range(1,len(external)+1))):
+        raise AssertionError("the fresh physical streams contain a missing, refused or duplicated dispatch")
+    observed=Counter((e["providerId"],e["port"],e["sha256"]) for e in external)
+    recorded=Counter()
+    for row in attempts:
+        p=routes.get((row["model"],origin_tuple(row["endpoint"])))
+        if (not p or not all(row[k] is not None for k in ("reservedRev","settledRev","input_rate","output_rate","settlement"))
+                or row["reservedRev"]>=row["settledRev"] or row["model_id"]!="t3."+sha([p["instanceId"],p["selection"]])):
+            raise AssertionError("the native wallet is missing a unique funded model route")
+        for name in ("hold","settlement","reservedAmount","settledAmount"):
+            row[name]=json.loads(row[name])
+        usage=row["settlement"]
+        expected=usage[0]*row["input_rate"]+usage[1]*row["output_rate"]
+        if (usage!=[17,5] or row["hold"]!=row["reservedAmount"] or
+                row["settledAmount"]!={"money":{"currency":"XTS","minorUnits":expected},"tokens":sum(usage),"wallTimeMs":None}):
+            raise AssertionError("physical fixture billing does not reconcile to the actual writer settlement")
+        recorded[(p["providerId"],p["port"],row["body_digest"])]+=1
+    if observed!=recorded or Counter(witness.request_digests)!=Counter(e["sha256"] for e in external):
+        raise AssertionError("independently received physical POST hashes and both native accounting ledgers differ")
     observation["physicalRoutes"]=attempts
-    observation["paidProviderCharge"]={"currency":"XTS","minorUnits":0,"basis":"every recorded physical model POST matched an independently registered loopback fixture"}
+    observation["providerReceived"]=external
+    observation["paidProviderCharge"]={"currency":"XTS","minorUnits":0,
+        "basis":"all independently received model POSTs match local fixture ports and settled native reservations"}
     args.verified.append({"phase":"repair-world-comparison-input","sha256":sha(observation),"observation":observation})
     return {"schema":"sobol.h2.repair-world.v1","scenarioId":"E2E-01","variant":args.scenario_variant,"worldSha256":sha(world),
         "terminal":{"step":"S20","data":terminal,"sha256":sha(terminal)},
