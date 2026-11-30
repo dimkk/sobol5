@@ -71,7 +71,37 @@ it("finalizes exactly the paid terminal root and subordinate requests once",()=>
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sobol_control_charge_evidence").get()?.n,4);
 });
 
+function partialUsage(db:DatabaseSync, report:Record<string,unknown>, status="interrupted") {
+  const usage={usageScope:"main_agent",usageStatus:"partial",hasSubagents:false,...report};
+  db.prepare("INSERT INTO orchestration_v2_projection_provider_turns VALUES('worker','turn',?,?)")
+    .run(status,JSON.stringify({turnTokenUsage:usage}));
+}
+
+it("compares known interrupted usage against each paid physical token dimension",()=>{
+  using db=fixture();
+  addRequest(db,"first","ses_root");
+  addRequest(db,"second","ses_child",{tokens:[6,1]});
+  partialUsage(db,{inputTokens:3,outputTokens:1,cachedInputTokens:2,reasoningTokens:1,
+    otherUsage:{inputTokens:2,outputTokens:2},hasSubagents:true});
+  partialUsage(db,{usageStatus:"unavailable"});
+  partialUsage(db,{inputTokens:300,outputTokens:40,localCommand:true});
+  assert.equal(run(db,interruptedPhysicalTokens("worker")),12);
+});
+
 const counterexamples:Record<string,(db:DatabaseSync)=>void>={
+  "partial provider input exceeding paid input":db=>partialUsage(db,{inputTokens:3,outputTokens:0}),
+  "partial provider output exceeding paid output":db=>partialUsage(db,{inputTokens:0,outputTokens:4}),
+  "several partial reports exceeding paid input":db=>{partialUsage(db,{inputTokens:1});partialUsage(db,{inputTokens:2});},
+  "subordinate partial output exceeding paid output":db=>partialUsage(db,{outputTokens:1,otherUsage:{inputTokens:0,outputTokens:3},hasSubagents:true}),
+  "invalid partial token count":db=>partialUsage(db,{inputTokens:-1}),
+  "cache-only lower bound exceeding paid input":db=>partialUsage(db,{cachedInputTokens:2,cacheCreationTokens:1}),
+  "explicit total smaller than reasoning subset":db=>partialUsage(db,{outputTokens:1,reasoningTokens:2}),
+  "invalid subordinate partial format":db=>partialUsage(db,{otherUsage:{inputTokens:1}}),
+  "invalid local command discriminator":db=>partialUsage(db,{localCommand:"true",inputTokens:3}),
+  "malformed provider JSON":db=>db.exec("UPDATE orchestration_v2_projection_provider_turns SET payload_json='{'"),
+  "unknown partial scope":db=>partialUsage(db,{usageScope:"unknown"}),
+  "still-running provider turn":db=>partialUsage(db,{},"running"),
+  "missing provider turns":db=>db.exec("DELETE FROM orchestration_v2_projection_provider_turns"),
   "unsettled physical liability":db=>addRequest(db,"second","ses_root",{measured:false}),
   "missing settlement receipt":db=>addRequest(db,"second","ses_root",{receipt:false}),
   "missing frozen price":db=>addRequest(db,"second","ses_root",{price:false}),
