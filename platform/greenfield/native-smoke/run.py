@@ -18,7 +18,8 @@ import threading
 import time
 import uuid
 
-from fixture import COMMAND, MARKER, LocalModel
+from fixture import BUILD_CMD, COMMAND, MARKER, LocalModel
+import worker_probe
 
 HERE = Path(__file__).resolve().parent
 T3_PIN = "c16ad0ce179d46c0ae335e6547e81d1cc3522fda"
@@ -32,6 +33,14 @@ def require(condition, message):
 
 def sha(value):
     return hashlib.sha256(value.encode()).hexdigest()
+
+
+def file_hash(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as data:
+        for block in iter(lambda: data.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def private_json(path, value):
@@ -70,22 +79,25 @@ def verify_db(t3_home, intent, projected, model):
                 "missing native identifiers or digest")
         require(bound["criteria_digest"] == intent["criteriaDigest"]
                 and bound["artifact_digest"] == intent["artifactDigest"], "reference digest mismatch")
-        reservations = db.execute("SELECT COUNT(*) FROM sobol_tool_reservations WHERE work_order_id=?",
-                                  (intent["workOrderId"],)).fetchone()[0]
-        require(reservations == 0, "denied tool acquired a reservation")
+        reservations = [dict(r) for r in db.execute("""
+            SELECT invocation_id, action_digest FROM sobol_tool_reservations WHERE work_order_id=? AND generation=?
+        """, (intent["workOrderId"], intent["generation"]))]
+        expected_actions = [sha(json.dumps(["shell", BUILD_CMD], separators=(",", ":")))] if model.build else []
+        require([r["action_digest"] for r in reservations] == expected_actions,
+                "reservation set differs from approved action")
         attempts = [dict(r) for r in db.execute("""
             SELECT attempt_id,body_digest,state,input_tokens,output_tokens,session_id,model,endpoint
             FROM sobol_model_attempts WHERE work_order_id=? AND generation=? ORDER BY rowid
         """, (intent["workOrderId"], intent["generation"]))]
-        require(len(attempts) == len(model.bodies) == 2, "physical/reserved attempt count mismatch")
-        require(len({r["attempt_id"] for r in attempts}) == 2, "physical attempt ID was reused")
+        require(len(attempts) == len(model.bodies) == model.expected_attempts, "physical/reserved attempt count mismatch")
+        require(len({r["attempt_id"] for r in attempts}) == model.expected_attempts, "physical attempt ID was reused")
         require([r["body_digest"] for r in attempts] == model.bodies, "wire/request digest mismatch")
         require(all(r["session_id"] == bound["native_session_id"] and r["endpoint"] == model.url
                     and r["model"] == "inert" and r["input_tokens"] == 17 and r["output_tokens"] == 5
                     and r["state"] == "settled" for r in attempts), "physical usage was not settled")
         return {"binding": bound, "attempts": attempts, "deniedCommand": COMMAND,
                 "reservations": reservations, "fixtureReturnedToolDenial": True,
-                "workspaceMarkerCreated": False, "workerEntered": False}
+                "workspaceMarkerCreated": False}
 
 
 def check(args):
@@ -97,7 +109,7 @@ def check(args):
     for binpath, version in ((node, "v26.13.1"), (bun, "1.4.4")):
         require(subprocess.check_output([binpath, "--version"], text=True).strip() == version,
                 "toolchain version mismatch: " + version)
-    with tempfile.TemporaryDirectory(prefix="sobol-native-") as tmp, LocalModel() as model:
+    with tempfile.TemporaryDirectory(prefix="sobol-native-") as tmp, LocalModel(build=not args.negative_only) as model, contextlib.ExitStack() as cleanup:
         control = Path(tmp)
         home, workspace, base = control / "home", control / "project", control / "t3"
         home.mkdir()
@@ -106,26 +118,32 @@ def check(args):
         token = secrets.token_hex(32)
         work = str(uuid.uuid4())
         thread = str(uuid.uuid4())
+        binding = cleanup.enter_context(worker_probe.retained(work)) if model.build else None
+        worker_id = binding[0] if binding else secrets.token_hex(32)
         intent = {"commandId": str(uuid.uuid4()), "workOrderId": work, "threadId": thread,
-                  "providerInstanceId": "opencode", "generation": 1, "workerId": secrets.token_hex(32),
+                  "providerInstanceId": "opencode", "generation": 1, "workerId": worker_id,
                   "credentialDigest": sha(token), "criteriaDigest": sha("zero effect when denied"),
-                  "artifactDigest": sha("local negative-control fixture"), "fixtureUrl": model.url,
-                  "maxModelAttempts": 2, "allowedCommands": []}
+                  "artifactDigest": sha(worker_probe.APP) if model.build else sha("local negative-control fixture"), "fixtureUrl": model.url,
+                  "maxModelAttempts": model.expected_attempts, "allowedCommands": [BUILD_CMD] if model.build else []}
         intent_file = control / "work-order.json"
         private_json(intent_file, intent)
-        # This probe must never be invoked, even when the permission-denied result is returned to the model.
-        tripwire = control / "worker_tripwire.py"
-        entered = control / "unexpected-worker-entry"
-        tripwire.write_text("from pathlib import Path\nPath(" + repr(str(entered)) + ").touch()\nraise SystemExit(91)\n")
+        entered = control / "worker-entries.jsonl"
+        worker_entry = worker_probe.entry(control, entered)
         port = free_port()
         origin = f"http://127.0.0.1:{port}"
-        cli = control / "opencode"
-        cli_dir = oc / "packages" / "cli"
-        # The normal release build defines OPENCODE_VERSION. The source default "local" has no protocol major.
-        cli.write_text("#!/bin/sh\nunset SOBOL_A1_INTENT\nexec " + shlex.quote(bun) + " run --cwd " +
-                       shlex.quote(str(cli_dir)) + " --define " + shlex.quote('OPENCODE_VERSION:"2.4.3"') +
-                       ' src/index.ts "$@"\n')
-        cli.chmod(0o700)
+        if args.opencode_bin:
+            cli = args.opencode_bin.resolve(strict=True)
+            require(os.access(cli, os.X_OK), "packaged OpenCode must be executable")
+            oc_kind, oc_entry = "compiled-binary", cli
+        else:
+            cli = control / "opencode"
+            cli_dir = oc / "packages" / "cli"
+            # The release build defines this value from the package version. Source otherwise reports "local".
+            cli.write_text("#!/bin/sh\nunset SOBOL_A1_INTENT\nexec " + shlex.quote(bun) + " run --cwd " +
+                           shlex.quote(str(cli_dir)) + " --define " + shlex.quote('OPENCODE_VERSION:"2.4.3"') +
+                           ' src/index.ts "$@"\n')
+            cli.chmod(0o700)
+            oc_kind, oc_entry = "bun-source", cli_dir / "src/index.ts"
         private_json(base / "userdata" / "settings.json", {
             "providerInstances": {"opencode": {"driver": "opencode", "enabled": True,
                                               "config": {"binaryPath": str(cli)}}}})
@@ -148,13 +166,18 @@ def check(args):
                "OPENCODE_DISABLE_FFF": "1", "OPENCODE_CONFIG_CONTENT": json.dumps(config),
                "SOBOL_T3_ADMIT_URL": origin + "/api/sobol/v1/admit", "SOBOL_WORKER_TOKEN": token,
                "SOBOL_WORK_ORDER_ID": work, "SOBOL_GENERATION": "1", "SOBOL_A1_INTENT": str(intent_file),
-               "SOBOL_WORKER_CLI": str(tripwire)}
+               "SOBOL_WORKER_CLI": str(worker_entry)}
         subprocess.run(["git", "init", "-q", "-b", "main", str(workspace)], env=env, check=True)
         subprocess.run(["git", "-C", str(workspace), "-c", "user.name=Smoke", "-c", "user.email=smoke@localhost",
                         "commit", "-q", "--allow-empty", "-m", "Isolated fixture"], env=env, check=True)
         (control / "node_modules").symlink_to(t3 / "apps" / "server" / "node_modules", target_is_directory=True)
         shutil.copy(HERE / "rpc.mjs", control / "rpc.mjs")
-        t3_cli = [node, str(t3 / "apps/server/src/bin.ts")]
+        t3_entry = t3 / ("apps/server/dist/bin.mjs" if args.t3_bundle else "apps/server/src/bin.ts")
+        require(t3_entry.is_file(), "T3 CLI entrypoint missing")
+        t3_cli = [node, str(t3_entry)]
+        version = subprocess.run([str(cli), "--version"], cwd=control, env=env, text=True, capture_output=True,
+                                 check=True, timeout=30).stdout.strip()
+        require(version in ("2.4.3", "opencode v2.4.3"), "OpenCode package version mismatch")
         threading.Thread(target=model.serve_forever, daemon=True).start()
         with (control / "server.log").open("wb") as log:
             server = subprocess.Popen([*t3_cli, "serve", "--host", "127.0.0.1", "--port", str(port),
@@ -178,9 +201,23 @@ def check(args):
                                      cwd=t3, env=env, input=bearer, capture_output=True, timeout=170)
                 require(rpc.returncode == 0, "T3 RPC failed (fixture requests received: " +
                         str(len(model.bodies)) + "); " + safe_error(rpc.stderr))
-                require(model.denial and not entered.exists() and not (workspace / MARKER).exists(),
+                require(model.denial and not (workspace / MARKER).exists(),
                         "negative-control marker, worker, or tool response failed check")
-                return verify_db(base, intent, json.loads(snapshot.read_text()), model)
+                proof = verify_db(base, intent, json.loads(snapshot.read_text()), model)
+                entries = [json.loads(line) for line in entered.read_text().splitlines()] if entered.exists() else []
+                expected = [["exec", *binding, "--", "/bin/sh", "-c", BUILD_CMD]] if binding else []
+                require(entries == expected, "unexpected worker entry or approved build did not execute")
+                proof["workerExecutions"] = len(entries)
+                proof["executables"] = {
+                    "t3": {"type": "node-bundle" if args.t3_bundle else "node-source",
+                           "entrySHA256": file_hash(t3_entry)},
+                    "opencode": {"type": oc_kind, "entrySHA256": file_hash(oc_entry), "version": version},
+                }
+                if binding:
+                    require(model.build_returned, "approved build did not return through native tool messages")
+                    proof["artifact"] = worker_probe.observe(binding, MARKER)
+                    proof["approvedCommand"] = BUILD_CMD
+                return proof
             finally:
                 if server.poll() is None:
                     os.killpg(server.pid, signal.SIGTERM)
@@ -206,12 +243,15 @@ def main():
     parser.add_argument("--t3", type=Path, required=True)
     parser.add_argument("--opencode", type=Path, required=True)
     parser.add_argument("--receipt", type=Path, required=True)
+    parser.add_argument("--t3-bundle", action="store_true", help="execute apps/server/dist/bin.mjs")
+    parser.add_argument("--opencode-bin", type=Path, help="execute the supplied compiled OpenCode binary")
+    parser.add_argument("--negative-only", action="store_true", help="exercise just denied dispatch without Podman")
     args = parser.parse_args()
-    result = {"schema": 1, "scope": "native-a1-negative-control", "pins": {"t3": T3_PIN, "opencode": OC_PIN}}
+    result = {"schema": 1, "scope": "native-a1-negative-control" if args.negative_only else "native-a1-retained-worker", "pins": {"t3": T3_PIN, "opencode": OC_PIN}}
     try:
         result.update(check(args))
         result["status"] = "PASS"
-    except (OSError, sqlite3.Error, IndexError, KeyError, ValueError, subprocess.SubprocessError) as e:
+    except (worker_probe.worker.Blocked, OSError, sqlite3.Error, IndexError, KeyError, ValueError, subprocess.SubprocessError) as e:
         result.update(status="FAIL", reason=str(e))
     args.receipt.parent.mkdir(parents=True, exist_ok=True)
     args.receipt.write_text(json.dumps(result, indent=2) + "\n")
