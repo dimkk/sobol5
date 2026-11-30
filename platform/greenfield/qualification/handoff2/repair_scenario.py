@@ -17,18 +17,43 @@ def sha(value):
     return hashlib.sha256(canonical(value)).hexdigest()
 
 
+def retain_bytes(args,raw,extension,oid):
+    sha256=hashlib.sha256(raw).hexdigest()
+    allowed={"png","mjs","py","json"}
+    if extension not in allowed: raise ValueError("unknown public repair evidence type")
+    if oid:
+        kind="sha1" if len(oid)==40 else "sha256"
+        check=hashlib.new(kind,b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()
+        if check!=oid: raise AssertionError("public evidence does not match its exact Git blob")
+    folder=args.output.with_name("repair-artifacts")
+    folder.mkdir(exist_ok=True)
+    name=sha256+"."+extension
+    target=folder/name
+    try:
+        with target.open("xb") as dst: dst.write(raw)
+    except FileExistsError:
+        if target.is_symlink() or not target.is_file(): raise ValueError("unsafe public repair evidence path")
+    if target.read_bytes()!=raw: raise AssertionError("independent repair evidence readback differs")
+    return {"path":"repair-artifacts/"+name,"sha256":sha256,"gitOid":oid,"size":len(raw)}
+
+
 def initial(args, installation):
     receipt = Path(installation["originalReceiptPath"])
     if receipt.is_absolute() or receipt.name != str(receipt):
         raise ValueError("unexpected installation receipt path")
-    receipt = args.output / receipt
+    receipt = args.output.with_name(receipt.name)
+    original=receipt.read_bytes()
+    primary=json.loads(original)
+    expected={k:v for k,v in installation.items() if k not in {"originalReceiptPath","originalReceiptSha256"}}
+    if primary!=expected or primary.get("format")!="sobol.h2.clean-install.v1":
+        raise AssertionError("signed lifecycle input differs from its clean-install bytes")
     fields = ("installationSha256", "bootSha256", "runtimeSha256", "generationSha256")
     counts = installation["initialCounts"]
     if (installation["databaseAbsentBeforeInstall"] is not True or set(counts) !=
             {"branches","grants","commits","nativeOrders","activations","charges","modelAttempts","providerRequests"}
             or any(type(v) is not int or v!=0 for v in counts.values())
             or any(len(bytes.fromhex(installation[k]))!=32 for k in fields)
-            or hashlib.sha256(receipt.read_bytes()).hexdigest()!=installation["originalReceiptSha256"]):
+            or hashlib.sha256(original).hexdigest()!=installation["originalReceiptSha256"]):
         raise AssertionError("installed clean-world receipt did not describe an unused native installation")
     args.verified.append({"phase":"E2E-01.S01", **installation})
 
@@ -109,11 +134,14 @@ def start_and_import(args, origin, owner, http, database, provider_start, files)
     tree=receipt["tree"]
     if git("rev-parse","refs/sobol/assets/"+tree).decode().strip()!=tree or owner_command(origin,owner,http,command)!=receipt:
         raise AssertionError("installation import did not retain an idempotent content-addressed tree")
+    public_assets={}
     for item in receipt["inputs"]:
         body=files[item["path"]]
         if (git("cat-file","blob",item["oid"])!=body or git("show",tree+":"+item["path"])!=body
                 or item["digest"]!="sha256:"+hashlib.sha256(body).hexdigest() or item["size"]!=len(body)):
             raise AssertionError("imported asset reference did not read back the actual frozen bytes")
+        public_assets[item["path"]]=retain_bytes(args,body,Path(item["path"]).suffix[1:],item["oid"])
+    receipt={**receipt,"retained":public_assets}
     args.verified.append({"phase":"E2E-01.S04","assets":receipt,"graphBefore":before,"graphAfter":after})
     return profiles,receipt
 

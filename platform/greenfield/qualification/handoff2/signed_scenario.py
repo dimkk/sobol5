@@ -129,12 +129,15 @@ def review_frozen_result(args, origin, bootstrap, owner, http, database, witness
     if resolved["mode"]!="independent" or resolved["independence"]!="verified":
         raise AssertionError("Office could not recover the independent signed decision")
     witness.routes.pop(review_order,None)
+    retained=None
     if request_review:
+        from repair_scenario import retain_bytes
+        retained=retain_bytes(args,artifact_bytes,"mjs",physical["artifactOid"])
         args.verified.append({"phase":"E2E-01.S13" if slot=="a" else "E2E-01.S18",
             "slot":slot,"signerSha256":external["reviewerKeySha256"],"frozenDecision":report,
-            "signedEvidenceRef":ref,"pngSha256":evidence["viewportSha256"]})
+            "signedEvidenceRef":ref,"pngSha256":evidence["viewportSha256"],"retainedArtifact":retained})
     return {"producer":disclosed["producer"],"reviewer":disclosed["reviewer"],"evidenceRef":ref,
-            "artifactRef":physical["ref"],"criteriaRef":criteria,"receipt":decision,"nativeFinalization":finalization,"reviewed":resolved,
+            "artifactRef":physical["ref"],"retainedArtifact":retained,"criteriaRef":criteria,"receipt":decision,"nativeFinalization":finalization,"reviewed":resolved,
             "pngSha256":evidence["viewportSha256"],"verifierSha256":external["reviewerKeySha256"],
             "nativeCommand":command,"binding":disclosed["binding"]}
 
@@ -254,7 +257,7 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
         fixture=json.loads(Path(__file__).with_name("organization.fixture.v1.json").read_bytes())
         measured=wire.verify(fixture,request_count=7)
         args.verified.extend(wire_evidence)
-        witness_result=verify_worker(database,fixed,order,trace,denied_command,ledger)
+        witness_result=verify_worker(args,database,fixed,order,trace,denied_command,ledger)
         if len(trace)!=6 or any("fault" in entry for entry in trace):
             raise AssertionError("producer's stock model did not consume signed repair and make the scoped edit")
     good=Path(__file__).with_name("shared-canvas.mjs").read_bytes()

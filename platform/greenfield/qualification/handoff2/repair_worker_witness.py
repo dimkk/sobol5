@@ -122,7 +122,8 @@ def scripted_repair(order,signed,denied_command):
     return reply,trace
 
 
-def verify_worker(database,job,order,trace,denied_command,ledger):
+def verify_worker(args,database,job,order,trace,denied_command,ledger):
+    from repair_scenario import retain_bytes
     with closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db:
         db.row_factory=sqlite3.Row
         records=[dict(r) for r in db.execute("""SELECT c.* FROM sobol_control_worker_captures c
@@ -143,6 +144,11 @@ def verify_worker(database,job,order,trace,denied_command,ledger):
         raw=subprocess.check_output(["git","--git-dir",root/"artifacts.git","cat-file","blob",capture["png_oid"]])
         if len(raw)!=capture["size_bytes"] or not raw.startswith(b"\x89PNG\r\n\x1a\n") or hashlib.sha256(raw).hexdigest()!=capture["png_sha256"]:
             raise AssertionError("worker screenshot Git bytes have changed")
+        capture["retainedPng"]=retain_bytes(args,raw,"png",capture["png_oid"])
+        feedback=subprocess.check_output(["git","--git-dir",root/"artifacts.git","cat-file","blob",report["report_oid"]])
+        if hashlib.sha256(feedback).hexdigest()!=report["report_sha256"]:
+            raise AssertionError("worker report differs from its sealed signed object")
+        report["retainedReport"]=retain_bytes(args,feedback,"json",report["report_oid"])
         digest=hashlib.sha256(canonical(["shell",denied_command])).hexdigest()
         rejected=db.execute("""SELECT event_id,payload_json FROM orchestration_events
           WHERE aggregate_kind='sobol-managed-tool' AND stream_id=? AND
