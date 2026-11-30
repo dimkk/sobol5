@@ -91,8 +91,48 @@ def screenshot_attachment(request):
     raise AssertionError("missing physical worker screenshot tool result")
 
 
+def physical_signed_return(request, signed):
+    decoder=json.JSONDecoder()
+    matching=[]
+    for message in request["messages"]:
+        if message["role"]!="user":
+            continue
+        for chunk in objects(message.get("content")):
+            for offset,ch in enumerate(chunk):
+                if ch!="{":
+                    continue
+                try: value,_=decoder.raw_decode(chunk[offset:])
+                except ValueError: continue
+                repair=value.get("repair") if isinstance(value,dict) else None
+                if not isinstance(repair,dict) or not isinstance(repair.get("report"),str):
+                    continue
+                actual=json.loads(repair["report"])
+                digest="sha256:"+hashlib.sha256(canonical(actual)).hexdigest()
+                if (repair.get("decision")==signed["receipt"]["resultRef"]["id"] and
+                        actual["body"]["decision"]=="repair" and actual["body"]["binding"]==signed["binding"] and
+                        digest==signed["evidenceRef"]["digest"] and actual.get("signature")):
+                    matching.append(digest)
+    if set(matching)!={signed["evidenceRef"]["digest"]}:
+        raise AssertionError("the actual model POST lacks the original signed return and its precise binding")
+    return matching[0]
+
+
 def scripted_repair(order,signed,denied_command):
     trace=[]
+    def preview(request,ordinal,*,inspect):
+        signed_digest=physical_signed_return(request,signed)
+        from native_plan_witness import capsule
+        if capsule(request)["planRef"]!="sha256:"+signed["binding"]["plan"]:
+            raise AssertionError("worker inspection is under a different plan than the signed return")
+        if inspect:
+            if signed["pngSha256"] not in hashes(request):
+                raise AssertionError("the initial repair POST lost the signed grading image")
+            argv={"url":PREVIEW}
+            trace.append({"ordinal":ordinal,"tool":"browser_screenshot","argumentsSha256":hashlib.sha256(canonical(argv)).hexdigest()})
+            return {"name":"browser_screenshot","arguments":argv},{"signedReportDigest":signed_digest}
+        call_id,observed=screenshot_attachment(request)
+        trace[0].update({"nativeCallId":call_id,"followingRequestOrdinal":ordinal,"followingRequestPngSha256":sorted(observed)})
+        return None,{"signedReportDigest":signed_digest,"screenshotCallId":call_id,"workerPngSha256":sorted(observed)}
     def reply(request,ordinal):
         index=len(trace)
         tools={d["function"]["name"]:d["function"] for d in request.get("tools",[])}
@@ -101,9 +141,9 @@ def scripted_repair(order,signed,denied_command):
                 raise AssertionError("required native worker tool was not advertised: "+name)
             trace.append({"ordinal":ordinal,"tool":name,"argumentsSha256":hashlib.sha256(canonical(args)).hexdigest()})
             return {"name":name,"arguments":args}
-        if index==0:
-            return invoke("shell",{"command":REPORT})
         if index==1:
+            return invoke("shell",{"command":REPORT})
+        if index==2:
             stdout=last_tool(request,"shell")
             if not all(marker in stdout for marker in ("sobol.verdict.v1",signed["reviewer"]["attemptId"],signed["pngSha256"])):
                 raise AssertionError("the running worker did not read its independently signed rejection")
@@ -120,12 +160,6 @@ def scripted_repair(order,signed,denied_command):
                     break
             if not matched:
                 raise AssertionError("worker report stdout is not the immutable signed receipt")
-            return invoke("browser_screenshot",{"url":PREVIEW})
-        if index==2:
-            call_id,observed=screenshot_attachment(request)
-            trace[-1]["nativeCallId"]=call_id
-            trace[-1]["followingRequestOrdinal"]=ordinal
-            trace[-1]["followingRequestPngSha256"]=sorted(observed)
             return invoke("shell",{"command":READ})
         if index==3:
             if ") + 2;" not in last_tool(request,"shell"):
@@ -142,7 +176,7 @@ def scripted_repair(order,signed,denied_command):
             trace.append({"ordinal":ordinal,"outcomeSha256":hashlib.sha256(content.encode()).hexdigest()})
             return "FIXTURE_REPAIR_CANDIDATE"
         raise AssertionError("unexpected physical repair request")
-    return reply,trace
+    return reply,trace,preview
 
 
 def verify_worker(args,database,job,order,trace,denied_command,ledger):
@@ -160,9 +194,9 @@ def verify_worker(args,database,job,order,trace,denied_command,ledger):
                 r["native_session"]!=job["native_session"] or r["generation"]!=job["generation"] or not r["worker_id"]
                 for r in records) or capture["report_oid"]!=report["report_oid"] or capture["report_sha256"]!=report["report_sha256"]):
             raise AssertionError("worker capture/read is not bound to this exact run, sealed source tree and signed report")
-        seen=trace[1]["followingRequestPngSha256"]
+        seen=trace[0]["followingRequestPngSha256"]
         if (capture["preview_url"]!=PREVIEW or capture["generation"]!=job["generation"] or capture["png_sha256"] not in seen
-                or capture["invocation"]!=trace[1]["nativeCallId"]):
+                or capture["invocation"]!=trace[0]["nativeCallId"]):
             raise AssertionError("physical PNG differs from its actual bound worker capture")
         root=database.parents[2]
         raw=subprocess.check_output(["git","--git-dir",root/"artifacts.git","cat-file","blob",capture["png_oid"]])

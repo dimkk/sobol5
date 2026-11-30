@@ -210,14 +210,9 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
         raise AssertionError("the first signed verdict no longer resolves to its original issued plan")
     from native_plan_witness import record_first,match_office
     from repair_worker_witness import EDIT, REPORT, READ, forbidden_marker, hashes, scripted_repair, verify_worker
-    def signed_context(request):
-        messages=json.dumps(request["messages"],ensure_ascii=False)
-        if (first["pngSha256"] not in hashes(request) or "sobol.verdict.v1" not in messages
-                or first["reviewer"]["attemptId"] not in messages):
-            raise AssertionError("signed rejection, original reviewer or PNG missing from the actual first repair POST")
     with (contextlib.nullcontext(fresh["armed"]) if fresh is not None else forbidden_marker(args.output)) as (denied_command,ledger):
-        work,trace=scripted_repair(order,first,denied_command)
-        handler,repair_plan=record_first(order,changes,2,work,before_record=signed_context)
+        work,trace,preview=scripted_repair(order,first,denied_command)
+        handler,repair_plan=record_first(order,changes,2,work,preview=preview)
         from physical_request_witness import PhysicalRequestWitness
         wire_evidence=[]
         wire=PhysicalRequestWitness(database,order,witness,wire_evidence)
@@ -239,7 +234,7 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
                 approvals={cmd:[] for cmd in (REPORT,READ,EDIT)}
                 def approve(row):
                     # Only the actual positive tool for the current physical call may receive native approval.
-                    current={0:None,1:REPORT,2:None,3:READ,4:None,5:EDIT,6:None}.get(len(trace))
+                    current={2:REPORT,3:READ,5:EDIT}.get(len(trace))
                     if current and not approvals[current]:
                         approve_bounded_command(args,origin,secret,row,current,approvals[current])
                 fixed=observe_settlement(database,order,issued["operationId"],time.monotonic()+150,approve)

@@ -1,0 +1,276 @@
+name: Independent installed signed-repair chronology
+on:
+  push:
+    branches: [qualification/h2-signed-repair-hosted]
+permissions:
+  contents: read
+env:
+  SOBOL_EXPORT_OFFLINE: '1'
+jobs:
+  worker:
+    outputs:
+      oci_sha: ${{ steps.oci-test.outputs.oci_sha }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: python3 -m unittest discover -s platform/greenfield/worker -v
+      - name: Inspect rootless worker prerequisites
+        run: python3 platform/greenfield/worker/worker.py doctor
+      - name: Exercise shell, shared Node state and two isolated Chromium clients
+        run: python3 platform/greenfield/worker/smoke.py
+      - name: Recreate the pinned Chromium image in a fresh offline store
+        id: oci-test
+        run: bash platform/greenfield/ops/recovery/qualify_worker_image.sh "$RUNNER_TEMP/worker-oci-receipt.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: offline-worker-image
+          path: ${{ runner.temp }}/worker-oci-receipt.json
+          if-no-files-found: error
+      - name: Deliver the qualified offline Node and Chromium OCI
+        if: ${{ env.SOBOL_EXPORT_OFFLINE == '1' && steps.oci-test.outputs.oci_sha != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: engineering-worker-oci-linux-x64
+          path: ${{ runner.temp }}/offline-oci/
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+  native:
+    outputs:
+      runtime_sha: ${{ steps.offline-test.outputs.runtime_sha }}
+      generation: ${{ steps.offline-test.outputs.generation }}
+      extractor_sha: ${{ steps.offline-test.outputs.extractor_sha }}
+      org_manifest: ${{ steps.org-checkpoint.outputs.manifest }}
+      product_ready: ${{ steps.product-upload.outcome }}
+      siblings_native: ${{ steps.siblings.outputs.native }}
+      siblings_reviewer: ${{ steps.siblings.outputs.reviewer }}
+      audit_ready: ${{ steps.audit-upload.outcome }}
+      audit_order: ${{ steps.audit.outputs.order }}
+      audit_plan: ${{ steps.audit.outputs.plan }}
+      audit_input: ${{ steps.audit.outputs.input }}
+      audit_reviewer: ${{ steps.audit.outputs.reviewer }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Prepare the owner settings browser qualification
+        id: owner_ui_tools
+        continue-on-error: true
+        run: |
+          deps="$RUNNER_TEMP/sobol-owner-ui-tools"
+          mkdir -p "$deps"
+          cp platform/greenfield/qualification/owner-ui/package*.json "$deps/"
+          npm ci --prefix "$deps" --no-audit --no-fund
+          browser=$(command -v google-chrome || command -v chromium || true)
+          if [[ -z "$browser" ]]; then "$deps/node_modules/.bin/playwright" install chromium; fi
+          echo "SOBOL_OWNER_UI_DEPS=$deps" >> "$GITHUB_ENV"
+          echo "SOBOL_OWNER_UI_BROWSER=$browser" >> "$GITHUB_ENV"
+      - name: Reproduce the candidate from a clean checkout
+        env:
+          SOBOL_QUALIFICATION_EXPORT_DIR: ${{ runner.temp }}/sobol-a1/organization-checkpoint
+        run: bash platform/greenfield/ops/demo.sh "$RUNNER_TEMP/sobol-a1"
+      - name: Attest the synthetic checkpoint of the native child workspace
+        id: org-checkpoint
+        if: ${{ !cancelled() }}
+        run: |
+          directory="$RUNNER_TEMP/sobol-a1/organization-checkpoint"
+          [[ -s "$directory/manifest.json" && -s "$directory/organization.sobol" ]] || {
+            echo "Missing sealed organization export for the independent receiver" >&2
+            exit 1
+          }
+          digest=$(sha256sum "$directory/manifest.json" | cut -d' ' -f1)
+          echo "manifest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Transfer native child workspace and checkpoint
+        if: ${{ !cancelled() && steps.org-checkpoint.outputs.manifest != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-child-checkpoint
+          path: ${{ runner.temp }}/sobol-a1/organization-checkpoint/
+          if-no-files-found: error
+      - name: Verify owner settings ran against compiled T3
+        if: ${{ !cancelled() }}
+        run: |
+          python3 - <<'PYUI'
+          import json, os
+          from pathlib import Path
+          path = Path(os.environ["RUNNER_TEMP"]) / "sobol-a1" / "native-organization.json"
+          value = json.loads(path.read_text())
+          proof = value["ownerDesktopUI"]
+          assert proof and proof["status"] == "PASS" and proof["scopes"] == 4 and proof["transport"].startswith("compiled T3")
+          PYUI
+      - name: Read completed setup prerequisites
+        if: ${{ !cancelled() }}
+        id: prerequisites
+        run: |
+          root="$RUNNER_TEMP/sobol-a1"
+          if [[ -f "$root/build-inventory/build-inputs.cdx.json" && -f "$root/native-a1.json" ]]; then
+            echo "qualified_build=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Qualify signed workspace health and one bounded repair on the native writer
+        if: ${{ !cancelled() && steps.prerequisites.outputs.qualified_build == 'true' }}
+        run: |
+          output="$RUNNER_TEMP/sobol-a1"
+          export PATH="$output/tools/node_modules/node-linux-x64/bin:$PATH"
+          node platform/greenfield/qualification/delegation/health_repair.mjs "$output/source/t3" > "$output/bounded-health-repair.json"
+      - name: Install the complete pinned engineering runtime and start both programs offline
+        id: offline-test
+        if: ${{ !cancelled() && steps.prerequisites.outputs.qualified_build == 'true' }}
+        run: bash platform/greenfield/ops/recovery/qualify_install.sh "$RUNNER_TEMP/sobol-a1" "$RUNNER_TEMP/sobol-a1/offline-install.json"
+      - name: Deliver the qualified engineering runtime
+        if: ${{ !cancelled() && env.SOBOL_EXPORT_OFFLINE == '1' && steps.offline-test.outputs.runtime_sha != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: engineering-runtime-linux-x64
+          path: ${{ runner.temp }}/offline-runtime/
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+      - name: Assemble the exact compiled inputs and check the unsigned release decision
+        if: ${{ !cancelled() && steps.prerequisites.outputs.qualified_build == 'true' }}
+        run: python3 platform/greenfield/ops/release/qualify_build.py "$RUNNER_TEMP/sobol-a1" "$RUNNER_TEMP/sobol-a1/release-fixture.json"
+      - name: Repair one observed interaction in the bound native session
+        id: repair
+        if: ${{ !cancelled() && steps.prerequisites.outputs.qualified_build == 'true' }}
+        run: |
+          output="$RUNNER_TEMP/sobol-a1"
+          tools="$output/tools/node_modules"
+          export PATH="$tools/node-linux-x64/bin:$tools/@pnpm/exe.linux-x64:$tools/@oven/bun-linux-x64/bin:$tools/.bin:$PATH"
+          python3 platform/greenfield/native-smoke/run.py --t3 "$output/source/t3" --opencode "$output/source/opencode" \
+            --t3-bundle --opencode-bin "$output/source/opencode/packages/cli/dist/cli-linux-x64/bin/opencode" \
+            --completion-profile --graph-product --repair-output "$RUNNER_TEMP/tally" --receipt "$output/native-a2-repair.json"
+      - name: Run two delegated sibling orders against the same compiled T3 writer
+        id: siblings
+        if: ${{ !cancelled() && steps.prerequisites.outputs.qualified_build == 'true' }}
+        run: |
+          output="$RUNNER_TEMP/sobol-a1"
+          tools="$output/tools/node_modules"
+          export PATH="$tools/node-linux-x64/bin:$tools/@pnpm/exe.linux-x64:$tools/@oven/bun-linux-x64/bin:$tools/.bin:$PATH"
+          python3 -B platform/greenfield/native-smoke/run.py --t3 "$output/source/t3" --opencode "$output/source/opencode" \
+            --t3-bundle --opencode-bin "$output/source/opencode/packages/cli/dist/cli-linux-x64/bin/opencode" \
+            --delegated-siblings "$RUNNER_TEMP/delegated-siblings" --receipt "$RUNNER_TEMP/delegated-siblings/native.json"
+          cd "$RUNNER_TEMP/delegated-siblings"
+          for entry in 'native native.json' 'reviewer reviewer-public.pem'; do
+            read -r key file <<< "$entry"
+            echo "$key=$(sha256sum "$file" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          done
+      - name: Retain both frozen sibling levels, signed decisions and their parent agreement
+        if: ${{ !cancelled() && steps.siblings.outcome != 'skipped' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: physical-delegated-siblings
+          path: ${{ runner.temp }}/delegated-siblings
+          if-no-files-found: error
+          retention-days: 14
+      - name: Produce and repair the synthetic audit documents using the existing compiled candidate
+        id: audit
+        if: ${{ !cancelled() && steps.prerequisites.outputs.qualified_build == 'true' }}
+        run: |
+          output="$RUNNER_TEMP/sobol-a1"
+          tools="$output/tools/node_modules"
+          export PATH="$tools/node-linux-x64/bin:$tools/@pnpm/exe.linux-x64:$tools/@oven/bun-linux-x64/bin:$tools/.bin:$PATH"
+          python3 -B -m unittest discover -s platform/greenfield/acceptance/audit-pilot/native -v
+          python3 platform/greenfield/native-smoke/run.py --t3 "$output/source/t3" --opencode "$output/source/opencode" \
+            --t3-bundle --opencode-bin "$output/source/opencode/packages/cli/dist/cli-linux-x64/bin/opencode" \
+            --audit-output "$RUNNER_TEMP/audit-products" --receipt "$RUNNER_TEMP/audit-products/native.json"
+          python3 - <<'PY_AUDIT'
+          import json, os
+          from pathlib import Path
+          proof=json.loads((Path(os.environ["RUNNER_TEMP"])/"audit-products/native.json").read_bytes())
+          audit=proof["audit"]
+          assert proof["status"]=="PASS" and proof["scope"]=="native-synthetic-audit-turn"
+          assert audit["inputSha256"]==proof["binding"]["artifact_digest"] and audit["planSha256"]==proof["plan"]["digest"]
+          assert audit["criteriaSha256"]==proof["binding"]["criteria_digest"]
+          with open(os.environ["GITHUB_OUTPUT"],"a") as output:
+            for name,field in (("order","workOrderId"),("plan","planSha256"),("input","inputSha256"),("reviewer","reviewerPublicSha256")):
+              print(f"{name}={audit[field]}",file=output)
+          PY_AUDIT
+      - name: Retain exact worker output and signed source-level observations
+        id: audit-upload
+        if: ${{ !cancelled() && steps.audit.outcome != 'skipped' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-audit-products
+          path: ${{ runner.temp }}/audit-products
+          if-no-files-found: error
+      - name: Preserve the frozen products for independent replay
+        id: product-upload
+        if: ${{ !cancelled() && steps.repair.outcome == 'success' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: frozen-tally-trial
+          path: ${{ runner.temp }}/tally
+          if-no-files-found: error
+      - name: Exercise both native root dispatch boundaries on the exact prepared T3 tree
+        if: ${{ !cancelled() && steps.prerequisites.outputs.qualified_build == 'true' }}
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/sobol-a1"
+          modules="$output/tools/node_modules"
+          export PATH="$modules/node-linux-x64/bin:$modules/@pnpm/exe.linux-x64:$PATH"
+          cd "$output/source/t3"
+          pnpm --filter t3 exec vp test run --config ../../vite.config.ts \
+            src/orchestration-v2/ProviderTurnStartService.test.ts src/orchestration-v2/RunExecutionService.test.ts \
+            --reporter=json --outputFile="$output/physical-root-dispatch.json"
+          python3 - "$output/physical-root-dispatch.json" <<'PY_DISPATCH'
+          import json, sys
+          from pathlib import Path
+          report = json.loads(Path(sys.argv[1]).read_bytes())
+          suites = {Path(suite["name"]).name: suite for suite in report["testResults"]}
+          required = {
+              "ProviderTurnStartService.test.ts": [
+                  "passes an issued physical grant into a fresh root run without a context handoff",
+                  "refuses missing and foreign physical grants before provider send (handoff=false)",
+                  "refuses missing and foreign physical grants before provider send (handoff=true)",
+              ],
+              "RunExecutionService.test.ts": [
+                  "passes private physical admission and safe MCP app context to the provider independently",
+              ],
+          }
+          if not report["success"] or set(suites) != set(required):
+              raise SystemExit("one or both native dispatch suites did not pass")
+          for name, titles in required.items():
+              for title in titles:
+                  results = [case["status"] for case in suites[name]["assertionResults"] if case["title"] == title]
+                  if results != ["passed"]:
+                      raise SystemExit("missing or unsuccessful native dispatch observation: " + title)
+          PY_DISPATCH
+      - name: Preserve qualification receipts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: candidate-receipts
+          retention-days: 14
+          path: |
+            ${{ runner.temp }}/sobol-a1/source/source-receipt.json
+            ${{ runner.temp }}/sobol-a1/native-a1.json
+            ${{ runner.temp }}/sobol-a1/native-a2-plan.json
+            ${{ runner.temp }}/sobol-a1/native-a2-repair.json
+            ${{ runner.temp }}/sobol-a1/bounded-health-repair.json
+            ${{ runner.temp }}/sobol-a1/native-organization.json
+            ${{ runner.temp }}/sobol-a1/native-org-parallel.json
+            ${{ runner.temp }}/sobol-a1/release-fixture.json
+            ${{ runner.temp }}/sobol-a1/offline-install.json
+            ${{ runner.temp }}/sobol-a1/routine-update.json
+            ${{ runner.temp }}/sobol-a1/runtime-closure.json
+            ${{ runner.temp }}/sobol-a1/physical-root-dispatch.json
+            ${{ runner.temp }}/sobol-a1/negative-a1.json
+            ${{ runner.temp }}/sobol-a1/build-inventory/
+  installed-repair-variants:
+    needs: [native, worker]
+    if: ${{ !cancelled() && needs.native.outputs.runtime_sha != '' && needs.worker.outputs.oci_sha != '' }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/h2-installed-repair-variants.yml
+    with:
+      runtime_sha256: ${{ needs.native.outputs.runtime_sha }}
+      generation: ${{ needs.native.outputs.generation }}
+      extractor_sha256: ${{ needs.native.outputs.extractor_sha }}
+      worker_sha256: ${{ needs.worker.outputs.oci_sha }}

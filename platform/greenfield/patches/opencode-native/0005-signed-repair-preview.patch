@@ -1,0 +1,68 @@
+diff --git a/packages/core/src/session/managed-tool.ts b/packages/core/src/session/managed-tool.ts
+index 28b1b660d8e4e59b8a63b87627e9d88b9b63054a..8455888d7d76070731c689e8e2633ff36cf971f9 100644
+--- a/packages/core/src/session/managed-tool.ts
++++ b/packages/core/src/session/managed-tool.ts
+@@ -5,7 +5,8 @@ const nativeFetch=globalThis.fetch.bind(globalThis)
+ export class NativeToolRefused extends Error {}
+ export function inManagedCatalog(c:Capture,name:string) {
+   if(name==="recordPlan")return true
+-  if(c.requiresPlan)return false
++  if(c.requiresPlan)return name==="browser_screenshot" && c.grant.workerCapture===true &&
++    c.revision>0 && typeof c.digest==="string" && /^[0-9a-f]{64}$/.test(c.digest)
+   if(name==="shell" || (name==="browser_screenshot" && c.grant.workerCapture===true))return true
+   const server=c.grant.officeMcpServer
+   if(!server)return false
+diff --git a/packages/core/src/session/managed-worker.ts b/packages/core/src/session/managed-worker.ts
+index 1d4f61fadc0dc05fd5e55b546060d5422eab4a18..11ab89cd3823d55a89e94fd9f317fcdb04dac51a 100644
+--- a/packages/core/src/session/managed-worker.ts
++++ b/packages/core/src/session/managed-worker.ts
+@@ -5,7 +5,7 @@ const nativeFetch = globalThis.fetch.bind(globalThis)
+ const digest = (data:Buffer)=>createHash("sha256").update(data).digest("hex")
+ export const reportCommand = "cat /state/sobol-feedback.json"
+
+-async function observe(grant:Managed, invocation:string, action:{url:string}|{command:string}, signal:AbortSignal) {
++async function observe(grant:Managed, invocation:string, action:{url:string;planContext?:string}|{command:string}, signal:AbortSignal) {
+   if(grant.workerCapture!==true || !invocation)throw Error("Missing managed worker binding")
+   const kind="url" in action?"office.worker.screenshot":"office.worker.report"
+   const r=await nativeFetch(grant.endpoint,{method:"POST",redirect:"error",
+@@ -21,8 +21,8 @@ async function observe(grant:Managed, invocation:string, action:{url:string}|{co
+   return reply
+ }
+
+-export async function screenshot(grant:Managed,invocation:string,url:string,signal:AbortSignal) {
+-  const reply=await observe(grant,invocation,{url},signal)
++export async function screenshot(grant:Managed,invocation:string,url:string,signal:AbortSignal,planContext?:string) {
++  const reply=await observe(grant,invocation,{url,planContext},signal)
+   if(reply.previewUrl!==url || reply.mediaType!=="image/png" || typeof reply.data!=="string" ||
+      reply.data.length>11184812)throw Error("Invalid browser response")
+   const bytes=Buffer.from(reply.data,"base64")
+diff --git a/packages/core/src/tool/plugin/managed-worker.ts b/packages/core/src/tool/plugin/managed-worker.ts
+index 13fd038582d21997fa65bead63c6786f837b484c..7280383787777fd1778c4deeb8d92bbb2db6e3ef 100644
+--- a/packages/core/src/tool/plugin/managed-worker.ts
++++ b/packages/core/src/tool/plugin/managed-worker.ts
+@@ -19,7 +19,7 @@ export const Plugin={
+         if(!bound?.grant.workerCapture || bound.grant.rootSession!==context.sessionID || bound.context!==context.messageID ||
+            context.agent!=="build" || !context.id)return yield* new ToolFailure({message:"No managed worker bound to this producer"})
+         yield* permission.assert({action:"browser_screenshot",resources:[url],save:[],metadata:{},...Permission.invocation(context)})
+-        const observed=yield* Effect.tryPromise({try:signal=>screenshot(bound.grant,context.id,url,signal),
++        const observed=yield* Effect.tryPromise({try:signal=>screenshot(bound.grant,context.id,url,signal,bound.context),
+           catch:()=>new ToolFailure({message:"Worker screenshot unavailable"})})
+         return {output:{sha256:observed.sha256},content:[{type:"file" as const,mime:"image/png",name:"viewport.png",
+           uri:"data:image/png;base64,"+observed.data}]}
+diff --git a/packages/core/test/session/native-bounded-tool.test.ts b/packages/core/test/session/native-bounded-tool.test.ts
+index aca6546f739f892d83e2411d4a243f1ad1e92c40..4f93f11db12fd84c330005cf646e6f200aca981f 100644
+--- a/packages/core/test/session/native-bounded-tool.test.ts
++++ b/packages/core/test/session/native-bounded-tool.test.ts
+@@ -34,6 +34,12 @@ test("actual local writer acknowledgements bind the physical action before any e
+     const signal=new AbortController().signal
+     for(const name of ["shell","recordPlan","signed-1_sobol_entity_get"])assert.equal(inManagedCatalog(capture,name),true)
+     for(const name of ["execute","shell_alias","other_sobol_entity_get","browser_screenshot"])assert.equal(inManagedCatalog(capture,name),false)
++    const rejected={...capture,requiresPlan:true,revision:1,grant:{...capture.grant,workerCapture:true as const}}
++    assert.equal(inManagedCatalog(rejected,"browser_screenshot"),true)
++    for(const name of ["shell","execute","signed-1_sobol_entity_get","browser_screenshot_alias"])
++      assert.equal(inManagedCatalog(rejected,name),false)
++    assert.equal(inManagedCatalog({...rejected,revision:0,digest:null},"browser_screenshot"),false)
++    assert.equal(inManagedCatalog({...rejected,grant:capture.grant},"browser_screenshot"),false)
+     assert.equal(inManagedCatalog({...capture,requiresPlan:true},"shell"),false)
+     await check(capture,"call","cat app.mjs","check",signal)
+     await check(capture,"call","cat app.mjs","reserve",signal)

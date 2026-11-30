@@ -13,6 +13,7 @@ import {workerPreview,type WorkerPreview} from "./officeWorkerPreview.ts";
 import {execute} from "./orgRuntime.ts";
 import {historicalOrgGraph,type OrgRow} from "./orgTime.ts";
 import {isRecord} from "./intent.ts";
+import {officePlanAt} from "./officePlans.ts";
 
 const reportCommand="cat /state/sobol-feedback.json";
 const sha=(data:string|Buffer)=>createHash("sha256").update(data).digest("hex");
@@ -34,9 +35,30 @@ export function* provisionedPreview(job:OrgRow):Program<WorkerPreview|undefined>
   return workerPreview(JSON.parse(String(match[0]!.preview)),new Set(input.inputs.map(f=>f.path)));
 }
 
+export function* authorizeWorkerPlan(job:OrgRow,kind:Kind,context:unknown,report:string,live:{revision:number|null;digest?:string|null}) {
+  // Before the corrective plan is recorded only a read-only screenshot may use
+  // the original producer's signed plan. Bind that exception to the latest
+  // admitted primary POST for this exact repair turn, both before and after I/O.
+  const [written]=yield* rows("SELECT 1 FROM sobol_control_plan_versions WHERE thread=? AND order_id=? LIMIT 1",
+    String(job.thread),String(job.order_id));
+  if(!written){
+    if(kind!=="screenshot" || !identifier(context))return reject();
+    const original=JSON.parse(report).body?.binding;
+    const [post]=yield* rows(`SELECT s.context,s.revision,s.digest,v.digest AS previous_digest
+      FROM sobol_control_native_physical p LEFT JOIN sobol_control_native_plan_posts n ON n.attempt=p.attempt AND n.thread=?
+      LEFT JOIN sobol_control_plan_snapshots s ON s.thread=n.thread AND s.context=n.context
+      LEFT JOIN sobol_control_plan_versions v ON v.thread=? AND v.order_id=? AND v.revision=s.revision
+      WHERE p.turn_attempt=? AND p.session_id=? AND p.work_order_id=? AND p.kind='primary'
+      ORDER BY p.rowid DESC LIMIT 1`,String(job.thread),String(job.previous_thread),String(job.order_id),String(job.attempt),String(job.native_session),String(job.order_id));
+    if(!post || post.context!==context || !post.previous_digest || post.digest!==post.previous_digest ||
+        post.revision!==live.revision || live.digest!=="sha256:"+post.digest || original?.workOrderId!==job.order_id || original?.plan!==post.digest)return reject();
+  }
+}
+
 function* authorizeWorker(bearer:string,b:Record<string,unknown>):Program<Binding> {
   if(!/^[0-9a-f]{64}$/.test(bearer) || !identifier(b.rootSession) || b.sessionID!==b.rootSession ||
-     !identifier(b.turnAttempt) || !identifier(b.invocation) || typeof b.model!=="string")return reject();
+     !identifier(b.turnAttempt) || !identifier(b.invocation) || (b.planContext!==undefined && !identifier(b.planContext)) ||
+     typeof b.model!=="string")return reject();
   const [job]=yield* rows(`SELECT j.*,a.branch,a.generation+1 AS generation FROM sobol_control_native_grants n
     JOIN sobol_control_native_orders j ON j.thread=n.thread AND j.attempt=n.turn_attempt
     JOIN sobol_control_activations a ON a.id=j.activation
@@ -60,13 +82,21 @@ function* authorizeWorker(bearer:string,b:Record<string,unknown>):Program<Bindin
   const report=evidence?.assets.find(a=>a.name==="review.json" && a.mediaType==="application/json");
   if(!evidence || evidence.marker!==job.repair_marker || hash(evidence)!==hash(JSON.parse(String(job.repair_evidence))) ||
      !prior || !oid(job.tree_oid) || prior.sealed_tree!==job.tree_oid || !report || !oid(report.oid) || !job.run)return reject();
+  const work=graph.nodes.get(String(job.order_key));
+  if(!work)return reject();
+  const plan=officePlanAt(graph,work);
+  yield* authorizeWorkerPlan(job,kind,b.planContext,evidence.report,{revision:plan.planVersion,digest:plan.planRef?.digest});
   return {thread:String(job.thread),attempt:b.turnAttempt,invocation:b.invocation,kind,workOrderId:String(job.order_id),
     generation:Number(job.generation),run:String(job.run),sessionID:b.rootSession,sourceTree:job.tree_oid,reportOid:report.oid,preview};
 }
 
+function bindingDigest(binding:Binding,body:Record<string,unknown>) {
+  return body.planContext===undefined?hash(binding):hash({binding,planContext:body.planContext});
+}
+
 function* begin(bearer:string,body:Record<string,unknown>) {
   const binding=yield* authorizeWorker(bearer,body);
-  const fingerprint=hash(binding);
+  const fingerprint=bindingDigest(binding,body);
   const [seen]=yield* rows("SELECT * FROM sobol_control_worker_captures WHERE attempt=? AND invocation=?",binding.attempt,binding.invocation);
   if(seen && (seen.binding!==fingerprint || seen.status==="failed"))return reject();
   if(!seen)yield* rows(`INSERT INTO sobol_control_worker_captures
@@ -119,7 +149,7 @@ function output(row:OrgRow) {
 
 function* finish(bearer:string,body:Record<string,unknown>,fingerprint:string,observed?:Record<string,unknown>) {
   const b=yield* authorizeWorker(bearer,body);
-  if(hash(b)!==fingerprint)return reject();
+  if(bindingDigest(b,body)!==fingerprint)return reject();
   const [saved]=yield* rows("SELECT * FROM sobol_control_worker_captures WHERE attempt=? AND invocation=? AND binding=?",
     b.attempt,b.invocation,fingerprint);
   if(!saved || saved.status==="failed")return reject();
