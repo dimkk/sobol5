@@ -4651,7 +4651,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         if (!connection.physicalChannel || !mcpSession || mcpSession.threadId !== turnInput.threadId ||
             mcpSession.providerInstanceId !== instanceId) throw new Error("Managed dispatch requires the owned native engine.");
         const endpoint = new URL("/api/sobol/v1/admit",mcpSession.endpoint);
-        if (endpoint.protocol !== "http:" || !["127.0.0.1","[::1]","localhost"].includes(endpoint.hostname))
+        if (endpoint.protocol !== "http:" || !["127.0.0.1","[::1]"].includes(endpoint.hostname))
           throw new Error("The native physical admission service must use the same local T3 authority.");
         connection.physicalChannel.bind(sessionId, { ...turnInput.sobolPhysicalGrant,
           endpoint:endpoint.toString(),model:turnInput.modelSelection.model,turnAttempt:turnInput.attemptId });

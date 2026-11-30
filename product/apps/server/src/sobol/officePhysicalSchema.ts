@@ -15,6 +15,9 @@ export const officePhysicalSchema = [
     max_input INTEGER NOT NULL CHECK(max_input>=0), max_output INTEGER NOT NULL CHECK(max_output>0),
     max_wall INTEGER NOT NULL CHECK(max_wall>0)
   ) STRICT`,
+  ...["UPDATE", "DELETE"].map(action =>
+    `CREATE TRIGGER sobol_issued_grant_no_${action} BEFORE ${action} ON sobol_control_native_grants
+       BEGIN SELECT RAISE(ABORT,'immutable native grant'); END`),
   "CREATE INDEX sobol_native_physical_order ON sobol_control_native_physical(work_order_id)",
   "CREATE INDEX sobol_native_physical_turn ON sobol_control_native_physical(turn_attempt)",
   ...["UPDATE", "DELETE"].map(action =>
