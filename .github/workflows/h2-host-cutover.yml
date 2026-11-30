@@ -54,9 +54,9 @@ jobs:
           result=0
           pnpm exec effect-tsgo tsrs --noEmit -p apps/server/tsconfig.json > "$RUNNER_TEMP/server-types.log" 2>&1 || result=$?
           if [[ $result != 0 ]]; then
-            rg -q 'error TS[0-9]+' "$RUNNER_TEMP/server-types.log" || { cat "$RUNNER_TEMP/server-types.log"; exit 1; }
+            grep -Eq 'error TS[0-9]+' "$RUNNER_TEMP/server-types.log" || { cat "$RUNNER_TEMP/server-types.log"; exit 1; }
           fi
-          if rg 'src/sobol/(officeHost[^/]*|officeNativeEffects|officeEffectEvidence)\.ts\(' "$RUNNER_TEMP/server-types.log"; then
+          if grep -E 'src/sobol/(officeHost[^/]*|officeNativeEffects|officeEffectEvidence)\.ts\(' "$RUNNER_TEMP/server-types.log"; then
             exit 1
           fi
           echo "Host cutover and external-effect modules have no diagnostics in the full server typecheck"
