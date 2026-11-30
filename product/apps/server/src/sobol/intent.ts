@@ -107,6 +107,7 @@ export function parseIntent(raw: unknown) {
 export type SobolIntent = ReturnType<typeof parseIntent>;
 export interface SobolTurn {
   catalogSelectionAvailable?: boolean;
+  physicalAdmissionSupported?: boolean;
   mcpFingerprint?: string | undefined;
   mcpCredentialId?: string | undefined;
   nativeMessageId?: string;

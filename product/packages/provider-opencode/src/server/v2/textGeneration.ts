@@ -129,6 +129,7 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
       permissions: GENERATION_PERMISSIONS,
     });
     sessionId = session.id;
+    connection.physicalChannel?.bind(session.id);
     yield* Effect.addFinalizer(() =>
       client.session
         .remove({ sessionID: session.id })

@@ -135,8 +135,12 @@ function keeperLineage(v: View, parent: Member, child: Member, moduleId: string)
   return branch ? {owners: lineage(v, child), module: module.id, keeper: keeper.id} : null;
 }
 function* balance(work: string): Program<Grant | undefined> {
+  const [unified] = yield* sql("SELECT 1 FROM sqlite_schema WHERE name='sobol_delegated_physical_spend'");
+  const attempts = unified
+    ? "SELECT COUNT(*) FROM sobol_delegated_physical_spend WHERE work=g.work_order"
+    : "SELECT COUNT(*) FROM sobol_model_attempts WHERE work_order_id=g.work_order";
   const [row] = yield* sql(
-    `SELECT g.*, (SELECT COUNT(*) FROM sobol_model_attempts WHERE work_order_id=g.work_order) AS spent,
+    `SELECT g.*, (${attempts}) AS spent,
     COALESCE((SELECT SUM(units) FROM sobol_delegation_grants WHERE parent_order=g.work_order AND state='active'),0) AS active_escrow,
     COALESCE((SELECT SUM(units-returned) FROM sobol_delegation_grants WHERE parent_order=g.work_order AND state='closed'),0) AS descendant_spent
     FROM sobol_delegation_grants g WHERE work_order=?`,

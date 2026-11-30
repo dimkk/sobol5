@@ -1,3 +1,4 @@
+import { newOfficePhysicalChannel, type OfficePhysicalChannel } from "./officePhysicalSession.ts";
 import { engineeringServerEnvironment } from "./engineeringServerEnvironment.ts";
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 // One OpenCode 2 process serves all directories; share it across instance threads.
@@ -22,6 +23,7 @@ export interface OpenCode2Connection extends OpenCode2Client.OpenCode2Api {
   readonly url: string;
   readonly version: string;
   readonly external: boolean;
+  readonly physicalChannel?: OfficePhysicalChannel;
   /** Only owned processes have an authoritative lifetime signal. */
   readonly processExit?: Effect.Effect<void>;
 }
@@ -194,17 +196,24 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
   }
 
   const password = yield* generatePassword;
+  let physicalChannel: OfficePhysicalChannel | undefined;
+  yield* Effect.addFinalizer(() => Effect.sync(() => physicalChannel?.close()));
   const owner = yield* OpenCodeServerOwner.make({
     binaryPath: input.binaryPath,
     directory: input.directory,
-    environmentForSpawn: () => serverEnvironment(input.environment, password, input.instanceId, input.configuredEnvNames),
+    environmentForSpawn: () => {
+      const child = serverEnvironment(input.environment, password, input.instanceId, input.configuredEnvNames);
+      physicalChannel?.close();
+      physicalChannel = newOfficePhysicalChannel();
+      return { ...child, ...physicalChannel.env };
+    },
     verify: (url) => connectTo(url, password, false).pipe(Effect.flatMap(remember)),
   });
   return OpenCode2Server.of({
     withConnection: Effect.fn("OpenCode2Server.withConnection")(function (use) {
       return owner.withServer((server) =>
         latest?.url === server.url
-          ? use({ ...latest, processExit: server.exitCode.pipe(Effect.asVoid) })
+          ? use({ ...latest, physicalChannel, processExit: server.exitCode.pipe(Effect.asVoid) })
           : Effect.die(new Error("OpenCode 2 server was lent before verification.")),
       );
     }),

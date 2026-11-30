@@ -13,7 +13,10 @@ import { officeRestoreSchema } from "./officeRestoreSchema.ts";
 import { requireOfficeHostQuiescence } from "./officeHostAuthority.ts";
 import { officeHostSchema } from "./officeHostSchema.ts";
 import { commitStageInput, parseStageInput } from "./officeInputProgram.ts";
-import { openOfficeBudget } from "./officeBudget.ts";
+import { officePhysicalSchema } from "./officePhysicalSchema.ts";
+import { delegationSchema } from "./delegation.ts";
+import { issuePhysicalGrant, physicalAdmission } from "./officePhysicalAdmission.ts";
+import { chargeOfficeAttempt, openOfficeBudget } from "./officeBudget.ts";
 import { officeProgram } from "./officeProgram.ts";
 import { historicalOrgGraph, orgAdmissionProgram, runOrg } from "./orgTime.ts";
 import { releasePreparedActivation } from "./officeActivation.ts";
@@ -35,6 +38,9 @@ function fixture(){
     CREATE TABLE orchestration_v2_projection_run_attempts(thread_id TEXT,run_id TEXT,attempt_id TEXT,provider_thread_id TEXT,status TEXT);
     CREATE TABLE orchestration_v2_projection_provider_threads(thread_id TEXT,provider_thread_id TEXT,status TEXT,owner_node_id TEXT,provider_session_id TEXT,payload_json TEXT);
     CREATE TABLE orchestration_v2_projection_provider_turns(thread_id TEXT,run_attempt_id TEXT,status TEXT,payload_json TEXT)`);
+  db.exec("CREATE TABLE sobol_model_attempts(work_order_id TEXT,attempt_id TEXT PRIMARY KEY,state TEXT,generation INTEGER)");
+  db.exec("CREATE TABLE sobol_tool_reservations(work_order_id TEXT,invocation_id TEXT PRIMARY KEY,action_digest TEXT,generation INTEGER)");
+  for (const sql of [...delegationSchema,...officePhysicalSchema]) db.exec(sql);
   db.prepare("INSERT INTO projection_projects VALUES ('project','/workspace',?,NULL,NULL)").run(JSON.stringify(selection));
   function tx<T>(p:Program<T>):T{
     db.exec("BEGIN IMMEDIATE");
@@ -61,7 +67,7 @@ function fixture(){
     const turn:SobolTurn={mcpCredentialId:"registry-credential",mcpFingerprint:"a".repeat(64),t3ProviderSessionId:"projected-provider-session",
       nativeMessageId:String(row.message),threadId:String(row.thread),attemptId:"actual-attempt",runId:"actual-run",
       providerThreadId:"actual-provider-thread",providerInstanceId:selection.instanceId,model:selection.model,
-      driver:"opencode",sessionID:"actual-native-session",catalogSelectionAvailable:true};
+      driver:"opencode",sessionID:"actual-native-session",catalogSelectionAvailable:true,physicalAdmissionSupported:true};
     return {row,turn};
   }
   return {db,tx,request,scope,work,resume,fund,job};
@@ -118,7 +124,7 @@ test("native identity, grant, physical reservation, receipt and terminal usage s
     f.db.prepare("UPDATE sobol_control_native_orders SET prepared=1").run();
     f.tx(releasePreparedActivation(receipt.operationId,catalog));
     assert.equal(f.request("scope.resume",input).phase,"ready");
-    for(const wrong of [{model:"another"},{nativeMessageId:"wrong"},{catalogSelectionAvailable:false},{mcpCredentialId:undefined}])
+    for(const wrong of [{model:"another"},{nativeMessageId:"wrong"},{catalogSelectionAvailable:false},{physicalAdmissionSupported:false},{mcpCredentialId:undefined}])
       assert.throws(()=>f.tx(admitOfficeNativeTurn({...turn,...wrong})),/no current issued/);
     assert.equal(f.db.prepare("SELECT COUNT(*) n FROM sobol_control_charges").get()?.n,0);
     f.tx(admitOfficeNativeTurn(turn));
@@ -133,6 +139,16 @@ test("native identity, grant, physical reservation, receipt and terminal usage s
       JSON.stringify({providerInstanceId:turn.providerInstanceId,nativeThreadRef:{strength:"strong",nativeId:turn.sessionID}}));
     assert.equal(f.tx(nativeOfficeActor(turn.threadId,turn.providerInstanceId,turn.t3ProviderSessionId!)),undefined);
     assert.equal(f.tx(nativeOfficeActor(turn.threadId,turn.providerInstanceId,turn.mcpCredentialId!))?.workOrder,row.order_id);
+    const issued=f.tx(issuePhysicalGrant(turn.threadId,turn.attemptId));
+    const call={kind:"office.model.reserve",rootSession:turn.sessionID,sessionID:turn.sessionID,model:turn.model,
+      logicalID:randomUUID(),attemptID:randomUUID(),requestKind:"primary",maxInputTokens:16,maxOutputTokens:8,
+      maxWallMs:10_000,bodyDigest:"c".repeat(64),turnAttempt:turn.attemptId,endpoint:"http://127.0.0.1:4387/v1/chat/completions"};
+    const secondCall={...call,attemptID:randomUUID(),bodyDigest:"d".repeat(64)};
+    assert.equal(f.tx(physicalAdmission("0".repeat(64),call)).allowed,false);
+    assert.deepEqual(f.tx(physicalAdmission(issued.bearer,call)), {allowed:true,attemptID:call.attemptID,logicalID:call.logicalID,
+      bodyDigest:call.bodyDigest,turnAttempt:turn.attemptId,workOrderId:row.order_id,generation:issued.generation});
+    assert.equal(f.tx(physicalAdmission(issued.bearer,call)).allowed,false);
+    assert.equal(f.tx(physicalAdmission(issued.bearer,secondCall)).allowed,true);
     const target={threadId:turn.threadId,providerInstanceId:turn.providerInstanceId,providerSessionId:turn.t3ProviderSessionId};
     const scope={...f.scope,rootId:row.order_id,extent:"subtree"},permission=sobolOperation("entity.get")!.neededPermission;
     const grant={op:"control.grant",requestId:randomUUID(),scope,expected:{policyRevision:1},target,permissions:[permission]};
@@ -144,13 +160,18 @@ test("native identity, grant, physical reservation, receipt and terminal usage s
     assert.equal(f.tx(nativeOfficeActor(turn.threadId,turn.providerInstanceId,turn.mcpCredentialId!)),undefined);
     f.tx(provisionProgram("owner",{...grant,op:"control.revoke",requestId:randomUUID(),expected:{policyRevision:raised.policyRevision+1}}));
     assert.throws(()=>f.tx(officeProgram(caller,"entity.get",{scope,readPoint:{mode:"live"},args:{entityId:row.order_id}})),/Permission is unavailable/);
-    assert.equal(f.db.prepare("SELECT settlement FROM sobol_control_charges WHERE attempt=?").get(turn.attemptId)?.settlement,null);
+    assert.equal(f.db.prepare("SELECT settlement FROM sobol_control_charges WHERE attempt=?").get(call.attemptID)?.settlement,null);
+    const firstSettle={...call,kind:"office.model.settle",inputTokens:4,outputTokens:1};
+    assert.equal(f.tx(physicalAdmission(issued.bearer,{...firstSettle,bodyDigest:"f".repeat(64)})).allowed,false);
+    assert.equal(f.tx(physicalAdmission(issued.bearer,firstSettle)).allowed,true);
+    assert.equal(f.tx(physicalAdmission(issued.bearer,firstSettle)).allowed,true);
+    assert.equal(f.tx(physicalAdmission(issued.bearer,{...secondCall,kind:"office.model.settle",inputTokens:3,outputTokens:2})).allowed,true);
     f.db.prepare("UPDATE orchestration_v2_projection_runs SET status='completed'").run();
     f.tx(settleOfficeNativeUsage(turn.threadId));
     assert.equal(f.db.prepare("SELECT settled FROM sobol_control_native_orders").get()?.settled,0);
     f.db.prepare("INSERT INTO orchestration_v2_projection_provider_turns VALUES (?,?,'completed',?)").run(turn.threadId,turn.attemptId,JSON.stringify({tokenUsage:{inputTokens:2,outputTokens:1},turnTokenUsage:{usageScope:"main_agent",usageStatus:"complete",hasSubagents:false,inputTokens:7,outputTokens:3}}));
     f.tx(settleOfficeNativeUsage(turn.threadId));f.tx(settleOfficeNativeUsage(turn.threadId));
-    assert.equal(f.db.prepare("SELECT settlement FROM sobol_control_charges WHERE attempt=?").get(turn.attemptId)?.settlement,"[7,3]");
+    assert.equal(f.db.prepare("SELECT COUNT(*) n FROM sobol_control_charges WHERE settlement IS NOT NULL").get()?.n,2);
     assert.equal(f.tx(nativeOfficeActor(turn.threadId,turn.providerInstanceId,turn.mcpCredentialId!)),undefined);
     const detail=(readPoint:object)=>f.request("entity.get",{scope:f.scope,readPoint,args:{entityId:row.order_id}});
     const done=detail({mode:"live"}).data;
@@ -187,13 +208,15 @@ test("native identity, grant, physical reservation, receipt and terminal usage s
   }finally{f.db.close();}
 });
 
-test("incomplete and over-budget native telemetry preserve the physical attempt and its full reservation",()=>{
+test("incomplete and over-budget historical turn telemetry preserves the outstanding pre-migration reservation",()=>{
   const f=fixture();
   try{
     const receipt=f.request("scope.resume",f.resume(f.fund())),{turn}=f.job();
     f.db.prepare("UPDATE sobol_control_native_orders SET prepared=1").run();
     f.tx(releasePreparedActivation(receipt.operationId,catalog));
     f.tx(admitOfficeNativeTurn(turn));
+    // A running turn from a pre-151 installation has its original turn-level reserve.
+    f.tx(chargeOfficeAttempt(String(f.job().row.order_id),turn.attemptId,"reserve"));
     f.db.prepare("INSERT INTO orchestration_v2_projection_runs VALUES (?,?,'completed',?)").run(turn.threadId,turn.runId,JSON.stringify({userMessageId:turn.nativeMessageId}));
     const telemetry=(status:string,tokens:number)=>JSON.stringify({turnTokenUsage:{usageScope:"main_agent",usageStatus:status,hasSubagents:false,inputTokens:tokens,outputTokens:1}});
     f.db.prepare("INSERT INTO orchestration_v2_projection_provider_turns VALUES (?,?,'completed',?)").run(turn.threadId,turn.attemptId,telemetry("partial",16));
