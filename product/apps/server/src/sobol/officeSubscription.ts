@@ -5,8 +5,8 @@ import type {ResourceDescriptor} from "@t3tools/contracts/sobol-office";
 import {decodeSobolResource,parseSobolWire} from "@t3tools/contracts/sobol-office";
 import {registerOfficeListener} from "./officeSignal.ts";
 
-type Version={stamp:string;version:string};
-type Access={key:string;read:(descriptor:ResourceDescriptor)=>Effect.Effect<Version,unknown>};
+import type {ResourceVersion} from "./officeResource.ts";
+type Access={key:string;read:(descriptor:ResourceDescriptor,prior?:ResourceVersion)=>Effect.Effect<ResourceVersion,unknown>};
 export class OfficeSubscriptionAccess extends Context.Service<OfficeSubscriptionAccess,Access>()("Sobol/OfficeSubscriptionAccess") {}
 type Invocation={client:{id:number};requestId:string|number};
 type NativeSend=(version:string,client:number,packet:{tag:string;payload:unknown})=>Effect.Effect<void>;
@@ -70,11 +70,11 @@ function listen(context:NativeContext,original:NativeListen,input:unknown,invoca
       yield* lease.wait();
       for(let i=0;i<accepted.length;i++){
         const entry=accepted[i]!,old=observed[i]!;
-        const next=yield* access.read(entry.descriptor).pipe(Effect.orElseSucceed(()=>null));
+        const next=yield* access.read(entry.descriptor,old).pipe(Effect.orElseSucceed(()=>null));
         if(!next || next.stamp!==old.stamp)return complete;
+        observed[i]=next;
         if(next.version===old.version)continue;
         yield* send(version,invocation.client.id,{tag:"notifications/resources/updated",payload:{uri:entry.uri,_meta:meta}});
-        observed[i]=next;
       }
     }
   }).pipe(Effect.scoped);

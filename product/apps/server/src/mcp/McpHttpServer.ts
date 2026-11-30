@@ -473,12 +473,12 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const guarded=Option.isSome(officeSql) && request.headers["mcp-method"]==="subscriptions/listen"
       ? Effect.provideService(httpEffect,OfficeSubscriptionAccess,{
           key:admitted.requestNamespace,
-          read:(descriptor)=>Effect.gen(function*(){
+          read:(descriptor,prior)=>Effect.gen(function*(){
             const fresh=yield* authenticateRequest(request);
             if(HttpServerResponse.isHttpServerResponse(fresh) || fresh.requestNamespace!==admitted.requestNamespace)
               return yield* Effect.fail("BINDING_STALE");
             const caller=yield* currentCaller(false).pipe(Effect.provideService(McpInvocationContext.McpInvocationContext,fresh));
-            return yield* resourceVersion(officeSql.value,caller,descriptor);
+            return yield* resourceVersion(officeSql.value,caller,descriptor,prior);
           }),
         })
       : httpEffect;

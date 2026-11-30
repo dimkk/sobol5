@@ -48,12 +48,26 @@ function* readSubject(caller:OfficeCaller,descriptor:ResourceDescriptor) {
 export const readOfficeSubject=(sql:SqlClient.SqlClient,caller:OfficeCaller,descriptor:ResourceDescriptor) =>
   sql.withTransaction(execute(sql,readSubject(caller,descriptor)));
 
+export type ResourceVersion={stamp:string;version:string;position:number};
+
 // Used by the native subscription post before acknowledgment and immediately
 // before each addressed notification. No other binding sees the URI.
-export function resourceVersion(sql:SqlClient.SqlClient,caller:OfficeCaller,descriptor:ResourceDescriptor) {
+export function resourceVersion(sql:SqlClient.SqlClient,caller:OfficeCaller,descriptor:ResourceDescriptor,prior?:ResourceVersion) {
   return sql.withTransaction(execute(sql,(function*(){
     const {scope,readPoint,kind,subjectId}=descriptor;
     const actor=yield* identify(caller);
+    function* binding() {
+      const [row]=yield* rows(`SELECT a.id,a.policy,b.generation,
+        COALESCE((SELECT MAX(s.seq) FROM sobol_control_commit_scopes s WHERE s.branch=b.branch),0) AS position,
+        EXISTS(SELECT 1 FROM sobol_control_pending p WHERE p.branch=b.branch) AS pending
+        FROM sobol_control_authority a JOIN sobol_control_branches b ON b.branch=? AND b.org=? WHERE a.singleton=1`,
+        scope.branchId,scope.organizationId);
+      if(!row)fail("FORBIDDEN","Resource is unavailable.");
+      return {stamp:hash([row.id,actor.principal,actor.epoch,row.policy,row.generation]),
+        position:Number(row.position),pending:!!row.pending};
+    }
+    const before=yield* binding();
+    if(prior && !before.pending && before.stamp===prior.stamp && before.position===prior.position)return prior;
     const args={scope,readPoint};
     let snapshot:unknown;
     switch(kind) {
@@ -65,11 +79,9 @@ export function resourceVersion(sql:SqlClient.SqlClient,caller:OfficeCaller,desc
       default: snapshot=yield* readSubject(caller,descriptor);
     }
     const validated=parseSobolResourcePayload({descriptor,kind,snapshot}).snapshot;
-    const [row]=yield* rows(`SELECT a.id,a.policy,b.generation FROM sobol_control_authority a
-      JOIN sobol_control_branches b ON b.branch=? AND b.org=? WHERE a.singleton=1`,scope.branchId,scope.organizationId);
-    if(!row)fail("FORBIDDEN","Resource is unavailable.");
+    const after=yield* binding();
     return {
-      stamp:hash([row.id,actor.principal,actor.epoch,row.policy,row.generation]),
+      stamp:after.stamp,position:after.position,
       // Pagination cursors and publication clock positions change even when
       // no fact visible through this particular descriptor has changed.
       version:hash([validated.data,"page" in validated?validated.page.hasMore:null]),
