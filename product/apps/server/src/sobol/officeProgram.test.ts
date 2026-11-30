@@ -641,3 +641,75 @@ test("generated fork budgets conserve holdings across allocations, retries and p
     t.diagnostic(JSON.stringify({seed,schedules:8,steps:256,counts}));
   }
 });
+test("a bound module keeper delegates from its own order with a narrowed escrow and current assignment",()=>{
+  const db=install();
+  try {
+    db.exec(`CREATE TABLE sobol_model_attempts(work_order_id TEXT,attempt_id TEXT PRIMARY KEY,state TEXT,generation INTEGER);
+      CREATE TABLE sobol_tool_reservations(work_order_id TEXT,invocation_id TEXT PRIMARY KEY,action_digest TEXT,generation INTEGER);
+      CREATE TABLE sobol_bindings(command_digest,generation,work_order_id,native_session_id,thread_id,provider_thread_id,run_id,attempt_id,provider_instance_id);
+      CREATE TABLE orchestration_v2_projection_threads(thread_id,active_provider_thread_id,archived_at,deleted_at);
+      CREATE TABLE orchestration_v2_projection_runs(run_id,thread_id,status,payload_json);
+      CREATE TABLE orchestration_v2_projection_run_attempts(run_id,attempt_id,thread_id,provider_thread_id,status);
+      CREATE TABLE orchestration_v2_projection_provider_threads(provider_thread_id,thread_id,status,owner_node_id,provider_session_id,payload_json);
+      INSERT INTO orchestration_v2_projection_threads VALUES('thread','pt',NULL,NULL);
+      INSERT INTO orchestration_v2_projection_runs VALUES('run','thread','running','{"activeAttemptId":"attempt"}');
+      INSERT INTO orchestration_v2_projection_run_attempts VALUES('run','attempt','thread','pt','running');
+      INSERT INTO orchestration_v2_projection_provider_threads VALUES('pt','thread','active',NULL,'ps','{"providerInstanceId":"engine","nativeThreadRef":{"strength":"strong","nativeId":"native"}}');`);
+    for(const statement of [...delegationSchema,...officeDelegationSchema])db.exec(statement);
+    const scope=call(db,owner,"organization.create",create()).resultRef.scope;
+    const cas=()=>{
+      const result=call(db,owner,"branches.list",live(scope));
+      const branch=result.data.items.find((item:{id:string})=>item.id===scope.branchId);
+      return {branchRevision:result.readPoint.branchRevision,activationGeneration:branch.activationGeneration,policyRevision:branch.policyRevision};
+    };
+    const structure=(args:object)=>call(db,owner,"structure.change",{scope,expected:cas(),requestId:randomUUID(),args}).resultRef.id;
+    const org=call(db,owner,"organization.get",live(scope)).data;
+    const root=org.entities.find((e:{parentId:string|null})=>e.parentId===null).id;
+    const module=(name:string)=>structure({action:"create_module",parentId:root,guardianId:org.advisorId,name});
+    const member=(parentId:string,name:string)=>structure({action:"create_matryoshka",parentId,name,definitionRef:{id:name,digest:"sha256:"+"1".repeat(64)}});
+    const product=module("Product"),research=module("Research"),keeper=member(product,"Keeper");
+    const builder=member(product,"Builder"),other=member(research,"Researcher");
+    structure({action:"assign_role",entityId:keeper,role:"guardian"});
+    const parent=call(db,owner,"workOrder.create",{...draft(scope,cas().branchRevision),args:{...draft(scope,0).args,assigneeId:keeper}}).resultRef.id;
+    const parentScope={...scope,rootId:parent},key=(id:string)=>Buffer.from(id.split(".").at(-1)!,"base64url").toString();
+    const criteriaRef=call(db,owner,"workOrders.list",live(scope)).data.items[0].criteriaRef;
+    const tx=<T>(p:Parameters<typeof runOrg<T>>[2])=>{
+      db.exec("BEGIN IMMEDIATE");try{const x=runOrg<T>(db,null,p);db.exec("COMMIT");return x;}catch(e){db.exec("ROLLBACK");throw e;}
+    };
+    const amount=(n:number)=>({money:{minorUnits:n,currency:"XTS"},tokens:n,wallTimeMs:null});
+    tx(openOfficeBudget("owner",{op:"control.fund",scope:parentScope,requestId:randomUUID(),expected:cas(),
+      authorizationRef:{id:"owner-budget",digest:"sha256:"+"e".repeat(64)},amount:amount(100),tariff:{inputTokenMinorUnits:1,outputTokenMinorUnits:1}}));
+    orgTransaction(db,{op:"resume",branch:scope.branchId,scope:"subtree",root:null,request:"owner-live",expected:cas().branchRevision});
+    const action="a".repeat(64);
+    tx(delegationProgram({op:"delegation.fund",branch:scope.branchId,request:"owner-native-root",expected:cas().branchRevision,order:key(parent),units:16,actions:[action]}));
+    tx(provisionDelegation("owner",{op:"control.delegationProfile",branchId:scope.branchId,requestId:randomUUID(),
+      expectedPolicyRevision:cas().policyRevision,parentWorkOrderId:parent,attemptUnits:12,actionClasses:{produce:[action]}}));
+    db.prepare("INSERT INTO sobol_bindings VALUES ('binding',1,?,'native','thread','pt','run','attempt','engine')").run(parent);
+    const selector={threadId:"thread",providerSessionId:"ps",providerInstanceId:"engine"};
+    const actor:OfficeCaller={channel:"mcp",...selector,nativeSessionId:"native",generation:1,workOrderId:parent};
+    const request=(assigneeId:string)=>({scope:parentScope,requestId:randomUUID(),expected:cas(),args:{
+      title:"Build tally",description:"Use the bounded producer tools",assigneeId,parentWorkOrderId:parent,criteriaRef,
+      bounds:{targetScope:{...scope,rootId:assigneeId},budget:amount(30),allowedActionClasses:["produce"]}}});
+    assert.throws(()=>call(db,actor,"workOrder.delegate",request(builder)),/Permission is unavailable/);
+    tx(provisionProgram("owner",{op:"control.grant",requestId:randomUUID(),scope:parentScope,expected:{policyRevision:cas().policyRevision},target:selector,permissions:["sobol:work:delegate"]}));
+    assert.equal(call(db,actor,"workOrder.delegate",request(builder)).error.code,"FORBIDDEN");
+    structure({action:"set_guardian",moduleRootId:product,guardianId:keeper});
+    assert.equal(call(db,actor,"workOrder.delegate",request(other)).error.code,"SCOPE_MISMATCH");
+    const req=request(builder),success=call(db,actor,"workOrder.delegate",req);
+    assert.equal(success.status,"succeeded",JSON.stringify(success));
+    assert.deepEqual(call(db,actor,"workOrder.delegate",req),success);
+    const child=success.resultRef.id;
+    const inspect=(id:string)=>runOrg(db,null,delegationProgram({op:"delegation.inspect",branch:scope.branchId,order:key(id)}));
+    assert.equal(inspect(parent).available,4);
+    assert.equal(inspect(child).units,12);
+    assert.equal(inspect(child).parentOrderId,parent);
+    assert.equal(inspect(child).admissible,true);
+    assert.equal(db.prepare("SELECT count(*) AS n FROM sobol_delegation_grants WHERE parent_order=?").get(parent)?.n,1);
+    const limit=(rootId:string)=>call(db,owner,"resources.get",live({...scope,rootId})).data.groups.reduce(
+      (sum:number,row:{limit:{money:{minorUnits:number}}})=>sum+row.limit.money.minorUnits,0);
+    assert.equal(limit(parent),70);
+    assert.equal(limit(child),30);
+    structure({action:"set_guardian",moduleRootId:product,guardianId:org.advisorId});
+    assert.equal(inspect(child).admissible,false);
+  } finally { db.close(); }
+});

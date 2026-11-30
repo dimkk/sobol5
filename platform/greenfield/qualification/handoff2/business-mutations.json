@@ -10,6 +10,15 @@
   },
   {
     "id": "MUT-02",
+    "source": "orgTime.ts",
+    "match": "  yield* append(g.branch, g.at + 1, \"put\", e.key, hash);",
+    "replacement": "  const [forkSource] = yield* sql(\"SELECT p.branch FROM sobol_org_branches b JOIN sobol_org_points p ON p.digest=b.base WHERE b.branch=?\", g.branch);\n  const target = forkSource ? String(forkSource.branch) : g.branch;\n  yield* append(target, (yield* head(target)) + 1, \"put\", e.key, hash);",
+    "testFile": "independent/mutation-controls.test.mjs",
+    "testName": "a forked write changes only the child journal and projection",
+    "assertion": "child write changed the source journal"
+  },
+  {
+    "id": "MUT-02/receipt",
     "source": "officeProgram.ts",
     "match": "resultRef:{kind:result!.kind,id:result!.id,scope:target,",
     "replacement": "resultRef:{kind:result!.kind,id:result!.id,scope:op===\"branch.fork\"&&scope?scope:target,",
@@ -54,6 +63,15 @@
     "assertion": "prior branch revision is rejected"
   },
   {
+    "id": "MUT-06",
+    "source": "officeAuthority.ts",
+    "match": "WHERE principal=? AND branch=? AND epoch=? AND permission=?",
+    "replacement": "WHERE principal=? AND branch=? AND epoch<=? AND permission=?",
+    "testFile": "independent/mutation-controls.test.mjs",
+    "testName": "a new binding cannot use an earlier grant",
+    "assertion": "grant from prior epoch conferred authority"
+  },
+  {
     "id": "MUT-07",
     "source": "officeBudget.ts",
     "match": "a.reserved=calc(a.reserved,hold,1);",
@@ -63,7 +81,43 @@
     "assertion": "physical attempt reserves the exact amount"
   },
   {
+    "id": "MUT-08",
+    "source": "orgTime.ts",
+    "match": "    if (op === \"compare\") {",
+    "replacement": "    if (op === \"replay\") {\n      for (const entity of g.nodes.values()) {\n        if (entity.kind === \"effect\" && entity.text) {\n          const observed = JSON.parse(entity.text);\n          if (observed.format === \"sobol.native-tool-effect.v1\") yield* sql(\"SELECT qualification_effect_sink(?)\", observed.operationId);\n        }\n      }\n    }\n    if (op === \"compare\") {",
+    "testFile": "independent/mutation-controls.test.mjs",
+    "testName": "historical replay leaves the external witness unchanged",
+    "assertion": "replay delivered an already recorded external operation"
+  },
+  {
+    "id": "MUT-09",
+    "source": "orgTime.ts",
+    "match": "  if (fenced(g, key))\n    return { tracked: true, allowed: false, branch, key, reason: \"paused\" };",
+    "replacement": "  if ([...g.fences.values()].some(fence => fence.root === key))\n    return { tracked: true, allowed: false, branch, key, reason: \"paused\" };",
+    "testFile": "independent/mutation-controls.test.mjs",
+    "testName": "a new admission sees the ancestor pause after an allowed attempt",
+    "assertion": "final native admission admitted a paused descendant"
+  },
+  {
+    "id": "MUT-10",
+    "source": "officeReviewerIdentity.ts",
+    "match": "contains(g,p.key,r.key)||contains(g,r.key,p.key)",
+    "replacement": "contains(g,producer.key,r.key)||contains(g,r.key,p.key)",
+    "testFile": "independent/mutation-controls.test.mjs",
+    "testName": "a signed reviewer cannot accept work from its producing ancestor",
+    "assertion": "signed reviewer from producing lineage accepted"
+  },
+  {
     "id": "MUT-11",
+    "source": "officeStream.ts",
+    "match": "events:page.data.events,deliveredThroughCommitSeq:next,cursor:state.cursor",
+    "replacement": "events:page.data.events.slice(1),deliveredThroughCommitSeq:next,cursor:state.cursor",
+    "testFile": "independent/mutation-controls.test.mjs",
+    "testName": "Office publishes the same committed group available through the native facade",
+    "assertion": "Office cursor passed a missing canonical commit"
+  },
+  {
+    "id": "MUT-11/receipt",
     "source": "officeProgram.ts",
     "match": "...base,commitSeq:seq,branchRevision:rev,status:",
     "replacement": "...base,commitSeq:op===\"checkpoint.create\"?rev:seq,branchRevision:rev,status:",

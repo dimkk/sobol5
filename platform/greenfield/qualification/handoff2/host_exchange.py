@@ -93,8 +93,7 @@ def canonical(value):
     return json.dumps(value,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode()
 
 
-def attest_effect(work):
-    wait_local(work,"evidence-request")
+def verify_producer(work):
     record=json.loads((work/"handoff/manifest.json").read_bytes())
     pins=json.loads((work/"exchange/in/source.json").read_bytes())
     raw_manifest=(work/"handoff/manifest.json").read_bytes()
@@ -103,6 +102,12 @@ def attest_effect(work):
         raise ValueError("independent donor channel changed before witness signing")
     subprocess.run(["openssl","pkeyutl","-verify","-pubin","-inkey",work/"handoff/signer.pem","-rawin",
                     "-in",work/"handoff/manifest.json","-sigfile",work/"handoff/signature.bin"],check=True,stdout=subprocess.DEVNULL)
+    return record,pins
+
+
+def attest_effect(work):
+    wait_local(work,"evidence-request")
+    record,pins=verify_producer(work)
     body=json.loads((work/"exchange/out/evidence-request.json").read_bytes())
     target=json.loads((work/"exchange/out/target.json").read_bytes())["target"]
     source=record["externalEffect"]
@@ -130,10 +135,52 @@ def attest_effect(work):
     os.replace(tmp,inbox/"effect-attestation.json")
 
 
-def sign_native_reviews(work):
+def regrade_received(work):
+    from tally_grading import grade
+    wait_local(work,"regrade")
+    record,_=verify_producer(work)
+    archive=record["independentlyAccepted"]
+    request=json.loads((work/"exchange/out/regrade.json").read_bytes())
+    binding=request["reattest"]
+    target=record["nativeCutover"]["target"]
+    if (not re.fullmatch(r"[A-Za-z0-9._:/-]{1,192}",str(binding["receiverBranch"]))
+            or binding!={"format":"sobol.office.managed-reattest.v1","checkpoint":archive["nativeDigest"],
+              "sourceReceiptDigest":archive["proofRef"]["digest"],"sourceSigner":"verifier:"+archive["nativeVerifierSha256"],
+              "sourceDecisionOrigin":archive["sourceDecisionOrigin"],"receiverBranch":binding["receiverBranch"],
+              "manifestDigest":"sha256:"+record["bundleSha256"]}
+            or target!=json.loads((work/"exchange/out/target.json").read_bytes())["target"]):
+        raise AssertionError("independent receiver could not reproduce native donor identity and retained cut")
+    raw=base64.b64decode(request["artifactBase64"],validate=True)
+    if hashlib.sha256(raw).hexdigest()!=archive["binding"]["artifact"]:
+        raise ValueError("cold receiver supplied a different product")
+    source=work/"reviewer/recovered.mjs"
+    source.write_bytes(raw)
+    here=work/"independent"
+    actual,_=grade(source,here/"shared-canvas.mjs",work/"reviewer/recovered-grading",Path(shutil.which("node")),
+                   here/"driver",Path(shutil.which("google-chrome") or shutil.which("chromium")),"raw-source")
+    if actual["decision"]!="accepted":
+        raise AssertionError("new receiving browser grade did not independently accept the frozen donor bytes")
+    body={"format":"sobol.verdict.v1","decision":"accepted","binding":archive["binding"],
+          "evidence":{"reattest":binding,"observations":actual["evidence"]}}
+    signed_path=work/"reviewer/recovered-body.json"
+    signed_path.write_bytes(canonical(body))
+    signer=work/"reviewer/b.pem"
+    signature=subprocess.check_output(["openssl","pkeyutl","-sign","-rawin","-inkey",signer,"-in",signed_path])
+    public=subprocess.check_output(["openssl","pkey","-in",signer,"-pubout","-outform","DER"])
+    answer={"receipt":{"body":body,"signature":base64.b64encode(signature).decode()},"verifierSha256":hashlib.sha256(public).hexdigest()}
+    (work/"reviewer/recovered-verdict.json").write_bytes(canonical(answer))
+    inbox=work/"exchange/in"
+    tmp=inbox/"regraded.partial"
+    with tmp.open("xb") as fp:
+        fp.write(canonical(answer))
+    tmp.chmod(0o444)
+    os.replace(tmp,inbox/"regraded.json")
+
+
+def sign_native_reviews(work, decisions):
     from tally_grading import grade, sign
     here = work/"independent"
-    for slot,decision in (("a","repair"),("b","accepted")):
+    for slot,decision in zip(("a","b"), decisions, strict=True):
         phase="grade-"+slot
         wait_local(work,phase)
         raw=(work/"exchange/out"/(phase+".json")).read_bytes()
@@ -162,16 +209,18 @@ def sign_native_reviews(work):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("op", choices=["wait", "pack", "receive", "attest","grade"])
-    parser.add_argument("phase", choices=[*FILES, "end", "effect","reviews"])
+    parser.add_argument("op", choices=["wait", "pack", "receive", "attest","grade","regrade"])
+    parser.add_argument("phase", choices=[*FILES, "end", "effect","reviews","experiment","recovered"])
     args = parser.parse_args()
     work = Path(os.environ["CUTOVER_WORK"])
     if args.op == "wait":
         wait_local(work, args.phase)
     elif args.op == "pack" and args.phase == "portable":
         publish_donor(work)
-    elif args.op == "grade" and args.phase == "reviews":
-        sign_native_reviews(work)
+    elif args.op == "regrade" and args.phase == "recovered":
+        regrade_received(work)
+    elif args.op == "grade" and args.phase in {"reviews", "experiment"}:
+        sign_native_reviews(work, ("repair","accepted") if args.phase == "reviews" else ("accepted","accepted"))
     elif args.op == "attest" and args.phase == "effect":
         attest_effect(work)
     elif args.op == "receive" and args.phase in FILES:
