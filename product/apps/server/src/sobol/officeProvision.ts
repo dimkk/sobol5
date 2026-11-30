@@ -47,7 +47,7 @@ export function* provisionProgram(sessionId:string,cmd:unknown):Program<unknown>
   }
   const [a]=yield* rows("SELECT policy FROM sobol_control_authority WHERE singleton=1");
   if(!a||cmd.expected.policyRevision!==a.policy)fail("POLICY_CHANGED","Grant policy changed.");
-  const recipient=yield* identify(target);
+  const recipient=yield* identify(target,true);
   if(recipient.owner)fail("FORBIDDEN","Installation owner scope cannot be delegated this way.");
   const root=keyOf(g,scope.rootId);
   if(recipient.workOrder&&!contains(g,keyOf(g,recipient.workOrder),root))

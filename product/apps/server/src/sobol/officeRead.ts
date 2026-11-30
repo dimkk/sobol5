@@ -129,21 +129,37 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
       allowedModelIds:[],nativeFork:"unavailable",serverEpoch:epoch,bindingEpoch:actor.epoch,grantEpoch:policy,policyRevision:policy,responseBudgetBytes:65536});
   }
   if(op==="events.read"){
-    const commits=yield* rows(projection+" AND s.seq>? AND s.seq<=? ORDER BY s.seq",scope.branchId,Number(args.afterCommitSeq??0),cut);
-    const events=commits.filter(r=>(root===null||visible.has(String(r.subject))||r.principal==="native-writer")&&
-      (args.subjectId===undefined||(r.subject&&args.subjectId===instanceId(g.namespace,String(r.subject))))&&
-      (!Array.isArray(args.types)||args.types.includes(r.event_type))&&(actor.owner||r.principal===actor.principal||r.principal==="native-writer"))
-      .map(r=>{
-        const receipt=r.receipt?JSON.parse(String(r.receipt)):null;
-        const legacy=r.operation==="legacy.observe";
-        return {id:r.operation_id,commitSeq:Number(r.seq),branchId:scope.branchId,branchRevision:Number(r.rev),
+    // Page positions are fully consumed commits, not offsets into an array
+    // rebuilt from an ever-growing journal. One projection per (seq,branch).
+    const after=Math.max(Number(args.afterCommitSeq??0),cursor?.index??0);
+    if(after>cut)fail("READ_POINT_MISMATCH","Event cursor is newer than the requested cut.");
+    const batch=yield* rows(projection+" AND s.seq>? AND s.seq<=? ORDER BY s.seq LIMIT 501",scope.branchId,after,cut);
+    const limit=req.page?.limit??50,events=[];
+    let through=after,encodedBytes=0,hasMore=false;
+    for(const r of batch){
+      if(events.length>=limit || (Number(r.seq)===Number(batch[500]?.seq))) {hasMore=true;break;}
+      const native=r.principal==="native-writer";
+      if((root===null||visible.has(String(r.subject))||native) &&
+          (args.subjectId===undefined||(r.subject&&args.subjectId===instanceId(g.namespace,String(r.subject)))) &&
+          (!Array.isArray(args.types)||args.types.includes(r.event_type)) && (actor.owner||r.principal===actor.principal||native)){
+        const receipt=r.receipt?JSON.parse(String(r.receipt)):null,legacy=r.operation==="legacy.observe";
+        const event={id:r.operation_id,commitSeq:Number(r.seq),branchId:scope.branchId,branchRevision:Number(r.rev),
           transactionId:r.operation_id,transactionIndex:0,transactionCount:1,type:r.event_type,
           subjectId:r.subject?instanceId(g.namespace,String(r.subject)):null,recordedAt:legacy?null:r.recorded,sourceOccurredAt:null,
-          causationRequestId:receipt?r.request:null,observation:receipt?"domain":legacy?"legacy_import":"native",changedRefs:receipt?.resultRef?[receipt.resultRef]:[],payloadRef:null,
-          audit:receipt?.audit??{actorRef:null,channel:legacy?"legacy_unknown":"native",causationRequestId:null,operation:null,expected:null,actual:null,recordedAt:legacy?null:r.recorded}};
-      });
-    const p=paginate(events);
-    return {...reply({events:p.items,headCommitSeq:cut,deliveredThroughCommitSeq:p.page.hasMore?p.items.at(-1)!.commitSeq:cut}),page:p.page};
+          causationRequestId:receipt?r.request:null,observation:receipt?"domain":legacy?"legacy_import":"native",
+          changedRefs:receipt?.resultRef?[receipt.resultRef]:[],payloadRef:null,
+          audit:receipt?.audit??{actorRef:null,channel:legacy?"legacy_unknown":"native",causationRequestId:null,
+            operation:null,expected:null,actual:null,recordedAt:legacy?null:r.recorded}};
+        const bytes=Buffer.byteLength(JSON.stringify(event));
+        if(bytes>28000)fail("RESNAPSHOT_REQUIRED","One atomic group exceeds the frame budget.");
+        if(encodedBytes+bytes>28000){hasMore=true;break;}
+        encodedBytes+=bytes;events.push(event);
+      }
+      through=Number(r.seq);
+    }
+    if(!hasMore)through=cut;
+    return {...reply({events,headCommitSeq:cut,deliveredThroughCommitSeq:through}),
+      page:{returned:events.length,hasMore,nextCursor:hasMore?encode(ctx,through,cut):null}};
   }
   return fail("UNSUPPORTED_CAPABILITY","No qualified handler for this operation.");
 }
