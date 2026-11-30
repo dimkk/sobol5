@@ -18,3 +18,16 @@ All three independent clean installations reached installed.py and failed closed
 Each ZIP includes the exact counterexample receipt, public OCI observations, supervisor.log and reviewer-control.log. The DBus/Chrome messages are incidental; the retained Python traceback identifies the guard that stopped all three surfaces.
 
 This is recovery evidence, not release acceptance.
+
+## First installed functional counterexample after receiver fixes
+
+The second exact-subject reuse run was:
+https://github.com/dimkk/sobol5/actions/runs/46525046028
+
+After restoring the receiver runtime directory to mode 0700, all three clean installations passed bootstrap, clean-state checks, independent provider registration, asset import, organization/topology/delegation setup, immutable input, admission and the S10 native binding. The same canonical T3 work then failed before terminal settlement on every surface; E2E-01 therefore remains incomplete.
+
+- API artifact 15429078381: 28394 B, Actions ZIP SHA-256 8db29899e7a95a9d477023c872b5e2a2bff1bce9d03322b4fab4398ed692a06f; failed before the S10 binding receipt was appended.
+- MCP artifact 15429741036: 28673 B, Actions ZIP SHA-256 3ff4c255c83a6ec4aa3872facd4c2c368547ac5ab37a281ff84f46c1032722dd; S10 recorded running/running, then the native run failed.
+- Office artifact 15428438052: 31164 B, Actions ZIP SHA-256 1f075bd337a33b601d3e1b6cbd38735f24158f20f14c12d5757cdccb183132ef; S10 recorded running/running, then the native run failed.
+
+The exact ZIPs below contain the original receipts and retained logs. A bounded diagnostic rerun is tracked separately; these bytes remain the unmodified counterexamples.
