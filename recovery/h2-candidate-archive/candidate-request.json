@@ -1,5 +1,30 @@
 {
   "source": "5737e9ddd0a807805f3f10b715b422e6693dfc0d",
   "run": 46466780985,
-  "artifacts": []
+  "artifacts": [
+    {
+      "id": 15403656525,
+      "run": 46466780985,
+      "sha": "5737e9ddd0a807805f3f10b715b422e6693dfc0d",
+      "name": "engineering-worker-oci-linux-x64",
+      "zip": "715da8dd19ee00ec5975946ba2d2c741d17dfe2d4a2ade14745a06cf0ae8999a",
+      "bytes": 462953153
+    },
+    {
+      "id": 15403232371,
+      "run": 46466780985,
+      "sha": "5737e9ddd0a807805f3f10b715b422e6693dfc0d",
+      "name": "offline-worker-image",
+      "zip": "1a9828a042429e1632a3790754c787708f0299093494e5e042ba58aa7e5b161f",
+      "bytes": 442
+    },
+    {
+      "id": 15402434429,
+      "run": 46466780985,
+      "sha": "5737e9ddd0a807805f3f10b715b422e6693dfc0d",
+      "name": "business-source-mutations",
+      "zip": "09bc20acf9c5fc782db45d8e8269262a8238016c9b7a55607cfc00950ce68413",
+      "bytes": 7315
+    }
+  ]
 }
