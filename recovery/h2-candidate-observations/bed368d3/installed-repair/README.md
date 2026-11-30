@@ -31,3 +31,20 @@ After restoring the receiver runtime directory to mode 0700, all three clean ins
 - Office artifact 15428438052: 31164 B, Actions ZIP SHA-256 1f075bd337a33b601d3e1b6cbd38735f24158f20f14c12d5757cdccb183132ef; S10 recorded running/running, then the native run failed.
 
 The exact ZIPs below contain the original receipts and retained logs. A bounded diagnostic rerun is tracked separately; these bytes remain the unmodified counterexamples.
+
+## Bounded native failure diagnostic
+
+After making provider-registry convergence and MCP reinitialization deterministic, exact-subject reuse run 46528659990 reproduced the same native failure on API, MCP and Office.
+
+Each surface admitted and bound the funded S10 work, sent exactly three accepted physical requests to `release-witness-provider`, then failed with the identical bounded failure object:
+
+- class: `provider_error`
+- code: `unknown`
+- message: `Native plan admission refused`
+- failure SHA-256: `153c48a4141df9a4018a2c3cea71a08b155241385b222f193ed3aef162d7c839`
+
+No `installed-wire-reservation` was recorded, proving the verifier's route callback was not reached although the physical receiver accepted the POSTs. The verifier had searched for a JSON object beginning with `plan`, while the stock runtime supplies the official `[Sobol managed work plan] ` capsule. Commit abe532a1 changes only the independent capsule parser.
+
+- API artifact 15430429085: 28840 B, SHA-256 `4be5e2b2e57086cee1c5da5fdafadcb930e2982c9c9d2f874f227cb37df5d9c2`
+- MCP artifact 15430653779: 28961 B, SHA-256 `c123ed379d8ac00bdc588284503e15ccd76c6062f03fbd00858d70dfdc174513`
+- Office artifact 15431225488: 31431 B, SHA-256 `c7a5dcdc712bbc33b0e87694162f0eb0dce05121d7c22381c5dacd5a3f92c028`
