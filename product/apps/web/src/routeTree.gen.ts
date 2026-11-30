@@ -9,7 +9,6 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
-import { Route as OfficeOptionalOrganizationIdRouteImport } from './routes/office.{-$organizationId}'
 import { Route as WelcomeRouteImport } from './routes/welcome'
 import { Route as PairRouteImport } from './routes/pair'
 import { Route as GuestRouteImport } from './routes/guest'
@@ -19,6 +18,7 @@ import { Route as ApproveAgentRouteImport } from './routes/approve-agent'
 import { Route as ChatRouteImport } from './routes/_chat'
 import { Route as ChatIndexRouteImport } from './routes/_chat.index'
 import { Route as ProjectsProjectKeyRouteImport } from './routes/projects.$projectKey'
+import { Route as OfficeChar123OrganizationIdChar125RouteImport } from './routes/office.{-$organizationId}'
 import { Route as ChatWorkflowsRouteImport } from './routes/_chat.workflows'
 import { Route as ChatUsageRouteImport } from './routes/_chat.usage'
 import { Route as ChatSettingsRouteImport } from './routes/_chat.settings'
@@ -57,11 +57,6 @@ import { Route as ChatDraftDraftIdRouteImport } from './routes/_chat.draft.$draf
 import { Route as ChatEnvironmentIdThreadIdRouteImport } from './routes/_chat.$environmentId.$threadId'
 import { Route as ChatLinkedViaEnvironmentIdLinkedEnvironmentIdLinkedThreadIdRouteImport } from './routes/_chat.linked.$viaEnvironmentId.$linkedEnvironmentId.$linkedThreadId'
 
-const OfficeOptionalOrganizationIdRoute = OfficeOptionalOrganizationIdRouteImport.update({
-  id: '/office/{-$organizationId}',
-  path: '/office/{-$organizationId}',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const WelcomeRoute = WelcomeRouteImport.update({
   id: '/welcome',
   path: '/welcome',
@@ -106,6 +101,12 @@ const ProjectsProjectKeyRoute = ProjectsProjectKeyRouteImport.update({
   path: '/projects/$projectKey',
   getParentRoute: () => rootRouteImport,
 } as any)
+const OfficeChar123OrganizationIdChar125Route =
+  OfficeChar123OrganizationIdChar125RouteImport.update({
+    id: '/office/{-$organizationId}',
+    path: '/office/{-$organizationId}',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ChatWorkflowsRoute = ChatWorkflowsRouteImport.update({
   id: '/workflows',
   path: '/workflows',
@@ -308,7 +309,6 @@ export interface FileRoutesByFullPath {
   '/connect-agent': typeof ConnectAgentRoute
   '/guest': typeof GuestRoute
   '/pair': typeof PairRoute
-  '/office/{-$organizationId}': typeof OfficeOptionalOrganizationIdRoute
   '/welcome': typeof WelcomeRoute
   '/issues': typeof ChatIssuesRoute
   '/new': typeof ChatNewRoute
@@ -316,6 +316,7 @@ export interface FileRoutesByFullPath {
   '/settings': typeof ChatSettingsRouteWithChildren
   '/usage': typeof ChatUsageRoute
   '/workflows': typeof ChatWorkflowsRoute
+  '/office/{-$organizationId}': typeof OfficeChar123OrganizationIdChar125Route
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
   '/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
   '/draft/$draftId': typeof ChatDraftDraftIdRoute
@@ -355,7 +356,6 @@ export interface FileRoutesByTo {
   '/connect-agent': typeof ConnectAgentRoute
   '/guest': typeof GuestRoute
   '/pair': typeof PairRoute
-  '/office/{-$organizationId}': typeof OfficeOptionalOrganizationIdRoute
   '/welcome': typeof WelcomeRoute
   '/issues': typeof ChatIssuesRoute
   '/new': typeof ChatNewRoute
@@ -363,6 +363,7 @@ export interface FileRoutesByTo {
   '/settings': typeof ChatSettingsRouteWithChildren
   '/usage': typeof ChatUsageRoute
   '/workflows': typeof ChatWorkflowsRoute
+  '/office/{-$organizationId}': typeof OfficeChar123OrganizationIdChar125Route
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
   '/': typeof ChatIndexRoute
   '/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
@@ -405,7 +406,6 @@ export interface FileRoutesById {
   '/connect-agent': typeof ConnectAgentRoute
   '/guest': typeof GuestRoute
   '/pair': typeof PairRoute
-  '/office/{-$organizationId}': typeof OfficeOptionalOrganizationIdRoute
   '/welcome': typeof WelcomeRoute
   '/_chat/issues': typeof ChatIssuesRoute
   '/_chat/new': typeof ChatNewRoute
@@ -413,6 +413,7 @@ export interface FileRoutesById {
   '/_chat/settings': typeof ChatSettingsRouteWithChildren
   '/_chat/usage': typeof ChatUsageRoute
   '/_chat/workflows': typeof ChatWorkflowsRoute
+  '/office/{-$organizationId}': typeof OfficeChar123OrganizationIdChar125Route
   '/projects/$projectKey': typeof ProjectsProjectKeyRoute
   '/_chat/': typeof ChatIndexRoute
   '/_chat/$environmentId/$threadId': typeof ChatEnvironmentIdThreadIdRoute
@@ -456,7 +457,6 @@ export interface FileRouteTypes {
     | '/connect-agent'
     | '/guest'
     | '/pair'
-    | '/office/{-$organizationId}'
     | '/welcome'
     | '/issues'
     | '/new'
@@ -464,6 +464,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/usage'
     | '/workflows'
+    | '/office/{-$organizationId}'
     | '/projects/$projectKey'
     | '/$environmentId/$threadId'
     | '/draft/$draftId'
@@ -503,7 +504,6 @@ export interface FileRouteTypes {
     | '/connect-agent'
     | '/guest'
     | '/pair'
-    | '/office/{-$organizationId}'
     | '/welcome'
     | '/issues'
     | '/new'
@@ -511,6 +511,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/usage'
     | '/workflows'
+    | '/office/{-$organizationId}'
     | '/projects/$projectKey'
     | '/'
     | '/$environmentId/$threadId'
@@ -552,7 +553,6 @@ export interface FileRouteTypes {
     | '/connect-agent'
     | '/guest'
     | '/pair'
-    | '/office/{-$organizationId}'
     | '/welcome'
     | '/_chat/issues'
     | '/_chat/new'
@@ -560,6 +560,7 @@ export interface FileRouteTypes {
     | '/_chat/settings'
     | '/_chat/usage'
     | '/_chat/workflows'
+    | '/office/{-$organizationId}'
     | '/projects/$projectKey'
     | '/_chat/'
     | '/_chat/$environmentId/$threadId'
@@ -602,21 +603,14 @@ export interface RootRouteChildren {
   ConnectAgentRoute: typeof ConnectAgentRoute
   GuestRoute: typeof GuestRoute
   PairRoute: typeof PairRoute
-  OfficeOptionalOrganizationIdRoute: typeof OfficeOptionalOrganizationIdRoute
   WelcomeRoute: typeof WelcomeRoute
+  OfficeChar123OrganizationIdChar125Route: typeof OfficeChar123OrganizationIdChar125Route
   ProjectsProjectKeyRoute: typeof ProjectsProjectKeyRoute
   ThreadsEnvironmentIdThreadIdRoute: typeof ThreadsEnvironmentIdThreadIdRoute
 }
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
-    '/office/{-$organizationId}': {
-      id: '/office/{-$organizationId}'
-      path: '/office/{-$organizationId}'
-      fullPath: '/office/{-$organizationId}'
-      preLoaderRoute: typeof OfficeOptionalOrganizationIdRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/welcome': {
       id: '/welcome'
       path: '/welcome'
@@ -678,6 +672,13 @@ declare module '@tanstack/react-router' {
       path: '/projects/$projectKey'
       fullPath: '/projects/$projectKey'
       preLoaderRoute: typeof ProjectsProjectKeyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/office/{-$organizationId}': {
+      id: '/office/{-$organizationId}'
+      path: '/office/{-$organizationId}'
+      fullPath: '/office/{-$organizationId}'
+      preLoaderRoute: typeof OfficeChar123OrganizationIdChar125RouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_chat/workflows': {
@@ -1042,8 +1043,9 @@ const rootRouteChildren: RootRouteChildren = {
   ConnectAgentRoute: ConnectAgentRoute,
   GuestRoute: GuestRoute,
   PairRoute: PairRoute,
-  OfficeOptionalOrganizationIdRoute: OfficeOptionalOrganizationIdRoute,
   WelcomeRoute: WelcomeRoute,
+  OfficeChar123OrganizationIdChar125Route:
+    OfficeChar123OrganizationIdChar125Route,
   ProjectsProjectKeyRoute: ProjectsProjectKeyRoute,
   ThreadsEnvironmentIdThreadIdRoute: ThreadsEnvironmentIdThreadIdRoute,
 }
