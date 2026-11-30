@@ -125,6 +125,7 @@ def review(frozen, expected_subject, expected_manifest, catalog_path, receipt, d
     mandates = {"graph": {"PROP-01", "PROP-02", "PROP-03", "PROP-04"}, "delivery": {"LIFE-06"},
                 "contract": {"CON-01"},
                 "lifecycle": {"LIFE-02", "LIFE-03", "LIFE-04"},
+                "mcp-browser":{"MC-16","MC-17"}, "mcp-branches":{"MC-09","MC-10"},
                 "mcp": {"MC-01", "MC-04", "MC-05", "MC-25", "MC-28"}}
     for family, directory, review_sha, trust_sha in packages:
         require(family in mandates, "unassigned reviewer scope")
