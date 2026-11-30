@@ -1,3 +1,4 @@
+import {officeToolEventSchema} from "./officeToolEventSchema.ts";
 import {nativeToolAdmission} from "./officeNativeTool.ts";
 import {parseInstallationAssets,installationAssetOwner,retainInstallationAssets} from "./officeInstallationAssets.ts";
 import assert from "node:assert/strict";
@@ -690,7 +691,9 @@ test("generated fork budgets conserve holdings across allocations, retries and p
   }
 });
 test("a bound module keeper delegates from its own order with a narrowed escrow and current assignment",()=>{
-  const db=install();
+  const directory=mkdtempSync(join(tmpdir(),"sobol-tool-persistence-"));
+  const path=join(directory,"native.sqlite");
+  let db=install(path);
   try {
     db.exec(`CREATE TABLE sobol_model_attempts(work_order_id TEXT,attempt_id TEXT PRIMARY KEY,state TEXT,generation INTEGER);
       CREATE TABLE sobol_tool_reservations(work_order_id TEXT,invocation_id TEXT PRIMARY KEY,action_digest TEXT,generation INTEGER);
@@ -866,6 +869,32 @@ test("a bound module keeper delegates from its own order with a narrowed escrow 
     assert.equal(tool("cat app.mjs","real-call","office.tool.reserve").phase,"reserved");
     assert.deepEqual(tool("cat app.mjs","real-call","office.tool.reserve"),{allowed:false});
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM orchestration_events WHERE aggregate_kind='sobol-managed-tool'").get()?.n,2);
+    // Both historical native receipts predate migration 157.
+    for(const statement of officeToolEventSchema)db.exec(statement);
+    db.close();db=new DatabaseSync(path);db.exec("PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=OFF");
+    const saved=db.prepare("SELECT * FROM orchestration_events WHERE aggregate_kind='sobol-managed-tool' ORDER BY sequence").all();
+    assert.equal(saved.length,2);
+    const normal=db.prepare(`INSERT INTO orchestration_events(
+      event_id,aggregate_kind,stream_id,stream_version,event_type,occurred_at,actor_kind,payload_json,metadata_json
+      ) VALUES('other','thread','normal',1,'updated','now','server','{}','{}')`).run().lastInsertRowid;
+    for(const ev of saved){
+      assert.throws(()=>db.prepare("DELETE FROM orchestration_events WHERE sequence=?").run(ev.sequence),/immutable managed tool receipt/);
+      assert.throws(()=>db.prepare("UPDATE orchestration_events SET payload_json='{}' WHERE event_id=?").run(ev.event_id),/immutable managed tool receipt/);
+      for(const [seq,id,kind,ver] of [[ev.sequence,"new","thread",2],[null,ev.event_id,"thread",2],[null,"new","sobol-managed-tool",ev.stream_version]] as const){
+        assert.throws(()=>db.prepare(`INSERT OR REPLACE INTO orchestration_events
+          (sequence,event_id,aggregate_kind,stream_id,stream_version,event_type,occurred_at,actor_kind,payload_json,metadata_json)
+          VALUES(?,?,?,?,?,'replace','now','server','{}','{}')`).run(seq,id,kind,ev.stream_id,ver),/immutable managed tool receipt/);
+      }
+      assert.throws(()=>db.prepare("UPDATE OR REPLACE orchestration_events SET event_id=? WHERE sequence=?").run(ev.event_id,normal),/immutable managed tool receipt/);
+    }
+    assert.equal(db.prepare("UPDATE orchestration_events SET payload_json='{}' WHERE sequence=?").run(normal).changes,1);
+    assert.equal(db.prepare("DELETE FROM orchestration_events WHERE sequence=?").run(normal).changes,1);
+    assert.deepEqual(db.prepare("SELECT * FROM orchestration_events WHERE aggregate_kind='sobol-managed-tool' ORDER BY sequence").all(),saved);
+    assert.deepEqual(tool("cat app.mjs","real-call","office.tool.reserve"),{allowed:false});
+    assert.deepEqual(tool("echo forbidden","refused-call"),deny);
+    assert.equal(tool("cat app.mjs","new-call","office.tool.reserve").phase,"reserved");
+    assert.equal(tool("echo forbidden","new-refusal").error,"tool_forbidden");
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM orchestration_events WHERE aggregate_kind='sobol-managed-tool'").get()?.n,4);
     assert.equal(tool("cat app.mjs","later-revoked").phase,"checked");
     guardian(org.advisorId);
     assert.throws(()=>tool("cat app.mjs","later-revoked","office.tool.reserve"),/Stale managed producer/);
@@ -919,7 +948,7 @@ test("a bound module keeper delegates from its own order with a narrowed escrow 
       rmSync(dir,{recursive:true,force:true});
     }
 
-  } finally { db.close(); }
+  } finally { db.close(); rmSync(directory,{recursive:true,force:true}); }
 });
 
 test("MC-28 owner bootstrap permit is for one registered writable client and one canonical intent",()=>{
