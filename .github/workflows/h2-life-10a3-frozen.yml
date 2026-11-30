@@ -1,0 +1,16 @@
+name: Independently qualify frozen 10a3 H2 lifecycle
+on:
+  push:
+    branches: [qualification/h2-life-10a3-frozen]
+    paths: ['.github/workflows/h2-life-10a3-frozen.yml','.github/workflows/h2-installed-lifecycle.yml']
+permissions: {}
+jobs:
+  review:
+    permissions: {contents: read, actions: read}
+    uses: ./.github/workflows/h2-installed-lifecycle.yml
+    with:
+      source: 10a3b9b3f0e401ea8000680b245389da206618ef
+      subject: 40fdb9d4dcdaf1305f21febebad3fec9226ee6e3b301e9088d59ad9c0d531156
+      manifest: fd342c1d2c5be4abd82cb0b515fd97972eea1337f930fdd72d4ec79eb4c889ca
+      runtime_sha: 59f7729ca8b8d253837a217fcc601dbba001f1181939d9d6ee886310740c8015
+      generation: 9eb3ce1cdbed4725cbde268484427e62b0e320f823360169cb0d08aa4eda95b5
