@@ -77,11 +77,16 @@ try {
     if (scope) {
       url.searchParams.set("branch",scope.branchId);
       if (scope.rootId) url.searchParams.set("root",scope.rootId);
-      if (scope.extent==="self") url.searchParams.set("extent","self");
       url.searchParams.set("view",view);
     }
     if (cut!==undefined) url.searchParams.set("cut",String(cut));
     await page.goto(url.href);
+    if (scope?.extent==="self") {
+      const extent=page.getByLabel("Охват области",{exact:true});
+      await extent.selectOption("self");
+      await page.waitForURL(location=>location.searchParams.get("extent")==="self");
+      assert.equal(await extent.inputValue(),"self");
+    }
   }
   async function stage(container=page) {
     phase="stage-"+operation;
