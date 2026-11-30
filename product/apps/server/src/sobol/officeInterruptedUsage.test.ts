@@ -91,6 +91,10 @@ const counterexamples:Record<string,(db:DatabaseSync)=>void>={
   "unknown aggregate format":db=>db.exec(`UPDATE orchestration_v2_projection_provider_turns SET payload_json='{"turnTokenUsage":{"state":"missing"}}'`),
   "live run":db=>db.exec("UPDATE orchestration_v2_projection_runs SET status='running'"),
   "live run attempt":db=>db.exec("UPDATE orchestration_v2_projection_run_attempts SET status='running'"),
+  "missing historical run projections":db=>db.exec("DROP TABLE orchestration_v2_projection_runs"),
+  "missing historical attempts":db=>db.exec("DROP TABLE orchestration_v2_projection_run_attempts"),
+  "missing historical provider turns":db=>db.exec("DROP TABLE orchestration_v2_projection_provider_turns"),
+  "ordinary settlement without provider turns":db=>db.exec("UPDATE orchestration_v2_projection_runs SET status='running'; DROP TABLE orchestration_v2_projection_provider_turns"),
   "legacy schema":db=>db.exec("DROP TABLE sobol_control_charge_evidence"),
 };
 for (const [name,change] of Object.entries(counterexamples)) it("preserves hold for "+name,()=>{
