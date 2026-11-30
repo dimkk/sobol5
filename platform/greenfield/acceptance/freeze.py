@@ -40,37 +40,39 @@ def collect(root):
         if depth > MAX_DEPTH:
             raise ValueError("snapshot depth limit")
         before = metadata(os.fstat(fd))
-        for name in sorted(os.listdir(fd)):
-            name.encode("utf-8")
-            path = f"{parent}/{name}" if parent else name
-            st = os.stat(name, dir_fd=fd, follow_symlinks=False)
-            if path == ".git" and (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):
-                continue   # only top-level Git administrative metadata
-            if len(entries) >= MAX_ENTRIES:
-                raise ValueError("snapshot entry limit")
-            if stat.S_ISDIR(st.st_mode):
-                sub = os.open(name, DIR, dir_fd=fd)
-                try:
-                    if metadata(os.fstat(sub)) != metadata(st):
-                        raise ValueError("directory changed during capture")
-                    entries[path] = {"type": "directory"}
-                    walk(sub, path, depth + 1)
-                finally:
-                    os.close(sub)
-            elif stat.S_ISREG(st.st_mode) and st.st_nlink == 1:
-                if st.st_size > MAX_BYTES - total:
-                    raise ValueError("snapshot size limit")
-                with os.fdopen(os.open(name, READ, dir_fd=fd), "rb") as source:
-                    if metadata(os.fstat(source.fileno())) != metadata(st):
-                        raise ValueError("file replaced during capture")
-                    data = source.read(st.st_size + 1)
-                    if len(data) != st.st_size or metadata(os.fstat(source.fileno())) != metadata(st):
-                        raise ValueError("file changed during capture")
-                total += len(data)
-                entries[path] = {"type": "file", "executable": bool(st.st_mode & 0o111),
-                                 "base64": base64.b64encode(data).decode("ascii")}
-            else:
-                raise ValueError(f"snapshot refuses link or special file: {path!r}")
+        with os.scandir(fd) as children:
+            for child in children:
+                name = child.name
+                name.encode("utf-8")
+                path = f"{parent}/{name}" if parent else name
+                st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                if path == ".git" and (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):
+                    continue   # only top-level Git administrative metadata
+                if len(entries) >= MAX_ENTRIES:
+                    raise ValueError("snapshot entry limit")
+                if stat.S_ISDIR(st.st_mode):
+                    sub = os.open(name, DIR, dir_fd=fd)
+                    try:
+                        if metadata(os.fstat(sub)) != metadata(st):
+                            raise ValueError("directory changed during capture")
+                        entries[path] = {"type": "directory"}
+                        walk(sub, path, depth + 1)
+                    finally:
+                        os.close(sub)
+                elif stat.S_ISREG(st.st_mode) and st.st_nlink == 1:
+                    if st.st_size > MAX_BYTES - total:
+                        raise ValueError("snapshot size limit")
+                    with os.fdopen(os.open(name, READ, dir_fd=fd), "rb") as source:
+                        if metadata(os.fstat(source.fileno())) != metadata(st):
+                            raise ValueError("file replaced during capture")
+                        data = source.read(st.st_size + 1)
+                        if len(data) != st.st_size or metadata(os.fstat(source.fileno())) != metadata(st):
+                            raise ValueError("file changed during capture")
+                    total += len(data)
+                    entries[path] = {"type": "file", "executable": bool(st.st_mode & 0o111),
+                                     "base64": base64.b64encode(data).decode("ascii")}
+                else:
+                    raise ValueError(f"snapshot refuses link or special file: {path!r}")
         if metadata(os.fstat(fd)) != before:
             raise ValueError("directory changed during capture")
 
@@ -82,11 +84,10 @@ def collect(root):
     return entries
 
 
-def publish(store, data):
-    store = Path(store)
+def publish_once(target, data):
+    target = Path(target)
+    store = target.parent
     store.mkdir(mode=0o700, parents=True, exist_ok=True)
-    digest = sha(data)
-    target = store / f"{digest}.json"
     with tempfile.NamedTemporaryFile(dir=store, prefix=".staging-") as temp:
         temp.write(data)
         temp.flush()
@@ -96,12 +97,17 @@ def publish(store, data):
             os.link(temp.name, target)
         except FileExistsError:
             if target.is_symlink() or target.read_bytes() != data:
-                raise ValueError("existing artifact disagrees with digest")
+                raise ValueError("destination already contains different bytes")
         fd = os.open(store, DIR)
         try:
             os.fsync(fd)
         finally:
             os.close(fd)
+
+
+def publish(store, data):
+    digest = sha(data)
+    publish_once(Path(store) / f"{digest}.json", data)
     return digest
 
 

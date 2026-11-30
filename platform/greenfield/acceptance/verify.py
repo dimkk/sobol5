@@ -8,7 +8,7 @@ import re
 import subprocess
 import tempfile
 
-from freeze import canonical, sha
+from freeze import canonical, publish_once, sha
 
 
 HASH = re.compile("[0-9a-f]{64}")
@@ -110,6 +110,12 @@ def verdict(store, expected, criteria):
 
 
 def openssl(data, key, signature=None):
+    mode = [] if signature is None else ["-pubin"]
+    public = subprocess.run(["openssl", "pkey", *mode, "-in", str(key), "-pubout", "-outform", "DER"],
+                            check=True, capture_output=True).stdout
+    # RFC 8410 Ed25519 SubjectPublicKeyInfo, followed by the 32-byte point.
+    if len(public) != 44 or not public.startswith(bytes.fromhex("302a300506032b6570032100")):
+        raise ValueError("verifier requires an Ed25519 key")
     with tempfile.TemporaryDirectory() as d:
         msg = Path(d) / "verdict"
         msg.write_bytes(data)
@@ -144,8 +150,7 @@ def main():
     expected, criteria = (json.loads(Path(f).read_bytes()) for f in (a.tuple, a.criteria))
     if a.command == "issue":
         result = issue(a.store, expected, criteria, a.key)
-        with Path(a.receipt).open("xb") as out:
-            out.write(canonical(result))
+        publish_once(a.receipt, canonical(result))
         print(result["body"]["decision"])
     else:
         state = check(a.store, expected, criteria, a.key, json.loads(Path(a.receipt).read_bytes()))

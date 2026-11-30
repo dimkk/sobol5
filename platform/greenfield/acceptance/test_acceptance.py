@@ -83,6 +83,12 @@ class Acceptance(unittest.TestCase):
             self.binding()
         self.assertFalse(self.store.exists())
 
+    def test_entry_limit_stops_streaming_walk(self):
+        with patch.object(freeze, "MAX_ENTRIES", 1):
+            with self.assertRaisesRegex(ValueError, "entry limit"):
+                self.binding()
+        self.assertFalse(self.store.exists())
+
     def test_interrupted_or_mutating_capture(self):
         with patch.object(freeze.os, "link", side_effect=InterruptedError):
             with self.assertRaises(InterruptedError):
@@ -92,6 +98,20 @@ class Acceptance(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.binding()
         self.assertFalse(list(self.store.iterdir()))
+
+    def test_atomic_receipt_interruption_and_retry(self):
+        t = self.binding()
+        body = freeze.canonical(verify.issue(self.store, t, self.criteria, self.key))
+        dest = self.root / "receipts" / "verdict.json"
+        with patch.object(freeze.os, "fsync", side_effect=OSError("interrupted stage")):
+            with self.assertRaises(OSError):
+                freeze.publish_once(dest, body)
+        self.assertFalse(dest.exists())
+        freeze.publish_once(dest, body)
+        freeze.publish_once(dest, freeze.canonical(verify.issue(self.store, t, self.criteria, self.key)))
+        with self.assertRaises(ValueError):
+            freeze.publish_once(dest, b"other")
+        self.assertEqual(dest.read_bytes(), body)
 
     def test_forged_receipt_or_changed_bytes(self):
         binding = self.binding()

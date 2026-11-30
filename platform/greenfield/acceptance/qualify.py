@@ -27,7 +27,10 @@ def produce(dest):
 
     tool = [sys.executable, str(HERE.parent / "worker" / "worker.py")]
     def command(*args, data=None):
-        return subprocess.run([*tool, *args], input=data, capture_output=True, check=True).stdout.decode().strip()
+        result = subprocess.run([*tool, *args], input=data, capture_output=True, timeout=660)
+        if result.returncode:
+            raise RuntimeError(f"worker {args[0]}: {result.stderr.decode(errors='replace')}")
+        return result.stdout.decode().strip()
     image = command("prepare")
     # A unique disposable worker for each candidate. Work-order/epoch
     # admission remains the T3 caller's responsibility in production.
@@ -70,7 +73,7 @@ def evaluate(dest, out):
             expected = ("repair", "accepted")[gen - 1]
             if verify.check(dest / "store", t, CRITERIA, pub, receipt) != expected:
                 raise ValueError("fixture result disagrees with independent oracle")
-            (out / f"generation-{gen}.json").write_bytes(freeze.canonical(receipt))
+            freeze.publish_once(out / f"generation-{gen}.json", freeze.canonical(receipt))
             print(json.dumps(receipt["body"], ensure_ascii=False))
 
 
