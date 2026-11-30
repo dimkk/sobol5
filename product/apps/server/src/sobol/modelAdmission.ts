@@ -1,3 +1,5 @@
+import {chargeOfficeAttempt} from "./officeBudget.ts";
+import {execute} from "./orgRuntime.ts";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 
@@ -78,6 +80,7 @@ export const handleModelAdmission = (
               < ${binding.maxModelAttempts}
       ON CONFLICT(attempt_id) DO NOTHING RETURNING attempt_id
     `;
+      if(inserted.length)yield* execute(sql,chargeOfficeAttempt(binding.workOrderId,attemptID,"reserve"));
       return inserted.length === 1 ? receipt : denied;
     }
     if (body.kind !== "model.settle") return denied;
@@ -91,5 +94,6 @@ export const handleModelAdmission = (
       AND (state = 'unknown' OR (input_tokens = ${inputTokens} AND output_tokens = ${outputTokens}))
     RETURNING attempt_id
   `;
+    if(settled.length)yield* execute(sql,chargeOfficeAttempt(binding.workOrderId,attemptID,"settle",inputTokens,outputTokens));
     return settled.length === 1 ? receipt : denied;
   });

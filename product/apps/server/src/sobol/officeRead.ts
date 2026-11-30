@@ -1,10 +1,11 @@
+import {budgetGroups} from "./officeBudget.ts";
 import {editOperations,metadata} from "./officeEdits.ts";
 import {createHmac,randomBytes,randomUUID,timingSafeEqual} from "node:crypto";
 import {sobolOperations,sobolOperation,type SobolOperation} from "@t3tools/contracts/sobol-office";
 import {historicalOrgGraph,instanceId,type Graph,type OrgRow} from "./orgTime.ts";
 import {authorize,contains,fail,hash,keyOf,OfficeFault,rows,type Actor,type Program,type Scope} from "./officeAuthority.ts";
 
-export const available=new Set<SobolOperation>([...editOperations,"plan.get","dependencies.list","organization.create","workOrder.create","scope.pause",
+export const available=new Set<SobolOperation>([...editOperations,"budget.allocate","budget.adjust","resources.get","plan.get","dependencies.list","organization.create","workOrder.create","scope.pause",
   "organization.get","entity.get","operation.get","workOrders.list","branches.list","capabilities.get","events.read"]);
 export const officeServerEpoch=randomUUID();
 const epoch=officeServerEpoch, secret=randomBytes(32);
@@ -125,6 +126,12 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
     });
     const p=paginate(edges);
     return {...reply({items:p.items}),page:p.page};
+  }
+  if(op==="resources.get"){
+    const result=budgetGroups(g,scope,cut);
+    if(args.groupBy!==undefined&&args.groupBy!=="organization")fail("UNSUPPORTED_CAPABILITY","The requested grouping has no measured roll-up.");
+    const p=paginate(result.groups);
+    return {...reply({total:result.total,groups:p.items}),page:p.page};
   }
   if(op==="workOrders.list"){
     const orders=selected.filter(e=>e.kind==="order").map(e=>orderSummary(g,e,visible));

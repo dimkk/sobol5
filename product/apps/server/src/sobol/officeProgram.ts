@@ -1,3 +1,4 @@
+import {transferBudget} from "./officeBudget.ts";
 import {editOffice,editOperations} from "./officeEdits.ts";
 import {publishNative} from "./officeNativeHistory.ts";
 import {createHash,randomUUID} from "node:crypto";
@@ -9,7 +10,7 @@ import {officeRead,available,type ReadInput} from "./officeRead.ts";
 const schemaVersion="sobol.office-mcp.v1";
 type Expected={policyRevision:number;branchRevision:number;activationGeneration:number};
 type Intent={scope?:Scope;requestId:string;expected:Partial<Expected>&{policyRevision:number};args:unknown};
-export type Change={scope:Scope;rev:number;kind:string;id:string;key:string|null;digest:string|null;event:string;phase:"paused"|null;relatedScope?:{branch:string;rev:number;generation:number;subject?:string|null}};
+export type Change={scope:Scope;rev:number;kind:string;id:string;key:string|null;digest:string|null;event:string;phase:"paused"|"preparing"|"ready"|"running"|"reconciling"|null;status?:"accepted"|"running"|"succeeded";relatedScope?:{branch:string;rev:number;generation:number;subject?:string|null}};
 function classified(error:unknown):OfficeFault|null {
   if(error instanceof OfficeFault)return error;
   if(!(error instanceof Error))return null;
@@ -130,7 +131,9 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
     if(current && intent.expected.branchRevision!==current.branchRevision)fail("STALE_REVISION","Branch revision changed.");
     if(current && intent.expected.activationGeneration!==current.activationGeneration)fail("GENERATION_CHANGED","Activation generation changed.");
     if(!available.has(op))fail("UNSUPPORTED_CAPABILITY","No qualified handler for this operation.");
-    result=op==="organization.create"?yield* bootstrap(actor,intent):yield* mutate(op,intent,g!,scope!);
+    if(op==="budget.allocate"||op==="budget.adjust")
+      result=yield* transferBudget(actor,g!,scope!,intent.args as SobolInput<"budget.allocate">["args"]|SobolInput<"budget.adjust">["args"],policy);
+    else result=op==="organization.create"?yield* bootstrap(actor,intent):yield* mutate(op,intent,g!,scope!);
   }catch(e){
     const known=classified(e);if(!known)throw e;
     yield* rows("ROLLBACK TO office_transition");fault=known;
@@ -150,7 +153,7 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
     yield* rows("INSERT INTO sobol_control_commit_scopes(seq,branch,rev,generation,subject) VALUES(?,?,?,?,?)",seq,also.branch,also.rev,also.generation,also.subject??null);
     yield* rows("DELETE FROM sobol_control_pending WHERE branch=?",also.branch);
   }
-  const out=fault?reject(fault,seq):{...base,commitSeq:seq,branchRevision:rev,status:"succeeded",error:null,phase:result!.phase,
+  const out=fault?reject(fault,seq):{...base,commitSeq:seq,branchRevision:rev,status:result!.status??"succeeded",error:null,phase:result!.phase,
     resultRef:{kind:result!.kind,id:result!.id,scope:target,commitSeq:seq,branchRevision:rev,digest:result!.digest}};
   const response=validated(op,out);
   yield* rows("UPDATE sobol_control_commits SET receipt=? WHERE seq=?",JSON.stringify(response),seq);
