@@ -57,7 +57,7 @@ def validate(repo, observation):
     return len(expected)
 
 
-def review(repo, frozen, observations, pin, subject_sha, manifest_sha, output):
+def review(repo, frozen, observations, pin, subject_sha, manifest_sha, output, *, criterion=CRITERION, validator=validate, claims=None):
     dossier = frozen / "dossier"
     require(object_record(dossier / "manifest.json", manifest_sha)["subject"] == subject_sha, "unexpected dossier")
     subject = object_record(dossier / "subject.json", subject_sha)
@@ -68,17 +68,17 @@ def review(repo, frozen, observations, pin, subject_sha, manifest_sha, output):
     scope = object_record(objects / inputs["migrationScope"], inputs["migrationScope"])
     raw = read_pinned(observations, pin)
     observation = json.loads(raw)
-    count = validate(repo, observation)
+    count = validator(repo, observation)
     require(scope["source"] == observation["source"] and scope["productTree"] == git(repo, "HEAD:product"),
             "delivered source differs")
     closure = json.loads(read_pinned(objects / inputs["runtimeClosure"], inputs["runtimeClosure"], 32 << 20))
     require(closure["closure"]["files"]["bin/node"] == [observation["node"], True], "different production Node")
     output.mkdir(exist_ok=False)
     (output / "observed.json").write_bytes(raw)
-    index = output / "CON-01.index.json"
-    index.write_bytes(canonical({"format":"sobol.h2-execution.v1","subject":subject_sha,"criterion":CRITERION,
+    index = output / (criterion+".index.json")
+    index.write_bytes(canonical({"format":"sobol.h2-execution.v1","subject":subject_sha,"criterion":criterion,
         "source":scope["source"],"runtimeSha256":runtime["tarSha256"],"workerSha256":worker["archiveSha256"],
-        "installed":False,"counts":{"executed":count,"assertions":count,"failed":0,"skipped":0},"observations":[pin]}))
+        "installed":False,"counts":{"executed":count,"assertions":count,"failed":0,"skipped":0},"observations":[pin],**({"invariantEvidence":claims(pin)} if claims is not None else {})}))
     with tempfile.TemporaryDirectory() as tmp:
         private = Path(tmp) / "key"
         public = output / "reviewer.pub"
@@ -88,10 +88,10 @@ def review(repo, frozen, observations, pin, subject_sha, manifest_sha, output):
         require(reviewer not in subject["producerKeys"], "independent reviewer required")
         trust = output / "trust.json"
         trust.write_bytes(canonical({"format":"sobol.release-trust/v1","reviewers":{
-            reviewer:{"criteria":[CRITERION],"publicKey":public.read_text()}}}))
+            reviewer:{"criteria":[criterion],"publicKey":public.read_text()}}}))
         trust_sha = sha(trust.read_bytes())
-        receipt = output / "CON-01.receipt.json"
-        signed = sign(dossier,subject_sha,H2_PROFILE,trust,trust_sha,reviewer,private,CRITERION,"pass",[index],receipt)
+        receipt = output / (criterion+".receipt.json")
+        signed = sign(dossier,subject_sha,H2_PROFILE,trust,trust_sha,reviewer,private,criterion,"pass",[index],receipt)
     package = output / "review.json"
     package.write_bytes(canonical({"format":"sobol.h2-review-package.v1","profile":H2_PROFILE,
         "source":scope["source"],"subject":subject_sha,"reviewer":reviewer,"trust":{"path":trust.name,"sha256":trust_sha},

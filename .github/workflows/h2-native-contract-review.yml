@@ -7,6 +7,7 @@ on:
       - 'product/packages/contracts/src/sobol-office/**'
   workflow_call:
     inputs:
+      family: {type: string, default: contract}
       source: {type: string, required: true}
       subject: {type: string, required: true}
       manifest: {type: string, required: true}
@@ -14,6 +15,8 @@ on:
       review_sha256: {value: '${{ jobs.sign.outputs.review }}'}
       trust_sha256: {value: '${{ jobs.sign.outputs.trust }}'}
       review_artifact: {value: '${{ jobs.sign.outputs.artifact }}'}
+env:
+  FAMILY: ${{ inputs.family || 'contract' }}
 permissions:
   contents: read
 jobs:
@@ -30,18 +33,34 @@ jobs:
           sparse-checkout: |
             platform/greenfield
             product/packages/contracts
-      - name: Install the candidate's pinned Node and exercise each public domain parser
+            product/packages/shared
+            product/apps/server/src/sobol
+      - name: Exercise the selected native operations on the candidate's pinned Node
         id: observe
         run: |
           cp -R platform/greenfield/ops/demo-tools "$RUNNER_TEMP/tools"
           npm ci --prefix "$RUNNER_TEMP/tools" --include=optional --ignore-scripts --no-audit --no-fund
           qual=platform/greenfield/qualification/handoff2/independent
-          "$RUNNER_TEMP/tools/node_modules/node-linux-x64/bin/node" "$qual/observe_contracts.mjs" . > "$RUNNER_TEMP/observed.json"
-          python3 -B "$qual/review_contracts.py" . "$RUNNER_TEMP/observed.json" control
+          case "$FAMILY" in
+            contract) program=contracts ;;
+            intent)
+              program=command_intents
+              deps="$RUNNER_TEMP/intent-dependencies"
+              mkdir -p "$deps" product/node_modules/@t3tools
+              cp platform/greenfield/qualification/owner-ui/package{,-lock}.json "$deps/"
+              npm ci --prefix "$deps" --ignore-scripts --no-audit --no-fund
+              ln -s "$deps/node_modules/effect" product/node_modules/effect
+              ln -s ../../packages/contracts product/node_modules/@t3tools/contracts
+              ln -s ../../packages/shared product/node_modules/@t3tools/shared
+              ;;
+            *) exit 2 ;;
+          esac
+          "$RUNNER_TEMP/tools/node_modules/node-linux-x64/bin/node" "$qual/observe_${program}.mjs" . > "$RUNNER_TEMP/observed.json"
+          python3 -B "$qual/review_${program}.py" . "$RUNNER_TEMP/observed.json" control
           echo "digest=$(sha256sum "$RUNNER_TEMP/observed.json" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: h2-contract-observations
+          name: h2-${{ env.FAMILY }}-observations
           path: ${{ runner.temp }}/observed.json
           retention-days: 30
           if-no-files-found: error
@@ -66,9 +85,9 @@ jobs:
           path: ${{ runner.temp }}/subject
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: h2-contract-observations
+          name: h2-${{ env.FAMILY }}-observations
           path: ${{ runner.temp }}/observations
-      - name: Independently verify raw values, typed refusals, source and shipped Node, then sign CON-01
+      - name: Verify observed results, frozen inputs, source and the shipped Node before signing
         id: sign
         env:
           DIGEST: ${{ needs.observe.outputs.digest }}
@@ -77,14 +96,19 @@ jobs:
         run: |
           mkdir "$RUNNER_TEMP/frozen"
           python3 -m tarfile --filter data -e "$RUNNER_TEMP/subject/h2-release-subject.tar" "$RUNNER_TEMP/frozen"
-          python3 -B platform/greenfield/qualification/handoff2/independent/review_contracts.py . \
+          case "$FAMILY" in
+            contract) program=contracts ;;
+            intent) program=command_intents ;;
+            *) exit 2 ;;
+          esac
+          python3 -B "platform/greenfield/qualification/handoff2/independent/review_${program}.py" . \
             "$RUNNER_TEMP/observations/observed.json" sign "$RUNNER_TEMP/frozen" "$RUNNER_TEMP/review" \
             "$DIGEST" "$SUBJECT" "$MANIFEST" > "$RUNNER_TEMP/result.json"
           jq -er '"review="+.review,"trust="+.trust' "$RUNNER_TEMP/result.json" >> "$GITHUB_OUTPUT"
-          echo artifact=h2-native-contract-receipt >> "$GITHUB_OUTPUT"
+          echo "artifact=h2-native-$FAMILY-receipt" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: h2-native-contract-receipt
+          name: h2-native-${{ env.FAMILY }}-receipt
           path: ${{ runner.temp }}/review/
           retention-days: 30
           if-no-files-found: error
