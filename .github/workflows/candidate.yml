@@ -533,3 +533,52 @@ jobs:
       generation: ${{ needs.native.outputs.generation }}
       extractor_sha256: ${{ needs.native.outputs.extractor_sha }}
 
+
+  linux-suite-completeness:
+    if: ${{ always() }}
+    needs:
+      - native-business-mutations
+      - office-control
+      - source
+      - worker
+      - opencode
+      - native
+      - independent-product
+      - independent-restored-workspace
+      - independently-review-audit
+      - independent-siblings
+      - independent-offline-install
+      - independent-recover-installed
+      - installed-native-cutover
+      - installed-office-browser-profile
+    runs-on: ubuntu-24.04
+    permissions: {}
+    timeout-minutes: 3
+    steps:
+      - name: Require every job selected for this Linux run to succeed
+        env:
+          JOBS: ${{ toJSON(needs) }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+
+          installed = {
+              "independent-offline-install", "independent-recover-installed",
+              "installed-native-cutover", "installed-office-browser-profile",
+          }
+          jobs = json.loads(os.environ["JOBS"])
+          full = os.environ["SOBOL_EXPORT_OFFLINE"] == "1"
+          required = set(jobs) | installed if full else set(jobs) - installed
+          failed = []
+          for name in sorted(required):
+              result = jobs.get(name, {}).get("result", "missing")
+              print(f"{name}: {result}")
+              if result != "success":
+                  failed.append(name)
+          if failed:
+              sys.exit(f"Required Linux jobs did not succeed: {', '.join(failed)}")
+          if not full:
+              print("Component run. Independent installed-product qualification requires a full export run.")
+          PY

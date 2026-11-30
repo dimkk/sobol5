@@ -110,7 +110,7 @@ def pack(demo,gen,receipt,prior_node,output):
                      "recovery.py","runtime_switch.py","runtime_upgrade_drill.py","node_patch.py","worker_image.py","native_inference.py"):
             shutil.copyfile(TOOLS/name,ops/name)
         release=package/"ops/release";release.mkdir()
-        for name in ("select_routine.py","assess.py","attest.py","assemble.py","registry.json","README.md"):
+        for name in ("select_routine.py","assess.py","attest.py","assemble.py","registry.json","h2-registry.json","README.md"):
             shutil.copyfile(TOOLS.parent/"release"/name,release/name)
         acceptance=package/"acceptance";acceptance.mkdir()
         for name in ("freeze.py","verify.py"):
