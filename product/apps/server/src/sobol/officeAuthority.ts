@@ -8,7 +8,7 @@ export type OfficeCaller = {channel:"office"|"mcp";sessionId:string}
   | {channel:"mcp";threadId:string;providerInstanceId:string;providerSessionId:string;nativeSessionId?:string;generation?:number;workOrderId?:string};
 export type Program<T> = Generator<OrgQuery,T,OrgRow[]>;
 export type Scope = {organizationId:string;branchId:string;rootId:string|null;extent:"self"|"subtree"};
-export type Actor = {principal:string;owner:boolean;epoch:number;write:boolean;workOrder?:string};
+export type Actor = {principal:string;owner:boolean;epoch:number;write:boolean;workOrder?:string;finalizationThread?:string};
 export class OfficeFault extends Error {
   readonly code:string;
   constructor(code:string,detail:string){super(detail);this.code=code;}
@@ -80,6 +80,8 @@ function classForPermission(permission:string):string|null {
   return null;
 }
 export function* boundPermission(actor:Actor,permission:string):Program<void>{
+  if(actor.finalizationThread && permission!=="sobol:acceptance:record")
+    fail("FORBIDDEN","A native review finalizer may only publish its sealed decision.");
   if(!actor.workOrder)return;
   const [table]=yield* rows("SELECT 1 FROM sqlite_schema WHERE name='sobol_control_delegate_bounds'");
   if(!table)return;

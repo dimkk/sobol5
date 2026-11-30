@@ -1,3 +1,4 @@
+import {pinnedFinalizerIdentity} from "./officeReviewFinalizer.ts";
 import {randomUUID} from "node:crypto";
 import {readFileSync} from "node:fs";
 import {installedVerifierKeys} from "./reviewVerifierKeys.ts";
@@ -139,17 +140,22 @@ export function* requestAcceptance(g:Graph,scope:Scope,args:Args<"acceptance.req
   return {scope,rev:saved.at,kind:"workOrder",id:saved.id,key:saved.key,digest:"sha256:"+saved.digest,event:"acceptance.requested",phase:null};
 }
 export function* recordAcceptance(actor:Actor,g:Graph,scope:Scope,args:Args<"acceptance.record">):Program<Change>{
-  const {order,item,criteria}=yield* source(g,scope,args,true);
+  const finalizer=yield* pinnedFinalizerIdentity(actor,g,scope,args);
+  // A sealed finalizer may resolve only the exact signed tuple retained by its owner import.
+  const proofScope=finalizer?{...scope,rootId:null,extent:"subtree" as const}:scope;
+  const {order,item,criteria}=yield* source(g,proofScope,args,true);
   if(actor.workOrder===args.producerWorkOrderId || args.reviewWorkOrderId===args.producerWorkOrderId)
     return fail("SELF_ACCEPTANCE_FORBIDDEN","The producer cannot record acceptance.");
-  const reviewer=selected(g,scope,args.reviewWorkOrderId,"order");
-  if(actor.workOrder && actor.workOrder!==args.reviewWorkOrderId)return fail("FORBIDDEN","A runtime may only publish its own independently signed review.");
+  const reviewer=selected(g,proofScope,args.reviewWorkOrderId,"order");
+  if(actor.workOrder && actor.workOrder!==args.reviewWorkOrderId && !finalizer)return fail("FORBIDDEN","A runtime may only publish its own independently signed review.");
   const [req]=yield* rows("SELECT * FROM sobol_office_review_requests WHERE review_origin=?",reviewer.origin!);
   if(!req || req.producer_origin!==order.origin || req.artifact_origin!==item.origin||req.criteria_origin!==criteria.origin||req.artifact_digest!==args.artifactRef.digest||
     req.criteria_digest!==args.criteriaRef.digest||req.criteria_revision!==args.criteriaRef.revision)return fail("EVIDENCE_INVALID","No matching independent review request.");
   if((yield* rows("SELECT 1 FROM sobol_office_review_records WHERE review_origin=? OR event_id=?",reviewer.origin!,args.signedEvidenceRef.id)).length)
     return fail("EVIDENCE_INVALID","This review or signed evidence already has a terminal decision.");
-  const active=yield* reviewed(g,scope,reviewer,req,args.signedEvidenceRef.id);
+  const active=yield* reviewed(g,proofScope,reviewer,req,args.signedEvidenceRef.id);
+  if(finalizer && (active.reviewerIdentityRef!==finalizer || active.cmd.branch!==g.branch))
+    fail("FORBIDDEN","The terminal signed verdict belongs to another reviewer identity or branch.");
   requireVerifier(active.record.spki);
   if(args.signedEvidenceRef.digest!=="sha256:"+active.proof.proof || (active.proof.decision==="accepted"?"accepted":"rejected")!==args.verdict)
     return fail("EVIDENCE_INVALID","The signed verdict or evidence digest differs.");
