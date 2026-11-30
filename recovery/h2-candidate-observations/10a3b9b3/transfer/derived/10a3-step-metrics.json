@@ -1,0 +1,19 @@
+{
+  "S02": {
+    "portableCheckpoints": 1
+  },
+  "S03": {
+    "ownerGrantsCommitted": 1,
+    "physicalKeeperModelRequestsObservedAtLeast": 1,
+    "toolCallable": false
+  },
+  "derivedFromSha256": "571c8611b77a17cf2bfe91247ef38c757707f51f3069648fc0486cf8a65fdf32",
+  "disposition": "hold",
+  "generation": "9eb3ce1cdbed4725cbde268484427e62b0e320f823360169cb0d08aa4eda95b5",
+  "receiverSource": "c1b688f3f65c0cdb3eaa04fa1527ad57e83389f0",
+  "receiverVariation": "historical initial tariff format",
+  "runtimeSha256": "59f7729ca8b8d253837a217fcc601dbba001f1181939d9d6ee886310740c8015",
+  "scenario": "E2E-02",
+  "schema": "sobol.installed-step-metrics.v1",
+  "sourceSha": "10a3b9b3f0e401ea8000680b245389da206618ef"
+}
