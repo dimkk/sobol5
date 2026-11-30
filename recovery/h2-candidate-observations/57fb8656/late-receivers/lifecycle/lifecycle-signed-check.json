@@ -1,0 +1,19 @@
+{
+  "foreignSubjectRejections": 3,
+  "observedRawArtifact": 15408785026,
+  "originalArtifact": 15412072256,
+  "originalRun": 46460347486,
+  "originalZipSha256": "a9a477e8aa57ec5060e95d3cfb5cf2eacf619ec3278a59762c7c537e1291fd55",
+  "reviewSha256": "b9314c2f79bf9dbecaba96b63d67f837a97545c9217e493f402b96a7ee720f7a",
+  "reviewer": "7a85864f3819befe24d344dbaa83e8e9ecd90e67b868140a9bcb9264a295d50c",
+  "scope": "Signed evidence verification for LIFE-02, LIFE-03 and LIFE-04 on the frozen standalone input. Full as-issued release assessment is separate.",
+  "source": "57fb86561ec0bc004de26007e152accd57359711",
+  "subject": "e59ff0e5ee970802f1e4d10d93c40ca31f488be3d54efbc708cbee713a2ec78f",
+  "trustSha256": "1678b3e8c69475a8310bea8ba724104c9f8e27335a7ef034248fc81a8517e388",
+  "unchangedObservedInput": "90334fb377f4b2eefbf2a27e880ac5d9addc05081b9a1e347a2ef46706862213",
+  "verifiedSignatures": [
+    "LIFE-02",
+    "LIFE-03",
+    "LIFE-04"
+  ]
+}
