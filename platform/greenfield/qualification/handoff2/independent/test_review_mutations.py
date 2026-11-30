@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import tarfile
 import unittest
 
 import review_mutations as reviewer
@@ -44,8 +45,11 @@ class MutationReview(unittest.TestCase):
         files["bin/node"] = [reviewer.digest(cls.node),True]
         closure = store("runtimeClosure",{"schema":"sobol.offline-linux-runtime/v1","node":cls.version.removeprefix("v"),
                                           "closure":{"files":files}})
+        cls.kit=cls.root/"node-only-test-kit.tar.gz"
+        with tarfile.open(cls.kit,"w:gz",compresslevel=1) as kit:
+            kit.add(cls.node,arcname="generation/bin/node")
         store("runtimeDelivery",{"format":"sobol.offline-delivery.v1","generation":closure,
-                                 "tarSha256":"a"*64,"tarBytes":125,"extractorSha256":"b"*64})
+                                 "tarSha256":reviewer.digest(cls.kit),"tarBytes":cls.kit.stat().st_size,"extractorSha256":"b"*64})
         store("workerDelivery",{"verdict":"pass","runtime":{"chromiumDom":True},"restore":{"architecture":"amd64","archiveSha256":"c"*64}})
         key=cls.root/"producer.key"
         subprocess.run(["openssl","genpkey","-algorithm","ED25519","-out",key],check=True)
@@ -60,7 +64,7 @@ class MutationReview(unittest.TestCase):
         run = self.root / "independent"
         out = self.root / "public"
         subject, manifest = self.anchors["subject"],self.anchors["manifest"]
-        first = reviewer.review(self.repo,self.frozen,self.report,self.node,subject,manifest,run,None,None)
+        first = reviewer.review(self.repo,self.frozen,self.report,None,subject,manifest,run,None,None,self.kit)
         independent = run/"replayed-mutations.json"
         self.assertEqual(first["replaySha256"],reviewer.digest(independent))
         with self.assertRaisesRegex(ValueError,"digest mismatch"):
@@ -85,6 +89,19 @@ class MutationReview(unittest.TestCase):
         self.assertEqual((decision["required"],len(decision["missing"]),decision["decision"],decision["activated"]),(146,135,"hold",False))
         trust=json.loads((out/"trust.json").read_bytes())
         self.assertEqual(trust["reviewers"][package["reviewer"]]["criteria"],list(reviewer.MANDATE))
+
+    def test_delivered_node_requires_the_pinned_archive_and_unique_regular_member(self):
+        directory = self.root / "node-extraction"
+        directory.mkdir()
+        with self.assertRaisesRegex(ValueError,"different delivered runtime archive"):
+            reviewer.delivered_node(self.kit,directory,"0"*64)
+        repeated = self.root / "repeated-node.tar.gz"
+        small = self.frozen/"test-bytes"
+        with tarfile.open(repeated,"w:gz") as kit:
+            for _ in range(2):
+                kit.add(small,arcname="generation/bin/node")
+        with self.assertRaisesRegex(ValueError,"repeated Node"):
+            reviewer.delivered_node(repeated,directory,reviewer.digest(repeated))
 
     def test_different_source_missing_variant_wrong_or_skipped_assertion_and_bytes(self):
         def rejected(data, reason):

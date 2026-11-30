@@ -5,8 +5,10 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 
 HERE = Path(__file__).resolve().parent
@@ -77,7 +79,22 @@ def git(repo, *args):
     return subprocess.check_output(["git", "-C", repo, *args], text=True).strip()
 
 
-def review(repo, frozen, producer_report, node, expected_subject, expected_manifest, destination, replayed, replay_anchor):
+def delivered_node(archive, stage, expected_archive):
+    require(digest(archive) == expected_archive, "different delivered runtime archive")
+    node = stage / "node"
+    with tarfile.open(archive, mode="r|gz") as kit:
+        for member in kit:
+            if member.name != "generation/bin/node":
+                continue
+            require(member.isreg() and not node.exists(), "invalid or repeated Node archive member")
+            with kit.extractfile(member) as stream, node.open("xb") as output:
+                shutil.copyfileobj(stream, output)
+    require(node.exists(), "delivered Node missing")
+    node.chmod(0o500)
+    return node
+
+
+def review(repo, frozen, producer_report, node, expected_subject, expected_manifest, destination, replayed, replay_anchor, runtime_archive=None):
     repo, frozen = repo.resolve(), frozen.resolve()
     require(not destination.exists(), "expected a fresh review directory")
     dossier = frozen / "dossier"
@@ -111,14 +128,14 @@ def review(repo, frozen, producer_report, node, expected_subject, expected_manif
         producer_file.write_bytes(producer_bytes)
         replay_file = output / "replayed-mutations.json"
         if replayed is None:
-            node = node.resolve(strict=True)
+            node = delivered_node(runtime_archive,stage,runtime["tarSha256"]) if runtime_archive else node.resolve(strict=True)
             require(node.name == "node" and closure["closure"]["files"]["bin/node"] == [digest(node), True],
                     "different Node executable")
             require(subprocess.check_output([node,"--version"], text=True).strip() == version, "different Node version")
             runner = repo / "platform/greenfield/qualification/handoff2/isolated_mutations.py"
             environment = {"PATH":str(node.parent)+os.pathsep+os.defpath, "HOME":tmp, "LANG":"C.UTF-8"}
             subprocess.run([sys.executable,"-B",runner,"--product",repo/"product","--output",replay_file],
-                           env=environment, check=True, timeout=900)
+                           env=environment, stdout=sys.stderr, check=True, timeout=900)
             witnessed = json.loads(replay_file.read_bytes())
             verify_report(witnessed, source, version, repo)
             witnessed["reproduction"] = {"subject":expected_subject,"producerReportSha256":sha(producer_bytes)}
@@ -176,12 +193,15 @@ if __name__ == "__main__":
         parser.add_argument("--"+key, type=Path, required=True)
     for key in ("subject", "manifest"):
         parser.add_argument("--"+key, required=True)
-    parser.add_argument("--node", type=Path, help="pinned executable, required on the replay runner")
+    binary = parser.add_mutually_exclusive_group()
+    binary.add_argument("--node", type=Path, help="pinned executable on the replay runner")
+    binary.add_argument("--runtime-archive", type=Path, help="extract Node from this exact runtime delivery")
+
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--replay-only", action="store_true")
     mode.add_argument("--replayed", type=Path, help="public TAP report from the independent runner")
     parser.add_argument("--replay-sha256", help="digest from the independent replay runner output")
     args = parser.parse_args()
-    if (args.replay_only and not args.node) or (args.replayed and not args.replay_sha256):
-        parser.error("supply --node for replay or --replay-sha256 for signing")
-    print(json.dumps(review(args.repo, args.frozen, args.report, args.node, args.subject, args.manifest, args.out, args.replayed, args.replay_sha256), sort_keys=True))
+    if (args.replay_only and not (args.node or args.runtime_archive)) or (args.replayed and not args.replay_sha256):
+        parser.error("supply --node or --runtime-archive for replay, or --replay-sha256 for signing")
+    print(json.dumps(review(args.repo, args.frozen, args.report, args.node, args.subject, args.manifest, args.out, args.replayed, args.replay_sha256, args.runtime_archive), sort_keys=True))
