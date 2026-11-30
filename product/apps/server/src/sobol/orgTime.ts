@@ -1098,6 +1098,28 @@ export function* recordParentAgreement(
     fail("invalid or finalized parent agreement");
   return yield* save(g, e);
 }
+// Persist the canonical snapshot identity for this exact graph revision.
+// A historical request never samples present-day sessions, tools or workers.
+function* retainOrganizationPoint(g: Graph, p: Point): Program<Reply> {
+  const body = viewSnapshot(g, p);
+  const checkpoint = digest(body);
+  const existing = yield* sql("SELECT digest FROM sobol_org_points WHERE digest=?", checkpoint);
+  if (existing.length === 0) {
+    yield* sql(
+      "INSERT INTO sobol_org_points(digest,branch,at,root,scope,coverage,observations) VALUES(?,?,?,?,?,?,?)",
+      checkpoint, p.branch, p.at, p.root, p.scope, p.nativeCoverage, canonical(p.observations),
+    );
+  }
+  return { branch: p.branch, at: p.at, checkpoint, entities: body.entities.length, nativeCoverage: p.nativeCoverage };
+}
+
+export function* retainHistoricalOfficePoint(g: Graph, root: string | null, scope: Scope) {
+  return yield* retainOrganizationPoint(g, {
+    branch: g.branch, namespace: g.namespace, at: g.at, root, scope,
+    nativeCoverage: "unavailable", observations: [],
+  });
+}
+
 function* mutate(
   op: string,
   c: Record<string, unknown>,
@@ -1207,29 +1229,7 @@ function* mutate(
       }),
       nativeCoverage: n.coverage,
     };
-    const body = viewSnapshot(g, p),
-      id = digest(body);
-    if (
-      !(yield* sql("SELECT digest FROM sobol_org_points WHERE digest=?", id))
-        .length
-    )
-      yield* sql(
-        "INSERT INTO sobol_org_points VALUES(?,?,?,?,?,?,?)",
-        id,
-        branch,
-        g.at,
-        root,
-        scope,
-        n.coverage,
-        canonical(p.observations),
-      );
-    return {
-      branch,
-      at: g.at,
-      checkpoint: id,
-      entities: body.entities.length,
-      nativeCoverage: n.coverage,
-    };
+    return yield* retainOrganizationPoint(g, p);
   }
   if (op === "repin") {
     integer(c.expected);
