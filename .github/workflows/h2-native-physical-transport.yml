@@ -25,7 +25,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 724b1d6f6ef035a9ce1ed1a3d963bd0170910a23
+          ref: dddbc6d403cc6f77c7a50d7a12a4d9f4a25fba8a
           path: independent-receiver
           persist-credentials: false
           sparse-checkout: platform/greenfield/ops/recovery
