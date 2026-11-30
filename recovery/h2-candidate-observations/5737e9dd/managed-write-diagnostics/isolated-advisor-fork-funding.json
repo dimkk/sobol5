@@ -1,0 +1,67 @@
+{
+  "schema": "sobol.h2.historical-advisor-development-comparison.v1",
+  "scenarioId": "E2E-02",
+  "source": "5737e9ddd0a807805f3f10b715b422e6693dfc0d",
+  "generation": "f0b470b21d915982f192b479fc9cec9f6d33eb85fcc91bb7b2b5ccbc91ac4a02",
+  "scope": "private two-change managed adapter calibration on released #84 with deterministic stock OpenCode; isolated advisor continuation after real S02/S03",
+  "seed": 8017,
+  "historicalEvents": {
+    "cut": 46,
+    "head": 46,
+    "deliveredThrough": 46,
+    "returnedEvents": 20,
+    "futureEvents": 0
+  },
+  "fork": {
+    "issuedNativeAdvisor": true,
+    "commit": 65,
+    "canonicalReceiptSha256": "eed9082a28e3a388fcc5c15d51f5818d8e4769a40a1064c9103fd4bcfcdd520b",
+    "originalPublications": 1,
+    "recoveredByteEqualReceipts": 2,
+    "namedChildrenInSubtreeScope": 0,
+    "namedChildrenAtOrganization": 1,
+    "childMatchesIdParentAndCheckpoint": true,
+    "sourceProjectionByteEqualBeforeAfter": true,
+    "remappedDisjointMemberIds": 14,
+    "sourceObserverDeniedChild": true,
+    "emptyChildAuthority": {
+      "activeWorkers": 0,
+      "fundingAuthorizations": 0,
+      "grants": 0,
+      "modelCharges": 0
+    },
+    "initialFundingGroups": 0
+  },
+  "configurationAndFunding": {
+    "nativeOperations": [
+      "events.read",
+      "branch.fork",
+      "operation.get",
+      "branch.fork",
+      "branch.configure",
+      "budget.allocate"
+    ],
+    "configStatus": "succeeded",
+    "configCommit": 70,
+    "allocationStatus": "succeeded",
+    "allocationCommit": 73,
+    "authorizedTransferMinorUnits": 20000,
+    "primaryEndpointProfilesUsed": 1
+  },
+  "rawFiles": {
+    "branch-visibility.json": "9adc83ecd54eb22f1cb8529f71816a026a4d252689e127c10ff05b7598a599ee",
+    "cross-branch-funding.json": "447463e5ee221abbadb0770b070506bca630ace42fdf45a86886b66dc15b44b7",
+    "fork.json": "e9632e4224968e3ae7c4de9983b34a4e59d355690a8e93849520d6b332f60331",
+    "historical-events.json": "422bde3a6539533acb968439c9b3590ee810fcc6dead79076ae794ccf249ab1c",
+    "idempotent-recovery.json": "a1faee39750433c7f4729b15d83fa209e4d39c9990b557ad29e044b594c0de27",
+    "remapped-child.json": "92da05db1965377f554f50a2e72093889dd32bbb8b88de275781fe45be16ea6a",
+    "summary.json": "3e5c12e7926a960fe24b431dc653cf3e3e0054c8b780c4dda82dbf9729041b09",
+    "zero-inherited-authority.json": "08b76943a6d2337d6fe634219cc001913cbe823831f106b08c738f7e321d5864"
+  },
+  "limitations": {
+    "transportResponseLost": false,
+    "browserReplayIncludedInThisWorld": false,
+    "distinctPhysicalAlternateModelRequestsProven": false,
+    "threeIndependentFreshWorlds": false
+  }
+}

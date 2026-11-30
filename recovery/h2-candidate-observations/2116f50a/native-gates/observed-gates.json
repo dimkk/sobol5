@@ -1,0 +1,78 @@
+{
+  "nativeJob": 142062830123,
+  "offlineFreshUser": {
+    "generation": "04c4998fa1aa187ee2cc1f9b53d9e26e07b2d86e41a9e141fec99bb3dd8112b3",
+    "modelCallsInUpgrade": 0,
+    "sameDatabaseInode": true,
+    "sameQualifiedNativeTrees": true,
+    "scope": "fresh-linux-user/offline-loopback",
+    "steps": [
+      {
+        "epoch": 1,
+        "generation": "cc71559fc86260ec2a9f9f85dfe51daa563e1044d8dc5aab309904e33901c5c3",
+        "liveSwitchFenced": true,
+        "nodeSha256": "0adde40d1b7dfa57c8bc83cbc319758c3ec6ebba21363bb2fa752ea6b267ad1b",
+        "nodeVersion": "v26.13.0",
+        "revisionAfter": 1,
+        "revisionBefore": 0
+      },
+      {
+        "epoch": 2,
+        "generation": "04c4998fa1aa187ee2cc1f9b53d9e26e07b2d86e41a9e141fec99bb3dd8112b3",
+        "liveSwitchFenced": true,
+        "nodeSha256": "d931c649850ffa7155b8ceffb400dc916ef325866e509cc52ae36e33e8fbb9a9",
+        "nodeVersion": "v26.13.1",
+        "revisionAfter": 2,
+        "revisionBefore": 1
+      },
+      {
+        "epoch": 3,
+        "generation": "cc71559fc86260ec2a9f9f85dfe51daa563e1044d8dc5aab309904e33901c5c3",
+        "liveSwitchFenced": true,
+        "nodeSha256": "0adde40d1b7dfa57c8bc83cbc319758c3ec6ebba21363bb2fa752ea6b267ad1b",
+        "nodeVersion": "v26.13.0",
+        "revisionAfter": 3,
+        "revisionBefore": 2
+      }
+    ],
+    "verdict": "pass"
+  },
+  "offlineInstallSha256": "2619a85cb91b67dce2d24eb507725098669b1902d0f43e1030cc63642397492f",
+  "originalArtifact": 15411278781,
+  "policyGatedRehearsal": {
+    "nested": [
+      "qualify_routine.py",
+      "runtime_upgrade_drill.py",
+      "runtime_health.py"
+    ],
+    "result": "python3 exited during health probe (exit 1)",
+    "specificUnderlyingMessageAvailable": false,
+    "step": 10
+  },
+  "releaseFreezePreparation": {
+    "result": "runtime-closure.json absent",
+    "step": 12
+  },
+  "rootDispatch": {
+    "failed": 56,
+    "passed": 140,
+    "pending": 0,
+    "sha256": "8886977f6cd87230782d482ecb21d13a0004c319d118442b7f41091ea5e133bc",
+    "step": 19,
+    "suites": {
+      "ProviderTurnStartService.test.ts": {
+        "failed": 56,
+        "passed": 55
+      },
+      "RunExecutionService.test.ts": {
+        "passed": 85
+      }
+    },
+    "tests": 196,
+    "todo": 0
+  },
+  "run": 46479548707,
+  "source": "2116f50a2e0cd0fd66afb133bd2fecd301498c6e",
+  "sourceQualifiedRuntimeExported": false,
+  "zipSha256": "ddeaec9bf1d66d507e8e916311ee8157940c5e7071053615eade9fa0b0197ce8"
+}

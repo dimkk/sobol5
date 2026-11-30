@@ -1,0 +1,168 @@
+{
+  "schema": "sobol.h2.historical-display-development-comparison.v1",
+  "scenarioId": "E2E-02",
+  "source": "5737e9ddd0a807805f3f10b715b422e6693dfc0d",
+  "generation": "f0b470b21d915982f192b479fc9cec9f6d33eb85fcc91bb7b2b5ccbc91ac4a02",
+  "scope": "development comparison with two private managed adapter edits on prior #84",
+  "seed": 8017,
+  "researchCommitSeq": 46,
+  "selection": {
+    "view": "space",
+    "level": "L1",
+    "rootIsOrganization": true,
+    "draws": 4,
+    "rooms": 5,
+    "rawSha256": "f51e0b475e741466e8267813aba0b2a05267becbcc886b4584bab96f16d4cd52"
+  },
+  "repetitions": [
+    {
+      "repetition": 1,
+      "complete": true,
+      "levels": [
+        {
+          "label": "L1",
+          "edges": 5,
+          "tableRows": 35,
+          "returnedRooms": 5
+        },
+        {
+          "label": "L2",
+          "edges": 4,
+          "tableRows": 14,
+          "returnedRooms": 4
+        },
+        {
+          "label": "L3",
+          "edges": 1,
+          "tableRows": 7,
+          "returnedRooms": 1
+        }
+      ]
+    },
+    {
+      "repetition": 2,
+      "complete": false,
+      "levels": []
+    }
+  ],
+  "physicalRequestsBefore": 2,
+  "physicalRequestsAfter": 2,
+  "physicalRouteLogByteEqual": true,
+  "rawReportSha256": "c9d0f0de822caad622a14e49a44f17087a24073d9e04e4ebf20a24e11f1769b9",
+  "screenshots": [
+    {
+      "filename": "replay-L1-3d.png",
+      "sha256": "af2e297ec2e84ec9781190769b1fea50e1b5a974977603dd06801c2d9b59027f",
+      "bytes": 351361,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "filename": "replay-L1-graph.png",
+      "sha256": "62340692eb8e7806bf5a91ab577c5094ab2187072b32c2514a7a5dd22f139a2f",
+      "bytes": 339002,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "filename": "replay-L1-table.png",
+      "sha256": "e9035a9cc59bc55b98999d9deb05b8689aa31afb257f7eea040dc8572d041002",
+      "bytes": 383999,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "filename": "replay-L2-3d.png",
+      "sha256": "40f1bc1f8fc8b1ac5826f843498c9dcad460609e58308b34ea74dbb682d39f52",
+      "bytes": 348620,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "filename": "replay-L2-graph.png",
+      "sha256": "4107fa959fde0171c77e889c20d28be0d41bb2f7ea84258200b1c84ddb6ae6a4",
+      "bytes": 338828,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "filename": "replay-L2-table.png",
+      "sha256": "3173f361321360ca50142c46175a81b1c5924c75a1bd2b17383e6e83c6f9e0af",
+      "bytes": 367877,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "filename": "replay-L3-3d.png",
+      "sha256": "0cdd46a89bca15154e6df8bf03000dc1659e163e24304080f2c4829ef83e5083",
+      "bytes": 337687,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "filename": "replay-L3-graph.png",
+      "sha256": "05245ea9f9258b2544e42d637b98e15dde2021d836bdbaf25d70b934b0a7a578",
+      "bytes": 329354,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "filename": "replay-L3-table.png",
+      "sha256": "839619d0edbb65503ef006853e60cad5f60ee424ff91f7fcd35235eb7c0ca521",
+      "bytes": 370217,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "filename": "replay-r2-L1-3d.png",
+      "sha256": "af2e297ec2e84ec9781190769b1fea50e1b5a974977603dd06801c2d9b59027f",
+      "bytes": 351361,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "filename": "replay-r2-L1-graph.png",
+      "sha256": "62340692eb8e7806bf5a91ab577c5094ab2187072b32c2514a7a5dd22f139a2f",
+      "bytes": 339002,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "filename": "replay-r2-L1-table.png",
+      "sha256": "e9035a9cc59bc55b98999d9deb05b8689aa31afb257f7eea040dc8572d041002",
+      "bytes": 383999,
+      "dimensions": [
+        1440,
+        900
+      ]
+    }
+  ],
+  "terminal": {
+    "activeCheck": "L1.spatial-return",
+    "failure": "Chromium Page crashed during the second pass",
+    "completedSpeedSamples": 0,
+    "externalEffectsSampled": false
+  }
+}
