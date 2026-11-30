@@ -4,7 +4,6 @@ import argparse
 import contextlib
 import hashlib
 import json
-import os
 from pathlib import Path
 import secrets
 import subprocess
@@ -55,17 +54,18 @@ def launch(kit, generation):
         runner.read_when_ready(proc, urllib.request.Request(origin + "/api/auth/session"), log)
         issued = subprocess.run([*argv[:2], "auth", "session", "issue", "--subject", "mcp-client",
                                  "--scope", "orchestration:read", "--scope", "orchestration:operate",
-                                 "--token-only", "--base-dir", home], cwd=project, env=env,
+                                 "--json", "--base-dir", home], cwd=project, env=env,
                                 stdout=subprocess.PIPE, check=True, text=True, timeout=60)
-        if not issued.stdout.strip():
-            raise RuntimeError("native CLI issued an empty MCP client credential")
-        yield origin, secret, Mcp(origin, issued.stdout.strip())
+        session = json.loads(issued.stdout)
+        if session["subject"] != "mcp-client" or not session["token"] or not session["sessionId"]:
+            raise RuntimeError("native CLI did not issue an identified MCP client credential")
+        yield origin, secret, session["sessionId"], Mcp(origin, session["token"])
 
 
 def run(args):
     if digest(args.archive) != args.runtime_sha256:
         raise ValueError("runtime tar differs from the producing job's digest")
-    with launch(args.kit.resolve(strict=True), args.generation) as (origin, secret, mcp):
+    with launch(args.kit.resolve(strict=True), args.generation) as (origin, secret, session_id, mcp):
         mcp.initialize()
         catalog = mcp.catalog()
         if "t3_thread_list" not in catalog:
@@ -81,7 +81,12 @@ def run(args):
         else:
             if missing:
                 raise AssertionError("installed catalog is missing " + ", ".join(sorted(missing)))
-            observation = {"scope": "installed-native-mcp-discovery", "t3NativeCatalogRead": True}
+            if not all((args.chromium, args.playwright_root, args.catalog)):
+                raise ValueError("positive mode requires --chromium, --playwright-root and --catalog")
+            from office_mcp_scenario import qualify
+            specs = json.loads(args.catalog.read_bytes())
+            observation = qualify(args, origin, secret, session_id, mcp, catalog,
+                                  specs if isinstance(specs, list) else specs["operations"])
     return {"schema": "sobol.h2.installed-probe.v1", "runtimeSha256": args.runtime_sha256,
             "generation": args.generation, "nativeToolCount": len(catalog), **observation}
 
@@ -93,6 +98,9 @@ def main():
     parser.add_argument("--runtime-sha256", required=True)
     parser.add_argument("--generation", required=True)
     parser.add_argument("--historical-control", action="store_true")
+    parser.add_argument("--chromium", type=Path)
+    parser.add_argument("--playwright-root", type=Path)
+    parser.add_argument("--catalog", type=Path, help="independent frozen Handoff 2 operation catalog")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     result = run(args)
