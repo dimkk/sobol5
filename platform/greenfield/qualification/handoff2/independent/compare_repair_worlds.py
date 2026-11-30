@@ -9,7 +9,7 @@ import subprocess
 from repair_correspondence import semantic
 from repair_seed import delegation, topology
 from repair_parity_bytes import HEX, Originals, canonical, grade, imported_advisor, parse, require, sha
-from repair_parity_world import first_plan, repair_allowance, identity, owner_operations, routes, single, terminal_view, worker_capture
+from repair_parity_world import first_plan, identity, repair_allowance, review_commands, owner_operations, routes, single, terminal_view, worker_capture
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[4]
@@ -108,6 +108,7 @@ def per_world(store, runtime, generation, worker, fixture, scenario, clean):
             "signed repair did not get a fresh producer attempt and independent reviewer")
     graph = terminal_view(point, single(ops,"stepId","S20"), after)
     native = routes(o, o["providers"], fixture)
+    review_commands(o, phases)
     first_plan(o, phases["S11"], before["producer"])
     repair_allowance(o, phases["S15"], phases["S16"], before, after)
     effect = worker_capture(store, rows, o, before, after)

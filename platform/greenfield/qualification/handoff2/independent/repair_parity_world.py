@@ -2,7 +2,8 @@
 import base64
 from collections import Counter
 from urllib.parse import urlsplit
-from repair_parity_bytes import HEX, canonical, grade, parse, png, require, sha
+from repair_seed import managed_calls, mutation
+from repair_parity_bytes import GIT, HEX, canonical, grade, parse, png, require, sha
 
 WORLD = "sobol.h2.scenario-variant-world.v1"
 OP = "sobol.h2.scenario-variant-operation.v1"
@@ -231,6 +232,12 @@ def committed_plan_ack(observation, series, at, digests, who, plan):
         require(wire == digests[index] == receipt["sha256"] == hold["body_digest"]
                 and hold["kind"] == "primary" and hold["turn_attempt"] == who["attemptId"],
                 "native plan acknowledgement was moved to another physical request")
+    native_routes = [r for r in observation["physicalRoutes"] if r["turn_attempt"] == who["attemptId"]
+                     and r["session_id"] == who["nativeSessionId"]]
+    positions = {r["attempt"]:index for index,r in enumerate(native_routes)}
+    require(positions[native["preceding_attempt"]]+1 == positions[native["following_attempt"]]
+            and 0 < native["preceding_position"] < native["following_position"],
+            "a physical model call intervened between plan submission and native acknowledgement")
     birth = single(observation["organization"]["nativeBirths"], "key", native["graph_key"])
     payload = parse(birth["body"])
     graph_plan = parse(payload["text"])
@@ -265,6 +272,40 @@ def first_plan(observation, phase, producer):
     committed_plan_ack(observation, series, 1, wire, producer, plan)
 
 
+def review_commands(o, phases):
+    aliases, routes = o["aliases"], o["physicalRoutes"]
+    base = {"branchId":aliases["branch"], "organizationId":aliases["organization"], "extent":"subtree"}
+    for step, end, slot, role, verdict in (("S12","S14","rejection","reviewer_a","rejected"),
+                                            ("S17","S19","acceptance","reviewer_b","accepted")):
+        start, award = phases[step], o["awards"][slot]
+        common = {"producerWorkOrderId":aliases["producerOrder"], "artifactRef":award["artifactRef"], "criteriaRef":award["criteriaRef"]}
+        reviewer = award["reviewer"]["workOrderId"]
+        end_event, final = phases[end], award["nativeFinalization"]
+        require(all(final[k] == end_event[k] for k in ("command","receipt","binding","calls","signedEvidenceRef","reviewerId","tupleDigest"))
+                and start["keeperId"] == aliases["keeper_product"] and start["issuerWorkOrderId"] == aliases["keeperOrder"]
+                and start["producerWorkOrderId"] == aliases["producerOrder"] and start["request"] == common
+                and final["reviewerId"] == aliases[role] and final["reviewerWorkOrderId"] == reviewer
+                and final["signedEvidenceRef"] == award["evidenceRef"] and final["decision"] == verdict,
+                "review ticket or signed publication belongs to another keeper, reviewer or artifacts")
+        final_args = {**common, "reviewWorkOrderId":reviewer, "signedEvidenceRef":award["evidenceRef"], "verdict":verdict}
+        require(final["tupleDigest"] == "sha256:"+sha(canonical({"format":"sobol.review-finalization.v1","args":final_args})),
+                "finalizer did not pin this exact signed input tuple")
+        entries = ((start, "acceptance.request", start["keeperWorkOrderId"], "workOrder", reviewer, common),
+                   (final, "acceptance.record", final["workOrderId"], "acceptance", award["reviewed"]["id"], final_args))
+        for event, name, order, kind, target, args in entries:
+            command, result, binding = event["command"], event["receipt"], event["binding"]
+            scope = {**base, "rootId":order}
+            require(command["args"] == args and command["scope"] == scope, "managed review command changed scope or arguments")
+            ref = mutation(name, command, result, "native:"+binding["threadId"], "mcp")
+            require(ref["kind"] == kind and ref["id"] == target and ref["scope"] == scope, "managed review committed another marker")
+            managed_calls(name, command, result, binding, event["settlement"], event["calls"], routes, order, 2)
+            grants = event["grants"]
+            require([g["operation"] for g in grants] == ["control.grant","control.revoke"]
+                    and grants[0]["commitSeq"] < result["commitSeq"] < grants[1]["commitSeq"]
+                    and all(g["permissions"] == ["sobol:"+name.replace(".",":")] and g["scope"] == scope for g in grants),
+                    "managed review used a different or persistent grant")
+
+
 def repair_allowance(o, phase, repair, prior, continued):
     aliases = o["aliases"]
     child, parent = aliases["producerOrder"], aliases["keeperOrder"]
@@ -291,6 +332,34 @@ def repair_allowance(o, phase, repair, prior, continued):
             require(row["session_id"] == who["nativeSessionId"] and row["generation"] == who["generation"],
                     "native allowance debited a different generation or session")
             observed.append(row["body_digest"])
+    ledger = phase["nativeLedger"]
+    job = ledger["issuedNativeJob"]
+    require(job["thread"] == fresh["threadId"] and job["previous_thread"] == first["threadId"]
+            and job["native_session"] == fresh["nativeSessionId"] and job["attempt"] == fresh["attemptId"]
+            and job["run"] == fresh["runId"] and job["activation"] == issue["operationId"] and job["order_id"] == child
+            and job["repair_marker"] == phase["signedReturnId"] and job["signedReportDigest"] == prior["evidence"]["digest"]
+            and job["original_tree"] == job["tree_oid"] == repair["worker"]["capture"]["source_tree"]
+            and GIT.fullmatch(job["original_tree"]),
+            "issued repair job is not the successor of the signed original sealed producer tree")
+    for key, person, expected_digests in (("priorPhysicalAttempts",first,original),("resumedPhysicalAttempts",fresh,resumed)):
+        subset = ledger[key]
+        require([r["body_digest"] for r in subset] == expected_digests, "retained ordered physical attempt history differs")
+        for recorded in subset:
+            row = single(o["physicalRoutes"], "attempt", recorded["attempt"])
+            require(all(row[k] == recorded[k] for k in ("turn_attempt","work_order_id","generation","session_id","body_digest","kind"))
+                    and parse(recorded["settlement"]) == row["settlement"] and recorded["thread"] == person["threadId"]
+                    and recorded["run"] == person["runId"], "SQL placement of producer debit differs from the exact native route")
+    command, continuation = phase["command"], ledger["guardianContinuation"]
+    require(command["scope"] == issued_scope and command["args"]["reason"], "different signed resume intent")
+    mutation("scope.resume", command, issue, "native:"+binding["threadId"], "mcp", ("accepted","running","succeeded"))
+    managed_calls("scope.resume", command, issue, binding, phase["settlement"], phase["calls"], o["physicalRoutes"], phase["keeperWorkOrderId"], 1)
+    canonical_route = single(o["physicalRoutes"], "attempt", continuation["attempt"])
+    require(continuation["operation"] == issue["operationId"] and continuation["work_order_id"] == phase["keeperWorkOrderId"]
+            and continuation["thread"] == binding["threadId"] and continuation["run"] == binding["runId"]
+            and continuation["turn_attempt"] == binding["attemptId"] and continuation["session_id"] == binding["nativeSessionId"]
+            and continuation["kind"] == "primary" and continuation["body_digest"] == phase["calls"][0]["physicalRequestSha256"]
+            and all(canonical_route[k] == continuation[k] for k in ("turn_attempt","work_order_id","session_id","kind","body_digest"))
+            and parse(continuation["settlement"]) == canonical_route["settlement"], "different guardian paid for the scoped resume")
     before, after = phase["before"], phase["after"]
     require(len(original) > 0 and len(resumed) > 0 and len(set(original + resumed)) == len(original) + len(resumed)
             and set(resumed) == set(repair["physicalRequestSha256"]) and before["spent"] == len(original)

@@ -63,10 +63,10 @@ def topology(fixture, scope, aliases, capture):
             "fixed native dependencies differ from the three frozen edges")
 
 
-def mutation(operation, request, response, actor, channel):
+def mutation(operation, request, response, actor, channel, statuses=("succeeded",)):
     intent = {"schemaVersion":response["schemaVersion"], "operation":operation, **request}
     audit, ref = response["audit"], response["resultRef"]
-    require(response["status"] == "succeeded" and response["error"] is None and response["requestId"]
+    require(response["status"] in statuses and response["error"] is None and response["requestId"]
             == request["requestId"] == audit["causationRequestId"] and response["intentDigest"] == "sha256:"+sha(canonical(intent))
             and audit["operation"] == operation and audit["expected"] == request["expected"]
             and (audit["actorRef"],audit["channel"]) == (actor,channel) and response["commitSeq"] == ref["commitSeq"]
@@ -152,19 +152,22 @@ def delegation(receipt, scope, aliases, criteria, routes):
     binding = receipt["keeperBinding"]
     command, result = delegation_commit(receipt, scope, aliases, criteria, "native:"+binding["threadId"])
     parent_id, parent_scope = aliases["keeperOrder"], command["scope"]
-    require(binding["originId"] == parent_id and all(receipt["settlement"][k] == binding[k]
-            for k in ("nativeSessionId","providerSessionId","attemptId","runId")), "native keeper changed before settlement")
-    calls = receipt["calls"]
-    require(len(calls) == 2 and len({c["toolCallId"] for c in calls}) == len({c["physicalRequestSha256"] for c in calls}) == 2
-            and all(c["operation"] == "workOrder.delegate" and c["discardedAtModel"] is False
-                    and c["inputSha256"] == sha(canonical(command)) and c["resultSha256"] == sha(canonical(result)) for c in calls),
-            "missing the same scoped command and publication across two real keeper calls")
-    for call in calls:
-        matched = [r for r in routes if r["body_digest"] == call["physicalRequestSha256"]]
-        require(len(matched) == 1 and matched[0]["work_order_id"] == parent_id and matched[0]["session_id"] == binding["nativeSessionId"]
-                and matched[0]["turn_attempt"] == binding["attemptId"], "keeper call is not on its own observed native provider route")
+    managed_calls("workOrder.delegate", command, result, binding, receipt["settlement"], receipt["calls"], routes, parent_id, 2)
     grants = receipt["grants"]
     require([g["operation"] for g in grants] == ["control.grant","control.revoke"]
             and grants[0]["commitSeq"] < result["commitSeq"] < grants[1]["commitSeq"]
             and all(g["permissions"] == ["sobol:work:delegate"] and g["scope"] == parent_scope for g in grants),
             "keeper used a different grant or an unbounded authority")
+
+
+def managed_calls(name, command, result, binding, settlement, calls, routes, order, count):
+    require(binding["originId"] == order and all(settlement[k] == binding[k] for k in
+            ("nativeSessionId","providerSessionId","attemptId","runId")), "native caller changed before its settlement")
+    require(len(calls) == count and len({c["toolCallId"] for c in calls}) == len({c["physicalRequestSha256"] for c in calls}) == count
+            and all(c["toolCallId"] and c["operation"] == name and c["discardedAtModel"] is False
+                    and c["inputSha256"] == sha(canonical(command)) and c["resultSha256"] == sha(canonical(result)) for c in calls),
+            "missing the original scoped command or publication on the receiving model calls")
+    for call in calls:
+        matched = [r for r in routes if r["body_digest"] == call["physicalRequestSha256"]]
+        require(len(matched) == 1 and matched[0]["work_order_id"] == order and matched[0]["session_id"] == binding["nativeSessionId"]
+                and matched[0]["turn_attempt"] == binding["attemptId"], "tool reply is not on its own native provider route")
