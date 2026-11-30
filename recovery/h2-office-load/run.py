@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -31,5 +32,5 @@ with launch(args.kit, args.generation, False) as service:
     if output.exists():
         summary["completedPhases"] = len(json.loads(output.read_bytes())["phases"])
     (args.output / "summary.json").write_text(json.dumps(summary, sort_keys=True) + "\n")
-    if run.returncode or delta or summary["completedPhases"] != 7:
+    if run.returncode or delta or summary["completedPhases"] != (5 if os.environ.get("SOBOL_PROFILE_NATIVE_ONLY") == "1" else 7):
         raise SystemExit("controlled subscription measurements did not finish")

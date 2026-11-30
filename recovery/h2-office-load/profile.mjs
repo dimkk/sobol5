@@ -60,9 +60,10 @@ function stats(values) {
   return Object.fromEntries([["samples", values.length], ...[0.5, 0.95, 0.99].map(q => ["p" + Math.round(100*q), sorted[Math.ceil(sorted.length*q)-1]])]);
 }
 const owner = await connect();
-const browser = await chromium.launch({headless: true, executablePath: chrome, args: ["--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader"]});
+const nativeOnly = process.env.SOBOL_PROFILE_NATIVE_ONLY === "1";
+const browser = nativeOnly ? null : await chromium.launch({headless: true, executablePath: chrome, args: ["--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader"]});
 const result = {source, generation, tree, scope:"installed-native-controlled-subscriptions", seed:4387,
-  permanentIdentities:4, outputUnit:"milliseconds", phases:[]};
+  nativeOnly, permanentIdentities:4, outputUnit:"milliseconds", phases:[]};
 try {
   const fixture = await seedOffice(owner.rpc, null, 4);
   const scope = {...fixture.scope, rootId: fixture.advisor, extent:"self"};
@@ -79,7 +80,7 @@ try {
   const current = branches.data.items.find(v => v.id === scope.branchId);
   expected = {branchRevision:first.reply.branchRevision, activationGeneration:current.activationGeneration, policyRevision:current.policyRevision};
   assert.equal((await write()).reply.branchRevision, expected.branchRevision);
-  for (const count of [0, 5, 1, 5, 0, 5, 0]) {
+  for (const count of (nativeOnly ? [0,5,1,5,0] : [0,5,1,5,0,5,0])) {
     const name = ["headless-before","idle-native-sockets","one-native-stream","five-native-streams","headless-between","five-live-office-tabs","headless-after"][result.phases.length];
     const connections = [], pages = [];
     if (name === "five-live-office-tabs") {
@@ -112,4 +113,4 @@ try {
     await Promise.all(pages.map(p=>p.context.close()));
     await delay(400);
   }
-} finally {owner.close();await browser.close();}
+} finally {owner.close();await browser?.close();}
