@@ -1,0 +1,1 @@
+{"acceptance": false, "directBackend": [["POST", "/mcp", "server/discover"], ["POST", "/mcp", "initialize"]], "generation": "f0b470b21d915982f192b479fc9cec9f6d33eb85fcc91bb7b2b5ccbc91ac4a02", "loopbackForwarder": [], "paidRequests": 0, "registrationStatus": 204, "subject": "stock-native-managed-MCP-local-transport-calibration"}
