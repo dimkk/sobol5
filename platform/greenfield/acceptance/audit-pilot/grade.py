@@ -118,7 +118,14 @@ def evaluate(store, artifact):
         check(semantic and not orphan_text, "supported-visible-assertions", "conclusion.xhtml#open")
         for key,value in wanted.items():
             check(values.get(key) == value, "summary-"+key, "conclusion.xhtml#"+key)
-        check(any(a.get("href")=="annex.csv" for a in conclusion.iter(NS+"a")), "annex-link", "conclusion.xhtml")
+        anchors=list(conclusion.iter(NS+"a"))
+        sections=[el.tag for el in conclusion]
+        shape=(sections==[NS+"head",NS+"body"] and [el.tag for el in conclusion[0]]==[NS+"title"]
+               and body is not None and [el.tag for el in body]==[NS+"h1",NS+"p",NS+"p",NS+"p",NS+"p"])
+        check(shape, "visible-sections", "conclusion.xhtml")
+        usable=(shape and len(anchors)==1 and list(body[-1])==anchors and anchors[0].get("href")=="annex.csv"
+                and normalized("".join(anchors[0].itertext()))==permitted[-1])
+        check(usable, "annex-link", "conclusion.xhtml")
     except (ET.ParseError, csv.Error, UnicodeError, TypeError, KeyError, ValueError) as e:
         findings.append({"criterion":"readable-pair","locator":type(e).__name__,"passed":False})
     return {"schema":"sobol.x1.synthetic-pilot/v1","artifact":artifact,"evidenceSha256":source_hash,
