@@ -6,6 +6,7 @@ on:
     paths:
       - product/apps/server/src/sobol/officeBranches*
       - product/apps/server/src/sobol/orgTime.ts
+      - product/apps/server/src/sobol/officeTransfer*
 permissions:
   contents: read
 jobs:
@@ -22,4 +23,4 @@ jobs:
       - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
         with:
           node-version: '26.13.1'
-      - run: node --test product/apps/server/src/sobol/officeBranches.native.test.ts
+      - run: node --test product/apps/server/src/sobol/officeBranches.native.test.ts product/apps/server/src/sobol/officeTransfer.native.test.ts
