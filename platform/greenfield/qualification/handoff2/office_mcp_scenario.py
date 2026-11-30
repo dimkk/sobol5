@@ -9,7 +9,7 @@ import urllib.parse
 import urllib.request
 from uuid import uuid4
 
-from native_mcp import NoRedirect, ProtocolFailure
+from native_mcp import Mcp, NoRedirect, ProtocolFailure
 
 
 def request_id():
@@ -85,7 +85,7 @@ def change_grant(origin, owner, http, session_id, scope, expected, op, permissio
     return result
 
 
-def qualify(args, origin, bootstrap, session_id, mcp, catalog, specs):
+def qualify(args, origin, bootstrap, session_id, mcp, catalog, specs, crash_and_restart):
     required = {row["mcpName"] for row in specs}
     if len(specs) != 36 or len(required) != 36 or sum(row["kind"] == "query" for row in specs) != 15:
         raise ValueError("unrecognized frozen Handoff 2 operations")
