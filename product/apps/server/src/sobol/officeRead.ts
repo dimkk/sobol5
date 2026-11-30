@@ -75,7 +75,7 @@ function* orderSummary(g:Graph,e:Entity,visible:Set<string>,scope:Scope,observat
   const criterion=[...g.nodes.values()].find(c=>c.kind==="criteria" && f.criteriaRef && authored(c)?.criteriaRef?.id===f.criteriaRef.id
     && authored(c)?.criteriaRef?.digest===f.criteriaRef.digest && authored(c)?.criteriaRef?.revision===f.criteriaRef.revision);
   const pinned=[...g.nodes.values()].filter(c=>c.kind==="criteria"&&c.parent===e.key&&visible.has(c.key)&&c.refs.some(r=>r.kind==="criteria"));
-  const criteriaRef=criterion&&visible.has(criterion.key)?{...f.criteriaRef,id:instanceId(g.namespace,criterion.key)}:
+  const criteriaRef=criterion?{...f.criteriaRef,id:instanceId(g.namespace,criterion.key)}:
     f.criteriaRef ?? (pinned.length===1?yield* criteriaVersion(g,pinned[0]!):null);
   if(!criteriaRef) return fail("HISTORY_UNAVAILABLE","Retained criteria version is unavailable.");
   const evidence=yield* orderEvidence(g,scope,e,visible);
@@ -139,8 +139,9 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
       metrics=(yield* scopeResources(g,entityScope,cut)).total;
       if(metrics.tokens===null&&observed?.tokens!=null)metrics={...metrics,tokens:observed.tokens,coverage:"partial"};
     }catch(error){if(!(error instanceof OfficeFault&&["FORBIDDEN","NOT_FOUND"].includes(error.code)))throw error;}
-    return reply({entity:entitySummary(g,e,visible,observations),workOrder:e.kind==="order"?yield* orderSummary(g,e,visible,scope,observations):null,
-      metrics,links:observed?[{kind:"t3_session",ref:observed.thread,label:"T3 thread"}]:[],checkpointRefs:[]});
+    const entity=entitySummary(g,e,visible,observations);
+    return reply({entity,workOrder:e.kind==="order"?yield* orderSummary(g,e,visible,scope,observations):null,
+      metrics,links:entity.runtimeId?[{kind:"t3_session",ref:entity.runtimeId,label:"T3 thread"}]:[],checkpointRefs:[]});
   }
   if(op==="attention.list"){
     const result=paginate(attentionItems(g,visible,args as SobolInput<"attention.list">["args"]));
