@@ -44,7 +44,7 @@ const browser = await chromium.launch({
 let phase = "browser-owner-pairing";
 try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-  const { origin, bootstrap, bootstrapOnly, restored, rpcOnly, visualDecision } = await receive();
+  const { origin, bootstrap, bootstrapOnly, restored, rpcOnly, visualDecision, historicalReplay } = await receive();
   const session = await context.request.post(origin + "/api/auth/browser-session", {
     data: { credential: bootstrap }, maxRedirects: 0,
   });
@@ -63,7 +63,18 @@ try {
     return { requestId: fields["Запрос"], operationId: fields["Операция"],
       commitSeq: Number(fields["Фиксация"]), digest: fields["Отпечаток"] };
   }
-  if (visualDecision) {
+  if (historicalReplay) {
+    phase = "historical-research-replay";
+    await page.goto(origin + "/api/auth/session");
+    const { captureHistoricalReplay } = await import("./office_historical_replay.mjs");
+    const evidence=await captureHistoricalReplay({browser,context,origin,...historicalReplay,
+      outputDirectory:dirname(screenshotPath)+"/historical-replay",ownerRpc:async(tag,payload)=>{
+        const exit=await ownerRpc(page,tag,payload);
+        assert.equal(exit._tag,"Success");
+        return exit.value;
+      }});
+    send({ replay:evidence });
+  } else if (visualDecision) {
     phase = "independent-signed-transfer-view";
     const { captureOfficeDecision } = await import("./office_visual_decision.mjs");
     const evidence = await captureOfficeDecision({browser, context, origin, ...visualDecision,
@@ -91,6 +102,12 @@ try {
     await click("Повернуть вправо");
     await click("Таблица");
     const rows = page.getByRole("table").getByRole("row");
+    const more = button("Показать ещё");
+    while (await more.isVisible() && await rows.count() <= restored.entities.length) {
+      const previous = await rows.count();
+      await more.click();
+      await rows.nth(previous).waitFor();
+    }
     await rows.nth(restored.entities.length).waitFor();
     const rendered = await rows.allInnerTexts();
     assert.equal(rendered.length, restored.entities.length + 1);

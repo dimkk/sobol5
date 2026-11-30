@@ -1,0 +1,91 @@
+import { createHash, randomBytes } from "node:crypto";
+import * as Effect from "effect/Effect";
+import type * as SqlClient from "effect/sql/SqlClient";
+import { checkDelegatedOrder } from "./delegation.ts";
+import { validAttemptId, validDigest, validRequestKind, validUsage } from "./fixturePolicyV1.ts";
+import { rows, type Program } from "./officeAuthority.ts";
+import { historicalOrgGraph } from "./orgTime.ts";
+import { chargeOfficeAttempt, dispatchAccount } from "./officeBudget.ts";
+import { finishMeasuredInterruption } from "./officeInterruptedUsage.ts";
+import { nativeOfficePhysicalActor } from "./officeNativeAdmission.ts";
+import { execute } from "./orgRuntime.ts";
+
+const sha = (value: string) => createHash("sha256").update(value).digest("hex");
+const denied = { allowed: false } as const;
+
+export function* issuePhysicalGrant(thread: string, attempt: string): Program<{bearer:string;workOrderId:string;generation:number;maxWallMs?:number}> {
+  const [job] = yield* rows(`SELECT j.order_id,j.order_key,a.branch,a.generation+1 AS generation FROM sobol_control_native_orders j
+    JOIN sobol_control_activations a ON a.id=j.activation WHERE j.thread=? AND j.attempt=?`,thread,attempt);
+  if (!job) throw new Error("No current issued turn for physical admission.");
+  const account = dispatchAccount(yield* historicalOrgGraph(String(job.branch)),String(job.order_key));
+  const bearer = randomBytes(32).toString("hex");
+  yield* rows("INSERT INTO sobol_control_native_grants(thread,turn_attempt,bearer_sha,wall_ceiling) VALUES(?,?,?,?)", thread, attempt, sha(bearer),account.maxWallMs??null);
+  return {bearer,workOrderId:String(job.order_id),generation:Number(job.generation),...(account.maxWallMs ? {maxWallMs:account.maxWallMs} : {})};
+}
+
+function safeEndpoint(endpoint: unknown): endpoint is string {
+  if (typeof endpoint !== "string" || endpoint.length > 1024) return false;
+  try {
+    const u = new URL(endpoint);
+    return !u.username && !u.password && !u.search && !u.hash && u.href === endpoint &&
+      (u.protocol === "https:" || (u.protocol === "http:" && ["127.0.0.1", "[::1]"].includes(u.hostname)));
+  } catch { return false; }
+}
+
+export function* physicalAdmission(bearer: string, body: Record<string, unknown>): Program<
+  typeof denied | { allowed: true; attemptID: string; logicalID: string; bodyDigest: string; turnAttempt: string; workOrderId: string; generation: number }
+> {
+  const { attemptID, logicalID, bodyDigest, rootSession, sessionID, model, endpoint, requestKind,
+    turnAttempt, maxInputTokens, maxOutputTokens, maxWallMs } = body;
+  if (!/^[0-9a-f]{64}$/.test(bearer) || !validAttemptId(attemptID) || !validAttemptId(logicalID) ||
+      !validDigest(bodyDigest) || !validRequestKind(requestKind) || !safeEndpoint(endpoint) ||
+      typeof rootSession !== "string" || typeof sessionID !== "string" || sessionID.length > 192 || !sessionID ||
+      typeof model !== "string" || typeof turnAttempt !== "string" || !validUsage(maxInputTokens) ||
+      !validUsage(maxOutputTokens) || !maxOutputTokens || !validUsage(maxWallMs) || !maxWallMs) return denied;
+
+  const [job] = yield* rows(`SELECT j.*,a.branch,a.generation+1 AS generation,g.wall_ceiling
+    FROM sobol_control_native_grants g JOIN sobol_control_native_orders j ON j.thread=g.thread AND j.attempt=g.turn_attempt
+    JOIN sobol_control_activations a ON a.id=j.activation
+    WHERE g.bearer_sha=? AND g.turn_attempt=? AND j.native_session=? AND j.model=?`,
+    sha(bearer), turnAttempt, rootSession, model);
+  if (!job || (job.wall_ceiling!==null && maxWallMs>Number(job.wall_ceiling))) return denied;
+  const receipt = { allowed: true as const, attemptID, logicalID, bodyDigest, turnAttempt, workOrderId:String(job.order_id), generation: Number(job.generation) };
+  if (body.kind === "office.model.reserve") {
+    const actor = yield* nativeOfficePhysicalActor(String(job.thread),String(job.instance),String(job.credential_id));
+    if (!actor || actor.workOrder !== job.order_id ||
+        !(yield* checkDelegatedOrder(String(job.branch), String(job.order_key), String(job.order_id)))) return denied;
+    if ((yield* rows("SELECT 1 FROM sobol_control_charges WHERE attempt=?",attemptID)).length) return denied;
+    if (actor.continuationID) {
+      const observed = body.completedOfficeOperations;
+      if (requestKind !== "primary" || sessionID !== rootSession || !Array.isArray(observed) ||
+          observed.length !== 1 || observed[0] !== actor.continuationID ||
+          (yield* rows("SELECT 1 FROM sobol_control_keeper_continuations WHERE operation=?",actor.continuationID)).length) return denied;
+    }
+    yield* chargeOfficeAttempt(String(job.order_id),attemptID,"reserve",0,0,
+      { inputTokens:maxInputTokens, outputTokens:maxOutputTokens, wallTimeMs:maxWallMs },String(job.model_id));
+    yield* rows(`INSERT INTO sobol_control_native_physical(attempt,turn_attempt,work_order_id,generation,
+      logical_id,session_id,model,endpoint,kind,body_digest,max_input,max_output,max_wall)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,attemptID,turnAttempt,String(job.order_id),Number(job.generation),
+      logicalID,sessionID,model,endpoint,requestKind,bodyDigest,maxInputTokens,maxOutputTokens,maxWallMs);
+    if (actor.continuationID) yield* rows("INSERT INTO sobol_control_keeper_continuations(operation,attempt) VALUES(?,?)",actor.continuationID,attemptID);
+    return receipt;
+  }
+  // Reconciliation after a pause can settle the precise existing liability.
+  // It never receives a new dispatch authorization.
+  if (body.kind !== "office.model.settle" || !validUsage(body.inputTokens) || !validUsage(body.outputTokens) ||
+      body.inputTokens > maxInputTokens || body.outputTokens > maxOutputTokens) return denied;
+  const [prior] = yield* rows(`SELECT 1 FROM sobol_control_native_physical WHERE attempt=? AND turn_attempt=?
+    AND work_order_id=? AND generation=? AND logical_id=? AND session_id=? AND model=? AND endpoint=? AND kind=?
+    AND body_digest=? AND max_input=? AND max_output=? AND max_wall=?`,attemptID,turnAttempt,String(job.order_id),
+    Number(job.generation),logicalID,sessionID,model,endpoint,requestKind,bodyDigest,maxInputTokens,maxOutputTokens,maxWallMs);
+  if (!prior) return denied;
+  yield* chargeOfficeAttempt(String(job.order_id),attemptID,"settle",body.inputTokens,body.outputTokens);
+  // The provider can deliver its measured usage after T3 has published the interruption.
+  yield* finishMeasuredInterruption(String(job.thread));
+  return receipt;
+}
+
+export const admitNativePhysical = (sql: SqlClient.SqlClient, authorization: string, body: Record<string, unknown>) =>
+  sql.withTransaction(execute(sql, physicalAdmission(authorization.slice(7),body))).pipe(
+    Effect.catchCause(() => Effect.succeed(denied)),
+  );

@@ -587,6 +587,8 @@ export interface ProviderAdapterV2EnsureThreadInput {
 }
 
 export interface ProviderAdapterV2TurnInput {
+  /** Control channel credential for the physical dispatch gate of this issued turn. */
+  readonly sobolPhysicalGrant?: { readonly bearer:string; readonly workOrderId:string; readonly generation:number; readonly maxWallMs?:number };
   readonly agentFeedback?: AgentFeedbackMode;
   readonly appThread: OrchestrationV2AppThread;
   readonly threadId: ThreadId;
@@ -770,6 +772,7 @@ export type ProviderAdapterV2SubagentOutcome = {
 export interface ProviderAdapterV2SessionRuntime {
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
+  readonly supportsSobolPhysicalAdmission?: boolean;
   readonly providerSessionId: ProviderSessionId;
   readonly providerSession: OrchestrationV2ProviderSession;
   /** False keeps conversations alive when the provider cannot restore them after a restart. */

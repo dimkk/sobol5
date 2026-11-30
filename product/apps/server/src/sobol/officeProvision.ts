@@ -1,9 +1,10 @@
 import {assertOfficeHostCanRun} from "./officeHostAuthority.ts";
+import {advisorGrant,inIssuedOrder,revokeAdvisorForks} from "./officeAdvisorGrant.ts";
 import { refreshNativeMcpPolicy } from "./officeNativeAdmission.ts";
 import {publishNative} from "./officeNativeHistory.ts";
 import {randomUUID} from "node:crypto";
 import {sobolOperations} from "@t3tools/contracts/sobol-office";
-import {authorize,boundPermission,contains,fail,hash,identify,keyOf,rows,type Program,type Scope,type OfficeCaller} from "./officeAuthority.ts";
+import {authorize,boundPermission,fail,hash,identify,keyOf,rows,type Program,type Scope,type OfficeCaller} from "./officeAuthority.ts";
 import {historicalOrgGraph} from "./orgTime.ts";
 import {isRecord} from "./intent.ts";
 
@@ -55,20 +56,28 @@ export function* provisionProgram(sessionId:string,cmd:unknown,registeredModels:
   const recipient=yield* identify(target,true);
   if(recipient.owner)fail("FORBIDDEN","Installation owner scope cannot be delegated this way.");
   const root=keyOf(g,scope.rootId);
-  if(recipient.workOrder&&!contains(g,keyOf(g,recipient.workOrder),root))
-    fail("FORBIDDEN","Grant exceeds the bound work-order subtree.");
+  const outsideOrder=!inIssuedOrder(recipient,g,root);
   if(cmd.op==="control.grant"&&!recipient.write&&cmd.permissions.some(p=>!p.endsWith(":read")))
     fail("FORBIDDEN","The native session is read-only.");
   for(const permission of cmd.permissions){
+    if(outsideOrder && !(yield* advisorGrant(recipient,g,root,permission))){
+      const previous=cmd.op==="control.revoke" && (yield* rows(`SELECT 1 FROM sobol_control_grants
+        WHERE principal=? AND epoch=? AND branch=? AND root=? AND permission=?`,recipient.principal,recipient.epoch,
+        scope.branchId,root??"",permission)).length>0;
+      if(!previous)fail("FORBIDDEN","Grant exceeds the active order subtree and explicitly permitted advisor scope.");
+    }
     if(cmd.op==="control.grant"){
       if(selectionPermission(permission)&&!registeredModels.has(permission.slice(selectionPrefix.length)))
         fail("MODEL_NOT_ALLOWED","The selected native model is unavailable in the current catalog.");
-      yield* boundPermission(recipient,permission);
+      yield* boundPermission(recipient,permission,scope,g);
     }
     const args=[recipient.principal,scope.branchId,root??"",permission,recipient.epoch] as const;
     if(cmd.op==="control.grant")
       yield* rows("INSERT INTO sobol_control_grants (principal,branch,root,permission,epoch) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING",...args);
-    else yield* rows("DELETE FROM sobol_control_grants WHERE principal=? AND branch=? AND root=? AND permission=? AND epoch=?",...args);
+    else {
+      yield* rows("DELETE FROM sobol_control_grants WHERE principal=? AND branch=? AND root=? AND permission=? AND epoch=?",...args);
+      if(outsideOrder && permission==="sobol:branch:fork")yield* revokeAdvisorForks(recipient,g,root);
+    }
   }
   const [after]=yield* rows("SELECT policy FROM sobol_control_authority WHERE singleton=1");
   const policyRevision=Number(after!.policy),operationId=randomUUID(),recordedAt=new Date().toISOString();

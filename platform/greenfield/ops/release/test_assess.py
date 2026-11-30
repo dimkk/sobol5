@@ -1,10 +1,12 @@
 import base64
+import copy
 import json
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
 import assess
+from scenario_evidence import DEFINITIONS, assertion_id
 from verify import openssl
 
 def runtime_bytes(inputs):
@@ -99,6 +101,34 @@ class ReleaseAssessment(unittest.TestCase):
                  "installed":True,"channels":{"api":1,"mcp":1,"office":1},
                  "counts":{"executed":3,"assertions":7,"skipped":0,"failed":0},"observations":[observed]}
 
+        fixtures = handoff.parent / "fixtures" / "scenarios"
+        for scenario_path in fixtures.glob("*.json"):
+            scenario = json.loads(scenario_path.read_bytes())
+            self.assertEqual(assess.sha(scenario_path.read_bytes()), DEFINITIONS[scenario["scenarioId"]])
+        scenario_path, = fixtures.glob(criterion + "-*.json")
+        definition = self.object(scenario_path.read_bytes())
+        scenario = json.loads(scenario_path.read_bytes())
+        runs = {}
+        variants = {}
+        for surface in scenario["surfaces"]:
+            steps = []
+            for step in scenario["steps"]:
+                actual = surface if step["surface"] == "variant" else step["surface"]
+                result = {"id":step["id"], "operation":step["operation"], "surface":actual, "result":observed,
+                          "checks":[{"assertion":assertion_id(check), "passed":True, "evidence":observed}
+                                    for check in step["assertions"]]}
+                if actual == "mcp_native":
+                    result["nativeBinding"] = observed
+                steps.append(result)
+            run = {"format":"sobol.h2-scenario-run.v1", "subject":self.subject_digest, "variant":surface,
+                   "scenario":definition, "seed":scenario["seed"], "steps":steps,
+                   "installation":self.object(("synthetic test installation "+surface).encode())}
+            runs[surface] = run
+            variants[surface] = self.object(assess.canonical(run))
+        index.update(scenario=definition, variants=variants)
+        index["counts"].update(executed=sum(len(run["steps"]) for run in runs.values()),
+                               assertions=sum(len(step["checks"]) for run in runs.values() for step in run["steps"]))
+
         def verify(record):
             self.refs.clear()
             self.signed(criterion,evidence=[self.object(assess.canonical(record))])
@@ -117,10 +147,30 @@ class ReleaseAssessment(unittest.TestCase):
             ({"counts":dict(index["counts"],executed=0)},"failed, skipped or empty"),
             ({"counts":dict(index["counts"],skipped=1)},"failed, skipped or empty"),
             ({"channels":{"api":1,"mcp":1}},"channel evidence incomplete"),
-            ({"observations":["e"*64]},"missing release evidence")
+            ({"observations":["e"*64]},"missing release evidence"),
+            ({"scenario":"a"*64},"frozen E2E scenario"),
+            ({"variants":{"api":variants["api"]}},"independent E2E variant"),
+            ({"counts":dict(index["counts"],executed=3)},"omit required steps")
         ]:
             with self.subTest(changes=altered), self.assertRaisesRegex(ValueError,reason):
                 verify({**index,**altered})
+
+        for reason, mutate in [
+            ("missing required steps", lambda r: r["steps"].pop()),
+            ("run identity", lambda r: r.update(seed=1)),
+            ("order, operation or surface", lambda r: r["steps"].reverse()),
+            ("order, operation or surface", lambda r: r["steps"][1].update(surface="office")),
+            ("own installation", lambda r: r.update(installation=runs["office"]["installation"])),
+            ("native MCP binding", lambda r: next(step for step in r["steps"] if step["surface"]=="mcp_native").pop("nativeBinding")),
+            ("frozen assertions", lambda r: next(step["checks"] for step in r["steps"] if step["checks"]).pop()),
+            ("predicate failed", lambda r: next(step["checks"][0] for step in r["steps"] if step["checks"]).update(passed=False)),
+            ("missing release evidence", lambda r: r["steps"][0].update(result="e"*64)),
+        ]:
+            run = copy.deepcopy(runs["api"])
+            mutate(run)
+            altered = dict(variants, api=self.object(assess.canonical(run)))
+            with self.subTest(reason=reason), self.assertRaisesRegex(ValueError,reason):
+                verify(dict(index, variants=altered))
 
     def test_complete_fixture_is_scoped_and_does_not_activate(self):
         for name in self.registry["profiles"]["organization-fixture"]:self.signed(name)

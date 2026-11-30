@@ -15,7 +15,7 @@
         "sha256": "4fba318d44b84cc6af5c6e70b65560ac0d72486fe033fe2efc835566d641a876"
       },
       "patches": [],
-      "patchedTree": "7c495798e75a89d1a29e34dd10dc45f56ba14270",
+      "patchedTree": "207db5afb4cba9b94cfafb8feb0421c8095acbf3",
       "workspacePath": "product"
     },
     "opencode": {
@@ -97,8 +97,15 @@
       ],
       "patchedTree": "e55eeecc4bcb39cbe3c24ba0c4808e89063d2134",
       "productProfile": {
-        "kind": "upstream-native",
-        "tree": "0106f6a56ceeb8774a06bf78d33b85a0592cfedd"
+        "kind": "upstream-native-physical-admission",
+        "tree": "0106f6a56ceeb8774a06bf78d33b85a0592cfedd",
+        "patchedTree": "7fd11d262dafc9865a6c33ea75f5270ac490036a",
+        "patches": [
+          {
+            "path": "patches/opencode-native/0001-physical-admission.patch",
+            "sha256": "faa6b815879361f053d57950ec8d127cf7ff14e555ff2e1c8ef12437c9678699"
+          }
+        ]
       }
     }
   }

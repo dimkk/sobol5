@@ -1,0 +1,51 @@
+name: Native concurrent Office command histories
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'platform/greenfield/qualification/handoff2/independent/concurrent*'
+      - 'product/apps/server/src/sobol/officeProgram.ts'
+      - 'product/apps/server/src/sobol/officeStream.ts'
+      - 'product/apps/server/src/sobol/officeBudget.ts'
+      - '.github/workflows/h2-concurrent-office.yml'
+permissions:
+  contents: read
+jobs:
+  histories:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+          sparse-checkout: |
+            platform/greenfield/qualification/handoff2/fixtures
+            platform/greenfield/qualification/handoff2/independent
+            platform/greenfield/ops/demo-tools
+            product/apps/server/src/sobol
+            product/apps/server/src/persistence/Migrations
+            product/packages/contracts
+            product/packages/shared
+      - name: Run the disk WAL campaign and detached linearization model
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          cp -R platform/greenfield/ops/demo-tools "$RUNNER_TEMP/concurrent-tools"
+          npm ci --prefix "$RUNNER_TEMP/concurrent-tools" --include=optional --ignore-scripts --no-audit --no-fund
+          runtime="$RUNNER_TEMP/concurrent-tools/node_modules/node-linux-x64/bin/node"
+          test "$("$runtime" --version)" = v26.13.1
+          mkdir -p product/node_modules/@t3tools observations
+          ln -s ../../packages/contracts product/node_modules/@t3tools/contracts
+          ln -s ../../packages/shared product/node_modules/@t3tools/shared
+          suite=platform/greenfield/qualification/handoff2/independent
+          "$runtime" "$suite/concurrent-office.mjs" observations
+          python3 "$suite/concurrent_observations.py" observations/concurrent-office.json --source "$SOURCE_SHA" --node "$runtime" --output observations/review.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: concurrent-office-${{ env.SOURCE_SHA }}
+          path: observations/
+          if-no-files-found: error

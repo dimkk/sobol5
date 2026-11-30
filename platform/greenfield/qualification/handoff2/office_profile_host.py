@@ -36,7 +36,7 @@ def main():
             assert {"sobol_organization_create", "sobol_organization_get", "sobol_structure_change"} <= set(tools)
             before, physical_before = attempts(), physical_count()
             try:
-                subprocess.run(["node", str(Path(__file__).with_name("office_profile_cli.mjs")),
+                subprocess.run([args.kit / "generation/bin/node", str(Path(__file__).with_name("office_profile_cli.mjs")),
                                 str(args.playwright_root), str(args.chromium), str(args.output),
                                 str(args.nodes), str(args.soak_minutes), args.mode], text=True, check=True,
                                input=json.dumps({"origin": origin, "bootstrap": bootstrap}), timeout=60 * (105 if args.mode == "pressure" else args.soak_minutes + 28))
@@ -46,6 +46,9 @@ def main():
             assert evidence["modelAttemptDelta"] == evidence["physicalProviderRequests"] == 0
         evidence["qualified"] = True
     finally:
+        profile = args.output / ("office-profile.json" if args.mode == "visual" else "office-pressure.json")
+        if profile.is_file():
+            evidence["reportSha256"] = digest(profile)
         evidence["elapsedSeconds"] = time.monotonic() - start
         (args.output / "office-installed-receipt.json").write_text(json.dumps(evidence, indent=2) + "\n")
 
