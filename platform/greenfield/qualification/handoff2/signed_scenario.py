@@ -50,7 +50,7 @@ def finalize_signed_review(args, origin, bootstrap, owner, http, database, witne
     name = "sobol-review-finalization.json"
     document = canonical({"format": "sobol.review-finalization.v1", "args": record_args})
     stage = {"op": "control.stageInput", "scope": local, "expected": branch_expected(read, local), "requestId": request_id(),
-             "workOrderId": finalizer, "reviewInputPath": name,
+             "workOrderId": finalizer, "reviewInputPath": name, "purpose": "review-finalization",
              "files": [{"path": name, "contentBase64": base64.b64encode(document).decode(), "executable": False}]}
     pin = owner_command(origin, owner, http, stage)
     if pin["inputs"][0]["digest"] != "sha256:" + hashlib.sha256(document).hexdigest() or owner_command(origin, owner, http, stage) != pin:
