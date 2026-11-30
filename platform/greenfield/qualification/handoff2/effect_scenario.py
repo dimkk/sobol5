@@ -178,9 +178,16 @@ def source_order(args, origin, secret, session_id, mcp, state, specs, standard, 
     # It shares the original bounded account of the signed source organization.
     # Introducing another funding authorization here would conceal earlier spending.
     delivered=[]
+    archived_user = {}
     late_question = []
     need_late = bool(surface or getattr(args,"require_late_tool",False))
     def model(request,number):
+        from transfer_context import source_user_inputs
+        captured = source_user_inputs(request,order)
+        for digest,text in captured.items():
+            if digest not in archived_user:
+                args.verified.append({"phase":"original-worker-user-capsule","workOrderId":order,"sha256":digest,"text":text})
+        archived_user.update(captured)
         if not delivered:
             tools={entry["function"]["name"]:entry["function"] for entry in request["tools"]}
             tool=next((n for n in ("bash","shell") if n in tools),None)
@@ -300,7 +307,7 @@ def source_order(args, origin, secret, session_id, mcp, state, specs, standard, 
         return scope, {"workOrderId":order,"effectId":effects[0]["id"],"effectOrigin":effects[0]["originId"],
                       "run":native["run"],"attempt":native["attempt"],"thread":native["thread"],
                       "sessionFingerprints":session_fingerprints(session_id,native,machine(origin)["installationSha256"]),
-                      "pauseSeq":paused["commitSeq"],"lateTool":pending_tool,"sourceApprovalIds":approvals,"admissionFence":fence,"stoppedWorkspace":sealed_workspace,"nativeTool":delivered,"physical":physical,
+                      "pauseSeq":paused["commitSeq"],"archivedUserSha256":sorted(archived_user),"lateTool":pending_tool,"sourceApprovalIds":approvals,"admissionFence":fence,"stoppedWorkspace":sealed_workspace,"nativeTool":delivered,"physical":physical,
                       "pending":{"origin":pending["originId"],"tree":portable["tree"],"inputOid":portable["inputs"][0]["oid"],
                                  "inputSha256":digest,"descriptor":descriptor}}
     finally:
@@ -420,7 +427,10 @@ def resume_receiver(args,origin,secret,owner,http,mcp,session_id,scope,seed,read
     opening_balances = fresh_wallets()
     physical=[]
     command="sha256sum recovery-context.json && cat recovery-context.json"
+    wire_inputs = []
     def restored_call(request, ordinal):
+        from transfer_context import receiver_user_inputs
+        wire_inputs.append({"ordinal":ordinal,**receiver_user_inputs(request,order["id"],pending,source)})
         messages=json.dumps(request["messages"],ensure_ascii=False)
         if source["physical"]["operationId"] not in messages or "FIXTURE_EFFECT_UNKNOWN_RECONCILE" in messages:
             physical.append({"error":"missing obligation or archived response replayed"})
@@ -447,14 +457,20 @@ def resume_receiver(args,origin,secret,owner,http,mcp,session_id,scope,seed,read
     try:
         from transfer_surface import product_command
         surface = getattr(args, "transfer_surface", None)
+        command_ns=time.monotonic_ns()
         issued, _ = product_command(surface, "S20", "scope.resume", scope,
                 {"reason":"Verify the pending portable obligation after external reconciliation"},
                 lambda: branch_expected(read,scope), lambda payload: mcp.call(name("scope.resume"),payload))
+        started_ns=time.monotonic_ns()
         approvals=[]
         def approve(row):
             if physical and not approvals:
                 approve_bounded_command(args,origin,secret,row,command,approvals)
-        completed=observe_settlement(args.receiver_database,order["id"],issued["operationId"],time.monotonic()+140,approve)
+        completed=observe_settlement(args.receiver_database,order["id"],issued["operationId"],started_ns/1_000_000_000+120,approve)
+        from transfer_context import elapsed_within
+        elapsed_ms=elapsed_within(started_ns,time.monotonic_ns(),120000)
+        if len(wire_inputs)!=2:
+            raise AssertionError("fresh native result has no complete two-request input observation")
         if len(physical)!=2 or "observedDescriptorSha256" not in physical[-1]:
             raise AssertionError("fresh B turn did not physically read the exact archived workspace")
         from handoff_host import machine
@@ -494,6 +510,7 @@ def resume_receiver(args,origin,secret,owner,http,mcp,session_id,scope,seed,read
         return {"phase":"restored-fresh-native-run","order":order["id"],"run":completed["run"],"attempt":completed["attempt"],
                 "thread":completed["thread"],"providerRequestSha256":[local.request_digests[i["ordinal"]-1] for i in physical],
                 "workspaceTree":pending["tree"],"readDescriptorSha256":pending["inputSha256"],"physicalRequests":2,
+                "elapsedFromResumeReceiptMs":elapsed_ms,"resumeCallMs":(started_ns-command_ns)//1_000_000,"freshPhysicalUserInputs":wire_inputs,
                 "sourceSessionFingerprints":source["sessionFingerprints"],"receiverSessionFingerprints":fresh_sessions,
                 "allocation":allocation["operationId"],"issued":issued["operationId"],"sourceExternalEffectResubmitted":False}
     finally:
