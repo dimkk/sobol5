@@ -1148,8 +1148,13 @@ export function* retainOfficeDecision(
     if (observed.format !== "sobol.external-effect.observation.v1" || observed.effectOrigin !== subject.origin ||
       observed.effectDigest !== "sha256:"+digest(subject) || !["applied","not_applied"].includes(String(observed.outcome))) return null;
     // Fail closed if the portable proof was never re-attested on this receiver.
-    const verified = yield* acceptedBinding(g,witness.key,review.key);
-    if (verified.proof.mode !== "verified") return null;
+    try {
+      const verified = yield* acceptedBinding(g,witness.key,review.key);
+      if (verified.proof.mode !== "verified") return null;
+    } catch (error) {
+      if (error instanceof Error && ["unattested decision on this installation","verified result requires reattestation for this branch","stale decision binding","accepted immutable artifact and its decision required"].includes(error.message)) return null;
+      throw error;
+    }
     settled = observed.outcome === "applied" ? "settled" : "cancelled";
   }
   const entry = yield* save(g,parseEntity({key,kind:"decision",parent:subjectKey,state:body.decision,

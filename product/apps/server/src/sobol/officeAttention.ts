@@ -54,7 +54,7 @@ export function attentionItems(graph: Graph, visible: ReadonlySet<string>, filte
     }
     if (filters.kinds && !filters.kinds.includes(kind)) continue;
     if (rank[severity] < rank[filters.minimumSeverity ?? "info"]) continue;
-    items.push({id,subjectId,kind,severity,title,reason,observedAt:null,evidenceRefs:[],
+    items.push({id,subjectId,kind,severity,title,reason,observedAt:null,evidenceRefs:[{id:subjectId,digest:"sha256:"+hash(subject)}],
       suggestedOperation:kind === "decision_request" ? "decision.record" : null});
   }
   return items.sort((a,b)=>rank[b.severity]-rank[a.severity] || (a.id < b.id ? -1 : 1));

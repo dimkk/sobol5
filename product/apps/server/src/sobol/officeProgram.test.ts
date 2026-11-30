@@ -11,7 +11,7 @@ import {nativeHistorySchema} from "./officeNativeHistory.ts";
 import {officeSchema} from "./officeSchema.ts";
 import {officeProgram} from "./officeProgram.ts";
 import {type OfficeCaller} from "./officeAuthority.ts";
-import {orgAdmissionProgram,orgTransaction,runOrg} from "./orgTime.ts";
+import {orgAdmissionProgram,orgTransaction,recordOrgDecisionProgram,runOrg} from "./orgTime.ts";
 
 const owner:OfficeCaller={channel:"office",sessionId:"owner"};
 const ownerMcp:OfficeCaller={channel:"mcp",sessionId:"owner"};
@@ -133,8 +133,9 @@ test("decisions consume only open scoped requests and retain historical deferral
       const value=native("put",{expected:at,entity:{key,kind,parent,...fields}});
       at=Number(value.at);return value;
     };
+    let generation=Number.MAX_SAFE_INTEGER;
     const record=(scope:unknown,id:string,decision:string,revision:number,evidenceRefs:unknown[]=[])=>({
-      requestId:randomUUID(),scope,expected:{policyRevision:1,branchRevision:revision,activationGeneration:0},
+      requestId:randomUUID(),scope,expected:{policyRevision:1,branchRevision:revision,activationGeneration:generation},
       args:{decisionRequestId:id,decision,evidenceRefs,rationale:"Verified the retained scope and evidence.",
         deferUntil:decision==="deferred"?"2095-10-01T00:00:00Z":null},
     });
@@ -147,6 +148,8 @@ test("decisions consume only open scoped requests and retain historical deferral
     const before=call(db,owner,"attention.list",live(scoped));
     assert.equal(before.data.items.length,1);
     const request=before.data.items[0];assert.equal(request.kind,"decision_request");
+    const probe=call(db,owner,"decision.record",record(scoped,request.id,"deferred",at));
+    assert.equal(probe.error.code,"GENERATION_CHANGED");generation=probe.error.current.activationGeneration;
     const fake=record(scoped,request.id,"approved",at,[{id:foreign.id,digest:"sha256:"+foreign.digest}]);
     assert.equal(call(db,ownerMcp,"decision.record",fake).error.code,"EVIDENCE_INVALID");
     assert.equal(call(db,owner,"decision.record",record(scoped,request.id,"approved",at,[{id:artifact.id,digest:"sha256:"+"e".repeat(64)}])).error.code,"EVIDENCE_INVALID");
@@ -166,11 +169,32 @@ test("decisions consume only open scoped requests and retain historical deferral
     assert.equal(call(db,owner,"decision.record",record(scoped,request.id,"rejected",terminal.branchRevision)).error.code,"NOT_FOUND");
     assert.deepEqual(call(db,owner,"operation.get",live(scoped,{operationId:terminal.operationId})).data.receipt,terminal);
     at=terminal.branchRevision;
-    put("unknown","effect","left",{state:"reconcile"});
+    const observed=put("unknown","effect","left",{state:"reconcile"});
     const effect=call(db,owner,"attention.list",live(scoped,{minimumSeverity:"critical"})).data.items[0];
     assert.equal(effect.suggestedOperation,"decision.record");
+    generation=Number.MAX_SAFE_INTEGER;
+    const updated=call(db,owner,"decision.record",record(scoped,effect.id,"deferred",at));
+    assert.equal(updated.error.code,"GENERATION_CHANGED");generation=updated.error.current.activationGeneration;
     const unsupported=call(db,owner,"decision.record",record(scoped,effect.id,"approved",at,[{id:artifact.id,digest:"sha256:"+artifact.digest}]));
     assert.equal(unsupported.error.code,"EVIDENCE_INVALID");
     assert.deepEqual(call(db,owner,"attention.list",live(scoped,{minimumSeverity:"critical"})).data.items,[effect]);
+    const observation=put("witness","artifact","left",{refs:[{kind:"evidence",oid:"3".repeat(40)}],
+      text:JSON.stringify({format:"sobol.external-effect.observation.v1",effectOrigin:observed.id,
+        effectDigest:"sha256:"+observed.digest,outcome:"applied"})});
+    put("reviewcriteria","criteria","left",{refs:[{kind:"criteria",oid:"4".repeat(40)}]});
+    // The downstream persistence seam accepts a verifier receipt digest. Full
+    // signature/identity verification runs upstream in the native review lane.
+    db.exec("BEGIN IMMEDIATE");
+    const review=runOrg(db,null,recordOrgDecisionProgram({op:"accept",branch:scope.branchId,expected:at,
+      request:randomUUID(),key:"review",result:"witness",criteria:"reviewcriteria",evidence:{kind:"evidence",oid:"5".repeat(40)}},"6".repeat(64)));
+    db.exec("COMMIT");at=Number(review.at);
+    generation=Number.MAX_SAFE_INTEGER;
+    const latest=call(db,owner,"decision.record",record(scoped,effect.id,"deferred",at));
+    assert.equal(latest.error.code,"GENERATION_CHANGED");generation=latest.error.current.activationGeneration;
+    const settle=record(scoped,effect.id,"approved",at,[{id:observation.id,digest:"sha256:"+observation.digest},
+      {id:review.id,digest:"sha256:"+review.digest}]);
+    const settled=call(db,ownerMcp,"decision.record",settle);assert.equal(settled.status,"succeeded");
+    assert.deepEqual(call(db,owner,"decision.record",settle),settled);
+    assert.equal(call(db,owner,"attention.list",live(scoped,{minimumSeverity:"critical"})).data.items.length,0);
   } finally { db.close(); }
 });
