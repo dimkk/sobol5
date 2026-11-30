@@ -66,6 +66,16 @@ def prove(prior, a, candidate, b, root):
         pass
     else:
         raise ValueError("interrupted product migration exposed a selectable epoch")
+    tamper=state/"workspace"/"changed-after-preparation"
+    tamper.write_text("unexpected contents",encoding="utf-8")
+    try:
+        with selector.fence(root):
+            recover_locked(root)
+    except ValueError as error:
+        require("prepared native state changed" in str(error),"unexpected integrity failure")
+    else:
+        raise ValueError("changed prepared workspace became active")
+    tamper.unlink()
     with selector.fence(root):
         active=recover_locked(root)
     second, token_b=phase(candidate,active,["decision-a"],"decision-b",token_a)
@@ -84,7 +94,7 @@ def prove(prior, a, candidate, b, root):
         require(native_state(archived)["organizationEventsSha256"]==manifest["native"]["organizationEventsSha256"],
                 "retained candidate facts changed on rollback")
     return {"format":"sobol.installed-application-upgrade.v1","verdict":"pass","steps":[first,second,last],
-            "atomicInterruptedCutoverRecovered":True,"preupgradeSnapshot":active["productTransition"]["fromSnapshot"],
+            "atomicInterruptedCutoverRecovered":True,"changedPreparedStateRejected":True,"preupgradeSnapshot":active["productTransition"]["fromSnapshot"],
             "retiredCandidateSnapshot":b_snapshot,"candidateMigration":active["productTransition"]["migration"],
             "sourceImport":"released-kit","activeEpoch":selector.status(root)["epoch"]}
 

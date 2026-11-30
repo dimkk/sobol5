@@ -75,6 +75,16 @@ def entries(state):
             yield path
 
 
+def state_digest(state):
+    """Recheck the exact migrated payload after a power loss or a lost acknowledgement."""
+    h=hashlib.sha256()
+    for path in sorted(entries(state),key=lambda p:p.relative_to(state).as_posix()):
+        mode=path.lstat().st_mode
+        value=os.readlink(path) if stat.S_ISLNK(mode) else digest(path) if stat.S_ISREG(mode) else None
+        h.update(canonical([path.relative_to(state).as_posix(),mode,value]))
+    return h.hexdigest()
+
+
 def write_record(path, value):
     path.write_bytes(canonical(value))
     path.chmod(0o400)
@@ -164,7 +174,7 @@ def migrate(generation,state,prior):
     projected=native_state(state,drain=True)
     require(projected["organizationEventsSha256"]==prior["native"]["organizationEventsSha256"],
             "native migration changed acknowledged organization events")
-    with sqlite3.connect(state/DB) as db:
+    with contextlib.closing(sqlite3.connect(state/DB)) as db:
         require(db.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]==0,"migration database is busy")
         require(db.execute("PRAGMA integrity_check").fetchall()==[("ok",)] and
                 db.execute("PRAGMA foreign_key_check").fetchone() is None,"target native migration failed integrity checks")
@@ -221,8 +231,10 @@ def recover_locked(root, fault=None):
     verify_snapshot(root,m["basis"])
     if fault:
         fault("fenced")
-    if inode(state)==m["sourceInode"]:
-        require(inode(work)==m["targetInode"],"prepared native state changed")
+    prepared=work if inode(state)==m["sourceInode"] else state
+    require(inode(prepared)==m["targetInode"] and state_digest(prepared)==m["targetStateSha256"],
+            "prepared native state changed before activation")
+    if prepared==work:
         exchange(state,work)
     require(inode(state)==m["targetInode"] and inode(work)==m["sourceInode"],"transition state identity mismatch")
     if fault:
@@ -272,7 +284,8 @@ def change(root,generation,anchor,expected,old_anchor,rollback=None,*,fault=None
         target={"epoch":expected+1,"anchor":anchor,"generation":path,"compatibility":compatibility,
                 "productTransition":record}
         intent={"installation":selector.identifier(root),"transaction":txid,"priorPointer":os.readlink(root/"current"),
-                "fromSnapshot":saved,"basis":basis,"sourceInode":inode(state),"targetInode":inode(next_state),"next":target}
+                "fromSnapshot":saved,"basis":basis,"sourceInode":inode(state),"targetInode":inode(next_state),
+                "targetStateSha256":state_digest(next_state),"next":target}
         write_record(directory/"intent.json",intent)
         sync_tree(next_state)
         flush(directory)
