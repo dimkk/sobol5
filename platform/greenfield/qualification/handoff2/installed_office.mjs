@@ -44,7 +44,7 @@ const browser = await chromium.launch({
 let phase = "browser-owner-pairing";
 try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-  const { origin, bootstrap, bootstrapOnly, restored, rpcOnly, visualDecision } = await receive();
+  const { origin, bootstrap, bootstrapOnly, restored, rpcOnly, visualDecision, historicalReplay } = await receive();
   const session = await context.request.post(origin + "/api/auth/browser-session", {
     data: { credential: bootstrap }, maxRedirects: 0,
   });
@@ -63,7 +63,18 @@ try {
     return { requestId: fields["Запрос"], operationId: fields["Операция"],
       commitSeq: Number(fields["Фиксация"]), digest: fields["Отпечаток"] };
   }
-  if (visualDecision) {
+  if (historicalReplay) {
+    phase = "historical-research-replay";
+    await page.goto(origin + "/api/auth/session");
+    const { captureHistoricalReplay } = await import("./office_historical_replay.mjs");
+    const evidence=await captureHistoricalReplay({browser,context,origin,...historicalReplay,
+      outputDirectory:dirname(screenshotPath)+"/historical-replay",ownerRpc:async(tag,payload)=>{
+        const exit=await ownerRpc(page,tag,payload);
+        assert.equal(exit._tag,"Success");
+        return exit.value;
+      }});
+    send({ replay:evidence });
+  } else if (visualDecision) {
     phase = "independent-signed-transfer-view";
     const { captureOfficeDecision } = await import("./office_visual_decision.mjs");
     const evidence = await captureOfficeDecision({browser, context, origin, ...visualDecision,
@@ -87,20 +98,45 @@ try {
     url.searchParams.set("view", "space");
     await page.goto(url.href);
     const scene = page.getByRole("region", { name: "Пространство Claw3D" });
-    await scene.locator("canvas").waitFor({ state: "visible" });
+    const canvas = scene.locator("canvas");
+    await canvas.waitFor({ state: "visible" });
     await click("Повернуть вправо");
+    const webgl = await canvas.evaluate(element => {
+      const gl = element.getContext("webgl2");
+      return gl && !gl.isContextLost() && gl.drawingBufferWidth > 0 && gl.drawingBufferHeight > 0
+        ? {width:gl.drawingBufferWidth,height:gl.drawingBufferHeight} : null;
+    });
+    assert(webgl, "restored Claw3D did not retain its actual WebGL2 drawing buffer");
+    assert([1,2].includes(restored.repeat));
+    const {createHash} = await import("node:crypto");
+    const {copyFile,mkdir} = await import("node:fs/promises");
+    const {join} = await import("node:path");
+    const hash = bytes => createHash("sha256").update(bytes).digest("hex");
+    const directory = join(dirname(screenshotPath),"restored-replay");
+    await mkdir(directory,{recursive:true});
+    const spacePng = await page.screenshot({path:join(directory,"r"+restored.repeat+"-space.png")});
     await click("Таблица");
     const rows = page.getByRole("table").getByRole("row");
-    await rows.nth(restored.entities.length).waitFor();
-    const rendered = await rows.allInnerTexts();
-    assert.equal(rendered.length, restored.entities.length + 1);
-    for (const entity of restored.entities) {
-      assert(rendered.some(row => row.includes(entity.id) && row.includes(entity.title)),
-        "2D restored snapshot differs from native read");
+    const more = button("Показать ещё");
+    while (await more.isVisible() && await rows.count() <= restored.entities.length) {
+      const previous = await rows.count();
+      await more.click();
+      await rows.nth(previous).waitFor();
     }
+    await rows.nth(restored.entities.length).waitFor();
+    const rendered = await page.getByRole("table").locator("tbody tr").evaluateAll(elements => elements.map(row => ({
+      id:row.querySelector("td:first-child small")?.textContent,
+      title:row.querySelector("td:first-child button")?.textContent
+    })));
+    const order = (a,b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    assert.deepEqual(rendered.sort(order),[...restored.entities].sort(order),
+      "2D restored snapshot differs from the same fixed native cut");
     assert.equal(await page.getByTestId("office-commit").innerText(), String(restored.commitSeq));
-    await page.screenshot({ path: screenshotPath });
-    send({ readPoint: restored.commitSeq, renderedRows: rendered.length - 1, realWebGl: true });
+    const tablePng = await page.screenshot({path:join(directory,"r"+restored.repeat+"-table.png")});
+    // Keep the original single-host receipt image as well as both repeat-specific views.
+    await copyFile(join(directory,"r"+restored.repeat+"-table.png"),screenshotPath);
+    send({readPoint:restored.commitSeq, renderedRows:rendered.length, tableRowsSha256:hash(JSON.stringify(rendered)),
+      realWebGl:true, webgl, repeat:restored.repeat, spacePngSha256:hash(spacePng), tablePngSha256:hash(tablePng)});
   } else {
     phase = "open-install-and-create-organization";
     await page.goto(origin + "/office");

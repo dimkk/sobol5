@@ -1,0 +1,24 @@
+name: Installed cross-machine transfer on three product surfaces
+on:
+  workflow_call:
+    inputs:
+      runtime_sha256: {type: string, required: true}
+      generation: {type: string, required: true}
+      extractor_sha256: {type: string, required: true}
+      worker_sha256: {type: string, required: true}
+permissions:
+  contents: read
+  actions: read
+jobs:
+  transfer:
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [api, mcp, office]
+    uses: ./.github/workflows/h2-installed-cutover.yml
+    with:
+      runtime_sha256: ${{ inputs.runtime_sha256 }}
+      generation: ${{ inputs.generation }}
+      extractor_sha256: ${{ inputs.extractor_sha256 }}
+      worker_sha256: ${{ inputs.worker_sha256 }}
+      scenario_variant: ${{ matrix.variant }}

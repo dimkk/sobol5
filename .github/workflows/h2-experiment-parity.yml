@@ -1,0 +1,54 @@
+name: Independent Handoff 2 experiment surface comparison
+on:
+  workflow_call:
+    inputs:
+      runtime_sha256: {type: string, required: true}
+      generation: {type: string, required: true}
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare-installed-experiments:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: h2-installed-experiment-${{ github.run_attempt }}
+          path: receipts/api
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: always()
+        with:
+          name: h2-installed-experiment-mcp-${{ github.run_attempt }}
+          path: receipts/mcp
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: always()
+        with:
+          name: h2-installed-experiment-office-${{ github.run_attempt }}
+          path: receipts/office
+      - name: Compare exact installed packages, owner operations and normalized experiment outcomes
+        if: always()
+        env:
+          EXPECTED_RUNTIME: ${{ inputs.runtime_sha256 }}
+          EXPECTED_GENERATION: ${{ inputs.generation }}
+        run: |
+          mkdir -p evidence
+          python3 -I platform/greenfield/qualification/handoff2/compare_experiment_worlds.py \
+            --api receipts/api/receipt.json --mcp receipts/mcp/receipt.json --office receipts/office/receipt.json \
+            --runtime-sha256 "$EXPECTED_RUNTIME" --generation "$EXPECTED_GENERATION" --output evidence/parity.json
+      - name: Reject independently substituted inputs, owner identities and rendered receipts
+        if: always()
+        run: |
+          python3 -B platform/greenfield/qualification/handoff2/check_experiment_world_controls.py \
+            --api receipts/api/receipt.json --mcp receipts/mcp/receipt.json --office receipts/office/receipt.json \
+            --output evidence/controls.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: h2-e2e02-surface-parity-${{ github.run_attempt }}
+          path: evidence/
+          if-no-files-found: error
