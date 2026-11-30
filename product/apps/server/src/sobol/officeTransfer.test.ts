@@ -1,0 +1,125 @@
+import {officeRestoreSchema} from "./officeRestoreSchema.ts";
+import assert from "node:assert/strict";
+import {execFileSync} from "node:child_process";
+import {randomUUID} from "node:crypto";
+import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {fileURLToPath} from "node:url";
+import {DatabaseSync} from "node:sqlite";
+import {test} from "node:test";
+import {parseSobolOutput,type SobolOperation} from "@t3tools/contracts/sobol-office";
+import {officeSchema} from "./officeSchema.ts";
+import {officeBranchSchema} from "./officeBranchSchema.ts";
+import {nativeHistorySchema} from "./officeNativeHistory.ts";
+import {orgSchema} from "./orgSchema.ts";
+import {authorOfficeDraft,historicalOrgGraph,runOrg} from "./orgTime.ts";
+import {officeProgram} from "./officeProgram.ts";
+import {officeClosurePlan,verifyOfficeRoots} from "./officeBranches.ts";
+import {planTransfer,type TransferProof} from "./officeTransfer.ts";
+import {verifyTransfer} from "./officeTransferHost.ts";
+
+const portable=fileURLToPath(new URL("../../../../../platform/greenfield/ops/organization/portable.py",import.meta.url));
+const owner={channel:"office",sessionId:"owner"} as const;
+function host(directory:string) {
+  const git=join(directory,"assets.git"),store=join(directory,"manifests");
+  mkdirSync(directory,{mode:0o700});
+  mkdirSync(store,{mode:0o700});
+  execFileSync("git",["init","--quiet","--bare",git]);
+  const db=new DatabaseSync(":memory:");
+  db.exec("PRAGMA foreign_keys=ON");
+  for (const ddl of [...orgSchema,...officeSchema,...officeBranchSchema,...officeRestoreSchema,...nativeHistorySchema]) db.exec(ddl);
+  db.exec(`CREATE TABLE auth_sessions(session_id TEXT PRIMARY KEY,subject TEXT,scopes TEXT,expires_at TEXT,revoked_at TEXT);
+    INSERT INTO auth_sessions VALUES('owner','desktop-bootstrap','["access:write"]','2100-01-01',NULL)`);
+  const select=()=>Object.assign(process.env,{SOBOL_OFFICE_PORTABLE:portable,SOBOL_OFFICE_MANIFEST_DIR:store,SOBOL_ORG_GIT_DIR:git});
+  async function call<O extends SobolOperation>(op:O,input:unknown) {
+    select();
+    let proof:TransferProof|undefined, verified:ReadonlySet<string>|undefined;
+    if (op==="state.export" || op==="state.restore") {
+      const plan=runOrg(db,null,planTransfer(owner,op,input));
+      if (plan) proof=await verifyTransfer(plan);
+    }
+    if (op==="checkpoint.create") verified=await verifyOfficeRoots(runOrg(db,null,officeClosurePlan(owner,op,input)));
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const result=parseSobolOutput(op,runOrg(db,null,officeProgram(owner,op,input,verified,proof)));
+      db.exec("COMMIT");
+      return result;
+    } catch (err) {db.exec("ROLLBACK");throw err;}
+  }
+  return {db,git,store,call};
+}
+
+test("exported closure moves to a separately authorized store and restores exactly one fenced branch",async()=>{
+  const root=mkdtempSync(join(tmpdir(),"sobol-transfer-"));
+  const keys=["SOBOL_OFFICE_PORTABLE","SOBOL_OFFICE_MANIFEST_DIR","SOBOL_ORG_GIT_DIR"];
+  const previous=new Map(keys.map(k=>[k,process.env[k]]));
+  const source=host(join(root,"source")),target=host(join(root,"target"));
+  try {
+    const create=(h:typeof source)=>h.call("organization.create",{requestId:randomUUID(),expected:{policyRevision:1},
+      args:{name:"Portable proof",initialState:"paused",advisorDefinitionRef:{id:"advisor",digest:"sha256:"+"a".repeat(64)}}});
+    const src=await create(source),dest=await create(target);
+    assert.ok(src.resultRef && dest.resultRef);
+    const scope=src.resultRef.scope,to=dest.resultRef.scope;
+    const bytes="independent target Git object\n";
+    const oid=execFileSync("git",["--git-dir",source.git,"hash-object","-w","--stdin"],{input:bytes,encoding:"utf8"}).trim();
+    runOrg(source.db,null,(function*(){
+      const graph=yield* historicalOrgGraph(scope.branchId);
+      yield* authorOfficeDraft(graph,{key:"source-asset",kind:"artifact",parent:scope.organizationId,state:"input",
+        refs:[{kind:"blob",oid}],links:[]});
+    })());
+    const snap=await source.call("organization.get",{scope,readPoint:{mode:"live"},args:{}});
+    assert.ok("data" in snap);
+    const expected={branchRevision:snap.readPoint.branchRevision,policyRevision:1,activationGeneration:0};
+    const cp=await source.call("checkpoint.create",{scope,expected,requestId:randomUUID(),args:{fromReadPoint:{
+      mode:"at",branchId:scope.branchId,commitSeq:snap.readPoint.commitSeq},label:"Frozen closure",continuation:"portable",closureRequired:true}});
+    assert.ok(cp.resultRef?.digest);
+    const send={scope,expected,requestId:randomUUID(),args:{checkpointRef:{id:cp.resultRef.id,digest:cp.resultRef.digest},
+      format:"sobol.portable.v1",includeAssetClosure:true}};
+    const out=await source.call("state.export",send);
+    assert.ok(out.resultRef?.digest);
+    assert.deepEqual(await source.call("state.export",send),out);
+    const manifestRef={id:out.resultRef.id,digest:out.resultRef.digest};
+    const restore={scope:to,expected:{...expected,branchRevision:dest.branchRevision},requestId:randomUUID(),args:{
+      manifestRef,expectedManifestDigest:manifestRef.digest,name:"Restored branch",initialState:"paused"}};
+    const archive=join(source.store,manifestRef.id+".json"),accepted=join(target.store,manifestRef.id+".json");
+    const sha=manifestRef.digest.slice(7);
+    const bad=await target.call("state.restore",{...restore,requestId:randomUUID()});
+    assert.equal(bad.error?.code,"MANIFEST_INVALID");
+    const receive=(file:string,scopeJson:string)=>execFileSync("python3",["-I",portable,"receive",file,sha,target.git,target.store,scopeJson],
+      {stdio:"pipe"});
+    const truncated=join(root,"partial.json");
+    writeFileSync(truncated,readFileSync(archive).subarray(0,40));
+    assert.throws(()=>receive(truncated,JSON.stringify(to)));
+    receive(archive,JSON.stringify(scope));
+    assert.equal((await target.call("state.restore",{...restore,requestId:randomUUID()})).error?.code,"MANIFEST_INVALID");
+    receive(archive,JSON.stringify(to));
+    writeFileSync(accepted,"{}");
+    assert.equal((await target.call("state.restore",{...restore,requestId:randomUUID()})).error?.code,"MANIFEST_INVALID");
+    rmSync(accepted);
+    receive(archive,JSON.stringify(to));
+    const child=await target.call("state.restore",restore);
+    assert.ok(child.resultRef);
+    assert.equal(child.status,"succeeded");
+    assert.equal(child.phase,"paused");
+    assert.notEqual(child.resultRef.scope.branchId,to.branchId);
+    assert.deepEqual(await target.call("state.restore",restore),child);
+    assert.equal(target.db.prepare("SELECT COUNT(*) AS n FROM sobol_org_branches").get()?.n,2);
+    assert.equal(target.db.prepare("SELECT COUNT(*) AS n FROM sobol_control_grants").get()?.n,0);
+    const sourceAuthority=source.db.prepare("SELECT id FROM sobol_control_authority").get()!.id;
+    const lineage=target.db.prepare("SELECT * FROM sobol_control_restores WHERE branch=?").get(child.resultRef.id)!;
+    assert.equal(lineage.source_authority,sourceAuthority);
+    assert.equal(lineage.source_seq,snap.readPoint.commitSeq);
+    assert.equal(lineage.source_branch,scope.branchId);
+    assert.equal(lineage.manifest_digest,manifestRef.digest);
+    assert.equal(execFileSync("git",["--git-dir",target.git,"cat-file","blob",oid],{encoding:"utf8"}),bytes);
+    const replay=await target.call("organization.get",{scope:child.resultRef.scope,readPoint:{mode:"live"},args:{}});
+    assert.ok("data" in replay);
+    assert.equal(replay.data.entities.length,snap.data.entities.length);
+    assert.ok(replay.data.entities.every(e=>e.executionState==="paused"));
+    assert.ok(replay.data.entities.every(e=>snap.data.entities.some(s=>s.originId===e.originId && s.id!==e.id)));
+  } finally {
+    source.db.close();target.db.close();rmSync(root,{recursive:true,force:true});
+    for (const [key,value] of previous) {if(value===undefined)delete process.env[key];else process.env[key]=value;}
+  }
+});

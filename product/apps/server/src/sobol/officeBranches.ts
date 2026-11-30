@@ -81,7 +81,7 @@ export function* checkpointRoots(actor:Actor, scope:Scope, request:PointInput, b
   return [...refs.values()];
 }
 
-function requirePortable(entities: FrozenEntity[], verified: ReadonlySet<string>) {
+export function requirePortable(entities: FrozenEntity[], verified: ReadonlySet<string>) {
   for (const entity of entities) {
     if (entity.refs.some(ref => !verified.has(refKey(ref)))) {
       fail("ASSET_CLOSURE_INCOMPLETE", "A referenced Git object has no verified content closure.");

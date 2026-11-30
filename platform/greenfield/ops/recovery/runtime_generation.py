@@ -219,6 +219,8 @@ const app=JSON.parse(fs.readFileSync(process.argv[2]));console.log(JSON.stringif
                          "runtime_switch.py", "runtime_upgrade_drill.py"):
             shutil.copyfile(Path(__file__).resolve().parent / filename, toolkit / filename)
             (toolkit / filename).chmod(0o400)
+        shutil.copyfile(Path(__file__).resolve().parent.parent / "organization/portable.py", toolkit / "portable.py")
+        (toolkit / "portable.py").chmod(0o400)
         record = {"schema": SCHEMA, "node": expected_node, "componentAnchor": anchor, "modules": modules,
                   "closure": fingerprints(gen)}
         manifest = gen / "runtime.json"

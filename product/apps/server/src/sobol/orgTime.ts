@@ -283,7 +283,7 @@ function inherited(e: Entity): Entity {
   }
   return state === undefined ? e : { ...e, state };
 }
-function parsedSnapshot(input: unknown): Snapshot {
+export function parsedSnapshot(input: unknown): Snapshot {
   const s = obj(input);
   fields(s, [
     "format",

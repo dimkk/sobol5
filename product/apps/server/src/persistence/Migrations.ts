@@ -142,6 +142,7 @@ import Migration0128 from "./Migrations/128_SobolDelegation.ts";
 import Migration0138 from "./Migrations/138_SobolHealthRepair.ts";
 import Migration0141 from "./Migrations/141_SobolPublication.ts";
 import Migration0139 from "./Migrations/139_SobolOfficeControl.ts";
+import Migration0145 from "./Migrations/145_SobolOfficeRestores.ts";
 import Migration0140 from "./Migrations/140_SobolOfficeBranches.ts";
 import Migration0136 from "./Migrations/136_SobolLocalRepairModel.ts";
 import Migration0134 from "./Migrations/134_SobolScopedLineEdit.ts";
@@ -283,6 +284,7 @@ const migrationEntries = [
   [138, "SobolHealthRepair", Migration0138],
   [139, "SobolOfficeControl", Migration0139],
   [140, "SobolOfficeBranches", Migration0140],
+  [145, "SobolOfficeRestores", Migration0145],
   [141, "SobolPublication", Migration0141],
 ] as const;
 
