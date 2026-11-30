@@ -272,7 +272,47 @@ def first_plan(observation, phase, producer):
     committed_plan_ack(observation, series, 1, wire, producer, plan)
 
 
-def review_commands(o, phases):
+def sealed_review(event):
+    command, result, binding = event["command"], event["receipt"], event["binding"]
+    actor = "native:" + binding["threadId"]
+    mutation("acceptance.record", command, result, actor, "mcp")
+    [first, replay] = event["calls"]
+    raw = first["sealedWire"]
+    require(isinstance(raw, str) and sha(raw.encode()) == first["sealedWireSha256"] and
+            "sealedWire" not in replay and "sealedWireSha256" not in replay and
+            all(c["inputSha256"] == sha(canonical(command)) and c["resultSha256"] == sha(canonical(result))
+                for c in (first, replay)), "signed review reply is absent or differs from the native replay")
+    wire = parse(raw)
+    require(set(wire) == {"schema","initial","retry"} and wire["schema"] == "sobol.h2.sealed-review-call.v1"
+            and result["schemaVersion"] == "sobol.office-mcp.v1" and result["operationId"],
+            "malformed sealed review result")
+    rejected = event["rejectedCommands"]
+    if wire["retry"] is None:
+        require(rejected == [] and wire["initial"] == result, "sealed single-call result differs from the signed publication")
+        return
+    require(isinstance(rejected, list) and len(rejected) == 1 and set(rejected[0]) == {"command","receipt"}
+            and wire["retry"] == result and wire["initial"] == rejected[0]["receipt"], "missing original rejected review command")
+    initial, original = wire["initial"], rejected[0]["command"]
+    actual, expected = initial["audit"]["actual"], original["expected"]
+    keys = {"branchRevision","policyRevision","activationGeneration"}
+    require(set(actual) == set(expected) == keys and all(type(x[k]) is int for k in keys for x in (expected, actual))
+            and actual == {**expected,"branchRevision":actual["branchRevision"]} and expected["branchRevision"] < actual["branchRevision"]
+            and command == {**original,"requestId":command["requestId"],"expected":actual} and command["requestId"] != original["requestId"]
+            and initial["schemaVersion"] == result["schemaVersion"] and initial["operationId"] and initial["operationId"] != result["operationId"]
+            and initial["requestId"] == original["requestId"] == initial["audit"]["causationRequestId"]
+            and initial["intentDigest"] == "sha256:"+sha(canonical({"schemaVersion":initial["schemaVersion"],
+                                                                    "operation":"acceptance.record",**original}))
+            and initial["status"] == "rejected" and initial["resultRef"] is None and initial["phase"] is None
+            and initial["nextAction"] is None and initial["error"]["code"] == "STALE_REVISION" and initial["error"]["current"] == actual
+            and initial["audit"]["operation"] == "acceptance.record" and initial["audit"]["channel"] == "mcp"
+            and initial["audit"]["actorRef"] == actor and initial["audit"]["expected"] == expected
+            and initial["branchRevision"] == actual["branchRevision"] == result["audit"]["actual"]["branchRevision"]
+            and result["audit"]["actual"] == actual and result["commitSeq"] > initial["commitSeq"]
+            and result["branchRevision"] > initial["branchRevision"],
+            "sealed retry changed the signed review, authority, original refusal, or publication order")
+
+
+def review_commands(o, phases, requires_sealed):
     aliases, routes = o["aliases"], o["physicalRoutes"]
     base = {"branchId":aliases["branch"], "organizationId":aliases["organization"], "extent":"subtree"}
     for step, end, slot, role, verdict in (("S12","S14","rejection","reviewer_a","rejected"),
@@ -287,6 +327,9 @@ def review_commands(o, phases):
                 and final["reviewerId"] == aliases[role] and final["reviewerWorkOrderId"] == reviewer
                 and final["signedEvidenceRef"] == award["evidenceRef"] and final["decision"] == verdict,
                 "review ticket or signed publication belongs to another keeper, reviewer or artifacts")
+        if requires_sealed:
+            require(final["rejectedCommands"] == end_event["rejectedCommands"], "detached sealed review omitted a rejected command")
+            sealed_review(final)
         final_args = {**common, "reviewWorkOrderId":reviewer, "signedEvidenceRef":award["evidenceRef"], "verdict":verdict}
         require(final["tupleDigest"] == "sha256:"+sha(canonical({"format":"sobol.review-finalization.v1","args":final_args})),
                 "finalizer did not pin this exact signed input tuple")

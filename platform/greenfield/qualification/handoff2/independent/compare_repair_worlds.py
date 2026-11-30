@@ -54,10 +54,14 @@ def source_files(source):
     fixture = pinned(HERE.parent/"fixtures/organization.fixture.v1.json")
     scenario = pinned(HERE.parent/"fixtures/scenarios/E2E-01-clean-install-repair.json")
     clean = pinned(REPO/"platform/greenfield/worker/fixtures/shared-canvas.mjs")
-    return parse(fixture), scenario, clean
+    signed_scenario = pinned(HERE.parent/"signed_scenario.py")
+    requires_sealed = b"actor.call_sealed_review(" in signed_scenario
+    if requires_sealed:
+        pinned(HERE.parent/"sealed_review_call.py")
+    return parse(fixture), scenario, clean, requires_sealed
 
 
-def per_world(store, runtime, generation, worker, fixture, scenario, clean):
+def per_world(store, runtime, generation, worker, fixture, scenario, clean, requires_sealed):
     receipt = store.json("receipt.json")
     require(receipt.get("schema") == "sobol.h2.installed-repair.v1", "terminal installed repair is absent: " +
             str(receipt.get("phase") or receipt.get("check") or receipt.get("schema") or "partial")[:140])
@@ -110,7 +114,7 @@ def per_world(store, runtime, generation, worker, fixture, scenario, clean):
             "signed repair did not get a fresh producer attempt and independent reviewer")
     graph = terminal_view(point, single(ops,"stepId","S20"), after)
     native = routes(o, o["providers"], fixture)
-    review_commands(o, phases)
+    review_commands(o, phases, requires_sealed)
     first_plan(o, phases["S11"], before["producer"])
     repair_allowance(o, phases["S15"], phases["S16"], before, after)
     effect = worker_capture(store, rows, o, before, after)
@@ -175,14 +179,14 @@ def main():
         p.add_argument("--"+arg, required=True,type=Path)
     args = p.parse_args()
     require(all(HEX.fullmatch(x) for x in (args.generation,args.runtime,args.worker)), "invalid subject digests")
-    fixture, scenario, clean = source_files(args.source)
+    fixture, scenario, clean, requires_sealed = source_files(args.source)
     args.output.mkdir(parents=True, exist_ok=True)
     worlds, originals, reasons = {}, {}, {}
     for variant in VARIANTS:
         store = Originals(variant,args.input/variant,args.output)
         try:
             collect_public(store)
-            worlds[variant] = per_world(store,args.runtime,args.generation,args.worker,fixture,scenario,clean)
+            worlds[variant] = per_world(store,args.runtime,args.generation,args.worker,fixture,scenario,clean,requires_sealed)
         except (ValueError,KeyError,TypeError,OSError,IndexError,ImportError,subprocess.SubprocessError) as exc:
             reasons[variant] = type(exc).__name__ + ": " + str(exc)[:280]
         originals[variant] = store.entries
