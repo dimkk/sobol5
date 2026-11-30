@@ -300,7 +300,7 @@ function Board({
   const available = page?.capabilities.availableOperations ?? [];
   const points = [...new Set(events.map((e) => e.commitSeq))].sort((a, b) => a - b);
   useEffect(() => {
-    if (!playing) return;
+    if (!playing || cut === undefined || seq !== cut) return;
     const next = playList.current.find((s) => s > (cut ?? -1));
     if (next === undefined) {
       setPlaying(false);
@@ -308,7 +308,7 @@ function Board({
     }
     const timer = setTimeout(() => open(organization, { ...location, cut: next }), 1000 / speed);
     return () => clearTimeout(timer);
-  }, [cut, playing, speed, organization, open, location]);
+  }, [cut, seq, playing, speed, organization, open, location]);
   const view = lost ? "table" : (location.view ?? "space");
   const all = snapshot?.data.entities ?? [],
     byId = new Map(all.map((e) => [e.id, e]));
@@ -468,6 +468,8 @@ function Board({
                       {list.map((e) => (
                         <li
                           key={e.id}
+                          data-entity-id={e.id}
+                          data-parent-id={e.parentId ?? ""}
                           style={{
                             paddingInlineStart: Math.min(12, ancestry(all, e.id).length - 1) * 12,
                           }}
