@@ -1,0 +1,154 @@
+"""Independent two-client checks on an installed organization writer."""
+import contextlib
+import json
+from pathlib import Path
+import select
+import subprocess
+import time
+import urllib.parse
+import urllib.request
+from uuid import uuid4
+
+from native_mcp import NoRedirect, ProtocolFailure
+
+
+def request_id():
+    return str(uuid4())
+
+
+def send(browser, message):
+    browser.stdin.write(json.dumps(message) + "\n")
+    browser.stdin.flush()
+
+
+def receive(browser):
+    if not select.select([browser.stdout], [], [], 120)[0]:
+        raise TimeoutError("Installed Office did not complete the browser step")
+    line = browser.stdout.readline()
+    if not line:
+        raise RuntimeError(f"Installed Office browser exited early ({browser.poll()})")
+    return json.loads(line)
+
+
+@contextlib.contextmanager
+def owner_browser(args, origin, credential):
+    node = args.kit.resolve() / "generation/bin/node"
+    script = Path(__file__).with_name("installed_office.mjs")
+    child = subprocess.Popen([node, script, args.playwright_root, args.chromium,
+                              args.output.with_suffix(".png")],
+                             text=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                             start_new_session=True)
+    try:
+        send(child, {"origin": origin, "bootstrap": credential})
+        yield child
+    finally:
+        import runtime_health
+        if child.poll() is None:
+            runtime_health.stop(child)
+        child.stdin.close()
+        child.stdout.close()
+
+
+def assert_denied(mcp, name, arguments, expected):
+    try:
+        mcp.call(name, arguments)
+    except ProtocolFailure as exc:
+        if expected not in str(exc):
+            raise AssertionError(f"{name} failed for the wrong reason, expected {expected}") from exc
+    else:
+        raise AssertionError(f"{name} succeeded when {expected} was required")
+
+
+def administrative_token(origin, bootstrap, http):
+    form = urllib.parse.urlencode({"grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
+                "subject_token_type": "urn:t3:params:oauth:token-type:environment-bootstrap",
+                "requested_token_type": "urn:ietf:params:oauth:token-type:access_token",
+                "subject_token": bootstrap}).encode()
+    with http.open(urllib.request.Request(origin + "/oauth/token", data=form), timeout=20) as reply:
+        return json.load(reply)["access_token"]
+
+
+def change_grant(origin, owner, http, session_id, scope, expected, op, permissions):
+    command = {"op": op, "requestId": request_id(), "scope": scope,
+               "expected": {"policyRevision": expected}, "target": {"sessionId": session_id},
+               "permissions": permissions}
+    req = urllib.request.Request(origin + "/api/sobol/v1/organization",
+          data=json.dumps(command).encode(),
+          headers={"Authorization": "Bearer " + owner, "Content-Type": "application/json"})
+    with http.open(req, timeout=20) as reply:
+        result = json.load(reply)
+    if result["requestId"] != command["requestId"] or result["policyRevision"] <= expected:
+        raise AssertionError("native grant failed to advance the current policy")
+    return result
+
+
+def qualify(args, origin, bootstrap, session_id, mcp, catalog, specs):
+    required = {row["mcpName"] for row in specs}
+    if len(specs) != 36 or len(required) != 36 or sum(row["kind"] == "query" for row in specs) != 15:
+        raise ValueError("unrecognized frozen Handoff 2 operations")
+    if not required <= catalog.keys():
+        raise AssertionError("installed catalog incomplete: " + ", ".join(sorted(required - catalog.keys())))
+    by_op = {row["operation"]: row for row in specs}
+
+    def name(op):
+        return by_op[op]["mcpName"]
+
+    def read(op, scope, point=None, arguments=None):
+        result = mcp.call(name(op), {"scope": scope, "readPoint": point or {"mode": "live"},
+                                     "args": arguments or {}})
+        if result.get("error") or "data" not in result:
+            raise AssertionError(f"{op} returned no snapshot")
+        return result
+
+    started = time.monotonic_ns()
+    http = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    with owner_browser(args, origin, bootstrap) as browser:
+        initial = receive(browser)
+        scope, created = initial["scope"], initial["created"]
+        live = {"scope": scope, "args": {}, "readPoint": {"mode": "live"}}
+        assert_denied(mcp, name("organization.get"), live, "FORBIDDEN")
+        ops = ("organization.get", "workOrders.list", "branches.list", "workOrder.create",
+               "operation.get", "events.read")
+        permissions = sorted({by_op[op]["neededPermission"] for op in ops})
+        owner = administrative_token(origin, bootstrap, http)
+        grant = change_grant(origin, owner, http, session_id, scope, 1, "control.grant", permissions)
+        branch = next(b for b in read("branches.list", scope)["data"]["items"] if b["id"] == scope["branchId"])
+        snapshot = read("organization.get", scope)
+        assert branch["executionState"] == "paused" and branch["policyRevision"] == grant["policyRevision"]
+        assert snapshot["readPoint"]["commitSeq"] >= grant["commitSeq"]
+        pre = {"policyRevision": branch["policyRevision"], "activationGeneration": branch["activationGeneration"],
+               "branchRevision": snapshot["readPoint"]["branchRevision"]}
+        title = "Retain report 4387"
+        work = {"scope": scope, "requestId": request_id(), "expected": pre,
+                "args": {"title": title, "description": "Verify the immutable document digest.",
+                         "criteria": {"kind": "draft", "draft": {"items": [
+                             {"id": "hash", "description": "Verify document SHA-256",
+                              "verification": "independent_check", "required": True}]}},
+                         "assigneeId": None, "parentWorkOrderId": None, "priority": "normal"}}
+        draft = mcp.call(name("workOrder.create"), work)
+        assert draft["status"] == "succeeded" and draft["requestId"] == work["requestId"]
+        assert draft == mcp.call(name("workOrder.create"), work), "lost-reply replay produced new work"
+        order = draft["resultRef"]["id"]
+        assert order == read("workOrders.list", scope)["data"]["items"][0]["id"]
+        assert read("operation.get", scope, arguments={"requestId": work["requestId"]})["data"]["receipt"] == draft
+        stale = {**work, "requestId": request_id()}
+        assert_denied(mcp, name("workOrder.create"), stale, "STALE_REVISION")
+        assert [item["id"] for item in read("workOrders.list", scope)["data"]["items"]] == [order]
+        cut = {"mode": "at", "branchId": scope["branchId"], "commitSeq": created["commitSeq"]}
+        assert all(e["id"] != order for e in read("organization.get", scope, cut)["data"]["entities"])
+        send(browser, {"orderTitle": title, "orderId": order, "writeSeq": draft["commitSeq"]})
+        observed = receive(browser)
+        if browser.wait(timeout=30):
+            raise RuntimeError("Installed Chromium did not close normally")
+        paused = observed["paused"]
+        latest = read("branches.list", scope)
+        assert latest["readPoint"]["commitSeq"] >= paused["commitSeq"]
+        assert next(b for b in latest["data"]["items"] if b["id"] == scope["branchId"])["executionState"] == "paused"
+        final_policy = next(b for b in latest["data"]["items"] if b["id"] == scope["branchId"])["policyRevision"]
+        revoke = change_grant(origin, owner, http, session_id, scope, final_policy, "control.revoke", permissions)
+        assert_denied(mcp, name("organization.get"), {"scope": scope, "args": {}, "readPoint": cut}, "FORBIDDEN")
+    return {"scope": "installed-office-mcp-draft-and-history", "elapsedNs": time.monotonic_ns() - started,
+            "catalog": sorted(required), "created": created, "grantCommitSeq": grant["commitSeq"],
+            "work": {k: draft[k] for k in ("requestId", "operationId", "intentDigest", "commitSeq", "branchRevision")},
+            "historicalCut": observed["fixedCut"], "paused": paused, "revokedAt": revoke["commitSeq"],
+            "forcedWebGlLossReachedTable": initial["forcedWebGlLossReachedTable"]}
