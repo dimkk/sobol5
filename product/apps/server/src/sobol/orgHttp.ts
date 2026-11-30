@@ -7,7 +7,8 @@ import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import { AuthAccessWriteScope } from "@t3tools/contracts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { isRecord } from "./intent.ts";
-import { organizationCommand } from "./orgRuntime.ts";
+import { execute, organizationCommand } from "./orgRuntime.ts";
+import { provisionProgram } from "./officeProvision.ts";
 import { submitReview } from "./review.ts";
 import { checkRestoreObjects } from "./orgRestoreObjects.ts";
 
@@ -50,13 +51,16 @@ export const layer = HttpRouter.add(
     if (Number(request.headers["content-length"] ?? 0) > limit)
       return reply(413, { error: "command_too_large" });
     const sql = yield* SqlClient.SqlClient;
+    const sessionId=session.value.sessionId;
     return yield* request.json.pipe(
       Effect.provideService(
         HttpIncomingMessage.MaxBodySize,
         ByteSize.bytes(limit),
       ),
       Effect.flatMap((body) =>
-        isRecord(body) && body.op === "review.reattest"
+        isRecord(body) && (body.op === "control.grant" || body.op === "control.revoke")
+          ? sql.withTransaction(execute(sql,provisionProgram(sessionId,body)))
+          : isRecord(body) && body.op === "review.reattest"
           ? submitReattestation(sql, body)
           : isRecord(body) && body.op === "review.submit"
           ? submitReview(sql, body)
