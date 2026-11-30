@@ -541,6 +541,7 @@ function Board({
               </div>
               {available.includes("attention.list") && (
                 <LiveAttention
+                  expected={expected} mayDecide={available.includes("decision.record")} onReceipt={record}
                   observedThrough={page.observedThrough}
                   key={page.capabilities.grantEpoch}
                   scope={scope}
