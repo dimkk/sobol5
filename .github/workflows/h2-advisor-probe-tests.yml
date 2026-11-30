@@ -1,0 +1,23 @@
+name: Native advisor verifier handshake
+on:
+  push:
+    branches: [work/h2-installed-provider-mcp]
+    paths:
+      - 'platform/greenfield/qualification/handoff2/*_scenario.py'
+      - 'platform/greenfield/qualification/handoff2/test_advisor_fixture.py'
+      - '.github/workflows/h2-advisor-probe-tests.yml'
+jobs:
+  verifier:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: platform/greenfield/qualification/handoff2
+      - name: Check physical probe entry points and native model result correlation
+        working-directory: platform/greenfield/qualification/handoff2
+        run: |
+          python3 -m py_compile focused_mcp.py resource_scenario.py provider_mcp_scenario.py advisor_scenario.py
+          python3 -B -m unittest -v test_advisor_fixture.py
