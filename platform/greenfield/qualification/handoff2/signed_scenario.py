@@ -134,7 +134,7 @@ def review_frozen_result(args, origin, bootstrap, owner, http, database, witness
             "nativeCommand":command,"binding":disclosed["binding"]}
 
 
-def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,order,ids,inputs,stage,prior,product,plan,draft,session_id,all_permissions):
+def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,order,ids,inputs,stage,prior,product,plan,draft,session_id,all_permissions,*,surface):
     http=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
     owner=administrative_token(origin,secret,http)
     def send(op,scope,input_args):
@@ -263,6 +263,15 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
     second_plan=match_office(read,scope,order,repair_plan)
     final=review("b",fixed,after,second_plan,"accepted")
     args.verified.append({"phase":"E2E-01.S19",**{k:final["nativeFinalization"][k] for k in ("reviewerId","signedEvidenceRef","tupleDigest","receipt","binding","calls")}})
+    fixed_cut={"mode":"at","branchId":scope["branchId"],"commitSeq":final["receipt"]["commitSeq"]}
+    surface.prepare("S20","organization.get",scope)
+    fixed_result=surface.invoke("S20","organization.get",{"scope":scope,"readPoint":fixed_cut,
+        "args":{"includeInactive":True},"page":{"limit":200}})
+    if fixed_result["readPoint"]["commitSeq"]!=fixed_cut["commitSeq"] or fixed_result["readPoint"]["branchId"]!=scope["branchId"]:
+        raise AssertionError("the selected surface did not return the final signed decision cut")
+    args.verified.append({"phase":"E2E-01.S20","variant":surface.variant,"readPoint":fixed_result["readPoint"],
+                          "archiveDecisionRef":final["evidenceRef"],"organization":fixed_result["data"]})
+
     if (final["verifierSha256"]==first["verifierSha256"] or final["artifactRef"]==first["artifactRef"] or
             final["reviewer"]["nativeSessionId"]==first["reviewer"]["nativeSessionId"]):
         raise AssertionError("independent terminal review reused prior signer, product or native reviewer session")
