@@ -1,0 +1,16 @@
+{
+  "artifact": 15402344810,
+  "outcomes": {
+    "LIFE-02": "pass",
+    "LIFE-03": "pass",
+    "LIFE-04": "pass"
+  },
+  "productSource": "374af2f992834b6cdedff03de46c6c1b6ccb611b",
+  "reviewSha256": "99d1f09b4b530ac02a19f40be76a7c0003d0785e9d06f1214b598c540bc4a13d",
+  "subject": "d5be0002ed29d72507c44322ad3cb929d62751528d6e540f8b6e399cf0d6287c",
+  "trustSha256": "be984c55e1286450bf870bbd6f91807ec7e728a2a3f5a9a46bfa71beafea1f8a",
+  "verifiedEd25519Signatures": 3,
+  "zipSha256": "faa25a25e6140818d23b997b98cd0df0d0e9b57c54921df491145f220dec27a2",
+  "producerRun": 46460062503,
+  "independentSignJob": 142025056047
+}
