@@ -1,0 +1,85 @@
+{
+  "activeMembers": 15,
+  "cleanInstallSha256": "d81965588052505b3140d6b557f09ad2a0ebca8dabb53d397bd965a9247b9d7c",
+  "commitSeq": 25,
+  "dependencyRelations": [
+    "depends_on",
+    "depends_on",
+    "requires_review"
+  ],
+  "differenceIsExactlyFixtureDormant": true,
+  "driverSha256": "72749acbad7277da5cfbd2b55756b4692c6d0ef51d6bde2f8ec03ad2c7a05660",
+  "externalEdges": 0,
+  "frozenFixtureSha256": "4201d0628c0ec46a8a8e4a3e489793e03a305d759edbc1e9c5afaaa9d684b32d",
+  "fullMembers": 16,
+  "generationSha256": "f0b470b21d915982f192b479fc9cec9f6d33eb85fcc91bb7b2b5ccbc91ac4a02",
+  "initialCounts": {
+    "activations": 0,
+    "branches": 0,
+    "charges": 0,
+    "commits": 0,
+    "grants": 0,
+    "modelAttempts": 0,
+    "nativeOrders": 0,
+    "providerRequests": 0
+  },
+  "nativeMutations": 24,
+  "nativeWsSha256": "0d83e7be7e0b7a72de242b6ca9a44971bbc65583e01f16cc779735d8fc8a7b38",
+  "originalSha256": "4f2ece108f3f8c3842c26813a137d7ed7060264b8711938474f6d6b829ead288",
+  "pages": {
+    "dependencyPages": [
+      {
+        "branchRevision": 28,
+        "commitSeq": 25,
+        "hasMore": false,
+        "items": 3,
+        "requestSha256": "55525dfea0437c8dc3a2a083710143e51f3d7da2b19b00d40648100d7c99459a",
+        "responseSha256": "0db389adeaf0b4fd5024a48da0fce01c13a200c0c357133b3840488fa462faaf"
+      }
+    ],
+    "membersWithInactive": [
+      {
+        "branchRevision": 28,
+        "commitSeq": 25,
+        "hasMore": true,
+        "items": 8,
+        "requestSha256": "bfc214256ae9127622cdab23cf527ca08c2976864bbfbda3685c343735e7a58b",
+        "responseSha256": "27b7814710ee6ffa46a78f4be37caded852bbbc9e53b6c11c5165cf677bf9837"
+      },
+      {
+        "branchRevision": 28,
+        "commitSeq": 25,
+        "hasMore": false,
+        "items": 8,
+        "requestSha256": "dbfe4d3375be2671f9b33a5e5bfde1767a45c345d98118e71bb56311d4ee804b",
+        "responseSha256": "717aa9bd27d55d989a03ca2ce76c96fa22e1442d01ba55dcff9cf31e477e4404"
+      }
+    ],
+    "membersWithoutInactive": [
+      {
+        "branchRevision": 28,
+        "commitSeq": 25,
+        "hasMore": true,
+        "items": 8,
+        "requestSha256": "6a2232822a1ce6166b6357007bd82bc056d7093ce691fda7021155e9e30e648a",
+        "responseSha256": "aca46c7a57e390b45bb173f2b7df05e4bb0f6d5a7e980308101b184687fc6d86"
+      },
+      {
+        "branchRevision": 28,
+        "commitSeq": 25,
+        "hasMore": false,
+        "items": 7,
+        "requestSha256": "4973c0a6a9e7a921b5c733e375b8db4efab27dc70109ace71d706575700e36c9",
+        "responseSha256": "fdd9871e8ceb009f527c2556c0ccf07fbd6f636a1c14e2de34a7eea1f568a743"
+      }
+    ]
+  },
+  "physicalRequests": 0,
+  "receiverSource": "47ab7180684814a00a0c811f343641112f29135c",
+  "runtimeSha256": "b4be6186d03d2409c85b90a3d12bfd154ebcc37b6d69342121825a0fc512086e",
+  "runtimeSource": "5737e9ddd0a807805f3f10b715b422e6693dfc0d",
+  "schema": "sobol.h2.fixed-membership-counterpart.v1",
+  "scope": "Direct public owner WebSocket on a clean historical installed tar. Legacy bootstrap. This stand-alone sample has no frozen S04, complete S01-S21 progression or release outcome.",
+  "seed": 4387,
+  "status": "STANDALONE-HISTORICAL-NATIVE-API"
+}
