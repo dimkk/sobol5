@@ -195,6 +195,9 @@ def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart
     surface = getattr(args, "transfer_surface", None)
     destination = args.transport_out
     destination.mkdir(mode=0o700, parents=True, exist_ok=False)
+    # Measure the donor before S08 so no network reply intervenes between
+    # the acknowledged S09 export and the requested native crash.
+    before_crash = machine(origin)
     # A new owner grant advances the native head. Acquire it before freezing a
     # managed workspace, whose portable checkpoint must refer to its current cut.
     if surface:
@@ -216,7 +219,6 @@ def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart
     path = state / "manifests" / (ref["id"] + ".json")
     if path.is_symlink() or ref["digest"] != "sha256:" + sha or file_sha(path) != sha:
         raise AssertionError("owner-visible portable bytes differ from the native MCP receipt")
-    before_crash = machine(origin)
     restart = crash_and_restart()
     after_crash = machine(origin)
     if before_crash != after_crash:
