@@ -1,0 +1,78 @@
+diff --git a/packages/core/src/session/sobol-model-attempt.ts b/packages/core/src/session/sobol-model-attempt.ts
+index aa51eb27b6..d92474feb4 100644
+--- a/packages/core/src/session/sobol-model-attempt.ts
++++ b/packages/core/src/session/sobol-model-attempt.ts
+@@ -131,6 +131,19 @@ export async function sendFixtureAttempt(scope: Scope, url: string, bytes: Uint8
+     wire.tools?.some((tool: { type?: string }) => tool?.type !== "function")
+   )
+     return denied()
++  const scopedEditor = process.env.SOBOL_SCOPED_LINE_EDIT === "1"
++  if (wire.model === localModel && (scopedEditor || process.env.SOBOL_LOCAL_MODEL_WITNESS)) {
++    const ceiling = scopedEditor ? 1536 : 512
++    // llama-server accepts a per-request override of its --n-predict default.
++    const limits = [wire.max_tokens, wire.max_completion_tokens].filter((value) => value !== undefined)
++    if (
++      limits.length > 1 ||
++      limits.some((value) => !Number.isSafeInteger(value) || value < 1 || value > ceiling) ||
++      wire.n_predict !== undefined ||
++      (wire.n !== undefined && wire.n !== 1)
++    )
++      return denied()
++  }
+   const attempt = {
+     ...scope,
+     workOrderId,
+diff --git a/packages/core/test/sobol-model-attempt.test.ts b/packages/core/test/sobol-model-attempt.test.ts
+index 7a0896f1d7..5246c12cf6 100644
+--- a/packages/core/test/sobol-model-attempt.test.ts
++++ b/packages/core/test/sobol-model-attempt.test.ts
+@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net"
+ import { RequestExecutor } from "@opencode/ai/route"
+ import { Effect, Layer } from "effect"
+ import { HttpClientRequest } from "effect/http"
+-import { isSobolFixtureSelection, SobolModelScope, sobolModelHttp } from "../src/session/sobol-model-attempt.js"
++import { isSobolFixtureSelection, sendFixtureAttempt, SobolModelScope, sobolModelHttp } from "../src/session/sobol-model-attempt.js"
+ 
+ test("the native no-variant sentinel selects only the exact raw fixture", () => {
+   const model = {
+@@ -67,7 +67,7 @@ test("terminal sender reserves each physical send, strips headers, rejects redir
+     SOBOL_WORK_ORDER_ID: "fixture",
+     SOBOL_GENERATION: "1",
+   }
+-  const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]))
++  const previous = Object.fromEntries([...Object.keys(env), "SOBOL_SCOPED_LINE_EDIT", "SOBOL_LOCAL_MODEL_WITNESS"].map((key) => [key, process.env[key]]))
+   const payload = (url: string, model: string) =>
+     HttpClientRequest.post(url).pipe(
+       HttpClientRequest.setHeader("authorization", "Bearer must-not-reach-fixture"),
+@@ -114,6 +114,31 @@ test("terminal sender reserves each physical send, strips headers, rejects redir
+       inputTokens: 13,
+       outputTokens: 7,
+     })
++
++    process.env.SOBOL_SCOPED_LINE_EDIT = "1"
++    const scoped = (fields: Record<string, unknown> = {}) => sendFixtureAttempt(scope, url,
++      new TextEncoder().encode(JSON.stringify({ model: "qwen3-vl-2b-instruct-q4km", messages: [], stream: true, ...fields })),
++      AbortSignal.timeout(2_000))
++    const beforeInvalid = events.length
++    for (const fields of [
++      { max_tokens: 1537 }, { max_completion_tokens: 1537 }, { max_tokens: -1 },
++      { max_tokens: 10, max_completion_tokens: 1536 }, { max_tokens: 2.5 },
++      { n_predict: 9999 }, { n: 2 },
++    ])
++      await expect(scoped(fields)).rejects.toThrow()
++    expect(events).toHaveLength(beforeInvalid)
++    expect(fixtureHeaders).toHaveLength(3)
++    await scoped({ max_completion_tokens: 1536 })
++    await scoped({ max_tokens: 64 })
++    await scoped()
++    expect(fixtureHeaders).toHaveLength(6)
++    delete process.env.SOBOL_SCOPED_LINE_EDIT
++    process.env.SOBOL_LOCAL_MODEL_WITNESS = "/dev/null"
++    const beforeLegacy = events.length
++    await expect(scoped({ max_tokens: 513 })).rejects.toThrow()
++    expect(events).toHaveLength(beforeLegacy)
++    await scoped({ max_tokens: 512 })
++    expect(fixtureHeaders).toHaveLength(7)
+   } finally {
+     for (const [key, value] of Object.entries(previous)) {
+       if (value === undefined) delete process.env[key]

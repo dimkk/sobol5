@@ -63,7 +63,7 @@ def writer(root, expected_epoch, generation):
 def activate(root, request, decision, verify, fault=None):
     """Apply synthetic consent bound to both sides. Never derive authority from a PASS report."""
     expected = {"kind", "expectedEpoch", "from", "to", "evidenceDigest"}
-    if set(decision) != expected or decision["kind"] != "synthetic-fixture-decision" or (decision["from"], decision["to"]) != ("legacy", "candidate"):
+    if set(decision) != expected or decision["kind"] != "synthetic-fixture-decision" or (decision["from"], decision["to"]) not in {("legacy", "candidate"), ("candidate", "legacy")}:
         raise ValueError("unsupported decision")
     with locked(root, True) as state:
         command = digest(decision)

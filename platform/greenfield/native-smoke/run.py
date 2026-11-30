@@ -161,12 +161,16 @@ def check(args):
         require(subprocess.check_output([binpath, "--version"], text=True).strip() == version,
                 "toolchain version mismatch: " + version)
     repair = None
-    if args.repair_output:
+    if args.audit_output:
+        sys.path.insert(0, str(HERE.parent/"acceptance"/"audit-pilot"/"native"))
+        import audit_trial as repair
+        local_model = repair.AuditModel(args.audit_output)
+    elif args.repair_output:
         sys.path.insert(0, str(HERE.parent / "production-repair"))
         import trial as repair
         if args.local_model_dir:
             from open_weight import LocalInference
-            local_model = LocalInference(args.local_model_dir, args.repair_output)
+            local_model = LocalInference(args.local_model_dir, args.repair_output, oc if args.scoped_line_edit else None)
         else:
             local_model = repair.RepairModel(args.repair_output)
     else:
@@ -197,7 +201,7 @@ def check(args):
         worker_id = binding[0] if binding else secrets.token_hex(32)
         intent = {"commandId": str(uuid.uuid4()), "workOrderId": work, "threadId": thread,
                   "providerInstanceId": "opencode", "generation": 1, "workerId": worker_id,
-                  "credentialDigest": sha(token), "criteriaDigest": repair.freeze.sha(repair.freeze.canonical(repair.CRITERIA)) if repair else sha("zero effect when denied"),
+                  "credentialDigest": sha(token), "criteriaDigest": file_hash(repair.PILOT/"criteria.json") if args.audit_output else repair.freeze.sha(repair.freeze.canonical(repair.CRITERIA)) if repair else sha("zero effect when denied"),
                   "artifactDigest": sha("pending graph bootstrap") if graph else model.before if repair else sha(worker_probe.APP) if model.build else sha("local negative-control fixture"), "fixtureUrl": model.url,
                   "maxModelAttempts": model.expected_attempts, "allowedCommands": model.commands if repair else [BUILD_CMD] if model.build else []}
         if args.record_plan:
@@ -257,6 +261,7 @@ def check(args):
                "SOBOL_WORKER_CLI": str(worker_entry)}
         if args.local_model_dir:
             env["SOBOL_LOCAL_MODEL"] = model.name
+            if args.scoped_line_edit: env["SOBOL_SCOPED_LINE_EDIT"] = "1"
             env["SOBOL_LOCAL_MODEL_WITNESS"] = str(control / "inference-wire.jsonl")
         if args.organization_fork:
             git_dir, tree = org_branch.git_source(control)
@@ -348,7 +353,12 @@ def check(args):
                     graph.watch(model)
                     cleanup.callback(graph.stop_watching)
                 if args.organization_fork:
-                    fork = org_branch.checkpoint(origin, bearer, token, tree)
+                    from org_home import HomeCase
+                    home_case = HomeCase(control, git_dir) if args.organization_parallel else None
+                    fork = org_branch.checkpoint(origin, bearer, token, tree, home_case)
+                    if args.organization_cpu_model_dir:
+                        cpu_source_point = org_branch.request(origin,bearer,{"op":"checkpoint","branch":"alt",
+                            "request":"before-real-model-fork","root":"work","scope":"self"})["checkpoint"]
                     binding, check_original, source_binding = org_branch.workers(cleanup, control, git_dir, fork)
                     # Re-open the same T3 database under the fresh owner's private launch grant.
                     # The initial owner session is persisted; the worker has no access to it.
@@ -362,7 +372,7 @@ def check(args):
                     env["SOBOL_WORK_ORDER_ID"] = work
                     if args.organization_parallel:
                         from org_parallel import Pair
-                        pair = Pair(cleanup,control,source_binding,binding,intent,model,env,cli,base/"userdata"/"settings.json")
+                        pair = Pair(cleanup,control,source_binding,binding,intent,model,env,cli,base/"userdata"/"settings.json",home_case)
                     server = launch()
                     for _ in range(180):
                         require(server.poll() is None, "T3 exited while reopening the fork")
@@ -423,7 +433,9 @@ def check(args):
                     require(model.image and native_images == [model.image["sha256"]],
                             "physical model PNG differs from the worker MCP result")
                     proof["browserImageAtModelBoundary"] = model.image
-                if repair:
+                if args.audit_output:
+                    proof["audit"] = model.evidence()
+                elif repair:
                     require(model.report_seen, "original rejection missing from native turn")
                     worker_probe.cli("exec", *binding, "--", "test", "!", "-e", MARKER)
                     model.proof = proof["repair"] = {"workOrderId": work, "generation": intent["generation"],
@@ -432,6 +444,7 @@ def check(args):
                         "modelAuthoredRepairProven": False, "operatorInterventionsDuringTurn": 0}
                 if args.organization_fork:
                     if args.organization_parallel:
+                        proof["reviewedGitHome"] = home_case.physical()
                         proof["parallelNativeTurns"] = pair.evidence(base,model,proof,verify_db)
                         proof["sealedLiveWorkspace"] = org_branch.live_seal(
                             cleanup, control, git_dir, origin, bearer, source_binding, binding)
@@ -440,9 +453,23 @@ def check(args):
                     else:
                         check_original()
                     proof["nativeVisibleTranscript"] = org_branch.visible_history(origin,bearer,git_dir)
+                    if not args.organization_parallel and os.environ.get("SOBOL_OWNER_UI_DEPS"):
+                        ui = HERE.parent / "qualification" / "owner-ui" / "run.mjs"
+                        receipt = control / "owner-ui.json"
+                        browser = os.environ.get("SOBOL_OWNER_UI_BROWSER")
+                        cli_args = [node, str(ui), "--t3", str(t3), "--deps", os.environ["SOBOL_OWNER_UI_DEPS"],
+                                    "--origin", origin, "--receipt", str(receipt)]
+                        if browser:
+                            cli_args.extend(["--chromium", browser])
+                        subprocess.run(cli_args,input=bearer,check=True,timeout=120)
+                        proof["ownerDesktopUI"] = json.loads(receipt.read_text())
                     proof["organizationFork"] = {**fork, "sourceWorkspaceIsolated":True, "contextAtModel":True,
                         "wireModel":model.model_name, "distinctWorkers":True, "freshNativeSession":proof["binding"]["native_session_id"],
                         "externalInference":False}
+                if args.organization_cpu_model_dir:
+                    import org_local
+                    proof["cpuModelFork"] = org_local.check(cleanup,args.organization_cpu_model_dir,fork,cpu_source_point,
+                        origin,bearer,control,git_dir,base,env,cli,server,launch,t3,node)
                 if graph_scope: graph_scope.close()
                 return proof
             except Exception as exc:
@@ -491,27 +518,40 @@ def main():
     parser.add_argument("--observe", action="store_true", help="verify the browser PNG in the raw model POST")
     parser.add_argument("--record-plan", action="store_true", help="verify the native C plan tool in a physical loopback model turn")
     parser.add_argument("--graph-product", action="store_true", help="execute a real graph-owned product and retain the signed acceptance through fork and transfer")
+    parser.add_argument("--scoped-line-edit", action="store_true", help="use one immutable source/line grant with a model-authored bounded replacement")
     parser.add_argument("--local-model-dir", type=Path, help="run pinned local open-weight inference with --repair-output")
     parser.add_argument("--repair-output", type=Path,
                         help="run the frozen shared tally repair trial and persist its two exact snapshots in a new directory")
     parser.add_argument("--organization-fork", action="store_true", help="fork an order, materialize its exact workspace in a new worker and run the alternate loopback model")
+    parser.add_argument("--organization-cpu-model-dir", type=Path, help="qualify a real locally pinned model in a separate fork")
     parser.add_argument("--organization-parallel", action="store_true", help="exercise concurrent original and child native turns under a single T3 writer")
+    parser.add_argument("--audit-output", type=Path, help="produce and repair the synthetic X1 audit pair in a new output directory")
     args = parser.parse_args()
+    if args.scoped_line_edit and not args.local_model_dir:
+        parser.error("--scoped-line-edit requires --local-model-dir")
     if args.graph_product and not args.repair_output:
         parser.error("--graph-product requires --repair-output")
     if args.local_model_dir and not args.repair_output:
         parser.error("--local-model-dir requires --repair-output")
+    if args.organization_cpu_model_dir:
+        if args.organization_parallel or args.local_model_dir or not args.t3_bundle or not args.opencode_bin:
+            parser.error("CPU model fork requires both compiled runtimes and its own profile")
+        args.organization_fork = True
     if args.organization_parallel:
         args.organization_fork = True
     if args.organization_fork and (args.negative_only or args.observe or args.record_plan or args.repair_output):
         parser.error("--organization-fork requires a retained worker and its dedicated continuation fixture")
+    if args.audit_output:
+        if args.negative_only or args.observe or args.repair_output or args.organization_fork or args.local_model_dir or not args.t3_bundle or not args.opencode_bin:
+            parser.error("audit qualification requires one fresh native worker and both compiled runtimes")
+        args.record_plan = True
     if args.repair_output:
         if not args.t3_bundle or not args.opencode_bin or args.negative_only:
             parser.error("--repair-output requires both compiled runtimes and a retained worker")
         args.observe = args.record_plan = True
     if args.observe and args.negative_only:
         parser.error("--observe requires the retained worker")
-    result = {"schema": 1, "scope": "native-open-weight-tally" if args.local_model_dir else "native-organization-parallel" if args.organization_parallel else "native-organization-fork-turn" if args.organization_fork else "native-a2-repair-turn" if args.repair_output else "native-a2-plan-turn" if args.record_plan else "native-a1-negative-control" if args.negative_only else "native-a1-retained-worker", "pins": {"t3": T3_PIN, "opencode": OC_PIN}}
+    result = {"schema": 1, "scope": "native-synthetic-audit-turn" if args.audit_output else "native-open-weight-tally" if args.local_model_dir else "native-organization-parallel" if args.organization_parallel else "native-organization-fork-turn" if args.organization_fork else "native-a2-repair-turn" if args.repair_output else "native-a2-plan-turn" if args.record_plan else "native-a1-negative-control" if args.negative_only else "native-a1-retained-worker", "pins": {"t3": T3_PIN, "opencode": OC_PIN}}
     try:
         result.update(check(args))
         result["status"] = "PASS"

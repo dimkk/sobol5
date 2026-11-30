@@ -1,6 +1,7 @@
 """Owner-side evidence for a fresh native fork. Uses only T3's authenticated public commands."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -30,7 +31,7 @@ def git_source(control):
     tree = subprocess.check_output(["git","-C",str(repo),"write-tree"],text=True).strip()
     return repo/".git", tree
 
-def checkpoint(origin, bearer, worker_token, tree):
+def checkpoint(origin, bearer, worker_token, tree, home=None):
     do = lambda **cmd: request(origin,bearer,cmd)
     try:
         request(origin, worker_token.encode(), {"op":"init","branch":"forbidden"})
@@ -47,6 +48,7 @@ def checkpoint(origin, bearer, worker_token, tree):
        entity={"kind":"obligation","key":"note","parent":"work","text":MARK})
     do(op="put",branch="base",expected=3,request="archived-note",
        entity={"kind":"message","key":"archived","parent":"work","text":ARCHIVE_ONLY})
+    root = home.enroll(do, order) if home else "work"
     source = do(op="view",branch="base",root="work")
     cli = Path(__file__).resolve().parents[1] / "ops" / "organization" / "control.py"
     evidence = subprocess.run([sys.executable,str(cli),"--server",origin,"--token-fd","0",
@@ -54,10 +56,21 @@ def checkpoint(origin, bearer, worker_token, tree):
                               input=bearer,capture_output=True,check=True)
     if json.loads(evidence.stdout) != source:
         raise ValueError("owner CLI replay differs from scoped native T3 view")
-    point=do(op="checkpoint",branch="base",request="cut",root="work")
-    do(op="fork",branch="alt",request="fork",checkpoint=point["checkpoint"])
-    do(op="put",branch="alt",request="child-model",expected=0,entity={**order,"model":"inert-alt"})
+    point=do(op="checkpoint",branch="base",request="cut",root=root)
+    if home:
+        home.restore(do,point["checkpoint"])
+    else:
+        do(op="fork",branch="alt",request="fork",checkpoint=point["checkpoint"])
+    changing=order
+    if home:
+        viewed=do(op="view",branch="alt",root="work")
+        current=next(e for e in viewed["entities"] if e["key"]=="work")
+        links=[{"rel":l["rel"],"to":l["to"],**({"external":l["source"]} if l.get("external") else {})} for l in current["links"]]
+        changing={**order,"parent":current["parent"],"links":links}
+    do(op="put",branch="alt",request="child-model",expected=0,entity={**changing,"model":"inert-alt"})
     child=do(op="view",branch="alt",root="work")
+    if home:
+        home.views["child"] = do(op="view",branch="alt")
     src_id=next(e["id"] for e in source["entities"] if e["kind"]=="order")
     dst_id=next(e["id"] for e in child["entities"] if e["kind"]=="order")
     src_workspace=next(e["id"] for e in source["entities"] if e["kind"]=="workspace")
@@ -130,4 +143,9 @@ def live_seal(cleanup, control, git_dir, origin, bearer, source_binding, child_b
         raise ValueError("fork did not restore the worker's modified product")
     if worker_probe.cli("exec",*source_binding,"--","cat","branch.txt")!="source":
         raise ValueError("sealing child disturbed running source")
-    return {**saved,"restoredWorkspaceOrder":order,"restoredProduct":"child","sourceProduct":"source"}
+    evidence={**saved,"restoredWorkspaceOrder":order,"restoredProduct":"child","sourceProduct":"source"}
+    if output:=os.environ.get("SOBOL_QUALIFICATION_EXPORT_DIR"):
+        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"qualification"/"organization"))
+        from physical_restore import publish
+        evidence["portableExport"]=publish(do,git_dir,output,saved,child_binding[1])
+    return evidence

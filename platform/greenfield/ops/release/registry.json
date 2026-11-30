@@ -1,6 +1,6 @@
 {
   "format": "sobol.acceptance-registry/v1",
-  "version": "2026-11-30.2",
+  "version": "2026-11-30.3",
   "organizationalCriteriaSha256": "dbed414f5da56dda7a1291e8f3f96b0002b8168382e1dd260a14ab3324be43d2",
   "criteria": {
     "A1-NATIVE": "Bound native T3/OpenCode, physical admission, browser and isolated worker",

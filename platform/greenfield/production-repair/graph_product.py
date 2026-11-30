@@ -61,7 +61,12 @@ class Product:
         return self.git("hash-object", "-w", "--stdin", data=data).decode()
 
     def call(self, **cmd):
-        return org_branch.request(self.origin, self.bearer, cmd)
+        try:
+            return org_branch.request(self.origin, self.bearer, cmd)
+        except urllib.error.HTTPError as error:
+            # Only synthetic operation labels belong in a public qualification log.
+            print(f"Product owner command {cmd['op']} ({cmd.get('request', 'read')}) returned HTTP {error.code}", file=sys.stderr)
+            raise
 
     def start(self, origin, bearer, model):
         self.origin, self.bearer = origin, bearer

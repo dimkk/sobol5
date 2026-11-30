@@ -7,6 +7,11 @@ import unittest
 import assess
 from verify import openssl
 
+def runtime_bytes(inputs):
+    files={path:[inputs[key],key=="openCodeExecutable"] for key,path in assess.CLOSURE_FILES.items()}
+    files["bin/node"]=[assess.sha(b"realistic test node"),True]
+    return assess.canonical({"schema":"sobol.offline-linux-runtime/v1","closure":{"files":files}})
+
 
 class ReleaseAssessment(unittest.TestCase):
     def setUp(self):
@@ -24,6 +29,7 @@ class ReleaseAssessment(unittest.TestCase):
                       "registry":assess.sha(assess.REGISTRY.read_bytes()),
                       "inputs":{k:self.object(("fixture-"+k).encode()) for k in assess.SUBJECT_FIELDS},
                       "producerKeys":[self.author]}
+        self.subject["inputs"]["runtimeClosure"]=self.object(runtime_bytes(self.subject["inputs"]))
         self.subject_digest=self.json(self.bundle/"subject.json",self.subject)
         self.trust={"format":"sobol.release-trust/v1","reviewers":{self.reviewer:{
             "publicKey":(self.root/"reviewer.pub").read_text(),"criteria":list(self.registry["profiles"]["organization-fixture"])}}}
@@ -69,6 +75,12 @@ class ReleaseAssessment(unittest.TestCase):
         self.assertFalse(result["activated"])
         self.assertEqual(result["missing"],[])
 
+    def test_substituted_node_generation_or_entrypoint_requires_new_acceptance(self):
+        self.subject["inputs"]["t3Executable"]=self.object(b"another valid executable")
+        self.subject_digest=self.json(self.bundle/"subject.json",self.subject)
+        with self.assertRaisesRegex(ValueError,"differs from installed generation"):
+            self.run_assessment()
+
     def test_missing_and_failed_have_different_results(self):
         self.signed(self.criterion,outcome="fail")
         x=self.run_assessment()
@@ -99,6 +111,7 @@ class ReleaseAssessment(unittest.TestCase):
     def test_changed_subject_requires_new_attestations(self):
         self.signed(self.criterion)
         self.subject["inputs"]["t3Executable"]=self.object(b"modified")
+        self.subject["inputs"]["runtimeClosure"]=self.object(runtime_bytes(self.subject["inputs"]))
         self.subject_digest=self.json(self.bundle/"subject.json",self.subject)
         with self.assertRaisesRegex(ValueError,"subject mismatch"):self.run_assessment()
 

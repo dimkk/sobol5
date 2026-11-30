@@ -157,7 +157,22 @@ def graph(view, key):
     return owner, entities
 
 
-def own_obligations(entities, owner):
+def own_obligations(entities, owner, order_key=None):
+    # A native execution may receive the assigned order and independently open
+    # owner duties. Another order's work remains outside this delivery.
+    def relevant(e):
+        if order_key is None:
+            return True
+        if e["kind"] == "order":
+            return e["key"] == order_key
+        node = entities.get(e.get("parent"))
+        trail = set()
+        while node and node["kind"] not in ("order", "matryoshka"):
+            need(node["key"] not in trail, "invalid-native-hierarchy")
+            trail.add(node["key"])
+            node = entities.get(node.get("parent"))
+        return node is not None and node["key"] in (order_key, owner["key"])
+
     children = defaultdict(list)
     for e in entities.values():
         children[e.get("parent")].append(e)
@@ -168,13 +183,13 @@ def own_obligations(entities, owner):
         e = pending.pop()
         need(e["key"] not in seen, "invalid-native-hierarchy")
         seen.add(e["key"])
-        if e["kind"] in ("order", "obligation") and e.get("state") not in ("accepted", "completed", "cancelled"):
+        if e["kind"] in ("order", "obligation") and relevant(e) and e.get("state") not in ("accepted", "completed", "cancelled"):
             obligations.append({"key": e["key"], "id": e["id"], "origin": e["origin"], "state": e.get("state")})
         pending.extend(x for x in children[e["key"]] if x["kind"] != "matryoshka")
     return sorted(obligations, key=lambda e: e["key"])
 
 
-def resolve(view, key, repo, policy, topics, *, model=None, expected_home=None, limit=8):
+def resolve(view, key, repo, policy, topics, *, model=None, expected_home=None, limit=8, order_key=None):
     owner, entities = graph(view, key)
     homes = [r["oid"] for r in owner["refs"] if r["kind"] == "home"]
     need(len(homes) == 1, "missing-or-ambiguous-home")
@@ -209,7 +224,7 @@ def resolve(view, key, repo, policy, topics, *, model=None, expected_home=None, 
         if choosing_model:
             need(all(a["contour"] in contours for a in manifest["assets"] if a["state"] == "accepted"),
                  "data-contour-denied")
-        obligations = own_obligations(entities, owner)
+        obligations = own_obligations(entities, owner, order_key)
         result = {"format": "sobol.home-context.v1", "branch": view["branch"], "revision": view["at"],
                   "instance": owner["id"], "origin": owner["origin"], "home": home,
                   "definition": manifest["definition"], "model": route, "location": profile["location"],

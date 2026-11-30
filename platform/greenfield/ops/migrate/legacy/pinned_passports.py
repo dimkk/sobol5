@@ -111,16 +111,56 @@ def connector_rows(path, expected):
     return supplied
 
 
+def source_git(repo, *args):
+    env = {"PATH":os.defpath,"GIT_CONFIG_GLOBAL":os.devnull,"GIT_CONFIG_NOSYSTEM":"1","GIT_NO_LAZY_FETCH":"1",
+           "GIT_ALLOW_PROTOCOL":"","GIT_NO_REPLACE_OBJECTS":"1","LC_ALL":"C"}
+    return subprocess.check_output(["git","--literal-pathspecs","-C",repo,"-c","core.hooksPath=/dev/null",*args],
+                                   env=env,stderr=subprocess.DEVNULL)
+
+
+def git_coverage(mapping, expected):
+    """Walk pinned Git tree metadata independently; never open an unlisted blob."""
+    require(set(mapping)=={r for r,_ in expected},"repository mapping differs from inventory")
+    counts=Counter()
+    discovered={}
+    for repo,path in mapping.items():
+        revisions={rev for (r,_),(rev,_) in expected.items() if r==repo}
+        require(len(revisions)==1,"expected one historical revision per repository")
+        rev=revisions.pop()
+        entries=source_git(path,"ls-tree","-z",rev+":matryoshkas").split(b"\0")
+        require(len(entries)<=16385,"home directory scope limit")
+        for entry in entries:
+            if not entry:
+                continue
+            header,name=entry.split(b"\t",1)
+            _,kind,tree=header.split()
+            if kind!=b"tree":
+                continue
+            counts["homeDirectories"]+=1
+            passport=source_git(path,"ls-tree","-z",tree.decode(),"--","MATRYOSHKA.yaml")
+            if not passport:
+                continue
+            header,filename=passport.rstrip(b"\0").split(b"\t",1)
+            mode,kind,oid=header.split()
+            if kind!=b"blob" or mode not in (b"100644",b"100755"):
+                counts["unsupportedPassportEntries"]+=1
+                continue
+            require(filename==b"MATRYOSHKA.yaml","unexpected passport tree response")
+            discovered[repo,"matryoshkas/"+os.fsdecode(name)]=(rev,oid.decode())
+    counts["independentlyEnumeratedPassports"]=len(discovered)
+    counts["matchingPins"]=sum(expected.get(k)==v for k,v in discovered.items())
+    counts["unlistedOrDifferent"]=len(discovered)-counts["matchingPins"]
+    counts["missingOrDifferent"]=len(expected)-counts["matchingPins"]
+    return dict(counts)
+
+
 def git_rows(mapping, expected):
     require(set(mapping)=={r for r,_ in expected}, "repository mapping differs from inventory")
     supplied = {}
-    env = {"PATH":os.defpath,"GIT_CONFIG_GLOBAL":os.devnull,"GIT_CONFIG_NOSYSTEM":"1","GIT_NO_LAZY_FETCH":"1",
-           "GIT_ALLOW_PROTOCOL":"","GIT_NO_REPLACE_OBJECTS":"1","LC_ALL":"C"}
     total = 0
     for (repo,home),(rev,oid) in expected.items():
         def git(*args):
-            return subprocess.check_output(["git","--literal-pathspecs","-C",mapping[repo],"-c","core.hooksPath=/dev/null",
-                                            *args],env=env,stderr=subprocess.DEVNULL)
+            return source_git(mapping[repo],*args)
         path = home + "/MATRYOSHKA.yaml"
         entry = git("ls-tree","-z",rev,"--",path)
         require(entry in [f"{mode} blob {oid}\t{path}\0".encode() for mode in ("100644","100755")],
@@ -318,15 +358,20 @@ def main():
     try:
         raw=read(args.inventory,16<<20)
         expected=inventory(raw)
+        tree_counts={}
         if args.git_map:
             mapping=load(read(args.git_map,1<<20))
             require(all(not args.private_stage.resolve().is_relative_to(Path(p).resolve()) for p in mapping.values()),
                     "stage inside a pinned source")
+            tree_counts=git_coverage(mapping,expected)
+            if any(tree_counts.get(k,0) for k in ("unlistedOrDifferent","missingOrDifferent","unsupportedPassportEntries")):
+                print(json.dumps({"codec":CODEC,**tree_counts},sort_keys=True))
+                raise ValueError("independent coverage differs")
             observed=git_rows(mapping,expected)
         else:
             observed=connector_rows(args.pinned_rows,expected)
         report=apply(args.dataset,expected,observed,args.private_stage,args.fixture_cli,args.expected_revision)
-        print(json.dumps({**report,**assertion_coverage(raw,observed)},sort_keys=True))
+        print(json.dumps({**report,**tree_counts,**assertion_coverage(raw,observed)},sort_keys=True))
     except (KeyError,TypeError,ValueError,OSError,yaml.YAMLError,subprocess.SubprocessError):
         # Exception values can include source fields or machine-specific paths.
         p.exit(2,"private passport import incomplete; inspect pinned inputs and expected revision locally\n")

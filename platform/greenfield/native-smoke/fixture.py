@@ -115,6 +115,8 @@ class LocalModel(ThreadingHTTPServer):
             except threading.BrokenBarrierError:
                 raise ValueError("second physical branch request did not enter before provider deadline") from None
             self.first_request = [opened,time.monotonic_ns()]
+        if getattr(self,"home_observer",None):
+            self.home_observer(body)
         if self.forbidden_context and self.forbidden_context in json.dumps(body.get("messages", [])):
             raise ValueError("historical message leaked into a new provider request")
         if self.required_context and (self.required_context not in json.dumps(body.get("messages", [])) or

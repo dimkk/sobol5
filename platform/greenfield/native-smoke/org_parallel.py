@@ -16,8 +16,12 @@ def private_file(path, data):
         json.dump(data,stream)
 
 class Pair:
-    def __init__(self, cleanup, control, origin_worker, child_worker, intent, child_model, env, cli, settings):
+    def __init__(self, cleanup, control, origin_worker, child_worker, intent, child_model, env, cli, settings, home=None):
         self.control = control
+        self.home = home
+        if home:
+            child_model.home_observer = home.observe
+            env["SOBOL_HOME_ROUTE_POLICY"] = str(home.policy_path)
         self.source = LocalModel(build=True)
         cleanup.enter_context(self.source)
         threading.Thread(target=self.source.serve_forever,daemon=True).start()
@@ -48,7 +52,8 @@ class Pair:
         for name,grant,model in (("source",self.source_intent,self.source), ("child",intent,child_model)):
             provider = grant["providerInstanceId"]
             fresh = {k:v for k,v in grant.items() if k != "credentialDigest"}
-            issue(directory, model.model_name, fresh, json.loads((control/(name+".receipt")).read_bytes()))
+            issue(directory, model.model_name, fresh, json.loads((control/(name+".receipt")).read_bytes()),
+                  home_delivery=home.delivery(name,fresh,model.model_name) if home else None)
             native_settings[provider]={"driver":"opencode","enabled":True,"config":{"binaryPath":str(cli)}}
         tmp_settings = control / "provider-settings.json"
         private_file(tmp_settings, {"providerInstances":native_settings})

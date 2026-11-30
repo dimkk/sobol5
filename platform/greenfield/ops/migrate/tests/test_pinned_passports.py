@@ -64,6 +64,14 @@ class Passports(unittest.TestCase):
             expected={("s/a",home):(pin,oid(raw))}
             (d/"MATRYOSHKA.yaml").write_text("id: working-copy-change")
             self.assertEqual(p.git_rows({"s/a":str(repo)},expected),{("s/a",home):raw})
+            self.assertEqual(p.git_coverage({"s/a":str(repo)},expected)["matchingPins"],1)
+            unlisted=repo/"matryoshkas/unlisted"
+            unlisted.mkdir()
+            (unlisted/"MATRYOSHKA.yaml").write_text("id: other")
+            git("add","matryoshkas/unlisted")
+            git("-c","user.name=Fixture","-c","user.email=f@example.invalid","commit","-qm","another home")
+            newer={("s/a",home):(git("rev-parse","HEAD"),oid(raw))}
+            self.assertEqual(p.git_coverage({"s/a":str(repo)},newer)["unlistedOrDifferent"],1)
             supplied=root/"transport"
             row={"repo":"s/a","home":home,"ref":pin,"oid":oid(raw),"b64":base64.b64encode(raw).decode()}
             supplied.write_text(json.dumps(row)+"\n")

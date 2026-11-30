@@ -1,0 +1,32 @@
+{
+  "schema": "sobol.scoped-edit.acceptance.v1",
+  "dateUtc": "2026-11-30",
+  "candidatePatchSha256": {
+    "t3": "b67d427ab16aa0d257d79f5f6e8746f038f8c2dec0e81f4203f87279040b4071",
+    "opencode": "2d344ac102011c25033a558e46d2a1fc52b554727299d20a2a9f00b862340be6"
+  },
+  "independentT3Admission": {
+    "processes": 6,
+    "distinctProposedReplacementsForSameSource": 6,
+    "accepted": 1,
+    "denied": 5,
+    "reservations": 1,
+    "retainedEditFacts": 1,
+    "readOnlyReplayMatchedExactWinningArguments": true
+  },
+  "independentWorker": {
+    "separateCases": 2,
+    "fileModesPreserved": ["0640", "0750"],
+    "unicodeBomAndCrlfPreserved": true,
+    "unrelatedBytesAndIndentationPreserved": true,
+    "sourceChangedOutsideTargetLineDenied": true,
+    "staleSecondApplicationDenied": true,
+    "outputSha256Matched": true
+  },
+  "nativeTests": {
+    "t3": "apps/server/src/sobol/scopedLineEdit.test.ts",
+    "opencode": "packages/core/test/sobol-line-edit.test.ts",
+    "additionalControls": ["wrong target path", "multiline input", "ambiguous old line", "symlink", "unchanged replacement", "direct shell invocation of grant", "tampered retained action", "missing retained projection"]
+  },
+  "scope": "One owner-pinned file revision and one unique original source line. The isolated native admission and worker checks do not by themselves qualify autonomous model repair or production migration."
+}

@@ -96,8 +96,12 @@ def publish_once(target, data):
         try:
             os.link(temp.name, target)
         except FileExistsError:
-            if target.is_symlink() or target.read_bytes() != data:
-                raise ValueError("destination already contains different bytes")
+            try:
+                with os.fdopen(os.open(target, READ), "rb") as existing:
+                    if not stat.S_ISREG(os.fstat(existing.fileno()).st_mode) or existing.read(len(data) + 1) != data:
+                        raise ValueError("destination already contains different bytes")
+            except OSError as exc:
+                raise ValueError("cannot verify existing receipt") from exc
         fd = os.open(store, DIR)
         try:
             os.fsync(fd)

@@ -72,6 +72,10 @@
           "sha256": "416171174009372a1d9bdde8a17dcd390b0b79fb7fc0342714c8e296fecef9d2"
         },
         {
+          "path": "patches/t3/0007c-recursive-review-provenance.patch",
+          "sha256": "ffb6852ae822e0ac4c7cc516ed42496ab0694de500c36a3d55ce01b07fdb79a1"
+        },
+        {
           "path": "patches/t3/0008-scoped-delegation.patch",
           "sha256": "e3574f53298c81e07fa969d1c09537c7750548b79b68fbc5aa9be53ca051b0a2"
         },
@@ -110,9 +114,33 @@
         {
           "path": "patches/t3/0011a-scoped-native-resume.patch",
           "sha256": "143be8253789caa17fb20395ee7289f744e7f1cb1dd8ed9e7c65bc6382e0813b"
+        },
+        {
+          "path": "patches/t3/0011b-scoped-cpu-model.patch",
+          "sha256": "7d1cd5b7a863d44addf3cc190e7656ca8c16557527caa752ee9b7f41970bff6a"
+        },
+        {
+          "path": "patches/t3/0012-desktop-owner-history.patch",
+          "sha256": "88e2ae55fe89c2fd308cff9083b6d916f33f24d4945e30663ccb417b1fd2983b"
+        },
+        {
+          "path": "patches/t3/0013-reviewed-home-delivery.patch",
+          "sha256": "777d997d6734efeeb9f2e69121b05634a3f4d818ad04bab4748c9870f37da2bc"
+        },
+        {
+          "path": "patches/t3/0013a-anchor-reviewed-selection.patch",
+          "sha256": "85e7f852b56642e1efc2e86f43400c6e4736976faeb1445188a64332b7edbf57"
+        },
+        {
+          "path": "patches/t3/0013b-detached-order-home.patch",
+          "sha256": "0186b20f7037c8603ae9f3e5681785400768551fac50ef2ff86b11a45b984601"
+        },
+        {
+          "path": "patches/t3/0014-scoped-source-line-edit.patch",
+          "sha256": "e05420958793a792a1c35ceeb294aabb1c196be72f30486904e756f1531a412f"
         }
       ],
-      "patchedTree": "5e0f4341c68e84baeea084a591179488e7be0d14"
+      "patchedTree": "74d314c4945570615e0b055e81ee4cb3d9d61a7b"
     },
     "opencode": {
       "url": "https://github.com/anomalyco/opencode.git",
@@ -161,9 +189,17 @@
         {
           "path": "patches/opencode/0011-native-turn-attribution.patch",
           "sha256": "4549b9986866bb884bd7cd925e452e26d13cae60dfd88a8f7e71444b35a80a8b"
+        },
+        {
+          "path": "patches/opencode/0014-scoped-source-line-edit.patch",
+          "sha256": "2d344ac102011c25033a558e46d2a1fc52b554727299d20a2a9f00b862340be6"
+        },
+        {
+          "path": "patches/opencode/0014a-scoped-generation-limit.patch",
+          "sha256": "5009b72a66e94e7969a6e853d0b02546cbaa29824255332b1a92d8d5c61373cf"
         }
       ],
-      "patchedTree": "5a5778398c1c6166a594e759b027da5b7fcb3d60"
+      "patchedTree": "00559a363928397a42149796a7b71223ebab31ce"
     }
   }
 }
