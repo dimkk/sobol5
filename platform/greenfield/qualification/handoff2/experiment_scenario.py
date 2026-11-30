@@ -197,16 +197,20 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
                               "surface":surface.variant,"coverage":"operation_and_assertions","readPoint":point,"receipt":checkpoint})
         source_data=members(study,point)
         before_neighbor=read("entity.get",product_scope,point,{"entityId":product_work})["data"]
-        keeper_grant=keeper.grant(keeper_scope,[by_op["workOrder.update"]["neededPermission"]])
+        keeper_grant=keeper.grant(keeper_scope,[by_op[k]["neededPermission"] for k in ("capabilities.get","workOrder.update")])
         args.verified.append({"phase":"keeper-neighbor-grant-committed","scenarioId":"E2E-02","stepId":"S03",
                               "surface":"api","coverage":"partial","keeperWorkOrder":keeper_order,
                               "pendingWorkOrder":product_work,"targetScope":keeper_scope,
                               "requestId":keeper_grant["requestId"],"policyRevision":keeper_grant["policyRevision"],
                               "commitSeq":keeper_grant["commitSeq"]})
         new_title="Verify the saved product tally on two independent clients after the next restart"
-        updated=keeper.call("workOrder.update",envelope(keeper_scope,{"workOrderId":product_work,"title":new_title}))
+        update,updated=keeper.call_fresh("workOrder.update",envelope(keeper_scope,{"workOrderId":product_work,"title":new_title}))
+        args.verified.append({"phase":"keeper-neighbor-native-mutation","scenarioId":"E2E-02","stepId":"S03",
+                              "surface":"mcp","coverage":"partial","operation":"workOrder.update",
+                              "request":update,"response":updated,"nativeCall":keeper.calls[-1],"researchReadPoint":point})
         if updated["status"]!="succeeded" or updated["commitSeq"]<=point["commitSeq"]:
-            raise AssertionError("the product guardian did not advance the neighboring live module")
+            code=(updated.get("error") or {}).get("code") or "NO_NEWER_COMMIT"
+            raise AssertionError(f"native guardian workOrder.update did not advance the neighboring module ({code})")
     if (read("entity.get",product_scope,point,{"entityId":product_work})["data"]!=before_neighbor or
             read("entity.get",product_scope,arguments={"entityId":product_work})["data"]["entity"]["title"]!=new_title):
         raise AssertionError("the neighboring module did not diverge from its immutable historical projection")
