@@ -172,5 +172,18 @@ test("two fixed cuts charge only their own post-fork usage and keep current reso
     assert.equal(compare(l,r,reader).rightIncrementalMetrics.spent.minorUnits,6);
     grant("control.revoke",scope,["sobol:resources:read"]);
     assert.equal(compare(l,r,reader).leftMetrics.spent,null);
+    tx(chargeOfficeAttempt(order.resultRef.id,"pending-on-source","reserve"));
+    const pending=compare(cut(scope),r);
+    assert.equal(pending.leftMetrics.reserved.minorUnits,32);
+    assert.equal(pending.rightMetrics.reserved.minorUnits,0);
+    assert.equal(pending.leftMetrics.spent.minorUnits,18);
+    const advisor=call("organization.get",live(scope)).data.advisorId;
+    const sub={...scope,rootId:advisor};
+    tx(openOfficeBudget("owner",{op:"control.fund",scope:sub,expected:cas(scope),requestId:randomUUID(),
+      authorizationRef:{id:"second-currency",digest:"sha256:"+"2".repeat(64)},amount:{money:{currency:"USD",minorUnits:50},tokens:50,wallTimeMs:null},
+      tariff:{inputTokenMinorUnits:1,outputTokenMinorUnits:2}}));
+    const mixed=compare(cut(scope),r);
+    assert.equal(mixed.leftMetrics.spent,null);assert.equal(mixed.leftMetrics.reserved,null);
+    assert.equal(mixed.leftMetrics.tokens,13);assert.equal(mixed.rightMetrics.spent.minorUnits,13);
   }finally{db.close();}
 });
