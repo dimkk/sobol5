@@ -139,6 +139,22 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(result["coverage"], "observed_within_scope")
         self.assertEqual(sorted(ref["kind"] for ref in result["repositories"][0]["refs"]), ["branch", "tag"])
 
+    def test_command_line_outputs_only_json_and_uses_exit_codes(self):
+        self.repo("private")
+        script = Path(__file__).resolve().parents[1] / "discover_git.py"
+        command = [sys.executable, str(script), str(self.root)]
+        with tempfile.TemporaryFile() as key:
+            key.write(os.urandom(32))
+            key.seek(0)
+            result = subprocess.run(command + ["--identity-key-fd", str(key.fileno())],
+                                    pass_fds=(key.fileno(),), capture_output=True, check=True)
+        self.assertEqual(result.stderr, b"")
+        self.assertEqual(json.loads(result.stdout)["identity"], "keyed_source_tokens")
+        partial = subprocess.run(command + ["--max-entries", "1"], capture_output=True)
+        self.assertEqual(partial.returncode, 2)
+        self.assertEqual(json.loads(partial.stdout)["coverage"], "partial")
+        self.assertNotIn(str(self.root).encode(), partial.stdout + partial.stderr)
+
     def test_bounds_are_partial(self):
         self.repo("safe")
         self.assertEqual(inspect(self.root, entries=2)["coverage"], "partial")
