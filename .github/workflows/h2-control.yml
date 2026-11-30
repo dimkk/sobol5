@@ -44,7 +44,7 @@ jobs:
           code=$?
           set -e
           if [ "$code" != 0 ]; then
-            rg 'office(Portable|Ingress|Resource|Subscription|Mcp)|McpHttpServer|providerGrant|sobolOfficeConnection' "$RUNNER_TEMP/server-types.log" || true
+            grep -E 'office(Portable|Ingress|Resource|Subscription|Mcp)|McpHttpServer|providerGrant|sobolOfficeConnection' "$RUNNER_TEMP/server-types.log" || true
             tail -n 6 "$RUNNER_TEMP/server-types.log"
             exit "$code"
           fi
