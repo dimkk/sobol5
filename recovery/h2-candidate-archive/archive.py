@@ -115,6 +115,14 @@ def main():
                         member, checksum = item["payload"]
                         with zipfile.ZipFile(path) as archive, archive.open(member) as stream:
                             require(hashlib.file_digest(stream, "sha256").hexdigest() == checksum, f"payload {member}")
+                        if "delivery" in item:
+                            with zipfile.ZipFile(path) as archive:
+                                delivery = json.loads(archive.read("delivery.json"))
+                                require(delivery["tarSha256"] == checksum and delivery["generation"] == item["delivery"]["generation"]
+                                        and delivery["tarBytes"] == archive.getinfo(member).file_size
+                                        and delivery["extractorSha256"] == item["delivery"]["extractor"]
+                                        and hashlib.sha256(archive.read("extract_kit.py")).hexdigest() == delivery["extractorSha256"],
+                                        "installed delivery differs from externally pinned runtime, generation or extractor")
                     item["releaseAssetId"] = save_asset(release_id, path, item["zip"])
                 else:
                     with zipfile.ZipFile(path) as archive:

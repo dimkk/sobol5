@@ -20,7 +20,11 @@
       "payload": [
         "sobol-engineering-linux-x64.tar.gz",
         "59f7729ca8b8d253837a217fcc601dbba001f1181939d9d6ee886310740c8015"
-      ]
+      ],
+      "delivery": {
+        "generation": "9eb3ce1cdbed4725cbde268484427e62b0e320f823360169cb0d08aa4eda95b5",
+        "extractor": "df9fab57b7f8ac7641b691ebb0dcc4899d7cf820951b08ce10c7b931b2672c29"
+      }
     },
     {
       "id": 15397118544,
