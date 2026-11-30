@@ -1,0 +1,40 @@
+{
+  "schema": "sobol.h2.native-export-crash.v1",
+  "qualificationSource": "dae19784849030fff070020e47677e2746da6a56",
+  "candidateSource": "5737e9ddd0a807805f3f10b715b422e6693dfc0d",
+  "runtimeSha256": "b4be6186d03d2409c85b90a3d12bfd154ebcc37b6d69342121825a0fc512086e",
+  "generation": "f0b470b21d915982f192b479fc9cec9f6d33eb85fcc91bb7b2b5ccbc91ac4a02",
+  "cases": {
+    "api": {
+      "evidence": "api.json.gz",
+      "sha256": "687e20ea56fbd3da2afd72e20bc63014b0ea7786c64f41dde6b7d49158986bae",
+      "rawSha256": "63e1989a44ed2d03d727dc20d05f86fab89752ce921d354e95f5fd6419c1a5b1"
+    },
+    "api-controls": {
+      "evidence": "api-controls.json.gz",
+      "sha256": "fbd96346c3c459b4677972f5d4104b2abca4f0554837f60796737eca9954f9f5",
+      "rawSha256": "2129d106f915725ed129e23ccbfd08ac2d39f7285881f4b91bbaad4bff7a6e50"
+    },
+    "mcp": {
+      "evidence": "mcp.json.gz",
+      "sha256": "d0d8a8cf1e55a522e104d0c388a5adc7b49fcaa7b55f0dcf16dabb011ecdba21",
+      "rawSha256": "2143ef474d8d7af5dbefc381bf3b4c8a4df886e998d0ca7a33f7f5d366f7f99b"
+    },
+    "mcp-controls": {
+      "evidence": "mcp-controls.json.gz",
+      "sha256": "fbd96346c3c459b4677972f5d4104b2abca4f0554837f60796737eca9954f9f5",
+      "rawSha256": "2129d106f915725ed129e23ccbfd08ac2d39f7285881f4b91bbaad4bff7a6e50"
+    },
+    "office": {
+      "evidence": "office.json.gz",
+      "sha256": "500bf203b97b8340875c534550f5351cc0fa0617f3fe8fd42ace24f5a9f18707",
+      "rawSha256": "e4064c2f760b743858b057192e5f444f747f4bb1df277630c93ba8293abe14ba"
+    },
+    "office-controls": {
+      "evidence": "office-controls.json.gz",
+      "sha256": "fbd96346c3c459b4677972f5d4104b2abca4f0554837f60796737eca9954f9f5",
+      "rawSha256": "2129d106f915725ed129e23ccbfd08ac2d39f7285881f4b91bbaad4bff7a6e50"
+    }
+  },
+  "scope": "E2E-03.S10 isolated from full fixture. Each of three new donor installations submitted S08/S09 by its designated transport, destroyed the native T3 with SIGKILL, reopened its actual service, reread its original receipts and exact manifest, and signed a portable parcel. Small paused organization, one common kernel. No receiver or host retirement verdict."
+}
