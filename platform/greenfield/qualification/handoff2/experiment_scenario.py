@@ -9,7 +9,8 @@ import urllib.request
 
 from advisor_scenario import native_office_actor
 from branch_barrier import overlap_and_pause
-from execution_scenario import observe_settlement, seed_topology
+from execution_scenario import seed_topology
+from experiment_results import build_result, compare_and_transfer, grade_result
 from handoff_host import branch_expected,canonical
 from native_mcp import NoRedirect
 from office_mcp_scenario import administrative_token,change_grant,owner_browser,owner_command,receive,request_id
@@ -42,11 +43,11 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
     class OwnerWriter:
         def call(self,tool,payload):
             return domain("Command",by_tool[tool]["operation"],payload)
+    criteria={"items":[{"id":"separate","description":"Retain the verified two-client tally.",
+               "verification":{"kind":"test","instruction":"Verify two independent clients after a Node restart."},"required":True}]}
     def draft(scope,title,who,description):
         return write("workOrder.create",scope,{"title":title,"description":witness.prompt+" "+description,
-               "priority":"normal","assigneeId":who,"parentWorkOrderId":None,
-               "criteria":{"kind":"draft","draft":{"items":[{"id":"separate","description":"Retain the verified two-client tally.",
-                       "verification":{"kind":"test","instruction":"Verify two independent clients after a Node restart."},"required":True}]}}})["resultRef"]["id"]
+               "priority":"normal","assigneeId":who,"parentWorkOrderId":None,"criteria":{"kind":"draft","draft":criteria}})["resultRef"]["id"]
     fixture=json.loads(Path(__file__).with_name("organization.fixture.v1.json").read_bytes())
     opened=domain("Command","organization.create",{"requestId":request_id(),"expected":{"policyRevision":1},
            "args":{"name":fixture["organization"]["name"],"initialState":"paused","advisorDefinitionRef":{
@@ -102,9 +103,9 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
         source_by_id={row["id"]:row for row in source_data}
         strategy_origin=next(row["originId"] for row in source_data if row["kind"]=="instruction" and instance_key(row["id"])==key)
         policy=read("capabilities.get",study)["data"]["policyRevision"]
-        observer_rights=sorted({by_op[k]["neededPermission"] for k in ("branches.list","organization.get","events.read")})
+        observer_rights=sorted({by_op[k]["neededPermission"] for k in ("branches.list","organization.get","events.read","resources.get")})
         change_grant(origin,owner,http,session_id,study,policy,"control.grant",observer_rights)
-        perms=sorted({by_op[k]["neededPermission"] for k in ("events.read","branch.fork","operation.get","budget.allocate","compare","organization.get")})
+        perms=sorted({by_op[k]["neededPermission"] for k in ("events.read","branch.fork","operation.get","budget.allocate","compare","organization.get","resources.get")})
         actor.grant(study,perms)
         query=lambda region,at=None,arguments=None:{"scope":region,"readPoint":at or {"mode":"live"},"args":arguments or {}}
         event_cut=actor.call("events.read",query(study,point))
@@ -123,7 +124,7 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
             raise AssertionError("child lost scoped portable identities")
         alternate=target_by_origin[source_by_id[primary]["originId"]]["id"]
         strategy=target_by_origin[strategy_origin]
-        rights=sorted({by_op[k]["neededPermission"] for k in ("branch.configure","scope.resume","budget.allocate","compare","organization.get","operation.get","branches.list")}|{"sobol:model:select:"+selections[1]})
+        rights=sorted({by_op[k]["neededPermission"] for k in ("branch.configure","scope.resume","budget.allocate","compare","organization.get","operation.get","branches.list","resources.get")}|{"sobol:model:select:"+selections[1]})
         actor.grant(child,rights)
         configured=actor.call("branch.configure",envelope(child,{"targetBranchId":child["branchId"],"modelId":selections[1],
                                          "strategyRef":{"id":strategy["id"],"digest":"sha256:"+defined["digest"].removeprefix("sha256:")}}))
@@ -171,10 +172,30 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
               lambda:write("scope.pause",child,{"reason":"Pause the experiment while both physical requests are present"}),paused)
         args.verified.append(race)
         reopened=write("scope.resume",child,{"reason":"Reopen only the root fence over retained pre-funded experiment work"})
-        continued=write("scope.resume",hold,{"reason":"Complete the pre-funded pending research with the original remaining amount"})
-        next_job=observe_settlement(database,follow,continued["operationId"],time.monotonic()+120)
+        child_plan=read("plan.get",child,arguments={"workOrderId":follow})["data"]
+        next_job,child_artifact=build_result(args,origin,secret,database,witness,child,follow,child_plan,
+            lambda:write("scope.resume",hold,{"reason":"Complete the pre-funded pending research with its remaining amount"}),
+            read,source_bytes,"b")
         if next_job["thread"] in (race["source"]["thread"],race["child"]["thread"]) or next_job["model"]!=witness.alternate_selection:
             raise AssertionError("continued experiment reused an old session or the wrong model")
+        source_plan=read("plan.get",study,arguments={"workOrderId":primary})["data"]
+        write("scope.pause",source_local,{"reason":"Bind the main producer to its existing researched input"})
+        main_job,main_artifact=build_result(args,origin,secret,database,witness,study,primary,source_plan,
+            lambda:write("scope.resume",source_local,{"reason":"Publish the main branch result with its current allowance"}),
+            read,source_bytes,"a")
+        # The review module is outside the forked research subtree. Provision the
+        # experiment's own reviewer from the fixture definition under its remapped root.
+        definition=next(e for e in fixture["organization"]["nodes"] if e["alias"]=="reviewer_b")
+        root=target_by_origin[source_by_id[ids["research"]]["originId"]]["id"]
+        assigned=write("structure.change",child,{"action":"create_matryoshka","parentId":root,"name":"reviewer_b",
+            "definitionRef":{"id":"qualification-reviewer_b","digest":"sha256:"+hashlib.sha256(canonical(definition)).hexdigest()}})
+        branch_reviewer=assigned["resultRef"]["id"]
+        accepted_main=grade_result(args,origin,owner,http,database,witness,scope,primary,ids["reviewer_a"],"a",
+            source_bytes,criteria,staged,source_plan,main_job,main_artifact,read,write)
+        accepted_child=grade_result(args,origin,owner,http,database,witness,child,follow,branch_reviewer,"b",
+            source_bytes,criteria,child_good,child_plan,next_job,child_artifact,read,write)
+        accepted=compare_and_transfer(args,origin,secret,actor,mcp,by_op,study,child,accepted_main,accepted_child,read,write)
+        args.verified.append({"phase":"independent-accepted-branch-results",**accepted})
         final_cost=read("resources.get",child)["data"]
         if sum(g["limit"]["money"]["minorUnits"] for g in final_cost["groups"] if g["limit"] and g["limit"]["money"])!=20000:
             raise AssertionError("experiment renewed or lost its original shared allocation")
@@ -183,4 +204,4 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
                               "workspaceTree":child_good["tree"],"resources":final_cost})
     return {"phase":"physical-scoped-advisor-experiment","seed":8017,"advisorSettlement":actor.settlement,
             "advisorCommands":actor.calls,"checkpoint":ref,"twoPhysicalBranches":race,"resumedAttempt":next_job["attempt"],
-            "acceptedBranchResults":False}
+            "acceptedBranchResults":accepted}

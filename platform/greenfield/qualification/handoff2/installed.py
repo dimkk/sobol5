@@ -28,7 +28,7 @@ def digest(path):
 
 
 @contextlib.contextmanager
-def launch(kit, generation, exercise_provider, *, route_provider=True):
+def launch(kit, generation, exercise_provider, *, route_provider=True, alternate_model=None):
     operators = kit / "platform/greenfield/ops/recovery"
     runtime = kit / "generation"
     subprocess.run([sys.executable, "-I", operators / "verify_toolkit.py", runtime,
@@ -55,8 +55,8 @@ def launch(kit, generation, exercise_provider, *, route_provider=True):
                     raise ValueError("fixture capsule named multiple actively routed work orders")
                 return matches[0](request, ordinal) if matches else None
             fixture_options = {"reply_to_request": respond} if route_provider else {}
-            if route_provider and "alternate_model" in __import__("inspect").signature(deterministic_provider).parameters:
-                fixture_options["alternate_model"] = "inert-alt"
+            if alternate_model:
+                fixture_options["alternate_model"] = alternate_model
             fixture = deterministic_provider("4387", **fixture_options)
             witness = stack.enter_context(fixture)
             witness.routes = routes
@@ -146,7 +146,8 @@ def run(args):
     if digest(args.archive) != args.runtime_sha256:
         raise ValueError("runtime tar differs from the producing job's digest")
     service = launch(args.kit.resolve(strict=True), args.generation,
-                     bool(args.playwright_root and args.catalog and not args.historical_control and (not args.transport_in or args.rendezvous)))
+                     bool(args.playwright_root and args.catalog and not args.historical_control and (not args.transport_in or args.rendezvous)),
+                     alternate_model="inert-alt" if args.branch_experiment else None)
     with service as (origin, secret, session_id, mcp, database, crash_and_restart, standard_turn, provider_count, witness):
         def attempts():
             with contextlib.closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:

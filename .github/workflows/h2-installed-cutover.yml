@@ -41,10 +41,12 @@ jobs:
           nohup env -u GH_TOKEN bash "$VERIFIER/start_cutover.sh" "$ROLE" "$RUNTIME_SHA" "$GENERATION" "$EXTRACTOR_SHA" "$work" \
             < /dev/null > "$work/supervisor.log" 2>&1 &
           echo "$!" > "$work/supervisor.pid"
-      - name: Start independently keyed native grading service on the donor
-        if: matrix.role == 'donor'
+      - name: Start independently keyed native grading service
+        if: matrix.role == 'donor' || matrix.role == 'experiment'
+        env:
+          GRADING: ${{ matrix.role == 'donor' && 'reviews' || 'experiment' }}
         run: |
-          nohup env -u GH_TOKEN python3 "$VERIFIER/host_exchange.py" grade reviews < /dev/null > "$CUTOVER_WORK/reviewer-control.log" 2>&1 &
+          nohup env -u GH_TOKEN python3 "$VERIFIER/host_exchange.py" grade "$GRADING" < /dev/null > "$CUTOVER_WORK/reviewer-control.log" 2>&1 &
       - name: Await the receiver's actual reservation
         if: matrix.role == 'receiver'
         run: python3 "$VERIFIER/host_exchange.py" wait target

@@ -31,6 +31,62 @@ def blob(git_dir,bytes_,expected=None):
     return subprocess.check_output(["git","--git-dir",git_dir,"hash-object","-w","--stdin"],input=bytes_).decode().strip()
 
 
+def review_frozen_result(args, origin, owner, http, database, witness, scope, order,
+                         slot, reviewer_id, input_bytes, criteria_draft, stage, producer,
+                         physical, issued_plan, expected, read, send, run_order):
+    """Bind a native reviewer to the independent host's grade of one sealed Git result."""
+    store=database.parents[2]/"artifacts.git"
+    criteria=read("entity.get",scope,arguments={"entityId":order})["data"]["workOrder"]["criteriaRef"]
+    request={"producerWorkOrderId":order,"artifactRef":physical["ref"],"criteriaRef":criteria}
+    planned=send("acceptance.request",scope,request)
+    review_order=planned["resultRef"]["id"]
+    send("workOrder.assign",scope,{"workOrderId":review_order,"assigneeId":reviewer_id})
+    send("workOrder.update",scope,{"workOrderId":review_order,
+          "description":witness.prompt+" Independently verify the frozen tally "+physical["ref"]["digest"]})
+    reviewer=run_order(review_order)
+    artifact_bytes=subprocess.check_output(["git","--git-dir",store,"cat-file","blob",physical["artifactOid"]])
+    disclosed={"producer":identity(producer,order),"reviewer":identity(reviewer,review_order),
+               "binding":{"workOrderId":order,"generation":producer["generation"],
+                          "input":hashlib.sha256(input_bytes).hexdigest(),"artifact":hashlib.sha256(artifact_bytes).hexdigest(),
+                          "criteria":hashlib.sha256(canonical(criteria_draft)).hexdigest(),
+                          "plan":hashlib.sha256(canonical({"steps":issued_plan["steps"]})).hexdigest()}}
+    signal(args.rendezvous,"grade-"+slot+".json",{"native":disclosed,"artifactBase64":base64.b64encode(artifact_bytes).decode(),
+             "database":str(database),"artifactOid":physical["artifactOid"],"workspaceTree":physical["workspaceTree"]})
+    external=await_signal(args.rendezvous,"graded-"+slot+".json")
+    report=external["verdict"]
+    evidence=report["body"]["evidence"]
+    if (report["body"]["binding"]!=disclosed["binding"] or evidence["producer"]!=disclosed["producer"]
+            or evidence["reviewer"]!=disclosed["reviewer"] or report["body"]["decision"]!=expected):
+        raise AssertionError("separate grader returned a different native tuple or observed outcome")
+    if expected=="repair":
+        png=base64.b64decode(external["pngBase64"],validate=True)
+        asset=evidence["repair"]["assets"][0]
+        if blob(store,png,asset["digest"].removeprefix("sha256:"))!=asset["oid"]:
+            raise AssertionError("actual external PNG is not the asset bound to the signed rejection")
+    receipt_oid=blob(store,canonical(report))
+    criterion_oid=blob(store,canonical(criteria_draft),disclosed["binding"]["criteria"])
+    app=next(x for x in stage["inputs"] if x["path"]=="app.mjs")
+    command={"op":"review.submit","branch":scope["branchId"],"request":request_id(),
+        "expected":branch_expected(read,scope)["branchRevision"],"order":instance_key(order),
+        "result":instance_key(physical["ref"]["id"]),"criteria":instance_key(criteria["id"]),
+        "key":str(uuid.uuid4()),"generation":producer["generation"],"expectedPlanRevision":issued_plan["planVersion"],
+        "artifactOid":physical["artifactOid"],"criteriaOid":criterion_oid,"inputOid":app["oid"],"receiptOid":receipt_oid}
+    native=owner_command(origin,owner,http,command)
+    ref={"id":native["eventId"],"digest":"sha256:"+hashlib.sha256(canonical(report)).hexdigest()}
+    if native["receiptRef"]!=ref["digest"] or native["decision"]!=expected:
+        raise AssertionError("native review writer changed the independently signed proof")
+    decision=send("acceptance.record",scope,{**request,"reviewWorkOrderId":review_order,"signedEvidenceRef":ref,
+                  "verdict":"accepted" if expected=="accepted" else "rejected"})
+    resolved=read("acceptance.get",scope,arguments={"acceptanceId":decision["resultRef"]["id"]})["data"]["decision"]
+    if resolved["mode"]!="independent" or resolved["independence"]!="verified":
+        raise AssertionError("Office could not recover the independent signed decision")
+    witness.routes.pop(review_order,None)
+    return {"producer":disclosed["producer"],"reviewer":disclosed["reviewer"],"evidenceRef":ref,
+            "artifactRef":physical["ref"],"criteriaRef":criteria,"receipt":decision,"reviewed":resolved,
+            "pngSha256":evidence["viewportSha256"],"verifierSha256":external["reviewerKeySha256"],
+            "nativeCommand":command,"binding":disclosed["binding"]}
+
+
 def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,order,ids,inputs,stage,prior,product,plan,draft,session_id,all_permissions):
     http=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
     owner=administrative_token(origin,secret,http)
@@ -48,55 +104,9 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
                 approve_bounded_command(args,origin,secret,row,command,approvals)
         return observe_settlement(database,subject,issued["operationId"],time.monotonic()+150,answer)
     def review(slot,producer,physical,issued_plan,expected):
-        criteria=read("entity.get",scope,arguments={"entityId":order})["data"]["workOrder"]["criteriaRef"]
-        request={"producerWorkOrderId":order,"artifactRef":physical["ref"],"criteriaRef":criteria}
-        planned=send("acceptance.request",scope,request)
-        review_order=planned["resultRef"]["id"]
-        send("workOrder.assign",scope,{"workOrderId":review_order,"assigneeId":ids["reviewer_"+slot]})
-        send("workOrder.update",scope,{"workOrderId":review_order,
-              "description":witness.prompt+" Independently verify the frozen tally "+physical["ref"]["digest"]})
-        reviewer=run_order(review_order)
-        artifact_bytes=subprocess.check_output(["git","--git-dir",store,"cat-file","blob",physical["artifactOid"]])
-        disclosed={"producer":identity(producer,order),"reviewer":identity(reviewer,review_order),
-                   "binding":{"workOrderId":order,"generation":producer["generation"],
-                              "input":hashlib.sha256(inputs["app.mjs"]).hexdigest(),"artifact":hashlib.sha256(artifact_bytes).hexdigest(),
-                              "criteria":hashlib.sha256(canonical(draft["args"]["criteria"]["draft"])).hexdigest(),
-                              "plan":hashlib.sha256(canonical({"steps":issued_plan["steps"]})).hexdigest()}}
-        signal(args.rendezvous,"grade-"+slot+".json",{"native":disclosed,"artifactBase64":base64.b64encode(artifact_bytes).decode(),
-                 "database":str(database),"artifactOid":physical["artifactOid"],"workspaceTree":physical["workspaceTree"]})
-        external=await_signal(args.rendezvous,"graded-"+slot+".json")
-        report=external["verdict"]
-        evidence=report["body"]["evidence"]
-        if (report["body"]["binding"]!=disclosed["binding"] or evidence["producer"]!=disclosed["producer"]
-                or evidence["reviewer"]!=disclosed["reviewer"] or report["body"]["decision"]!=expected):
-            raise AssertionError("separate grader returned a different native tuple or observed outcome")
-        if expected=="repair":
-            png=base64.b64decode(external["pngBase64"],validate=True)
-            asset=evidence["repair"]["assets"][0]
-            if blob(store,png,asset["digest"].removeprefix("sha256:"))!=asset["oid"]:
-                raise AssertionError("actual external PNG is not the asset bound to the signed rejection")
-        receipt_oid=blob(store,canonical(report))
-        criterion_oid=blob(store,canonical(draft["args"]["criteria"]["draft"]),disclosed["binding"]["criteria"])
-        app=next(x for x in stage["inputs"] if x["path"]=="app.mjs")
-        command={"op":"review.submit","branch":scope["branchId"],"request":request_id(),
-            "expected":branch_expected(read,scope)["branchRevision"],"order":instance_key(order),
-            "result":instance_key(physical["ref"]["id"]),"criteria":instance_key(criteria["id"]),
-            "key":str(uuid.uuid4()),"generation":producer["generation"],"expectedPlanRevision":issued_plan["planVersion"],
-            "artifactOid":physical["artifactOid"],"criteriaOid":criterion_oid,"inputOid":app["oid"],"receiptOid":receipt_oid}
-        native=owner_command(origin,owner,http,command)
-        ref={"id":native["eventId"],"digest":"sha256:"+hashlib.sha256(canonical(report)).hexdigest()}
-        if native["receiptRef"]!=ref["digest"] or native["decision"]!=expected:
-            raise AssertionError("native review writer changed the independently signed proof")
-        decision=send("acceptance.record",scope,{**request,"reviewWorkOrderId":review_order,"signedEvidenceRef":ref,
-                      "verdict":"accepted" if expected=="accepted" else "rejected"})
-        resolved=read("acceptance.get",scope,arguments={"acceptanceId":decision["resultRef"]["id"]})["data"]["decision"]
-        if resolved["mode"]!="independent" or resolved["independence"]!="verified":
-            raise AssertionError("Office could not recover the independent signed decision")
-        witness.routes.pop(review_order,None)
-        return {"producer":disclosed["producer"],"reviewer":disclosed["reviewer"],"evidenceRef":ref,
-                "artifactRef":physical["ref"],"criteriaRef":criteria,"receipt":decision,"reviewed":resolved,
-                "pngSha256":evidence["viewportSha256"],"verifierSha256":external["reviewerKeySha256"],
-                "nativeCommand":command,"binding":disclosed["binding"]}
+        return review_frozen_result(args,origin,owner,http,database,witness,scope,order,slot,ids["reviewer_"+slot],
+            inputs["app.mjs"],draft["args"]["criteria"]["draft"],stage,producer,physical,issued_plan,expected,
+            read,send,run_order)
     first=review("a",prior,product,plan,"repair")
     args.verified.append({"phase":"actual-independent-first-review","receipt":first["receipt"]["operationId"],
                           "record":first["evidenceRef"],"png":first["pngSha256"]})

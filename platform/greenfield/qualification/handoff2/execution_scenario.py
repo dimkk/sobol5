@@ -161,7 +161,7 @@ def frozen_seed(args):
     return {"app.mjs":good.replace(GOOD,BAD),"reviewer-contract.py":(directory / "tally_contract.py").read_bytes()}
 
 
-def output_artifact(args, database, order, scope, thread, read, expected, *, repair=False):
+def output_artifact(args, database, order, scope, thread, read, expected, *, repair=False, marker=None):
     from tally_grading import grade
     deadline = time.monotonic() + 30
     with contextlib.closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as connection:
@@ -191,7 +191,7 @@ def output_artifact(args, database, order, scope, thread, read, expected, *, rep
     artifact = read("artifact.get",scope,arguments={"artifactRef":ref})["data"]["artifact"]
     if artifact["producerWorkOrderId"] != order or artifact["availability"] != "available":
         raise AssertionError("owner and native public artifact disagree on producer or availability")
-    marker = "fixed" if repair else "defective"
+    marker = marker or ("fixed" if repair else "defective")
     frozen = args.output.with_suffix("."+marker+".tally.mjs")
     with frozen.open("xb") as out:
         out.write(blob)

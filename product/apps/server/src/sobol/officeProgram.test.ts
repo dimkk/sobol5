@@ -448,8 +448,8 @@ test("an Office self read projects the exact captured native plan, stable steps 
 });
 
 test("every frozen Office and native MCP operation reaches its registered handler with a canonical request",()=>{
-  const root=new URL("../../../../../",import.meta.url);
-  const records=JSON.parse(readFileSync(new URL("platform/greenfield/qualification/handoff2/contracts/fixtures/requests.valid.json",root),"utf8")) as {
+  const vectors=process.env.SOBOL_OFFICE_REQUEST_VECTORS ?? new URL("../../../../../platform/greenfield/qualification/handoff2/contracts/fixtures/requests.valid.json",import.meta.url);
+  const records=JSON.parse(readFileSync(vectors,"utf8")) as {
     payload:{operation:SobolOperation;input:Record<string,unknown>}
   }[];
   const golden=new Map(records.map(r=>[r.payload.operation,r.payload.input]));

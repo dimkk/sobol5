@@ -9,8 +9,8 @@ work=$5
 user="sobol-cutover"
 finish() {
   rc=$?
-  if sudo test -s "$work/home/receipt.json"; then
-    sudo cat "$work/home/receipt.json" > "$work/receipt.json"
+  if sudo -u "$user" -- test -s "$work/home/receipt.json"; then
+    sudo -u "$user" -- cat "$work/home/receipt.json" > "$work/receipt.json"
   elif [[ ! -s $work/receipt.json ]]; then
     jq -n --arg digest "$runtime_sha" --arg generation "$generation" --arg phase "$phase" --argjson code "$rc" \
       '{schema:"sobol.h2.receiver-counterexample.v1",disposition:"hold",runtimeSha256:$digest,generation:$generation,phase:$phase,exitCode:$code}' > "$work/receipt.json"
@@ -20,15 +20,24 @@ finish() {
       signed-transfer-views/compare-provenance.png signed-transfer-views/compare-cost-split.png \
       signed-transfer-views/independent-review.png signed-transfer-views/staged-transfer.png \
       receipt.defective.grader/observed.json receipt.defective.grader/tally.png \
-      receipt.fixed.grader/observed.json receipt.fixed.grader/tally.png; do
-    if sudo test -s "$work/home/$name"; then
+      receipt.fixed.grader/observed.json receipt.fixed.grader/tally.png \
+      receipt.branch-{a,b}.grader/{observed.json,tally.png} \
+      historical-replay/office-historical-replay.json historical-replay/replay-{L1,L2,L3}-{3d,graph,table}.png \
+      historical-replay/replay-speed-{1,4,10}.png; do
+    if sudo -u "$user" -- test -s "$work/home/$name"; then
       mkdir -p "$work/public/$(dirname "$name")"
-      sudo cat "$work/home/$name" > "$work/public/$name"
+      sudo -u "$user" -- cat "$work/home/$name" > "$work/public/$name"
     fi
   done
   for slot in a b; do
     if [[ -s $work/reviewer/grading-$slot/verdict.json ]]; then
       cp -- "$work/reviewer/grading-$slot/verdict.json" "$work/public/reviewer-$slot-verdict.json"
+    fi
+  done
+  for name in recovered-verdict.json recovered-grading/observed.json recovered-grading/tally.png; do
+    if [[ -s $work/reviewer/$name ]]; then
+      mkdir -p "$work/public/$(dirname "$name")"
+      cp -- "$work/reviewer/$name" "$work/public/$name"
     fi
   done
   printf '%s\n' "$rc" > "$work/end.partial"
@@ -42,7 +51,7 @@ sudo useradd --no-create-home --home-dir "$work/home" --user-group "$user"
 sudo install -d -m 700 -o "$user" -g "$user" "$work/home"
 sudo install -d -m 755 -o "$user" -g "$user" "$work/exchange/out"
 here=$(cd "$(dirname "$0")" && pwd)
-install -m 444 "$here"/{installed.py,native_mcp.py,office_mcp_scenario.py,installed_office.mjs,handoff_host.py,rendezvous.py,execution_scenario.py,effect_scenario.py,signed_scenario.py,verify_grading_input.py,provider_mcp_scenario.py,resource_scenario.py,advisor_scenario.py,branch_barrier.py,experiment_scenario.py,office_historical_replay.mjs,office_visual_decision.mjs,office_browser_profile.mjs,tally_grader.mjs,tally_grading.py} "$work/independent/"
+install -m 444 "$here"/{installed.py,native_mcp.py,office_mcp_scenario.py,installed_office.mjs,handoff_host.py,rendezvous.py,execution_scenario.py,effect_scenario.py,signed_scenario.py,verify_grading_input.py,provider_mcp_scenario.py,resource_scenario.py,advisor_scenario.py,branch_barrier.py,experiment_scenario.py,experiment_results.py,office_historical_replay.mjs,office_visual_decision.mjs,office_browser_profile.mjs,tally_grader.mjs,tally_grading.py} "$work/independent/"
 install -m 444 "$here/fixtures/organization.fixture.v1.json" "$here/../../worker/fixtures/shared-canvas.mjs" "$work/independent/"
 install -m 444 "$here/../../production-repair/contract.py" "$work/independent/tally_contract.py"
 install -m 444 "$here/contracts/mcp-tool-catalog.v1.json" "$work/independent/catalog.json"

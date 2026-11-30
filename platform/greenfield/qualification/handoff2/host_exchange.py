@@ -168,6 +168,7 @@ def regrade_received(work):
     signature=subprocess.check_output(["openssl","pkeyutl","-sign","-rawin","-inkey",signer,"-in",signed_path])
     public=subprocess.check_output(["openssl","pkey","-in",signer,"-pubout","-outform","DER"])
     answer={"receipt":{"body":body,"signature":base64.b64encode(signature).decode()},"verifierSha256":hashlib.sha256(public).hexdigest()}
+    (work/"reviewer/recovered-verdict.json").write_bytes(canonical(answer))
     inbox=work/"exchange/in"
     tmp=inbox/"regraded.partial"
     with tmp.open("xb") as fp:
@@ -176,10 +177,10 @@ def regrade_received(work):
     os.replace(tmp,inbox/"regraded.json")
 
 
-def sign_native_reviews(work):
+def sign_native_reviews(work, decisions):
     from tally_grading import grade, sign
     here = work/"independent"
-    for slot,decision in (("a","repair"),("b","accepted")):
+    for slot,decision in zip(("a","b"), decisions, strict=True):
         phase="grade-"+slot
         wait_local(work,phase)
         raw=(work/"exchange/out"/(phase+".json")).read_bytes()
@@ -209,7 +210,7 @@ def sign_native_reviews(work):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("op", choices=["wait", "pack", "receive", "attest","grade","regrade"])
-    parser.add_argument("phase", choices=[*FILES, "end", "effect","reviews","recovered"])
+    parser.add_argument("phase", choices=[*FILES, "end", "effect","reviews","experiment","recovered"])
     args = parser.parse_args()
     work = Path(os.environ["CUTOVER_WORK"])
     if args.op == "wait":
@@ -218,8 +219,8 @@ if __name__ == "__main__":
         publish_donor(work)
     elif args.op == "regrade" and args.phase == "recovered":
         regrade_received(work)
-    elif args.op == "grade" and args.phase == "reviews":
-        sign_native_reviews(work)
+    elif args.op == "grade" and args.phase in {"reviews", "experiment"}:
+        sign_native_reviews(work, ("repair","accepted") if args.phase == "reviews" else ("accepted","accepted"))
     elif args.op == "attest" and args.phase == "effect":
         attest_effect(work)
     elif args.op == "receive" and args.phase in FILES:
