@@ -1,3 +1,4 @@
+import { checkDelegatedOrder } from "./delegation.ts";
 import { sobolOperation } from "@t3tools/contracts/sobol-office";
 import { observeNativeOrder } from "./officeOrderHistory.ts";
 import { assertOfficeHostCanRun } from "./officeHostAuthority.ts";
@@ -33,6 +34,8 @@ export function* admitOfficeNativeTurn(turn:SobolTurn,repairEvidence?:Activation
   if (!member.allowed || member.key!==job.order_key || (member.model && member.model!==job.model_id) ||
       Number(authority.branch.generation)!==Number(a.generation)+1)
     fail("BINDING_STALE","The authorized branch, model or activation generation changed.");
+  if (!(yield* checkDelegatedOrder(g.branch,String(job.order_key),String(job.order_id))))
+    fail("FORBIDDEN","The native delegation is no longer authorized.");
   // The issuer must still have authority for this precise model, including revocation.
   if (!(authority.actor.owner && authority.actor.principal===authority.branch.creator)) {
     const grants=yield* rows("SELECT root FROM sobol_control_grants WHERE principal=? AND branch=? AND epoch=? AND permission=?",
@@ -76,6 +79,7 @@ export function* nativeOfficeActor(thread:string,instance:string,credential:stri
        AND json_extract(p.payload_json,'$.nativeThreadRef.nativeId')=j.native_session
     WHERE j.thread=? AND j.instance=? AND j.credential_id=?`,ownerProvision?1:0,thread,instance,credential);
   if(!bound || !(yield* orgAdmissionProgram(String(bound.order_id))).allowed)return undefined;
+  if (!(yield* checkDelegatedOrder(String(bound.branch),String(bound.order_key),String(bound.order_id))))return undefined;
   yield* assertOfficeHostCanRun(String(bound.branch));
   if(ownerProvision){
     // The owner may update this one still-live target after another policy

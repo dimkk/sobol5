@@ -220,6 +220,8 @@ export function* checkDelegatedOrder(
     target = member(v, key);
   if (target.id !== workId) return false;
   if (!protectedBy(v, target)) return true;
+  // A restored obligation needs a live local D1 ledger before it can act.
+  if (!(yield* sql("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='sobol_delegation_grants'")).length) return false;
   const grant = yield* balance(workId);
   return !!grant && (yield* validChain(v, grant, yield* now()));
 }
