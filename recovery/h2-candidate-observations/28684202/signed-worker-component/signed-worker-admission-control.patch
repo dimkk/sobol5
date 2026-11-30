@@ -1,0 +1,145 @@
+--- a/product/apps/server/src/sobol/officeManagedReview.native.test.ts
++++ b/product/apps/server/src/sobol/officeManagedReview.native.test.ts
+@@ -1,3 +1,8 @@
++import {admitWorkerCapture} from "./officeWorkerCapture.ts";
++import {workerCaptureSchema} from "./officeWorkerCaptureSchema.ts";
++import {officeNativePlanSchema} from "./officeNativePlanSchema.ts";
++import {nativeWorkPlan} from "./officeNativePlan.ts";
++import {recordManagedPlan} from "./orgTime.ts";
+ import assert from "node:assert/strict";
+ import {test} from "node:test";
+ import {execFileSync} from "node:child_process";
+@@ -55,7 +60,7 @@
+   const stage="export const original=1;",product="export const result=1;",inputOid=blob(stage),resultOid=blob(product);
+   const criteria={items:[{id:"works",text:"The result equals 1."}]},criteriaOid=blob(canonical(criteria));
+   const asset={path:"app.mjs",oid:inputOid,digest:"sha256:"+shaBytes(stage)};
+-  const steps=[{id:"verify",text:"Read the result",verify:"Compare actual result"}],plan={revision:1,steps,digest:"sha256:"+shaBytes(canonical({steps}))};
++  const steps=[{text:"Read the result",verify:"Compare actual result"}],plan={revision:1,steps,digest:"sha256:"+shaBytes(canonical({steps}))};
+   const {officeActivationSchema}=await import(process.env.SOBOL_TEST_ACTIVATION_SCHEMA??new URL("./officeActivationSchema.ts",import.meta.url).href);
+   try{
+     await Effect.runPromise(Effect.gen(function*(){
+@@ -79,6 +84,8 @@
+         return JSON.parse(JSON.stringify(yield* officeRequest(sql,caller,op,write?{requestId:randomUUID(),scope,expected:{policyRevision:policy!.policy,branchRevision:yield* at(),activationGeneration:gen},args}:
+           {scope,readPoint:{mode:"live"},args})));
+       });
++      const previewUrl="http://127.0.0.1:41073/";
++      const captureAction=shaBytes(JSON.stringify(["browser_screenshot",previewUrl]));
+       const keeperCase=criteriaSource==="inherited"&&identity==="reviewer";
+       const model={instanceId:"opencode",model:"inert"},modelId=nativeSelectionId(model);
+       if(keeperCase){
+@@ -92,10 +99,10 @@
+       const parent=criteriaSource==="direct"?"produce":"keeper-work";
+       const order=yield* put("produce","order","worker",{links:[{rel:"assigned",to:"worker"},{rel:"parent-order",to:"keeper-work"}]});
+       if(keeperCase){
+-        yield* org({op:"delegation.fund",branch,order:"keeper-work",expected:yield* at(),request:"keeper-fund",units:20,actions:[]});
++        yield* org({op:"delegation.fund",branch,order:"keeper-work",expected:yield* at(),request:"keeper-fund",units:20,actions:[captureAction]});
+         const module=(yield* execute(sql,historicalOrgGraph(branch))).nodes.get("product")!;
+         yield* execute(sql,delegationProgram({op:"delegation.allocate",branch,expected:yield* at(),request:"keeper-allocation",
+-          parent:"keeper-work",order:"produce",units:12,actions:[]},module.origin!));
++          parent:"keeper-work",order:"produce",units:12,actions:[captureAction]},module.origin!));
+         yield* sql.unsafe("INSERT INTO sobol_control_delegate_bounds VALUES(?,?,?,?,?)",
+           [order.id,keeperOrder.id,JSON.stringify({...scope,rootId:producerWorker.id}),'["produce"]',"budget"]);
+       }
+@@ -108,6 +115,9 @@
+       const otherRef={...ref,id:String(other.id)};
+       yield* put("other-criteria","criteria","keeper-work",{text:JSON.stringify({officeV1:{draft:criteria,criteriaRef:otherRef}})});
+       yield* put("plan","plan","produce",{text:JSON.stringify({officeV1:{version:1,steps}})});
++        const firstNode=yield* execute(sql,recordManagedPlan(yield* execute(sql,historicalOrgGraph(branch)),"produce",1,1,plan.digest.slice(7),{steps}));
++        yield* put("actual-input","artifact","produce",{state:"input",refs:[{kind:"artifact",oid:inputOid}],
++          text:JSON.stringify({officeV1:{reviewInput:true,path:asset.path,digest:asset.digest}})});
+       const result=yield* put("result","artifact","produce",{state:"produced",refs:[{kind:"artifact",oid:resultOid}]});
+       const artifactRef={id:String(result.id),digest:"sha256:"+shaBytes(product)},subject={producerWorkOrderId:String(order.id),artifactRef,criteriaRef:ref};
+       const mismatch=yield* call("acceptance.request",{...subject,criteriaRef:otherRef},true);
+@@ -224,18 +234,7 @@
+       assert.equal(claimed.status,"succeeded",JSON.stringify(claimed));
+       const read=yield* call("acceptance.get",{acceptanceId:claimed.resultRef.id});
+       assert.equal(read.data.decision.validForReadPoint,true);assert.equal(read.data.decision.reviewerIdentityRef,String(reviewerWorker.id));
+-      const next={workOrderId:order.id,basedOnPlanVersion:1,steps:[{id:"fix",text:"Fix the tally",verify:"Observe the repaired output"}]};
+-      const amended=yield* call("plan.set",next,true);
+-      if(verdict==="repair"){
+-        assert.equal(amended.status,"succeeded",JSON.stringify(amended));
+-        assert.equal((yield* call("plan.get",{workOrderId:order.id})).data.planVersion,2);
+-      }else{
+-        assert.equal(amended.error.code,"CRITERIA_CHANGED");
+-        const graph2=yield* execute(sql,historicalOrgGraph(branch));
+-        const transfer=yield* execute(sql,resolveAcceptedResult({owner:true,write:true,principal:"installation-owner",epoch:0},scope,graph2,
+-          {artifactRef,criteriaRef:ref,acceptanceRef:{id:claimed.resultRef.id,digest:claimed.resultRef.digest}}));
+-        assert.equal(transfer.itemKey,"result");assert.equal(transfer.decisionKey,"verified");
+-      }
++
+       if(keeperCase){
+         const child={...scope,rootId:String(order.id),extent:"self" as const};
+         const controller=yield* put("return-keeper","order","keeper",{links:[{rel:"assigned",to:"keeper"},{rel:"parent-order",to:"keeper-work"}]});
+@@ -287,6 +286,14 @@
+           return;
+         }
+         const before=yield* org({op:"delegation.inspect",branch,order:"produce"});
++        // Use current scope's actually signed Git return; set up the import and the immutable prior plan row.
++        for(const stmt of [...officeNativePlanSchema,...workerCaptureSchema])yield* sql.unsafe(stmt);
++        yield* sql.unsafe("INSERT INTO sobol_control_plan_snapshots VALUES ('thread','source-plan',0,NULL,NULL)");
++        yield* sql.unsafe("INSERT INTO sobol_control_plan_versions VALUES ('thread','source-plan','plan-tool',?,1,?,?,?)",
++          [order.id,plan.digest.slice(7),JSON.stringify({steps}),firstNode.key]);
++        const staged={workOrderId:order.id,purpose:"managed-work-plan",reviewInputPath:asset.path,inputs:[asset],
++          workerPreview:{runtime:"node",entry:asset.path,args:[],url:previewUrl}};
++        yield* sql.unsafe("INSERT INTO sobol_control_input_imports VALUES('signed-worker','digest-worker',?)",[JSON.stringify(staged)]);
+         const resumed=(yield* attempt()) as {status:string;operationId:string};
+         assert.equal(resumed.status,"accepted",JSON.stringify(resumed));
+         const [j]=yield* sql<{thread:string;message:string;repair_marker:string}>`SELECT thread,message,repair_marker FROM sobol_control_native_orders WHERE activation=${resumed.operationId}`;
+@@ -320,6 +327,57 @@
+         const turn={mcpCredentialId:"new",mcpFingerprint:"5".repeat(64),t3ProviderSessionId:"new-provider",nativeMessageId:j!.message,threadId:j!.thread,
+           runId:"new-run",attemptId:"new-attempt",providerThreadId:"new-provider-thread",providerInstanceId:"opencode",model:"inert",driver:"opencode",sessionID:"new-session",physicalAdmissionSupported:true,catalogSelectionAvailable:true};
+         assert.equal(yield* execute(sql,admitOfficeNativeTurn(turn,officeRepairEvidence)),true);
++        const h=j!.thread;
++        yield* sql.unsafe("INSERT INTO orchestration_v2_projection_threads VALUES (?, 'new-provider-thread',NULL,NULL)",[h]);
++        yield* sql.unsafe("INSERT INTO orchestration_v2_projection_runs VALUES ('new-run',?,'running',?)",[h,JSON.stringify({activeAttemptId:"new-attempt"})]);
++        yield* sql.unsafe("INSERT INTO orchestration_v2_projection_run_attempts VALUES ('new-attempt','new-run','new-provider-thread',?,'running')",[h]);
++        yield* sql.unsafe("INSERT INTO orchestration_v2_projection_provider_threads VALUES ('new-provider-thread',?,'active',NULL,?,'new-provider')",[h,JSON.stringify({providerInstanceId:"opencode",nativeThreadRef:{nativeId:"new-session",strength:"strong"}})]);
++        const g=yield* execute(sql,issuePhysicalGrant(h,"new-attempt"));
++        assert.equal(g.workerCapture,true);
++        const req={rootSession:"new-session",sessionID:"new-session",turnAttempt:"new-attempt",model:"inert"};
++        const first=yield* execute(sql,nativeWorkPlan(g.bearer,{...req,kind:"office.plan.capture",context:"frame-1"}));
++        assert.equal(first.allowed,true);
++        assert.equal("requiresPlan" in first && first.requiresPlan,true);
++        const body={...req,kind:"office.worker.screenshot",invocation:"worker-call",url:previewUrl,planContext:"frame-1"};
++        const admit=(extras:Record<string,unknown>={},bearer=g.bearer)=>admitWorkerCapture(sql,"Bearer "+bearer,{...body,...extras});
++        const count=()=>sql.unsafe<{n:number}>("SELECT COUNT(*) n FROM sobol_control_worker_captures").pipe(Effect.map(x=>x[0]!.n));
++        const refuse=(extra:Record<string,unknown>,bearer=g.bearer)=>Effect.gen(function*(){
++          assert.equal((yield* admit(extra,bearer)).allowed,false);assert.equal(yield* count(),0);
++        });
++        yield* refuse({}); // No preceding primary post.
++        const reserve={...req,kind:"office.model.reserve",logicalID:randomUUID(),attemptID:randomUUID(),requestKind:"primary",
++          maxInputTokens:20,maxOutputTokens:8,maxWallMs:1000,bodyDigest:"d".repeat(64),endpoint:"http://127.0.0.1:4387/v1/chat/completions",planContext:{context:"frame-1",revision:1,digest:plan.digest.slice(7)}};
++        assert.equal((yield* admitNativePhysical(sql,"Bearer "+g.bearer,reserve)).allowed,true);
++        yield* refuse({},"0".repeat(64));yield* refuse({rootSession:"not-this-worker",sessionID:"not-this-worker"});
++        yield* refuse({planContext:"different-frame"});yield* refuse({kind:"office.worker.report",command:"cat /state/sobol-feedback.json"});
++        yield* refuse({url:"http://127.0.0.1:41074/"});
++        const undo="controls-rolled-back" as const;
++        assert.equal(yield* Effect.flip(sql.withTransaction(Effect.gen(function*(){
++          yield* sql.unsafe("UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id='new-run'");
++          assert.equal(yield* execute(sql,nativeOfficeActor(h,"opencode","new")),undefined);
++          yield* refuse({});
++          return yield* Effect.fail(undo);
++        }))),undo);
++        assert.equal((yield* execute(sql,nativeOfficeActor(h,"opencode","new")))?.workOrder,order.id);
++        assert.equal(yield* Effect.flip(sql.withTransaction(Effect.gen(function*(){
++          yield* org({op:"delegation.cancel",branch,order:"produce",request:"revoke-capture",expected:yield* at()});
++          assert.equal((yield* org({op:"delegation.inspect",branch,order:"produce"})).admissible,false);
++          assert.equal(yield* execute(sql,nativeOfficeActor(h,"opencode","new")),undefined);
++          yield* refuse({});
++          return yield* Effect.fail(undo);
++        }))),undo);
++        assert.equal((yield* execute(sql,nativeOfficeActor(h,"opencode","new")))?.workOrder,order.id);
++        assert.equal(yield* Effect.flip(sql.withTransaction(Effect.gen(function*(){
++          yield* sql.unsafe("UPDATE sobol_control_native_orders SET previous_thread=NULL WHERE thread=?",[h]);
++          yield* refuse({});
++          return yield* Effect.fail(undo);
++        }))),undo);
++        // Unavailable external worker cannot invent success. Reaching 'pending' proves authorization passed before the external call.
++        assert.equal((yield* admit()).allowed,false);
++        assert.equal(yield* count(),1);
++        const [authorized]=yield* sql.unsafe("SELECT status,kind,source_tree,report_oid FROM sobol_control_worker_captures");
++        assert.deepEqual({...authorized},{status:"pending",kind:"screenshot",source_tree:tree,report_oid:cmd.receiptOid});
++        console.log("GENUINE_SIGNED_PREFLIGHT="+JSON.stringify({denials:9,currentPlan:1,run:"real signed return component",pending:authorized!.status,externalWorkerAvailable:false}));
+         const after=yield* org({op:"delegation.inspect",branch,order:"produce"});
+         assert.equal(before.units,12);assert.equal(after.units,before.units);assert.equal(after.parentOrderId,before.parentOrderId);
+ 

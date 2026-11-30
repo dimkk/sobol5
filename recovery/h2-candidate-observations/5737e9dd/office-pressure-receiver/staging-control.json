@@ -1,0 +1,55 @@
+{
+  "visual-before": {
+    "imports": false,
+    "fixture": false
+  },
+  "visual-after": {
+    "imports": true,
+    "fixture": true,
+    "fixtureSha256": "0bbcc3818b6ac024926ec29b757cb053c9d4f8b29eaf413bcfa41f2336af9ca2",
+    "tariffFields": [
+      "maxInputTokens",
+      "maxOutputTokens"
+    ]
+  },
+  "pressure-before": {
+    "imports": false,
+    "fixture": false
+  },
+  "pressure-after": {
+    "imports": true,
+    "fixture": true,
+    "fixtureSha256": "0bbcc3818b6ac024926ec29b757cb053c9d4f8b29eaf413bcfa41f2336af9ca2",
+    "tariffFields": [
+      "maxInputTokens",
+      "maxOutputTokens"
+    ]
+  },
+  "timestamp-before": {
+    "imports": true,
+    "fixture": false
+  },
+  "timestamp-after": {
+    "imports": true,
+    "fixture": true,
+    "fixtureSha256": "0bbcc3818b6ac024926ec29b757cb053c9d4f8b29eaf413bcfa41f2336af9ca2",
+    "tariffFields": [
+      "maxInputTokens",
+      "maxOutputTokens"
+    ]
+  },
+  "actualPressurePreflight": {
+    "runtime": "5737e9ddd0a807805f3f10b715b422e6693dfc0d",
+    "generation": "f0b470b21d915982f192b479fc9cec9f6d33eb85fcc91bb7b2b5ccbc91ac4a02",
+    "sourceOfReceiver": "2116f50a2e0cd0fd66afb133bd2fecd301498c6e",
+    "requiredTools": [
+      "sobol_organization_create",
+      "sobol_organization_get",
+      "sobol_structure_change"
+    ],
+    "catalogSize": 98,
+    "physicalModelPosts": 0,
+    "modelAttempts": 0,
+    "pressureMeasurements": 0
+  }
+}

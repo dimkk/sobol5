@@ -1,0 +1,26 @@
+{
+  "candidateSource": "286842023651166297a9add29e50aaca015d41ea",
+  "files": {
+    "native-signed-preflight.tap": "30ebd96ebb9087257538f2a4973df251810fb3c35310394971c21011c41ac674",
+    "signed-worker-admission-control.patch": "ae58537ad78942cb0562c87e580597b038e7b6f001605b0757430ff31f62c4e4"
+  },
+  "format": "sobol.h2.signed-worker-preflight-component.v1",
+  "immutableReviewKey": "EPHEMERAL_TEST_ED25519",
+  "nativeNode": "26.13.1",
+  "negative": [
+    "no originating physical POST",
+    "wrong bearer",
+    "other root session",
+    "wrong assistant context",
+    "report requested before recording the repair plan",
+    "ungranted screenshot URL",
+    "terminated native run",
+    "cancelled live delegated order",
+    "missing predecessor on new producer"
+  ],
+  "positive": "The same signed actor and original return after rollback opened exactly one pending screenshot with the correct original sealed Git tree and signed report oid. External worker was unavailable, and no successful PNG was reported.",
+  "productTree": "61f24daf462488aa2480b9269e40d95f048a6941",
+  "route": "admitWorkerCapture, single production SQLite writer, signed Git reject, prior plan v1, actual managed repair grant",
+  "runCommand": "env -u SOBOL_WORKER_CLI node --test --test-name-pattern=\"inherited criteria, plan and repair result\" product/apps/server/src/sobol/officeManagedReview.native.test.ts",
+  "scope": "native component assessment only"
+}

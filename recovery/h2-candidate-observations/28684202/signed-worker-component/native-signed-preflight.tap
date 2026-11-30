@@ -1,0 +1,10 @@
+GENUINE_SIGNED_PREFLIGHT={"denials":9,"currentPlan":1,"run":"real signed return component","pending":"pending","externalWorkerAvailable":false}
+✔ native managed submission requires terminal producer + reviewer T3 projections, immutable issued input, inherited criteria, plan and repair result (reviewer) (1907.788154ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 4046.62616
