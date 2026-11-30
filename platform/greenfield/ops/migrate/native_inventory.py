@@ -13,7 +13,8 @@ from stage_inventory import CODEC, HEX, canonical, ident, private_dir, require, 
 
 def git(repository, *args, data=None, check=True):
     env = {"PATH": os.defpath, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
-           "GIT_NO_REPLACE_OBJECTS": "1", "LC_ALL": "C", "GIT_TERMINAL_PROMPT": "0"}
+           "GIT_NO_REPLACE_OBJECTS": "1", "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "",
+           "LC_ALL": "C", "GIT_TERMINAL_PROMPT": "0"}
     return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "--git-dir", str(repository), *args],
                           input=data, capture_output=True, env=env, check=check)
 

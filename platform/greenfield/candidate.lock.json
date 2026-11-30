@@ -40,11 +40,35 @@
           "sha256": "724c049e554cc996ea423a69db2866afa22a58b587c6f1ec67afedf8e536773d"
         },
         {
+          "path": "patches/t3/0005b-atomic-fixture-init.patch",
+          "sha256": "c320351a510c24ae3bacb92943d0227139cd211f1639826d9b0c7ab8f8991821"
+        },
+        {
           "path": "patches/t3/0006-native-organization-runtime.patch",
           "sha256": "916f2e7e14535f58910bdf9adf2d022e0a75a05eb66dd0eeee05d0b4c2aa1ef4"
+        },
+        {
+          "path": "patches/t3/0006a-provider-instance-grants.patch",
+          "sha256": "ae434d92894302e3f29b1329f70654363357f747aeebcf2565526413daa838ce"
+        },
+        {
+          "path": "patches/t3/0006b-retain-graph-git-assets.patch",
+          "sha256": "3a072ebd5e6746204a5e3056d31b0033e5597e42df624572366dc6881644fad3"
+        },
+        {
+          "path": "patches/t3/0006c-deliver-portable-context.patch",
+          "sha256": "697df54bd45e233ef377962e87962e0309f4e7fb4f07e997191150466a2aebcc"
+        },
+        {
+          "path": "patches/t3/0007-signed-work-review.patch",
+          "sha256": "8f944f7498e65152ae74810f19cb54ad27c733b1c37f3713e0a23d021853d0d5"
+        },
+        {
+          "path": "patches/t3/0008-scoped-delegation.patch",
+          "sha256": "e3574f53298c81e07fa969d1c09537c7750548b79b68fbc5aa9be53ca051b0a2"
         }
       ],
-      "patchedTree": "7b9b07eecb6e5dee5717820adea76ac35f5188ee"
+      "patchedTree": "0098e2516498a58ca5dabb4c87d6fb6723cb0417"
     },
     "opencode": {
       "url": "https://github.com/anomalyco/opencode.git",
@@ -81,9 +105,13 @@
         {
           "path": "patches/opencode/0005-branch-model-selection.patch",
           "sha256": "753d6d488486e554d9d64989f6005954c248176a64d8bce40f7091b655e46b7c"
+        },
+        {
+          "path": "patches/opencode/0007-retained-review-capsule.patch",
+          "sha256": "5ef10d276e8094540c862b055988d5b19f529a96f21497759e40c3b058920a92"
         }
       ],
-      "patchedTree": "28c726075a36af0ff8562dc2bab921ef2eeb81dc"
+      "patchedTree": "edd21e79923b7c2f9a75dd53d6438fb09ed20cb0"
     }
   }
 }

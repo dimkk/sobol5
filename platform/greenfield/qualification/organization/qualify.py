@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import platform
+import resource
 from pathlib import Path
 import selectors
 import signal
@@ -553,7 +554,22 @@ def restore_stage(args):
     observed = json.loads(run([args.node, workspace / "index.mjs"]).stdout)
     require(observed == {"computed": 42}, "restored workspace cannot execute the expected code")
     native = Native(args.t3, run_dir / "new-native.sqlite", args.node)
-    native.change("restore", branch="restored", snapshot=snapshot)
+    def limit_output_size():
+        resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+    first = subprocess.run([args.node, native.cli, native.db], capture_output=True, timeout=30,
+                           input=encoded({"op":"restore","branch":"restored","request":"restore-retry",
+                                          "snapshot":snapshot}), preexec_fn=limit_output_size)
+    require(first.returncode != 0 and not native.db.exists(),
+            "failed initialization left a partially published destination")
+    native.change("restore", branch="restored", request="restore-retry", snapshot=snapshot)
+    foreign_path = run_dir / "foreign.sqlite"
+    with sqlite3.connect(foreign_path) as foreign:
+        foreign.execute("CREATE TABLE existing(v TEXT PRIMARY KEY)")
+        foreign.execute("INSERT INTO existing VALUES ('preserve')")
+    Native(args.t3, foreign_path, args.node).change("restore",branch="restored",snapshot=snapshot,rejected=True)
+    with sqlite3.connect(foreign_path.as_uri() + "?mode=ro",uri=True) as foreign:
+        require(foreign.execute("SELECT v FROM existing").fetchall() == [("preserve",)],
+                "restore clobbered an unrelated pre-existing database")
     before = native.current("restored")
     require(set(before) == {e["key"] for e in views}, "restored native organization incomplete")
     require(all(before[e["key"]]["origin"] == e["origin"] for e in views), "restore changed ancestry")
@@ -584,7 +600,8 @@ def restore_stage(args):
                    "recoveredNodes": len(before), "consistentCheckpoint": snapshot["digest"],
                    "damagedArchiveRejected": True, "missingGitObjectRejected": True,
                    "restoredWorkspaceOutput": observed, "nativeContinuation": True,
-                   "independentInstallationsWithSameAlias": True}}
+                   "independentInstallationsWithSameAlias": True,
+                   "failedFreshInstallRetried": True, "unrelatedDatabasePreserved": True}}
 
 
 def main():

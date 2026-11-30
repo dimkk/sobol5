@@ -62,6 +62,8 @@ jobs:
           persist-credentials: false
       - name: Reproduce the candidate from a clean checkout
         run: bash platform/greenfield/ops/demo.sh "$RUNNER_TEMP/sobol-a1"
+      - name: Install the complete pinned engineering runtime and start both programs offline
+        run: bash platform/greenfield/ops/recovery/qualify_install.sh "$RUNNER_TEMP/sobol-a1" "$RUNNER_TEMP/sobol-a1/offline-install.json"
       - name: Repair one observed interaction in the bound native session
         run: |
           output="$RUNNER_TEMP/sobol-a1"
@@ -88,6 +90,8 @@ jobs:
             ${{ runner.temp }}/sobol-a1/native-a2-plan.json
             ${{ runner.temp }}/sobol-a1/native-a2-repair.json
             ${{ runner.temp }}/sobol-a1/native-organization.json
+            ${{ runner.temp }}/sobol-a1/native-org-parallel.json
+            ${{ runner.temp }}/sobol-a1/offline-install.json
             ${{ runner.temp }}/sobol-a1/negative-a1.json
             ${{ runner.temp }}/sobol-a1/build-inventory/
 

@@ -67,4 +67,4 @@ def workers(cleanup, control, git_dir, data):
         worker_probe.cli("exec",*original,"--","test","!","-e","dist")
         if worker_probe.cli("exec",*original,"--","cat","source.mjs") != worker_probe.APP.rstrip():
             raise ValueError("child altered source workspace")
-    return child,check_original
+    return child,check_original,original

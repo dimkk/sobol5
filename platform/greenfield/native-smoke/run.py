@@ -106,7 +106,7 @@ def verify_db(t3_home, intent, projected, model):
         reservations = [dict(r) for r in db.execute("""
             SELECT invocation_id, action_digest FROM sobol_tool_reservations WHERE work_order_id=? AND generation=?
         """, (intent["workOrderId"], intent["generation"]))]
-        actions = getattr(model, "actions", [("shell", BUILD_CMD)] if model.build else [])
+        actions = getattr(model, "actions", [("shell", getattr(model,"build_command",BUILD_CMD))] if model.build else [])
         if model.browser_url and not hasattr(model, "actions"):
             actions.append(("browser_screenshot", model.browser_url))
         expected_actions = [sha(json.dumps(action, separators=(",", ":"))) for action in actions]
@@ -307,7 +307,7 @@ def check(args):
                     raise TimeoutError("T3 did not finish its startup migrations")
                 if args.organization_fork:
                     fork = org_branch.checkpoint(origin, bearer, token, tree)
-                    binding, check_original = org_branch.workers(cleanup, control, git_dir, fork)
+                    binding, check_original, source_binding = org_branch.workers(cleanup, control, git_dir, fork)
                     # Re-open the same T3 database under the fresh owner's private launch grant.
                     # The initial owner session is persisted; the worker has no access to it.
                     os.killpg(server.pid, signal.SIGTERM)
@@ -318,6 +318,9 @@ def check(args):
                     private_json(replacement, intent)
                     os.replace(replacement, intent_file)
                     env["SOBOL_WORK_ORDER_ID"] = work
+                    if args.organization_parallel:
+                        from org_parallel import Pair
+                        pair = Pair(cleanup,control,source_binding,binding,intent,model,token,env,cli,base/"userdata"/"settings.json")
                     server = launch()
                     for _ in range(180):
                         require(server.poll() is None, "T3 exited while reopening the fork")
@@ -329,8 +332,11 @@ def check(args):
                     else:
                         raise TimeoutError("T3 did not reopen the fork with its existing owner session")
                 snapshot = control / "projection.json"
-                rpc = subprocess.run([node, str(control / "rpc.mjs"), origin, str(workspace), thread, str(snapshot), *([repair.BRIEF] if repair else [ "SOBOL_A1_FIXTURE: build the restored workspace.", "inert-alt"] if args.organization_fork else [])],
-                                     cwd=t3, env=env, input=bearer, capture_output=True, timeout=170)
+                if args.organization_parallel:
+                    rpc = pair.run(node,control/"rpc.mjs",origin,t3,env,bearer,workspace,intent,snapshot)
+                else:
+                    rpc = subprocess.run([node, str(control / "rpc.mjs"), origin, str(workspace), thread, str(snapshot), *([repair.BRIEF] if repair else [ "SOBOL_A1_FIXTURE: build the restored workspace.", "inert-alt"] if args.organization_fork else [])],
+                                         cwd=t3, env=env, input=bearer, capture_output=True, timeout=170)
                 require(rpc.returncode == 0, "T3 RPC failed (fixture requests received: " +
                         str(len(model.bodies)) + "); " + str(model.last_error or safe_error(rpc.stderr)))
                 require(model.denial and not (workspace / MARKER).exists(),
@@ -343,7 +349,12 @@ def check(args):
                                 ["exec", *binding, "--", "/bin/sh", "-c", value] for tool, value in model.actions]
                 elif args.observe:
                     expected.append(["browser", *binding])
-                require(entries == expected, "unexpected worker entry or approved build did not execute")
+                if args.organization_parallel:
+                    expected = [["exec", *source_binding, "--", "/bin/sh", "-c", pair.source.build_command],
+                                ["exec", *binding, "--", "/bin/sh", "-c", model.build_command]]
+                    require(sorted(entries) == sorted(expected), "one branch consumed another permit or did not execute")
+                else:
+                    require(entries == expected, "unexpected worker entry or approved build did not execute")
                 proof["workerExecutions"] = len(entries)
                 proof["sources"] = provenance
                 proof["executables"] = {
@@ -368,8 +379,11 @@ def check(args):
                         "scope": "one scripted loopback response path, real product and browsers",
                         "modelAuthoredRepairProven": False, "operatorInterventionsDuringTurn": 0}
                 if args.organization_fork:
-                    check_original()
-                    proof["organizationFork"] = {**fork, "sourceWorkspaceUnchanged":True, "contextAtModel":True,
+                    if args.organization_parallel:
+                        proof["parallelNativeTurns"] = pair.evidence(base,model,proof,verify_db)
+                    else:
+                        check_original()
+                    proof["organizationFork"] = {**fork, "sourceWorkspaceIsolated":True, "contextAtModel":True,
                         "wireModel":model.model_name, "distinctWorkers":True, "freshNativeSession":proof["binding"]["native_session_id"],
                         "externalInference":False}
                 return proof
@@ -419,7 +433,10 @@ def main():
     parser.add_argument("--repair-output", type=Path,
                         help="run the frozen shared tally repair trial and persist its two exact snapshots in a new directory")
     parser.add_argument("--organization-fork", action="store_true", help="fork an order, materialize its exact workspace in a new worker and run the alternate loopback model")
+    parser.add_argument("--organization-parallel", action="store_true", help="exercise concurrent original and child native turns under a single T3 writer")
     args = parser.parse_args()
+    if args.organization_parallel:
+        args.organization_fork = True
     if args.organization_fork and (args.negative_only or args.observe or args.record_plan or args.repair_output):
         parser.error("--organization-fork requires a retained worker and its dedicated continuation fixture")
     if args.repair_output:
@@ -428,7 +445,7 @@ def main():
         args.observe = args.record_plan = True
     if args.observe and args.negative_only:
         parser.error("--observe requires the retained worker")
-    result = {"schema": 1, "scope": "native-organization-fork-turn" if args.organization_fork else "native-a2-repair-turn" if args.repair_output else "native-a2-plan-turn" if args.record_plan else "native-a1-negative-control" if args.negative_only else "native-a1-retained-worker", "pins": {"t3": T3_PIN, "opencode": OC_PIN}}
+    result = {"schema": 1, "scope": "native-organization-parallel" if args.organization_parallel else "native-organization-fork-turn" if args.organization_fork else "native-a2-repair-turn" if args.repair_output else "native-a2-plan-turn" if args.record_plan else "native-a1-negative-control" if args.negative_only else "native-a1-retained-worker", "pins": {"t3": T3_PIN, "opencode": OC_PIN}}
     try:
         result.update(check(args))
         result["status"] = "PASS"

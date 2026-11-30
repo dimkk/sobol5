@@ -1,0 +1,76 @@
+{
+  "format": "sobol.engineering.independent-controls.v1",
+  "scope": "Independent reviewer reruns on disposable local synthetic data. No provider requests, real assets or production activation.",
+  "controls": [
+    {
+      "component": "A2 native repair observation and cross-run product receipt",
+      "candidateFiles": {
+        "trial.py": "7c2a587a5e8ff86c7f32b05fe41c8ef16b4ddd1ae37163f0e2ef7f65c5da8a7f",
+        "grader.py": "cf7569563a5e9b895e6a40e85943c67e95e949b225cf398956f4e401712da3e9"
+      },
+      "beforeFix": "The request check accepted unrelated text containing only the artifact digest, verdict label and signature. The independent replay input was not pinned to the native turn.",
+      "observed": [
+        "Counterfeit text with the expected signature and artifact ID but no signed evidence was rejected. The full canonical signed body advanced to browser_screenshot.",
+        "Independent replay now rejects swapped work order, before/after digest or checked-out lock against the separately delivered native receipt. Five tests passed."
+      ],
+      "limit": "The deterministic model fixture chooses a prepared edit. The independent replay establishes the product behavior of the frozen bytes."
+    },
+    {
+      "component": "E2 independent reconciliation",
+      "candidateFiles": {
+        "reconcile.py": "b5233a926f2e3ab0e481bfd34b4f0faa04501a934e27870089bffd43f93e674b"
+      },
+      "beforeFix": "A complete synthetic target and targets with omitted native receipts or an extra branch returned identical passing reports.",
+      "observed": [
+        "Baseline one-ref profile passed.",
+        "Reconstructing the database without all three write receipts blocked activation evidence with native_receipts_disagree_with_events.",
+        "An additional native branch containing an active lease blocked activation evidence with unexpected_native_branch_scope."
+      ],
+      "limit": "Single synthetic bare source with direct Git blob refs, expected native SQLite branch and a cooperating writer fence."
+    },
+    {
+      "component": "L1/E1 lower-level regressions",
+      "observed": [
+        "6 physical recovery tests and 13 Git discovery/staging tests passed locally. Restore produces a private quarantine."
+      ],
+      "limit": "These components do not decide that a complete production installation may activate."
+    },
+    {
+      "component": "D1 delegated attempt escrow and authority continuity",
+      "candidateFiles": {
+        "delegation.ts": "61df00f20988eb988780585de13c7cedb97be0b317b2904e4de916a6e0cc5c53"
+      },
+      "beforeFix": "The original draft allowed a moved subordinate to keep using its previous parent grant.",
+      "observed": [
+        {
+          "schema": "sobol.d1.independent-controls.v1",
+          "result": "pass",
+          "attemptedPhysicalReservations": 15,
+          "admitted": [
+            2,
+            2,
+            1
+          ],
+          "closedParentUnits": 5,
+          "retainedChildSpend": 3,
+          "forkInheritedGrants": 0,
+          "reparentedChildAllowed": false,
+          "lateEffectAdmitted": false
+        },
+        "An unchanged allocation request replayed identically; changed bytes on its request ID were rejected. Concurrent callers had independent OS processes and SQLite connections. A moved child was fenced while an unaffected sibling stayed admitted."
+      ],
+      "reproduction": "node --disable-warning=ExperimentalWarning platform/greenfield/qualification/organization/delegation-independent.mjs /path/to/patched/t3",
+      "limit": "Runs actual native organization and delegation programs with their real SQL triggers, in a disposable database with fixture-shaped physical attempt/tool rows. Physical reservations are counted; no paid provider or real production worker is called."
+    },
+    {
+      "component": "L1 staged Linux components",
+      "candidateFiles": {
+        "component_stage.py": "8283f66054688c4c61210e85b891c7841d192a9ffede8c090bba8e692a57a1b2"
+      },
+      "observed": [
+        "10 regression tests passed. Separate reviewer mutations rejected an incorrect trust anchor, changed executable mode, unexpected files and replaced build output. An existing unrelated file was preserved, and the previously staged generation remained verifiable."
+      ],
+      "limit": "Local probes use a synthetic version-reporting ELF. The build qualification separately exercises the actual T3/OpenCode binaries."
+    }
+  ]
+}

@@ -79,10 +79,11 @@ PY
 t3="$source_dir/t3"
 oc="$source_dir/opencode"
 run_stage install-t3 in_dir "$t3" pnpm --filter 't3...' install --frozen-lockfile --reporter=append-only
-run_stage test-binding in_dir "$t3" node --test apps/server/src/sobol/admission.test.ts apps/server/src/sobol/semanticHistory.test.ts apps/server/src/sobol/plan.test.ts apps/server/src/sobol/orgRuntime.test.ts apps/server/src/sobol/orgRestoreObjects.test.ts
+run_stage test-binding in_dir "$t3" node --test apps/server/src/sobol/admission.test.ts apps/server/src/sobol/semanticHistory.test.ts apps/server/src/sobol/plan.test.ts apps/server/src/sobol/orgRuntime.test.ts apps/server/src/sobol/orgRestoreObjects.test.ts apps/server/src/sobol/providerGrant.test.ts apps/server/src/sobol/delegation.test.ts
 run_stage history-pruning in_dir "$t3" pnpm --filter t3 exec vp test run --config ../../vite.config.ts src/orchestration-v2/ProjectionMaintenance.test.ts -t 'retains Sobol history'
 run_stage test-model-admission in_dir "$t3" pnpm --filter t3 exec vp test run --config ../../vite.config.ts src/sobol/modelAdmission.test.ts
 run_stage install-opencode in_dir "$oc" bun install --frozen-lockfile
+run_stage test-signed-review in_dir "$t3" env SOBOL_TEST_REVIEW_OPENCODE="$oc" node --test apps/server/src/sobol/review.test.ts
 run_stage test-plan bash "$package/production-plugin/test-plan.sh" "$t3" "$oc"
 run_stage negative-control python3 "$package/native-smoke/run.py" --negative-only \
   --t3 "$t3" --opencode "$oc" --receipt "$output/negative-a1.json"
@@ -97,5 +98,8 @@ run_stage native-observation python3 "$package/native-smoke/run.py" --t3 "$t3" -
 run_stage organization-fork python3 "$package/native-smoke/run.py" --t3 "$t3" --opencode "$oc" \
   --t3-bundle --opencode-bin "$oc/packages/cli/dist/cli-linux-x64/bin/opencode" \
   --organization-fork --receipt "$output/native-organization.json"
+run_stage independent-branches python3 "$package/native-smoke/run.py" --t3 "$t3" --opencode "$oc" \
+  --t3-bundle --opencode-bin "$oc/packages/cli/dist/cli-linux-x64/bin/opencode" \
+  --organization-parallel --receipt "$output/native-org-parallel.json"
 run_stage inventory bash "$ops/build-inventory.sh" "$source_dir" "$output/build-inventory"
 printf '\nA1 demo passed. Native receipts, logs and build inventory: %s\n' "$output"

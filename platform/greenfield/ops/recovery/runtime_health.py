@@ -1,0 +1,145 @@
+"""Start a private loopback T3 and OpenCode V2 for an installed generation."""
+import base64
+import contextlib
+import json
+import os
+from pathlib import Path
+import secrets
+import signal
+import socket
+import sqlite3
+import subprocess
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from component_stage import T3
+from recovery import canonical, require
+
+
+def port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def config(root, state):
+    state.mkdir(mode=0o700, exist_ok=True)
+    require(not state.is_symlink() and state.stat().st_uid == os.getuid() and state.stat().st_mode & 0o077 == 0,
+            "service state must be a private owned directory")
+    require(not state.resolve().is_relative_to(root.resolve()), "choose service state outside the generation")
+    home = state / "t3"
+    userdata = home / "userdata"
+    userdata.mkdir(mode=0o700, parents=True, exist_ok=True)
+    workspace = state / "workspace"
+    workspace.mkdir(mode=0o700, exist_ok=True)
+    settings = userdata / "settings.json"
+    body = canonical({"providerInstances": {"opencode": {"driver":"opencode", "enabled":True,
+                      "config":{"binaryPath":str(root / "bin/opencode")}}}})
+    try:
+        fd = os.open(settings, os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        require(not settings.is_symlink() and settings.read_bytes() == body,
+                "existing T3 settings differ; use an isolated engineering state")
+    else:
+        with os.fdopen(fd,"wb") as out:
+            out.write(body)
+    return home, workspace, {
+        "HOME":str(state), "PATH":str(root / "bin")+os.pathsep+os.defpath,
+        "XDG_CONFIG_HOME":str(state / ".config"), "XDG_DATA_HOME":str(state / ".local/share"),
+        "XDG_CACHE_HOME":str(state / ".cache"), "XDG_STATE_HOME":str(state / ".local/state"),
+        "LANG":"C.UTF-8", "CI":"1", "T3CODE_HOME":str(home), "NO_PROXY":"127.0.0.1,localhost",
+        "OPENCODE_DISABLE_MODELS_FETCH":"1", "OPENCODE_DISABLE_AUTOUPDATE":"1", "OPENCODE_DISABLE_FFF":"1",
+        "OPENCODE_CONFIG_CONTENT":json.dumps({"automations":False,"share":"disabled","update":"disable",
+            "policies":[{"action":"provider.use","resource":"*","effect":"deny"}]})}
+
+
+def t3_args(root, home, project, listen):
+    return [str(root / "bin/node"), str(root / "components" / T3), "serve", "--host", "127.0.0.1",
+            "--port", str(listen), "--base-dir", str(home), "--no-browser", "--log-level", "warn", str(project)]
+
+
+def serve(root, state, listen):
+    home, project, env = config(root, state)
+    argv = t3_args(root, home, project, listen)
+    os.chdir(project)
+    os.execve(argv[0], argv, env)
+
+
+def stop(process):
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(process.pid, signal.SIGTERM)
+    try:
+        process.wait(8)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+
+
+def read_when_ready(proc, request, log):
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    for _ in range(180):
+        if proc.poll() is not None:
+            log.seek(0)
+            # Logs belong to this synthetic home. Identify module-resolution failures
+            # without exposing bootstrap credentials or printing raw service logs.
+            import re
+            diagnostic = log.read().decode(errors="replace")
+            matched = re.search(r"Cannot find (?:module|package) ['\"]([@\w./-]+)", diagnostic)
+            raise RuntimeError("service exited during health probe" + (": missing " + matched.group(1) if matched else ""))
+        try:
+            with opener.open(request, timeout=3) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as exc:
+            if exc.code != 503:
+                raise
+        except (urllib.error.URLError, TimeoutError):
+            pass
+        time.sleep(0.25)
+    raise TimeoutError("installed service did not become ready")
+
+
+def drill(root):
+    with tempfile.TemporaryDirectory(prefix="sobol-installed-health-") as tmp, contextlib.ExitStack() as stack:
+        state = Path(tmp)
+        home, project, env = config(root, state)
+        t3port, ocport = port(), port()
+        while ocport == t3port:
+            ocport = port()
+        secret = secrets.token_hex(32)
+        authfile = stack.enter_context(tempfile.TemporaryFile())
+        authfile.write(canonical({"mode":"desktop","host":"127.0.0.1","port":t3port,
+                     "t3Home":str(home),"noBrowser":True,"tailscaleServeEnabled":False,"tailscaleServePort":443,
+                     "shellEnvironmentPrepared":True,"desktopBootstrapToken":secret}))
+        authfile.seek(0)
+        t3log = stack.enter_context(tempfile.TemporaryFile())
+        argv = t3_args(root, home, project, t3port)
+        argv[-1:-1] = ["--bootstrap-fd", str(authfile.fileno())]
+        t3 = subprocess.Popen(argv, cwd=project, env=env, stdout=t3log, stderr=t3log, start_new_session=True,
+                              pass_fds=(authfile.fileno(),))
+        stack.callback(stop,t3)
+        form = urllib.parse.urlencode({"grant_type":"urn:ietf:params:oauth:grant-type:token-exchange",
+                "subject_token_type":"urn:t3:params:oauth:token-type:environment-bootstrap",
+                "requested_token_type":"urn:ietf:params:oauth:token-type:access_token","subject_token":secret}).encode()
+        answer = read_when_ready(t3, urllib.request.Request(f"http://127.0.0.1:{t3port}/oauth/token", data=form), t3log)
+        require(bool(answer.get("access_token")), "T3 authentication health check failed")
+        oclog = stack.enter_context(tempfile.TemporaryFile())
+        password = secrets.token_hex(32)
+        oc = subprocess.Popen([root / "bin/opencode", "serve", "--hostname=127.0.0.1", f"--port={ocport}"],
+                              cwd=project,env={**env,"OPENCODE_PASSWORD":password},stdout=oclog,stderr=oclog,start_new_session=True)
+        stack.callback(stop,oc)
+        request = urllib.request.Request(f"http://127.0.0.1:{ocport}/api/info",headers={
+                "Authorization":"Basic "+base64.b64encode(("opencode:"+password).encode()).decode()})
+        info = read_when_ready(oc,request,oclog)
+        require(info["version"].removeprefix("opencode v") == "2.4.3" and info["pid"] > 0, "OpenCode V2 health check failed")
+        dbfile = home / "userdata/statev2.sqlite"
+        with contextlib.closing(sqlite3.connect(dbfile.as_uri()+"?mode=ro",uri=True)) as db:
+            required = {"orchestration_events","sobol_bindings","sobol_model_attempts"}
+            tables = {r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
+            require(required <= tables,"installed T3 omitted Sobol tables")
+            require(db.execute("SELECT count(*) FROM sobol_model_attempts").fetchone()[0] == 0,"unexpected physical attempts")
+        return {"t3Authenticated":True,"sobolTables":sorted(required),"openCodeServerInfo":info["version"],
+                "modelAttempts":0,"sourceCheckoutRequired":False}

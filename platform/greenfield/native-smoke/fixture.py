@@ -56,6 +56,9 @@ class LocalModel(ThreadingHTTPServer):
         self.bodies = []
         self.model_name = "inert"
         self.required_context = None
+        self.ready_barrier = None
+        self.first_request = None
+        self.build_command = BUILD_CMD
         self.browser_url = browser_url
         self.image = None
         self.last_error = None
@@ -103,6 +106,14 @@ class LocalModel(ThreadingHTTPServer):
     def reply(self, body):
         if body.get("model") != self.model_name or body.get("stream") is not True:
             raise ValueError("unexpected model or wire protocol")
+        if self.ready_barrier is not None and self.first_request is None:
+            import time
+            opened = time.monotonic_ns()
+            try:
+                self.ready_barrier.wait(timeout=8)
+            except threading.BrokenBarrierError:
+                raise ValueError("second physical branch request did not enter before provider deadline") from None
+            self.first_request = [opened,time.monotonic_ns()]
         if self.required_context and (self.required_context not in json.dumps(body.get("messages", [])) or
                                       "sobol.portable-context.v1" not in json.dumps(body.get("messages", []))):
             raise ValueError("fresh model request lacks the portable checkpoint context")
@@ -127,7 +138,7 @@ class LocalModel(ThreadingHTTPServer):
         allowed = [m for m in messages if m.get("role") == "tool" and m.get("tool_call_id") == BUILD_ID]
         tool = "shell"
         if self.build and not allowed:
-            call_id, params = BUILD_ID, {"command": BUILD_CMD}
+            call_id, params = BUILD_ID, {"command": self.build_command}
         else:
             if self.build:
                 if "SOBOL_BUILD_OK" not in json.dumps(allowed[-1].get("content")):

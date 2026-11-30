@@ -6,6 +6,7 @@ import hmac
 import json
 import multiprocessing
 import os
+import sqlite3
 from pathlib import Path
 import subprocess
 import tempfile
@@ -150,6 +151,31 @@ def qualify(cli):
         f.import_observed()
         first = f.verify()
         assert (first["verdict"], first["sourceRefs"], first["retainedRawBlobs"]) == ("pass", 2, 2)
+        # Verify malformed copies independently without altering the source target.
+        def copy_db(name):
+            output = f.root / name
+            with contextlib.closing(sqlite3.connect(f.db)) as src, contextlib.closing(sqlite3.connect(output)) as dst:
+                src.backup(dst)
+            return output
+        no_receipts = copy_db("missing-receipts.sqlite")
+        with contextlib.closing(sqlite3.connect(no_receipts)) as broken:
+            triggers = broken.execute("SELECT name,sql FROM sqlite_schema WHERE type='trigger' AND tbl_name='sobol_org_receipts'").fetchall()
+            for name, _ in triggers:
+                broken.execute('DROP TRIGGER "' + name.replace('"', '""') + '"')
+            broken.execute("DELETE FROM sobol_org_receipts")
+            for _, ddl in triggers:
+                broken.execute(ddl)
+            broken.commit()
+        copy = copy_db("extra-branch.sqlite")
+        for op in ({"op": "init", "branch": "unexpected"},
+                   {"op": "put", "branch": "unexpected", "expected": 0, "request": "other-lease",
+                    "entity": {"key": "hidden-lease", "kind": "lease", "state": "active", "parent": None}}):
+            subprocess.run(["node", "--disable-warning=ExperimentalWarning", f.cli, copy],
+                           input=json.dumps(op).encode(), stdout=subprocess.DEVNULL, check=True)
+        for path, reason in ((no_receipts, "native_receipts_disagree_with_events"),
+                             (copy, "unexpected_native_branch_scope")):
+            bad = reconcile.audit(f.source, f.evidence, path, f.branch, f.dataset, f.key, locator=b"legacy.git")
+            assert bad["verdict"] == "blocked" and reason in bad["issues"] and bad["target"] != first["target"]
         initial_decision = f.consent()
         with active_writer(f):
             denied(lambda: fence.activate(f.install, "initial-op", initial_decision, f.verify), BlockingIOError)
@@ -208,6 +234,7 @@ def qualify(cli):
                 "pausedWriterBlockedCutover": True, "staleWriterBlockedAfterSwitch": True,
                 "finalSourceDeltaInvalidatedConsent": True, "interruptedAt": ["after_prepare", "after_switch"],
                 "finalEpoch": f.journal()["epoch"], "retainedNewFacts": 1,
+                "rejectedMissingNativeReceipts": True, "rejectedUnreviewedBranch": True,
                 "actualOwnerDecisions": 0, "productionWrites": 0, "externalEffects": 0}
 
 

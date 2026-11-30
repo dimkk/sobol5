@@ -1,0 +1,70 @@
+name: Delegated product qualification
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'platform/greenfield/qualification/delegation/**'
+      - 'platform/greenfield/patches/t3/*delegation*'
+      - '.github/workflows/delegation.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'platform/greenfield/qualification/delegation/**'
+      - 'platform/greenfield/patches/t3/*delegation*'
+      - '.github/workflows/delegation.yml'
+permissions:
+  contents: read
+jobs:
+  produce:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare locked T3 and operating tools
+        run: |
+          python3 platform/greenfield/ops/candidate.py prepare "$RUNNER_TEMP/source"
+          python3 platform/greenfield/ops/candidate.py verify "$RUNNER_TEMP/source"
+          mkdir "$RUNNER_TEMP/tools"
+          cp platform/greenfield/ops/demo-tools/package*.json "$RUNNER_TEMP/tools/"
+          npm ci --prefix "$RUNNER_TEMP/tools" --include=optional --ignore-scripts --no-audit --no-fund
+          echo "$RUNNER_TEMP/tools/node_modules/node-linux-x64/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/tools/node_modules/@pnpm/exe.linux-x64" >> "$GITHUB_PATH"
+      - name: Install native dependencies and exercise the T3 admissions
+        run: |
+          cd "$RUNNER_TEMP/source/t3"
+          test "$(node --version)" = v26.13.1
+          test "$(pnpm --version)" = 12.14.0
+          pnpm --filter 't3...' install --frozen-lockfile --reporter=append-only
+          node --test apps/server/src/sobol/delegation.test.ts
+      - name: Independently race fifteen admissions against three finite allocations
+        run: node platform/greenfield/qualification/organization/delegation-independent.mjs "$RUNNER_TEMP/source/t3"
+      - name: Execute two scoped orders in separate rootless workers
+        run: python3 platform/greenfield/qualification/delegation/product.py produce "$RUNNER_TEMP/source/t3" "$RUNNER_TEMP/frozen" "$RUNNER_TEMP/owner"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: delegated-frozen-levels
+          path: ${{ runner.temp }}/frozen
+          if-no-files-found: error
+  verify:
+    needs: produce
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: delegated-frozen-levels
+          path: ${{ runner.temp }}/frozen
+      - name: Solve and sign both immutable levels on a clean verifier
+        run: |
+          chmod -R a-w "$RUNNER_TEMP/frozen"
+          python3 platform/greenfield/qualification/delegation/product.py verify "$RUNNER_TEMP/frozen" "$RUNNER_TEMP/verified"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: delegated-accepted-levels
+          path: ${{ runner.temp }}/verified
+          if-no-files-found: error

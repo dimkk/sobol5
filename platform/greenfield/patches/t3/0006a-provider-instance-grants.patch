@@ -1,0 +1,422 @@
+diff --git a/apps/server/src/orchestration-v2/ProviderTurnStartService.ts b/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
+index 9d2b719d9a561b797aad6c41abbc5d4f42c422f8..b7abdda307db51099c0b62fbfac0227020bfdba8 100644
+--- a/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
++++ b/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
+@@ -77,7 +77,7 @@ import { isProviderCommand, outputInstructions } from "./runOutput.ts";
+ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+ import * as ProjectionStore from "./ProjectionStore.ts";
+-import { readIntent } from "../sobol/intent.ts";
++import { readProviderIntent } from "../sobol/intent.ts";
+ import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
+ import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+ import {
+@@ -2408,7 +2408,7 @@ export const layer: Layer.Layer<
+           payload: runningRootNode,
+         },
+       ];
+-      const sobolIntent = yield* Effect.try(() => readIntent());
++      const sobolIntent = yield* Effect.try(() => readProviderIntent(run.providerInstanceId));
+       const runningWrite = yield* eventSink.writeIfRunCurrent({
+         sobolBinding: {
+           intent: sobolIntent,
+diff --git a/apps/server/src/sobol/admission.ts b/apps/server/src/sobol/admission.ts
+index 4cdc02c7d4c1b189791e43c437b3555bba46b1b5..5c3e8785e35009248f08adf6db49682242d77b41 100644
+--- a/apps/server/src/sobol/admission.ts
++++ b/apps/server/src/sobol/admission.ts
+@@ -1,3 +1,4 @@
++import { providerGrant } from "@t3tools/shared/sobolLaunchGrant";
+ import * as Effect from "effect/Effect";
+ import type * as SqlClient from "effect/sql/SqlClient";
+ import {
+@@ -101,9 +102,10 @@ export const admit = (
+         maxModelAttempts: number;
+         commands: string;
+         nativeSelection: string | null;
++        providerInstanceId: string;
+         browserUrl: string | null;
+       }>`SELECT b.worker_id AS workerId, b.credential_digest AS credentialDigest, b.fixture_url AS fixtureUrl,
+-       json_extract(r.payload_json,'$.modelSelection.model') AS nativeSelection,
++       b.provider_instance_id AS providerInstanceId, json_extract(r.payload_json,'$.modelSelection.model') AS nativeSelection,
+        b.max_model_attempts AS maxModelAttempts, b.allowed_commands AS commands,b.browser_url AS browserUrl
+        FROM sobol_bindings b
+        JOIN orchestration_v2_projection_threads t ON t.thread_id=b.thread_id
+@@ -120,7 +122,7 @@ export const admit = (
+        WHERE b.work_order_id=${body.workOrderId} AND b.generation=${body.generation} AND b.native_session_id=${body.sessionID}`;
+       if (!row || !credentialMatches(authorization, row.credentialDigest))
+         return yield* Effect.fail("admission_denied");
+-      const expectedModel = yield* activeModel(sql, body.workOrderId, row.nativeSelection, {workerId:row.workerId,generation:body.generation});
++      const expectedModel = yield* activeModel(sql, body.workOrderId, row.nativeSelection, {workerId:row.workerId,generation:body.generation,providerInstanceId:row.providerInstanceId,credentialDigest:row.credentialDigest});
+       const binding = {
+         workOrderId: body.workOrderId,
+         generation: body.generation,
+@@ -175,7 +177,8 @@ export const bindProfile = (
+ ) =>
+   Effect.gen(function* () {
+     const { planEnabled, ...base } = intent;
+-    if ((planEnabled === true) !== (process.env.SOBOL_PLAN_PROFILE === "1"))
++    const scoped = yield* Effect.try(() => providerGrant(intent.providerInstanceId));
++    if ((planEnabled === true) !== (scoped ? scoped.intent.planEnabled === true : process.env.SOBOL_PLAN_PROFILE === "1"))
+       return yield* Effect.fail("plan_profile_mismatch");
+     const [old] = yield* sql<{
+       enabled: number;
+diff --git a/apps/server/src/sobol/intent.ts b/apps/server/src/sobol/intent.ts
+index dade8f04bb353019bd17a03355f6347a9a386930..31f8cf7ecb76d7b84f2de05242138c29ae362f6a 100644
+--- a/apps/server/src/sobol/intent.ts
++++ b/apps/server/src/sobol/intent.ts
+@@ -1,3 +1,4 @@
++import { providerGrant } from "@t3tools/shared/sobolLaunchGrant";
+ import { createHash, timingSafeEqual } from "node:crypto";
+ import { constants, openSync, fstatSync, readFileSync, closeSync } from "node:fs";
+ 
+@@ -40,6 +41,11 @@ export function readIntent(path = process.env.SOBOL_A1_INTENT) {
+   return parseIntent(readPrivateRecord(path));
+ }
+ 
++export function readProviderIntent(provider: string) {
++  const scoped = providerGrant(provider);
++  return scoped ? parseIntent(scoped.intent) : readIntent();
++}
++
+ export function parseIntent(raw: unknown) {
+   if (!isRecord(raw)) throw new Error("invalid_sobol_intent");
+   const { allowedCommands } = raw;
+diff --git a/apps/server/src/sobol/orgRuntime.ts b/apps/server/src/sobol/orgRuntime.ts
+index 1feb975f574d7d09217b4bfd83584c0ee86fb126..8e9e9c3e549878c3ca4c46f78200941f7f8470a1 100644
+--- a/apps/server/src/sobol/orgRuntime.ts
++++ b/apps/server/src/sobol/orgRuntime.ts
+@@ -1,3 +1,4 @@
++import { providerGrant } from "@t3tools/shared/sobolLaunchGrant";
+ import * as Effect from "effect/Effect";
+ import type * as SqlClient from "effect/sql/SqlClient";
+ import {
+@@ -39,7 +40,7 @@ export function activeModel(
+   sql: SqlClient.SqlClient,
+   order: string,
+   nativeSelection?: string | null,
+-  worker?: { workerId: string; generation: number },
++  worker?: { workerId: string; generation: number; providerInstanceId: string; credentialDigest:string },
+ ) {
+   return Effect.gen(function* () {
+     if (!order.startsWith("s5.")) return fixtureModel;
+@@ -53,6 +54,11 @@ export function activeModel(
+     )
+       return yield* Effect.fail("organization_execution_fenced");
+     if (worker) {
++      const grant = yield* Effect.try(() => providerGrant(worker.providerInstanceId));
++      if (grant && (grant.order !== order || grant.generation !== worker.generation ||
++          grant.model !== model || grant.intent.workerId !== worker.workerId ||
++          grant.intent.credentialDigest !== worker.credentialDigest))
++        return yield* Effect.fail("stale_provider_grant");
+       const view = yield* execute(
+         sql,
+         orgProgram({
+@@ -78,7 +84,7 @@ export function activeModel(
+         )
+           return yield* Effect.fail("unsupported_workspace_continuation");
+         const att = yield* Effect.try(() =>
+-          readPrivateRecord(process.env.SOBOL_ORG_WORKSPACE_RECEIPT),
++          grant ? grant.workspaceReceipt : readPrivateRecord(process.env.SOBOL_ORG_WORKSPACE_RECEIPT),
+         );
+         if (
+           !isRecord(att) ||
+diff --git a/apps/server/src/sobol/providerGrant.test.ts b/apps/server/src/sobol/providerGrant.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..273a9d350b09128354bb1f3527f5cba6ade2b34e
+--- /dev/null
++++ b/apps/server/src/sobol/providerGrant.test.ts
+@@ -0,0 +1,66 @@
++import { test } from "node:test";
++import assert from "node:assert/strict";
++import { createHash } from "node:crypto";
++import {
++  chmodSync,
++  mkdirSync,
++  mkdtempSync,
++  rmSync,
++  symlinkSync,
++  unlinkSync,
++  writeFileSync,
++} from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { providerGrant } from "@t3tools/shared/sobolLaunchGrant";
++const hash = (s: string) => createHash("sha256").update(s).digest("hex");
++
++test("fresh per-native-provider grants cannot be swapped and require a private owner directory and files", () => {
++  const dir = mkdtempSync(join(tmpdir(), "sobol-native-grants-")),
++    id = "branch-source",
++    other = "branch-child";
++  try {
++    for (const [instance, model] of [
++      [id, "inert"],
++      [other, "inert-alt"],
++    ] as const) {
++      const token = hash("worker " + instance),
++        name = hash(instance);
++      const grant = {
++        schema: "sobol.provider-launch.v1",
++        model,
++        workerToken: token,
++        intent: {
++          providerInstanceId: instance,
++          credentialDigest: hash(token),
++          workOrderId: "s5." + instance,
++          generation: 1,
++          fixtureUrl: "http://127.0.0.1:42001/v1/chat/completions",
++        },
++      };
++      mkdirSync(join(dir, name + ".runtime"), { mode: 0o700 });
++      writeFileSync(join(dir, name + ".json"), JSON.stringify(grant), {
++        mode: 0o600,
++      });
++    }
++    assert.equal(providerGrant(id, dir)?.model, "inert");
++    assert.equal(providerGrant(other, dir)?.model, "inert-alt");
++    assert.notEqual(
++      providerGrant(id, dir)?.runtimeHome,
++      providerGrant(other, dir)?.runtimeHome,
++    );
++    assert.throws(() => providerGrant("unknown-provider", dir));
++    const file = join(dir, hash(id) + ".json");
++    chmodSync(file, 0o644);
++    assert.throws(() => providerGrant(id, dir));
++    chmodSync(file, 0o600);
++    const childFile = join(dir, hash(other) + ".json");
++    unlinkSync(childFile);
++    symlinkSync(file, childFile);
++    assert.throws(() => providerGrant(other, dir));
++    chmodSync(dir, 0o755);
++    assert.throws(() => providerGrant(id, dir));
++  } finally {
++    rmSync(dir, { recursive: true, force: true });
++  }
++});
+diff --git a/packages/provider-opencode/src/server/OpenCodeServerOwner.ts b/packages/provider-opencode/src/server/OpenCodeServerOwner.ts
+index 839669a49580d0a1341ab3a0ef1e2534b6a30168..5d12041f943b4c233cd72062ffc87fd41e1686b8 100644
+--- a/packages/provider-opencode/src/server/OpenCodeServerOwner.ts
++++ b/packages/provider-opencode/src/server/OpenCodeServerOwner.ts
+@@ -31,6 +31,7 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
+   readonly directory: string;
+   readonly serverPassword?: string;
+   readonly environment?: NodeJS.ProcessEnv;
++  readonly environmentForSpawn?: () => NodeJS.ProcessEnv;
+   readonly verify?: (url: string) => Effect.Effect<string, OpenCodeRuntime.OpenCodeRuntimeError>;
+ }) {
+   const runtime = yield* OpenCodeRuntime.OpenCodeRuntime;
+@@ -95,6 +96,10 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
+ 
+       return yield* Effect.uninterruptibleMask((restore) =>
+         Effect.gen(function* () {
++          const environment = yield* Effect.try({
++            try: () => input.environmentForSpawn?.() ?? input.environment,
++            catch: () => new OpenCodeRuntime.OpenCodeRuntimeError({ operation:"sobol.loadProviderGrant", detail:"Native launch configuration is unavailable." }),
++          });
+           const serverScope = yield* Scope.make();
+           const started = yield* Effect.exit(
+             restore(
+@@ -105,7 +110,7 @@ export const make = Effect.fn("OpenCodeServerOwner.make")(function* (input: {
+                   ...(input.serverPassword !== undefined
+                     ? { serverPassword: input.serverPassword }
+                     : {}),
+-                  ...(input.environment ? { environment: input.environment } : {}),
++                  ...(environment ? { environment } : {}),
+                   ...(input.verify ? { verify: input.verify } : {}),
+                 })
+                 .pipe(Effect.provideService(Scope.Scope, serverScope)),
+diff --git a/packages/provider-opencode/src/server/driver.ts b/packages/provider-opencode/src/server/driver.ts
+index 875d062a26bf2cc64deefb9489e60805b4cc39b4..92e9ab558eb9552bb3dad73443f91ba29fdcc4e7 100644
+--- a/packages/provider-opencode/src/server/driver.ts
++++ b/packages/provider-opencode/src/server/driver.ts
+@@ -389,6 +389,7 @@ export const OpenCodeDriver: ProviderDriver<
+       ),
+     );
+     const openCode2Server = yield* OpenCode2Server.make({
++      instanceId,
+       binaryPath: effectiveConfig.binaryPath,
+       serverUrl: effectiveConfig.serverUrl,
+       serverPassword: effectiveConfig.serverPassword,
+diff --git a/packages/provider-opencode/src/server/v2/OpenCode2Server.ts b/packages/provider-opencode/src/server/v2/OpenCode2Server.ts
+index 39381bdad9f35392273c12701a2a0b483b8547de..2eb292f74bd55baeaf41e9de6e1d13c81ca46d15 100644
+--- a/packages/provider-opencode/src/server/v2/OpenCode2Server.ts
++++ b/packages/provider-opencode/src/server/v2/OpenCode2Server.ts
+@@ -1,3 +1,5 @@
++import { providerGrant } from "@t3tools/shared/sobolLaunchGrant";
++import { join } from "node:path";
+ import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
+ // One OpenCode 2 process serves all directories; share it across instance threads.
+ import type { OpenCodeClient } from "@opencode/client/effect";
+@@ -52,6 +54,7 @@ const generatePassword = Effect.gen(function* () {
+ export const serverEnvironment = (
+   environment: NodeJS.ProcessEnv,
+   password: Redacted.Redacted,
++  instanceId?: string,
+ ): NodeJS.ProcessEnv => {
+   // Only the control process receives the scoped worker credential.
+   const child: NodeJS.ProcessEnv = {
+@@ -64,6 +67,28 @@ export const serverEnvironment = (
+     "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"]) {
+     if (environment[key] !== undefined) child[key] = environment[key];
+   }
++  if (process.env.SOBOL_ORG_GRANTS_DIR !== undefined) {
++    if (!instanceId) throw new Error("missing native provider instance");
++    const grant = providerGrant(instanceId)!;
++    const config = JSON.parse(process.env.OPENCODE_CONFIG_CONTENT ?? "{}");
++    const entry = config?.providers?.["sobol-fixture"];
++    const model = entry?.models?.inert ?? entry?.models?.["inert-alt"];
++    if (!model || typeof entry.settings !== "object") throw new Error("missing fixture model configuration");
++    config.model = "sobol-fixture/" + grant.model;
++    config.providers = { "sobol-fixture": {...entry, settings:{...entry.settings,baseURL:grant.fixtureUrl.slice(0,-"/chat/completions".length)},
++      models:{[grant.model]:{...model,modelID:grant.model}}} };
++    child.HOME = grant.runtimeHome;
++    for (const [name, part] of [["XDG_CONFIG_HOME","config"],["XDG_DATA_HOME","data"],["XDG_CACHE_HOME","cache"],["XDG_STATE_HOME","state"]])
++      child[name!] = join(grant.runtimeHome, part!);
++    child.SOBOL_T3_ADMIT_URL = process.env.SOBOL_T3_ADMIT_URL;
++    child.SOBOL_WORKER_CLI = process.env.SOBOL_WORKER_CLI;
++    child.SOBOL_WORKER_TOKEN = grant.token;
++    child.SOBOL_WORK_ORDER_ID = grant.order;
++    child.SOBOL_GENERATION = String(grant.generation);
++    child.OPENCODE_CONFIG_CONTENT = JSON.stringify(config);
++    if (grant.intent.planEnabled === true) child.SOBOL_PLAN_PROFILE = "1";
++    return child;
++  }
+   for (const key of ["SOBOL_T3_ADMIT_URL", "SOBOL_WORKER_TOKEN", "SOBOL_WORK_ORDER_ID", "SOBOL_GENERATION",
+     "SOBOL_WORKER_CLI", "OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT"]) {
+     if (process.env[key] !== undefined) child[key] = process.env[key];
+@@ -135,6 +160,7 @@ export const verifyServer = (client: OpenCodeClient, environment?: NodeJS.Proces
+   );
+ 
+ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
++  readonly instanceId?: string;
+   readonly binaryPath: string;
+   readonly serverUrl: string;
+   readonly serverPassword: string;
+@@ -164,7 +190,7 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
+     }).pipe(Effect.as(connection.version));
+ 
+   const serverUrl = input.serverUrl.trim();
+-  if (serverUrl.length > 0 && process.env.SOBOL_A1_INTENT !== undefined)
++  if (serverUrl.length > 0 && (process.env.SOBOL_A1_INTENT !== undefined || process.env.SOBOL_ORG_GRANTS_DIR !== undefined))
+     return yield* Effect.fail(new OpenCodeRuntime.OpenCodeRuntimeError({
+       operation: "sobol.verifyOwnedServer", detail: "The Sobol candidate requires an owned OpenCode process.",
+     }));
+@@ -189,7 +215,7 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
+   const owner = yield* OpenCodeServerOwner.make({
+     binaryPath: input.binaryPath,
+     directory: input.directory,
+-    environment: serverEnvironment(input.environment, password),
++    environmentForSpawn: () => serverEnvironment(input.environment, password, input.instanceId),
+     verify: (url) => connectTo(url, password, false).pipe(Effect.flatMap(remember)),
+   });
+   return OpenCode2Server.of({
+diff --git a/packages/shared/package.json b/packages/shared/package.json
+index deb103a53eef736771a93f5a1e89d71532d67b25..dc9552204297fa42bcc51a3b715ba6b16d4d3b69 100644
+--- a/packages/shared/package.json
++++ b/packages/shared/package.json
+@@ -467,6 +467,10 @@
+       "types": "./src/claudeCompaction.ts",
+       "import": "./src/claudeCompaction.ts"
+     },
++    "./sobolLaunchGrant": {
++      "types": "./src/sobolLaunchGrant.ts",
++      "import": "./src/sobolLaunchGrant.ts"
++    },
+     "./nodeSqliteClient": {
+       "types": "./src/nodeSqliteClient.ts",
+       "import": "./src/nodeSqliteClient.ts"
+diff --git a/packages/shared/src/sobolLaunchGrant.ts b/packages/shared/src/sobolLaunchGrant.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..3d1e1d9b04e023fc9d40597806d60b5e62c5137e
+--- /dev/null
++++ b/packages/shared/src/sobolLaunchGrant.ts
+@@ -0,0 +1,90 @@
++import { createHash } from "node:crypto";
++import {
++  constants,
++  closeSync,
++  fstatSync,
++  lstatSync,
++  openSync,
++  readFileSync,
++} from "node:fs";
++import { isAbsolute, join } from "node:path";
++
++const record = (v: unknown): v is Record<string, unknown> =>
++  typeof v === "object" && v !== null && !Array.isArray(v);
++const refused = (): never => {
++  throw new Error("invalid private provider launch grant");
++};
++const hash = (s: string) => createHash("sha256").update(s).digest("hex");
++export function providerGrant(
++  instance: string,
++  directory = process.env.SOBOL_ORG_GRANTS_DIR,
++) {
++  if (directory === undefined) return undefined;
++  if (
++    !isAbsolute(directory) ||
++    !process.getuid ||
++    !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/.test(instance)
++  )
++    return refused();
++  const dir = lstatSync(directory);
++  if (
++    !dir.isDirectory() ||
++    dir.uid !== process.getuid() ||
++    (dir.mode & 0o077) !== 0
++  )
++    return refused();
++  const key = hash(instance),
++    fd = openSync(
++      join(directory, key + ".json"),
++      constants.O_NOFOLLOW | constants.O_NONBLOCK | constants.O_RDONLY,
++    );
++  let data: unknown;
++  try {
++    const stat = fstatSync(fd);
++    if (
++      !stat.isFile() ||
++      stat.uid !== process.getuid() ||
++      stat.nlink !== 1 ||
++      (stat.mode & 0o077) !== 0 ||
++      stat.size > 65536
++    )
++      return refused();
++    data = JSON.parse(readFileSync(fd, "utf8"));
++  } finally {
++    closeSync(fd);
++  }
++  if (
++    !record(data) ||
++    data.schema !== "sobol.provider-launch.v1" ||
++    !record(data.intent) ||
++    data.intent.providerInstanceId !== instance ||
++    typeof data.workerToken !== "string" ||
++    !/^[0-9a-f]{64}$/.test(data.workerToken) ||
++    hash(data.workerToken) !== data.intent.credentialDigest ||
++    typeof data.intent.workOrderId !== "string" ||
++    !data.intent.workOrderId.startsWith("s5.") ||
++    typeof data.intent.generation !== "number" ||
++    !Number.isSafeInteger(data.intent.generation) ||
++    data.intent.generation < 1 ||
++    (data.model !== "inert" && data.model !== "inert-alt") ||
++    typeof data.intent.fixtureUrl !== "string" ||
++    !/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}\/v1\/chat\/completions$/.test(
++      data.intent.fixtureUrl,
++    )
++  )
++    return refused();
++  const home = join(directory, key + ".runtime");
++  const h = lstatSync(home);
++  if (!h.isDirectory() || h.uid !== process.getuid() || (h.mode & 0o077) !== 0)
++    return refused();
++  return {
++    intent: data.intent,
++    generation: data.intent.generation,
++    order: data.intent.workOrderId,
++    fixtureUrl: new URL(data.intent.fixtureUrl).href,
++    model: data.model,
++    token: data.workerToken,
++    workspaceReceipt: data.workspaceReceipt,
++    runtimeHome: home,
++  };
++}

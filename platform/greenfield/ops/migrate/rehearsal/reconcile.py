@@ -1,4 +1,5 @@
 """Read-only verifier for the single-bare-repository synthetic migration profile."""
+import base64
 import contextlib
 import hashlib
 import hmac
@@ -21,7 +22,8 @@ def git(repo, *args, data=None):
     return subprocess.check_output(["git", "--no-replace-objects", "-c", "core.hooksPath=/dev/null",
                                     "--git-dir", str(repo), *args], input=data, stderr=subprocess.PIPE,
                                    env={"PATH": os.defpath, "GIT_CONFIG_NOSYSTEM": "1",
-                                        "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0"})
+                                        "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0",
+                                        "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""})
 
 
 def references(source):
@@ -43,24 +45,60 @@ def references(source):
 
 
 def event_state(db_file, branch):
-    # Read native rows without invoking the producer's reducer or transport.
+    # All observations must describe a single committed SQLite snapshot.
+    issues = []
     with contextlib.closing(sqlite3.connect(Path(db_file).absolute().as_uri() + "?mode=ro", uri=True)) as db:
         db.execute("PRAGMA query_only=ON")
-        marker = db.execute("SELECT base,imported FROM sobol_org_branches WHERE branch=?", (branch,)).fetchone()
-        if marker != (None, None):
-            raise ValueError("expected an unforked synthetic target")
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("BEGIN")
+        schema = db.execute("SELECT type,name,sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name").fetchall()
+        tables = {name for kind, name, _ in schema if kind in {"table", "view"}}
+        expected_tables = {"sobol_org_" + name for name in
+                           ("branches", "versions", "events", "imports", "points", "approvals", "receipts")}
+        if tables != expected_tables or db.execute("PRAGMA application_id").fetchone()[0] != 0x53423546:
+            issues.append("unqualified_target_schema")
+        branches = db.execute("SELECT branch,namespace,base,imported FROM sobol_org_branches ORDER BY branch").fetchall()
+        namespace = next((n for label, n, base, imp in branches if label == branch and base is None and imp is None), None)
+        if len(branches) != 1 or namespace is None:
+            issues.append("unexpected_native_branch_scope")
+        other = {k: db.execute("SELECT count(*) FROM sobol_org_" + k).fetchone()[0] for k in ("imports", "points", "approvals")}
+        if any(other.values()):
+            issues.append("unexpected_checkpoint_import_or_approval")
         events = db.execute("""SELECT e.rev,e.kind,e.subject,e.value,v.body
              FROM sobol_org_events e LEFT JOIN sobol_org_versions v ON v.digest=e.value
              WHERE e.branch=? ORDER BY e.rev""", (branch,)).fetchall()
-    entities = {}
-    for expected, (rev, kind, key, digest, body) in enumerate(events, 1):
-        if rev != expected or kind != "put" or not body or sha(body.encode()) != digest:
+        all_events = db.execute("SELECT branch,rev,kind,subject,value FROM sobol_org_events ORDER BY branch,rev").fetchall()
+        versions = db.execute("SELECT digest,body FROM sobol_org_versions ORDER BY digest").fetchall()
+        receipts = db.execute("SELECT request,digest,reply FROM sobol_org_receipts ORDER BY request").fetchall()
+        if db.execute("PRAGMA foreign_key_check").fetchone() is not None or db.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+            issues.append("invalid_target_database")
+    entities, reconstructed = {}, []
+    encode64 = lambda b: base64.urlsafe_b64encode(b).decode().rstrip("=")
+    for expected, (rev, kind, key, version, body) in enumerate(events, 1):
+        if rev != expected or kind != "put" or not body or sha(body.encode()) != version:
             raise ValueError("unexpected event shape or digest")
         entry = json.loads(body)
         if entry["key"] != key:
             raise ValueError("inconsistent native entity key")
         entities[key] = entry
-    return events, entities
+        instance = "s5." + encode64(bytes.fromhex(namespace or "")) + "." + encode64(key.encode())
+        cmd_entity = entry.copy()
+        if cmd_entity.pop("origin", None) != instance:
+            issues.append("native_origin_mismatch")
+        domain = "sobol.e1.native-put/v1" if entry["kind"] == "knowledge" else "sobol.e2.inert-put/v1"
+        request = sha(representation([domain, branch, rev - 1, cmd_entity]))
+        command = {"op": "put", "branch": branch, "expected": rev - 1, "request": request, "entity": cmd_entity}
+        reply = {"branch": branch, "at": rev, "digest": version, "key": key, "id": instance}
+        # The native canonical wire JSON has no final newline.
+        reconstructed.append((request, sha(representation(command).rstrip(b"\n")), representation(reply).decode().rstrip("\n")))
+    if sorted(reconstructed) != receipts:
+        issues.append("native_receipts_disagree_with_events")
+    if set(v for v, _ in versions) != {event[4] for event in all_events} or any(sha(body.encode()) != k for k, body in versions):
+        issues.append("orphaned_or_invalid_versions")
+    summary = {"schema": sha(representation(schema)), "branches": branches, "events": all_events,
+               "versions": [v for v, _ in versions], "receipts": receipts, "other": other}
+    return events, entities, issues, sha(representation(summary))
+
 
 
 def audit(source, evidence, database, branch, dataset, key, *, locator):
@@ -85,7 +123,8 @@ def audit(source, evidence, database, branch, dataset, key, *, locator):
         return sha(representation(parts))
     repo_id = token(b"repository", locator)
     repo_entity = canonical_id("sobol.e1.source-repository/v1", dataset, repo_id)
-    events, current = event_state(database, branch)
+    events, current, database_issues, target = event_state(database, branch)
+    issues.extend(database_issues)
     for event in events:
         if any(pin["oid"] not in reachable for pin in json.loads(event[4])["refs"]):
             issues.append("unretained_target_evidence")
@@ -146,6 +185,6 @@ def audit(source, evidence, database, branch, dataset, key, *, locator):
     return {"schema": "sobol.e2.single-bare-evidence/v1",
             "scope": "synthetic/direct-blob-refs/isolated-t3",
             "source": sha(representation([(n.hex(), oid.decode()) for n, oid in refs])),
-            "target": sha(representation([(r[0], r[1], r[2], r[3]) for r in events])),
+            "target": target,
             "sourceRefs": len(refs), "retainedRawBlobs": len(preserved), "nativeEntities": len(current),
             "issues": sorted(set(issues)), "verdict": "blocked" if issues else "pass"}

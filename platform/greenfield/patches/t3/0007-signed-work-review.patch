@@ -1,0 +1,976 @@
+diff --git a/apps/server/src/persistence/Migrations.ts b/apps/server/src/persistence/Migrations.ts
+index bb79ce0c944cbdb91a57bbfcf3423e906a715e1f..34a96b1e39bc85f3df2d07bd10ad4197fb83982d 100644
+--- a/apps/server/src/persistence/Migrations.ts
++++ b/apps/server/src/persistence/Migrations.ts
+@@ -136,6 +136,7 @@ import Migration0122 from "./Migrations/122_SobolModelAttempts.ts";
+ import Migration0123 from "./Migrations/123_SobolSemanticHistory.ts";
+ import Migration0124 from "./Migrations/124_SobolPlan.ts";
+ import Migration0125 from "./Migrations/125_SobolOrgTime.ts";
++import Migration0127 from "./Migrations/127_SobolReview.ts";
+ 
+ const migrationEntries = [
+   [1, "OrchestrationEvents", Migration0001],
+@@ -264,6 +265,7 @@ const migrationEntries = [
+   [123, "SobolSemanticHistory", Migration0123],
+   [124, "SobolPlan", Migration0124],
+   [125, "SobolOrgTime", Migration0125],
++  [127, "SobolReview", Migration0127],
+ ] as const;
+ 
+ export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
+diff --git a/apps/server/src/persistence/Migrations/127_SobolReview.ts b/apps/server/src/persistence/Migrations/127_SobolReview.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..0294bb40767b96bc3a194c21057db2cf148e54d2
+--- /dev/null
++++ b/apps/server/src/persistence/Migrations/127_SobolReview.ts
+@@ -0,0 +1,16 @@
++import * as Effect from "effect/Effect";
++import * as SqlClient from "effect/sql/SqlClient";
++
++// Outcome facts use the retained Sobol event stream. The only materialized side
++// record is the existing native command receipt used to reconcile a lost ACK.
++export default Effect.gen(function* () {
++  const sql = yield* SqlClient.SqlClient;
++  yield* sql`CREATE INDEX sobol_review_by_work ON orchestration_events(correlation_id,sequence DESC)
++    WHERE aggregate_kind='sobol' AND event_type='sobol.review.recorded'`;
++  for (const op of ["UPDATE", "DELETE"])
++    yield* sql.unsafe(`CREATE TRIGGER sobol_review_receipt_no_${op} BEFORE ${op} ON orchestration_command_receipts
++      WHEN OLD.command_type='sobol.review.submit' BEGIN SELECT RAISE(ABORT,'immutable_review_receipt'); END`);
++  yield* sql`CREATE TRIGGER sobol_review_receipt_no_replace BEFORE INSERT ON orchestration_command_receipts
++    WHEN EXISTS (SELECT 1 FROM orchestration_command_receipts WHERE command_id=NEW.command_id AND command_type='sobol.review.submit')
++    BEGIN SELECT RAISE(ABORT,'immutable_review_receipt'); END`;
++});
+diff --git a/apps/server/src/sobol/orgHttp.ts b/apps/server/src/sobol/orgHttp.ts
+index afc46eb74e59b3466acdab3327d36c4af0b3e1d1..06072819031f7ea458e23892434b357878f65ff8 100644
+--- a/apps/server/src/sobol/orgHttp.ts
++++ b/apps/server/src/sobol/orgHttp.ts
+@@ -7,6 +7,7 @@ import { AuthAccessWriteScope } from "@t3tools/contracts";
+ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+ import { isRecord } from "./intent.ts";
+ import { organizationCommand } from "./orgRuntime.ts";
++import { submitReview } from "./review.ts";
+ import { checkRestoreObjects } from "./orgRestoreObjects.ts";
+ 
+ const reply = (status: number, body: unknown) =>
+@@ -54,7 +55,9 @@ export const layer = HttpRouter.add(
+         ByteSize.bytes(limit),
+       ),
+       Effect.flatMap((body) =>
+-        Effect.tryPromise(() => checkRestoreObjects(body)).pipe(
++        isRecord(body) && body.op === "review.submit"
++          ? submitReview(sql, body)
++          : Effect.tryPromise(() => checkRestoreObjects(body)).pipe(
+           Effect.andThen(organizationCommand(sql, body)),
+         ),
+       ),
+diff --git a/apps/server/src/sobol/orgRuntime.ts b/apps/server/src/sobol/orgRuntime.ts
+index 1feb975f574d7d09217b4bfd83584c0ee86fb126..5cc248dc7639f1621df4b38f02df66cde41952e9 100644
+--- a/apps/server/src/sobol/orgRuntime.ts
++++ b/apps/server/src/sobol/orgRuntime.ts
+@@ -11,7 +11,7 @@ import { isRecord, readPrivateRecord, type SobolIntent } from "./intent.ts";
+ import { fixtureModel, supportedFixtureModel } from "./fixturePolicyV1.ts";
+ 
+ // All reads and writes use the connection already owned by the native T3 transaction.
+-function execute<A>(
++export function execute<A>(
+   sql: SqlClient.SqlClient,
+   program: Generator<OrgQuery, A, OrgRow[]>,
+ ) {
+diff --git a/apps/server/src/sobol/plan.ts b/apps/server/src/sobol/plan.ts
+index 34aafa55e225b43ed3db13cb316f15652eaa99b2..3e4f16f680a8760483e1b7e4ab6dfd4f34701c71 100644
+--- a/apps/server/src/sobol/plan.ts
++++ b/apps/server/src/sobol/plan.ts
+@@ -1,5 +1,6 @@
+ import * as Effect from "effect/Effect";
+ import type * as SqlClient from "effect/sql/SqlClient";
++import { summary, type ReviewFact } from "./reviewProof.ts";
+ import { digest } from "./intent.ts";
+ import {
+   canonicalPlan,
+@@ -45,10 +46,15 @@ export const handlePlan = (sql: SqlClient.SqlClient, scope: Scope, body: Record<
+             canonicalPlan(JSON.parse(capture.body)) !== capture.body))
+       )
+         return refused;
++      const [review] = yield* sql<{record:string}>`SELECT json_extract(payload_json,'$.record') AS record FROM orchestration_events
++        WHERE aggregate_kind='sobol' AND event_type='sobol.review.recorded' AND correlation_id=${workOrderId}
++        AND json_extract(payload_json,'$.record.command.generation')=${generation} ORDER BY sequence DESC LIMIT 1`;
++      const lastReview = review ? yield* Effect.try(() => summary(JSON.parse(review.record) as ReviewFact)) : null;
+       return {
+         allowed: true,
+         ...scope,
+         contextKey,
++        ...(lastReview ? { lastReview } : {}),
+         planRevision: capture.expected_revision,
+         planRef: capture.digest ? "sha256:" + capture.digest : null,
+         plan: capture.body ? JSON.parse(capture.body) : null,
+diff --git a/apps/server/src/sobol/review.test.ts b/apps/server/src/sobol/review.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..8df6d0bc6ad14cbf2660d445bed5557eda644dc5
+--- /dev/null
++++ b/apps/server/src/sobol/review.test.ts
+@@ -0,0 +1,304 @@
++import assert from "node:assert/strict";
++import { execFile, execFileSync } from "node:child_process";
++import { generateKeyPairSync, sign } from "node:crypto";
++import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { createServer } from "node:http";
++import { promisify } from "node:util";
++import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
++import * as Layer from "effect/Layer";
++import * as SqlClient from "effect/sql/SqlClient";
++import { HttpRouter } from "effect/http";
++import { layer as admissionHttp } from "./http.ts";
++import { test } from "node:test";
++import * as NodeSqlite from "@t3tools/shared/nodeSqliteClient";
++import * as Effect from "effect/Effect";
++import migration127 from "../persistence/Migrations/127_SobolReview.ts";
++import { bindProfile } from "./admission.ts";
++import { intent, setup, turn, token } from "./admissionTestFixture.ts";
++import { organizationCommand } from "./orgRuntime.ts";
++import { orgSchema } from "./orgSchema.ts";
++import { handlePlan } from "./plan.ts";
++import { canonicalPlan } from "./planFormat.ts";
++import { submitReview } from "./review.ts";
++import { canonical, shaBytes } from "./reviewProof.ts";
++import { verifyFile } from "./verifyHistory.ts";
++
++test("signed repair survives a new plan context; verified version can be accepted exactly once and transferred", async () => {
++  const dir = mkdtempSync(join(tmpdir(), "sobol-review-"));
++  const git = join(dir, "objects.git"),
++    db = join(dir, "state.sqlite"),
++    trust = join(dir, "public.pem");
++  const keys = generateKeyPairSync("ed25519");
++  writeFileSync(trust, keys.publicKey.export({ type: "spki", format: "pem" }));
++  execFileSync("git", ["init", "-q", "--bare", git]);
++  const putBlob = (text: string) =>
++    execFileSync("git", ["--git-dir", git, "hash-object", "-w", "--stdin"], { input: text })
++      .toString()
++      .trim();
++  const source = "original frozen artifact",
++    repaired = "repaired frozen artifact",
++    criteria = "immutable criteria",
++    input = "owner brief";
++  const inputOid = putBlob(input),
++    criteriaOid = putBlob(criteria),
++    beforeOid = putBlob(source),
++    afterOid = putBlob(repaired);
++  const oldProfile = process.env.SOBOL_PLAN_PROFILE;
++  process.env.SOBOL_PLAN_PROFILE = "1";
++  try {
++    await Effect.runPromise(
++      Effect.gen(function* () {
++        const sql = yield* setup;
++        for (const q of orgSchema) yield* sql.unsafe(q);
++        yield* migration127;
++        const org = (c: unknown) => organizationCommand(sql, c);
++        yield* org({ op: "init", branch: "base" });
++        yield* org({ op: "init", branch: "out" });
++        const put = (
++          expected: number,
++          key: string,
++          kind: string,
++          parent: string | null,
++          ref: string,
++          oid: string,
++        ) =>
++          org({
++            op: "put",
++            branch: "base",
++            expected,
++            request: "put" + expected,
++            entity: { key, kind, parent, refs: [{ kind: ref, oid }] },
++          });
++        const first = yield* put(0, "w", "order", null, "input", inputOid);
++        const order = String(first.id);
++        yield* put(1, "criterion", "criteria", "w", "criteria", criteriaOid);
++        yield* put(2, "product", "artifact", "w", "artifact", beforeOid);
++        const nativeScope = { workOrderId: order, generation: 1 };
++        yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json=json_set(payload_json,'$.modelSelection.model','sobol-fixture/inert')`;
++        yield* sql`UPDATE orchestration_v2_projection_provider_threads SET payload_json=json_set(payload_json,'$.nativeThreadRef.nativeId','ses_review_bridge')`;
++        yield* sql.withTransaction(
++          bindProfile(
++            sql,
++            {
++              ...intent,
++              workOrderId: order,
++              criteriaDigest: shaBytes(criteria),
++              artifactDigest: shaBytes(source),
++              planEnabled: true,
++            },
++            { ...turn, sessionID: "ses_review_bridge", model: "sobol-fixture/inert" },
++            1,
++          ),
++        );
++        const steps = {
++          steps: [{ text: "Repair real defect", verify: "Repeat the frozen criterion" }],
++        };
++        const plan = shaBytes(canonicalPlan(steps));
++        const handle = (data: Record<string, unknown>) =>
++          sql.withTransaction(handlePlan(sql, nativeScope, data));
++        yield* handle({ kind: "plan.capture", contextKey: "first" });
++        yield* handle({
++          kind: "plan.record",
++          contextKey: "first",
++          invocationId: "make",
++          expectedRevision: 0,
++          plan: steps,
++          digest: plan,
++        });
++        const make = (
++          expected: number,
++          decision: string,
++          artifact: string,
++          oid: string,
++          request: string,
++          key: string,
++        ) => {
++          const body = {
++            format: "sobol.verdict.v1",
++            decision,
++            binding: {
++              workOrderId: order,
++              generation: 1,
++              input: shaBytes(input),
++              criteria: shaBytes(criteria),
++              plan,
++              artifact: shaBytes(artifact),
++            },
++            evidence: [
++              {
++                criterion: "one-click",
++                status: decision === "accepted" ? "pass" : "repair",
++                observed: decision === "accepted" ? "one count" : "two counts",
++              },
++            ],
++          };
++          const receipt = {
++            body,
++            signature: sign(null, Buffer.from(canonical(body)), keys.privateKey).toString("base64"),
++          };
++          return {
++            cmd: {
++              op: "review.submit",
++              branch: "base",
++              order: "w",
++              result: "product",
++              criteria: "criterion",
++              generation: 1,
++              expectedPlanRevision: 1,
++              key,
++              expected,
++              request,
++              artifactOid: oid,
++              criteriaOid,
++              inputOid,
++              receiptOid: putBlob(canonical(receipt)),
++            },
++            receipt,
++          };
++        };
++        const at = () => org({ op: "view", branch: "base" }).pipe(Effect.map((r) => Number(r.at)));
++        yield* put(
++          yield* at(),
++          "child-order",
++          "order",
++          "w",
++          "input",
++          putBlob("different child brief"),
++        );
++        yield* put(yield* at(), "child-product", "artifact", "child-order", "artifact", beforeOid);
++        yield* put(
++          yield* at(),
++          "child-criteria",
++          "criteria",
++          "child-order",
++          "criteria",
++          criteriaOid,
++        );
++        const reject = make(yield* at(), "repair", source, beforeOid, "observe", "failure");
++        const send = (cmd: unknown) => submitReview(sql, cmd, git, trust);
++        for (const decision of ["repair", "accepted"]) {
++          const nested = make(
++            yield* at(),
++            decision,
++            source,
++            beforeOid,
++            "nested-" + decision,
++            "bad-" + decision,
++          );
++          for (const replacement of [{ result: "child-product" }, { criteria: "child-criteria" }])
++            assert.ok(yield* Effect.isFailure(send({ ...nested.cmd, ...replacement })));
++        }
++        const a = yield* send(reject.cmd);
++        assert.equal(a.decision, "repair");
++        assert.ok(
++          yield* Effect.isFailure(
++            sql`DELETE FROM orchestration_command_receipts WHERE command_type='sobol.review.submit'`,
++          ),
++        );
++        assert.deepEqual(yield* send(reject.cmd), a);
++        const cap = yield* handle({ kind: "plan.capture", contextKey: "new-after-compaction" });
++        assert.equal("lastReview" in cap && cap.lastReview?.decision, "repair");
++        assert.match("lastReview" in cap ? String(cap.lastReview?.observed) : "", /two counts/);
++        if (process.env.SOBOL_TEST_REVIEW_OPENCODE) {
++          const tcp = createServer();
++          yield* Layer.build(
++            HttpRouter.serve(
++              admissionHttp.pipe(Layer.provide(Layer.succeed(SqlClient.SqlClient, sql))),
++              { disableLogger: true, disableListenLog: true },
++            ).pipe(Layer.provide(NodeHttpServer.layer(() => tcp, { host: "127.0.0.1", port: 0 }))),
++          );
++          const address = tcp.address();
++          assert.ok(address && typeof address === "object");
++          const result = yield* Effect.tryPromise(() =>
++            promisify(execFile)(
++              "bun",
++              [
++                "test",
++                "test/session-compaction.test.ts",
++                "-t",
++                "restores a signed native repair observation after real manual compaction",
++              ],
++              {
++                cwd: join(process.env.SOBOL_TEST_REVIEW_OPENCODE!, "packages", "core"),
++                timeout: 90000,
++                env: {
++                  ...process.env,
++                  SOBOL_PLAN_PROFILE: "1",
++                  SOBOL_TEST_REVIEW_COMPACTION: "1",
++                  SOBOL_TEST_REVIEW_REF: a.receiptRef,
++                  SOBOL_WORK_ORDER_ID: order,
++                  SOBOL_WORKER_TOKEN: token,
++                  SOBOL_GENERATION: "1",
++                  SOBOL_T3_ADMIT_URL: "http://127.0.0.1:" + address.port + "/api/sobol/v1/admit",
++                },
++              },
++            ),
++          );
++          assert.match(result.stderr, /1 pass/);
++        }
++        yield* put(yield* at(), "product", "artifact", "w", "artifact", afterOid);
++        const accept = make(yield* at(), "accepted", repaired, afterOid, "decide", "approved");
++        assert.ok(yield* Effect.isFailure(send({ ...accept.cmd, criteriaOid: inputOid })));
++        const forged = { ...accept.receipt, body: { ...accept.receipt.body, decision: "blocked" } };
++        assert.ok(
++          yield* Effect.isFailure(send({ ...accept.cmd, receiptOid: putBlob(canonical(forged)) })),
++        );
++        assert.ok(yield* Effect.isFailure(send({ ...accept.cmd, expectedPlanRevision: 2 })));
++        const stale = make(yield* at(), "accepted", source, beforeOid, "stale", "stale");
++        assert.ok(yield* Effect.isFailure(send(stale.cmd)));
++        assert.equal((yield* send(accept.cmd)).decision, "accepted");
++        assert.deepEqual(yield* send(reject.cmd), a); // Lost ACK after a later accepted revision.
++        assert.ok(yield* Effect.isFailure(send({ ...accept.cmd, request: reject.cmd.request })));
++        assert.ok(
++          yield* Effect.isFailure(
++            send({
++              ...accept.cmd,
++              key: "duplicate-decision",
++              request: "replay-other-id",
++              expected: yield* at(),
++            }),
++          ),
++        );
++        execFileSync("git", ["--git-dir", git, "gc", "--prune=now"]);
++        for (const oid of [
++          beforeOid,
++          afterOid,
++          inputOid,
++          criteriaOid,
++          reject.cmd.receiptOid,
++          accept.cmd.receiptOid,
++        ])
++          execFileSync("git", ["--git-dir", git, "cat-file", "-e", oid]);
++        const x = yield* org({
++          op: "transfer",
++          branch: "out",
++          request: "copy",
++          expected: 0,
++          from: "base",
++          sourceAt: yield* at(),
++          key: "product",
++          decision: "approved",
++        });
++        assert.equal(x.decisionMode, "verified");
++        const latest = yield* handle({ kind: "plan.capture", contextKey: "again" });
++        assert.equal("lastReview" in latest && latest.lastReview?.decision, "accepted");
++        assert.equal(
++          (yield* sql`SELECT * FROM orchestration_events WHERE event_type='sobol.review.recorded'`)
++            .length,
++          2,
++        );
++      }).pipe(Effect.scoped, Effect.provide(NodeSqlite.layer({ filename: db }))),
++    );
++    assert.throws(() => verifyFile(db, new Set()), /untrusted_review_verifier/);
++    assert.ok(
++      verifyFile(db, new Set([shaBytes(keys.publicKey.export({ type: "spki", format: "der" }))]))
++        .ordinal >= 5,
++    );
++  } finally {
++    if (oldProfile === undefined) delete process.env.SOBOL_PLAN_PROFILE;
++    else process.env.SOBOL_PLAN_PROFILE = oldProfile;
++    rmSync(dir, { recursive: true, force: true });
++  }
++});
+diff --git a/apps/server/src/sobol/review.ts b/apps/server/src/sobol/review.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..d707e75c3a6cccca08ca468467f3cb0569a5c66c
+--- /dev/null
++++ b/apps/server/src/sobol/review.ts
+@@ -0,0 +1,160 @@
++import * as Effect from "effect/Effect";
++import type * as SqlClient from "effect/sql/SqlClient";
++import { isRecord } from "./intent.ts";
++import { recordOrgDecisionProgram, orgProgram } from "./orgTime.ts";
++import { execute } from "./orgRuntime.ts";
++import { prepareReview, pinReview } from "./reviewGit.ts";
++import { canonical, fact, reviewCommandId, shaBytes, type ReviewFact } from "./reviewProof.ts";
++
++export function submitReview(
++  sql: SqlClient.SqlClient,
++  payload: unknown,
++  dir?: string,
++  trust?: string,
++) {
++  return Effect.tryPromise(() => prepareReview(payload, dir, trust)).pipe(
++    Effect.flatMap((record) => recordReview(sql, record, dir ?? process.env.SOBOL_ORG_GIT_DIR!)),
++  );
++}
++
++function recordReview(sql: SqlClient.SqlClient, record: ReviewFact, dir: string) {
++  return sql.withTransaction(
++    Effect.gen(function* () {
++      const { cmd, proof } = yield* Effect.try(() => fact(record));
++      const nativeId = reviewCommandId(cmd.request);
++      const tie = shaBytes(canonical(record));
++      const [prior] = yield* sql<{
++        sobol_command_digest: string;
++      }>`SELECT sobol_command_digest FROM orchestration_command_receipts
++      WHERE command_id=${nativeId}`;
++      const ack = {
++        decision: proof.decision,
++        receiptRef: "sha256:" + proof.proof,
++        request: cmd.request,
++      };
++      if (prior) {
++        if (prior.sobol_command_digest !== tie) return yield* Effect.fail("review_request_reused");
++        yield* Effect.tryPromise(() => pinReview(dir, cmd, proof.proof));
++        return ack;
++      }
++      const duplicate =
++        yield* sql`SELECT 1 FROM orchestration_events WHERE aggregate_kind='sobol' AND event_type='sobol.review.recorded'
++        AND correlation_id=${record.workOrderId} AND json_extract(payload_json,'$.record.command.receiptOid')=${cmd.receiptOid} LIMIT 1`;
++      if (duplicate.length) return yield* Effect.fail("signed_review_already_consumed");
++      const rows = yield* sql<{
++        thread_id: string;
++        criteria_digest: string;
++        current_revision: number;
++        digest: string;
++      }>`SELECT b.thread_id,b.criteria_digest,p.current_revision,v.digest FROM sobol_bindings b
++       JOIN sobol_plan_profiles p USING(work_order_id,generation)
++       JOIN sobol_plan_versions v ON b.work_order_id=v.work_order_id AND b.generation=v.generation AND p.current_revision=v.revision
++       WHERE b.work_order_id=${record.workOrderId} AND b.generation=${cmd.generation}`;
++      const p = rows[0];
++      if (
++        !p ||
++        p.criteria_digest !== proof.criteria ||
++        p.digest !== proof.plan ||
++        p.current_revision !== cmd.expectedPlanRevision
++      )
++        return yield* Effect.fail("stale_review_tuple");
++      const view = yield* execute(
++        sql,
++        orgProgram({ op: "view", branch: cmd.branch, root: cmd.order, scope: "subtree" }),
++      );
++      if (view.at !== cmd.expected || !Array.isArray(view.entities))
++        return yield* Effect.fail("stale_organization_review");
++      const entities = view.entities as unknown[];
++      const byKey = new Map(entities.filter(isRecord).map((e) => [e.key, e]));
++      const nearestOrder = (e: Record<string, unknown>) => {
++        let row: Record<string, unknown> | undefined = e;
++        for (let depth = 0; row && depth <= byKey.size; depth++) {
++          if (row.kind === "order") return row.key;
++          row = byKey.get(row.parent);
++        }
++        return null;
++      };
++      const samePlans =
++        yield* sql`SELECT revision FROM sobol_plan_versions WHERE work_order_id=${record.workOrderId}
++          AND generation=${cmd.generation} AND digest=${proof.plan} LIMIT 2`;
++      // V1 signs a content digest. A later revision reusing that digest cannot be distinguished.
++      if (samePlans.length !== 1) return yield* Effect.fail("ambiguous_plan_revision");
++      for (const [key, kind, ref, oid] of [
++        [cmd.order, "order", "input", cmd.inputOid],
++        [cmd.result, "artifact", "artifact", cmd.artifactOid],
++        [cmd.criteria, "criteria", "criteria", cmd.criteriaOid],
++      ]) {
++        const entity = entities.find((e) => isRecord(e) && e.key === key);
++        if (
++          !isRecord(entity) ||
++          entity.kind !== kind ||
++          !Array.isArray(entity.refs) ||
++          (kind === "order" && entity.id !== record.workOrderId) ||
++          nearestOrder(entity) !== cmd.order
++        )
++          return yield* Effect.fail("invalid_review_subject");
++        const refs = entity.refs.filter((r) => isRecord(r) && r.kind === ref);
++        if (refs.length !== 1 || refs[0].oid !== oid)
++          return yield* Effect.fail("stale_review_references");
++      }
++      const graph = { branch: cmd.branch, expected: cmd.expected, request: cmd.request };
++      const evidence = { kind: "evidence", oid: cmd.receiptOid };
++      if (proof.decision === "accepted") {
++        yield* execute(
++          sql,
++          recordOrgDecisionProgram(
++            {
++              ...graph,
++              op: "accept",
++              key: cmd.key,
++              result: cmd.result,
++              criteria: cmd.criteria,
++              evidence,
++            },
++            proof.proof,
++          ),
++        );
++      } else {
++        const all = yield* execute(sql, orgProgram({ op: "view", branch: cmd.branch }));
++        if (
++          !Array.isArray(all.entities) ||
++          all.entities.some((e) => isRecord(e) && e.key === cmd.key)
++        )
++          return yield* Effect.fail("review_decision_exists");
++        yield* execute(
++          sql,
++          orgProgram({
++            ...graph,
++            op: "put",
++            entity: {
++              key: cmd.key,
++              parent: cmd.order,
++              kind: "decision",
++              state: proof.decision,
++              refs: [evidence],
++              links: [
++                { rel: "result", to: cmd.result },
++                { rel: "criteria", to: cmd.criteria },
++              ],
++              text: "sha256:" + proof.proof,
++            },
++          }),
++        );
++      }
++      yield* Effect.tryPromise(() => pinReview(dir, cmd, proof.proof));
++      const stored = yield* sql<{
++        sequence: number;
++        occurred_at: string;
++      }>`INSERT INTO orchestration_events
++      (event_id,aggregate_kind,stream_id,stream_version,event_type,occurred_at,command_id,correlation_id,actor_kind,payload_json,metadata_json,application_event_version)
++      SELECT 'sobol:'||o.id||':'||(o.head+1),'sobol',o.id,o.head+1,'sobol.review.recorded',strftime('%Y-%m-%dT%H:%M:%fZ','now'),
++      ${nativeId},b.work_order_id,'server',json_object('schemaVersion',1,'revision',b.semantic_revision+1,'record',json(${canonical(record)})),
++      json_object('origin','live','principal',${proof.principal}),2 FROM sobol_bindings b CROSS JOIN sobol_organization o
++      WHERE b.work_order_id=${record.workOrderId} AND b.generation=${cmd.generation} RETURNING sequence,occurred_at`;
++      if (!stored[0]) return yield* Effect.fail("review_lost");
++      yield* sql`INSERT INTO orchestration_command_receipts(command_id,aggregate_kind,aggregate_id,command_type,accepted_at,result_sequence,status,error,sobol_command_digest)
++      VALUES(${nativeId},'thread',${p.thread_id},'sobol.review.submit',${stored[0].occurred_at},${stored[0].sequence},'accepted',NULL,${tie})`;
++      return ack;
++    }),
++  );
++}
+diff --git a/apps/server/src/sobol/reviewGit.ts b/apps/server/src/sobol/reviewGit.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..12c9d5fdfa5c97fa15e5a814fc908754c46ccd0a
+--- /dev/null
++++ b/apps/server/src/sobol/reviewGit.ts
+@@ -0,0 +1,121 @@
++import { createHash, createPublicKey } from "node:crypto";
++import { execFile } from "node:child_process";
++import { readFile } from "node:fs/promises";
++import { isAbsolute } from "node:path";
++import { promisify } from "node:util";
++import { canonical, command, shaBytes, signed } from "./reviewProof.ts";
++
++const git = promisify(execFile);
++
++async function blob(dir: string, oid: string, limit: number) {
++  const options = {
++    encoding: "buffer" as const,
++    timeout: 10000,
++    maxBuffer: limit + 1024,
++    env: {
++      PATH: process.env.PATH,
++      LC_ALL: "C",
++      GIT_CONFIG_GLOBAL: "/dev/null",
++      GIT_CONFIG_NOSYSTEM: "1",
++      GIT_NO_LAZY_FETCH: "1",
++      GIT_ALLOW_PROTOCOL: "",
++      GIT_NO_REPLACE_OBJECTS: "1",
++    },
++  };
++  const size = Number(
++    (await git("git", ["--git-dir", dir, "cat-file", "-s", oid], options)).stdout.toString().trim(),
++  );
++  if (!Number.isSafeInteger(size) || size < 1 || size > limit)
++    throw new Error("invalid_review_object_size");
++  const bytes = (await git("git", ["--git-dir", dir, "cat-file", "blob", oid], options)).stdout;
++  const actual = createHash(oid.length === 40 ? "sha1" : "sha256")
++    .update("blob " + bytes.length + "\0")
++    .update(bytes)
++    .digest("hex");
++  if (size !== bytes.length || actual !== oid) throw new Error("invalid_review_object");
++  return bytes;
++}
++
++export async function prepareReview(
++  value: unknown,
++  dir = process.env.SOBOL_ORG_GIT_DIR,
++  trust = process.env.SOBOL_VERIFIER_PUBLIC_KEY,
++) {
++  const cmd = command(value);
++  if (!dir || !trust || !isAbsolute(dir) || !isAbsolute(trust))
++    throw new Error("missing_verifier_authority");
++  const [receiptBytes, artifact, criteria, input, pem] = await Promise.all([
++    blob(dir, cmd.receiptOid, 65536),
++    blob(dir, cmd.artifactOid, 12 * 1024 * 1024),
++    blob(dir, cmd.criteriaOid, 65536),
++    blob(dir, cmd.inputOid, 262144),
++    readFile(trust),
++  ]);
++  const key = createPublicKey(pem);
++  if (key.asymmetricKeyType !== "ed25519") throw new Error("unsupported_verifier_key");
++  const spki = key.export({ format: "der", type: "spki" }).toString("base64");
++  const receipt: unknown = JSON.parse(receiptBytes.toString());
++  if (!receiptBytes.equals(Buffer.from(canonical(receipt))))
++    throw new Error("noncanonical_verdict");
++  const proof = signed(receipt, spki);
++  if (
++    proof.artifact !== shaBytes(artifact) ||
++    proof.criteria !== shaBytes(criteria) ||
++    proof.input !== shaBytes(input)
++  )
++    throw new Error("signed_bytes_do_not_match");
++  return { command: cmd, workOrderId: proof.workOrderId, receipt, spki };
++}
++
++// Pins are immutable, content-addressed and outside producer write access. A crash
++// between the Git and SQLite commits can leave only already-validated unreferenced pins.
++export async function pinReview(dir: string, cmd: ReturnType<typeof command>, digest: string) {
++  const prefix = "refs/sobol/reviews/" + digest + "/";
++  const args = ["--git-dir", dir, "-c", "core.hooksPath=/dev/null", "-c", "core.fsync=reference"];
++  const options = {
++    timeout: 10000,
++    maxBuffer: 65536,
++    env: {
++      PATH: process.env.PATH,
++      LC_ALL: "C",
++      GIT_CONFIG_GLOBAL: "/dev/null",
++      GIT_CONFIG_NOSYSTEM: "1",
++      GIT_NO_LAZY_FETCH: "1",
++      GIT_ALLOW_PROTOCOL: "",
++      GIT_NO_REPLACE_OBJECTS: "1",
++    },
++  };
++  const refs = await git(
++    "git",
++    [...args, "for-each-ref", "--format=%(refname) %(objectname)", prefix],
++    options,
++  );
++  const present = new Map(
++    refs.stdout
++      .trim()
++      .split("\n")
++      .filter(Boolean)
++      .map((line) => line.split(" ") as [string, string]),
++  );
++  const expected = {
++    input: cmd.inputOid,
++    artifact: cmd.artifactOid,
++    criteria: cmd.criteriaOid,
++    evidence: cmd.receiptOid,
++  };
++  const operations = ["start"];
++  for (const [role, oid] of Object.entries(expected)) {
++    const name = prefix + role;
++    if (!present.has(name)) operations.push("create " + name + " " + oid);
++    else if (present.get(name) === oid) operations.push("verify " + name + " " + oid);
++    else throw new Error("review_pin_conflict");
++  }
++  operations.push("prepare", "commit", "");
++  await new Promise<void>((resolve, reject) => {
++    const child = execFile("git", [...args, "update-ref", "--stdin"], options, (error) =>
++      error ? reject(error) : resolve(),
++    );
++    child.stdin!.on("error", reject);
++    child.stdin!.end(operations.join("\n"));
++  });
++}
+diff --git a/apps/server/src/sobol/reviewProof.ts b/apps/server/src/sobol/reviewProof.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..1ad537e90eec55933dd402fd86d989dc1c47f130
+--- /dev/null
++++ b/apps/server/src/sobol/reviewProof.ts
+@@ -0,0 +1,176 @@
++import { createHash, createPublicKey, verify } from "node:crypto";
++import { isRecord } from "./intent.ts";
++
++export const shaBytes = (data: string | Buffer) => createHash("sha256").update(data).digest("hex");
++const sha = /^[a-f0-9]{64}$/;
++const oid = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
++function reject(): never {
++  throw new Error("invalid_verifier_proof");
++}
++export function canonical(value: unknown, depth = 0): string {
++  if (depth > 12) return reject();
++  if (
++    value === null ||
++    typeof value === "boolean" ||
++    (typeof value === "number" && Number.isSafeInteger(value))
++  )
++    return JSON.stringify(value);
++  if (typeof value === "string" && value.isWellFormed()) return JSON.stringify(value);
++  if (Array.isArray(value) && value.length <= 128)
++    return "[" + value.map((v) => canonical(v, depth + 1)).join(",") + "]";
++  if (!isRecord(value)) return reject();
++  const keys = Object.keys(value).sort();
++  if (keys.length > 128 || keys.some((k) => !/^[a-zA-Z0-9_.-]{1,128}$/.test(k))) return reject();
++  return (
++    "{" + keys.map((k) => JSON.stringify(k) + ":" + canonical(value[k], depth + 1)).join(",") + "}"
++  );
++}
++const short = (v: unknown): v is string =>
++  typeof v === "string" && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,39}$/.test(v);
++const rev = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
++const objectId = (v: unknown): v is string => typeof v === "string" && oid.test(v);
++export function command(value: unknown) {
++  if (!isRecord(value) || value.op !== "review.submit") return reject();
++  const {
++    branch,
++    request,
++    expected,
++    order,
++    result,
++    criteria,
++    key,
++    generation,
++    expectedPlanRevision,
++    artifactOid,
++    criteriaOid,
++    inputOid,
++    receiptOid,
++  } = value;
++  if (
++    Object.keys(value).length !== 14 ||
++    !short(branch) ||
++    !short(request) ||
++    !short(order) ||
++    !short(key) ||
++    !short(result) ||
++    !short(criteria) ||
++    !rev(generation) ||
++    generation < 1 ||
++    !rev(expectedPlanRevision) ||
++    expectedPlanRevision < 1 ||
++    !rev(expected) ||
++    ![artifactOid, criteriaOid, inputOid, receiptOid].every(objectId)
++  )
++    return reject();
++  return {
++    op: "review.submit" as const,
++    branch,
++    request,
++    expected,
++    order,
++    result,
++    criteria,
++    key,
++    generation,
++    expectedPlanRevision,
++    artifactOid: artifactOid as string,
++    criteriaOid: criteriaOid as string,
++    inputOid: inputOid as string,
++    receiptOid: receiptOid as string,
++  };
++}
++export const reviewCommandId = (request: string) => "sobol.review:" + shaBytes(request);
++
++export function signed(raw: unknown, spki: string) {
++  if (
++    !isRecord(raw) ||
++    Object.keys(raw).length !== 2 ||
++    !isRecord(raw.body) ||
++    typeof raw.signature !== "string"
++  )
++    return reject();
++  const { body, signature } = raw;
++  const { binding, decision, evidence, format } = body;
++  if (
++    Object.keys(body).length !== 4 ||
++    (format !== "sobol.verdict.v1" && format !== "sobol.tally-verdict.v1") ||
++    (decision !== "accepted" && decision !== "repair" && decision !== "blocked") ||
++    !isRecord(binding) ||
++    Object.keys(binding).length !== 6 ||
++    typeof binding.workOrderId !== "string" ||
++    !rev(binding.generation) ||
++    binding.generation < 1 ||
++    ![binding.input, binding.criteria, binding.plan, binding.artifact].every(
++      (v) => typeof v === "string" && sha.test(v),
++    ) ||
++    !(isRecord(evidence) || Array.isArray(evidence)) ||
++    Object.keys(evidence).length === 0
++  )
++    return reject();
++  const encoded = canonical(body);
++  const bytes = Buffer.from(spki, "base64");
++  const sig = Buffer.from(signature, "base64");
++  if (
++    Buffer.byteLength(encoded) > 32768 ||
++    sig.length !== 64 ||
++    sig.toString("base64") !== signature ||
++    bytes.length !== 44 ||
++    bytes.toString("base64") !== spki ||
++    !bytes.subarray(0, 12).equals(Buffer.from("302a300506032b6570032100", "hex"))
++  )
++    return reject();
++  const key = createPublicKey({ key: bytes, type: "spki", format: "der" });
++  if (key.asymmetricKeyType !== "ed25519" || !verify(null, Buffer.from(encoded), key, sig))
++    return reject();
++  return {
++    workOrderId: binding.workOrderId,
++    generation: binding.generation,
++    input: binding.input as string,
++    criteria: binding.criteria as string,
++    plan: binding.plan as string,
++    artifact: binding.artifact as string,
++    decision,
++    evidence,
++    principal: "verifier:" + shaBytes(bytes),
++    proof: shaBytes(canonical(raw)),
++  };
++}
++
++export type ReviewFact = {
++  command: ReturnType<typeof command>;
++  workOrderId: string;
++  receipt: unknown;
++  spki: string;
++};
++export function fact(value: unknown) {
++  if (
++    !isRecord(value) ||
++    Object.keys(value).length !== 4 ||
++    typeof value.spki !== "string" ||
++    typeof value.workOrderId !== "string"
++  )
++    return reject();
++  const cmd = command(value.command);
++  const proof = signed(value.receipt, value.spki);
++  if (
++    !proof.workOrderId.startsWith("s5.") ||
++    value.workOrderId !== proof.workOrderId ||
++    proof.generation !== cmd.generation
++  )
++    return reject();
++  return { cmd, proof };
++}
++
++export function summary(record: ReviewFact) {
++  const { cmd, proof } = fact(record);
++  return {
++    decision: proof.decision,
++    artifactRef: "sha256:" + proof.artifact,
++    criteriaRef: "sha256:" + proof.criteria,
++    planRef: "sha256:" + proof.plan,
++    planRevision: cmd.expectedPlanRevision,
++    receiptRef: "sha256:" + proof.proof,
++    // This bounded excerpt is untrusted data. The complete signed observation is retained.
++    observed: canonical(proof.evidence).slice(0, 640),
++  };
++}
+diff --git a/apps/server/src/sobol/semanticHistory.ts b/apps/server/src/sobol/semanticHistory.ts
+index 139c05e86ab3d239215a3a1eccfea4a215422d9a..e026692b5d5c13e961c7cda573ac81ca643e2921 100644
+--- a/apps/server/src/sobol/semanticHistory.ts
++++ b/apps/server/src/sobol/semanticHistory.ts
+@@ -1,3 +1,4 @@
++import { fact as reviewFact, type ReviewFact } from "./reviewProof.ts";
+ import { planIdentifier, planCommandDigest, planCommandId } from "./planFormat.ts";
+ import { digest, parseIntent } from "./intent.ts";
+ import {
+@@ -69,6 +70,7 @@ export type Attempt = typeof Attempt.Type;
+ export type Subject = {
+   revision: number;
+   plans?: Map<number, PlanFact>;
++  review?: ReviewFact;
+   binding: Binding;
+   tools: Map<string, Tool>;
+   attempts: Map<string, Attempt>;
+@@ -180,6 +182,17 @@ export function replay(rows: Iterable<SemanticRow>, org: string, expectedHead: n
+       subject.revision = revision;
+       continue;
+     }
++    if (row.event_type === "sobol.review.recorded") {
++      const {cmd,proof} = reviewFact(record);
++      const plans = subject?.plans;
++      if (!subject || !plans || origin !== "live" || principal !== proof.principal || row.correlation_id !== proof.workOrderId ||
++          subject.binding.generation !== proof.generation || subject.binding.criteria_digest !== proof.criteria ||
++          plans.size !== cmd.expectedPlanRevision || plans.get(plans.size)?.digest !== proof.plan)
++        throw new Error("invalid_review_fact");
++      subject.review = record as ReviewFact;
++      subject.revision = revision;
++      continue;
++    }
+     if (
+       !subject ||
+       principal !== (origin === "live" ? "worker:" + subject.binding.worker_id : "upgrade-123")
+diff --git a/apps/server/src/sobol/verifyHistory.ts b/apps/server/src/sobol/verifyHistory.ts
+index 54eac9750fcfbb83d7e4a73730c61d60e5533884..a0f50788de47be9344410f691b9f9b5d2b55092e 100644
+--- a/apps/server/src/sobol/verifyHistory.ts
++++ b/apps/server/src/sobol/verifyHistory.ts
+@@ -1,3 +1,6 @@
++import { canonical as canonicalReview, fact as reviewFact, reviewCommandId, shaBytes } from "./reviewProof.ts";
++import { createPublicKey } from "node:crypto";
++import { readFileSync } from "node:fs";
+ import { DatabaseSync } from "node:sqlite";
+ import { pathToFileURL } from "node:url";
+ import { canonicalPlan } from "./planFormat.ts";
+@@ -5,7 +8,7 @@ import { digest } from "./intent.ts";
+ import { fieldsV1, replay, type SemanticRow } from "./semanticHistory.ts";
+ 
+ /** Open a single consistent, read-only view even when the T3 writer is appending. */
+-export function verifyFile(filename: string) {
++export function verifyFile(filename: string, trustedVerifierFingerprints?: ReadonlySet<string>) {
+   const db = new DatabaseSync(filename, { readOnly: true });
+   try {
+     db.exec("PRAGMA query_only=ON; BEGIN");
+@@ -131,6 +134,30 @@ export function verifyFile(filename: string) {
+       }
+       if (remaining.size) throw new Error("missing_plan_profile");
+     } else if (profiles.length) throw new Error("missing_plan_schema");
++    // Every signed outcome must have its exact native command receipt, in both directions.
++    const outcomes = db.prepare(`SELECT e.sequence,e.command_id,e.payload_json,b.thread_id,r.aggregate_kind,r.aggregate_id,r.command_type,r.status,
++      r.result_sequence,r.sobol_command_digest FROM orchestration_events e LEFT JOIN orchestration_command_receipts r ON r.command_id=e.command_id
++      LEFT JOIN sobol_bindings b ON b.work_order_id=e.correlation_id WHERE e.aggregate_kind='sobol' AND e.event_type='sobol.review.recorded'`).all();
++    let trusted = trustedVerifierFingerprints;
++    if (outcomes.length && !trusted) {
++      const path = process.env.SOBOL_VERIFIER_PUBLIC_KEY;
++      if (!path) throw new Error("untrusted_review_verifier");
++      trusted = new Set([shaBytes(createPublicKey(readFileSync(path)).export({type:"spki",format:"der"}))]);
++    }
++    const ids = new Set<string>();
++    for (const item of outcomes) {
++      const record:unknown = JSON.parse(String(item.payload_json)).record;
++      const {cmd,proof}=reviewFact(record);
++      if (!trusted?.has(proof.principal.slice("verifier:".length))) throw new Error("untrusted_review_verifier");
++      const id=reviewCommandId(cmd.request);
++      if (ids.has(id) || item.command_id!==id || item.result_sequence!==item.sequence || item.status!=="accepted"
++          || item.aggregate_kind!=="thread" || item.aggregate_id!==item.thread_id || item.command_type!=="sobol.review.submit"
++          || item.sobol_command_digest!==shaBytes(canonicalReview(record)))
++        throw new Error("review_receipt_mismatch");
++      ids.add(id);
++    }
++    const reviews = db.prepare("SELECT command_id FROM orchestration_command_receipts WHERE command_type='sobol.review.submit'").all();
++    if (reviews.length!==ids.size || reviews.some(r=>!ids.has(String(r.command_id)))) throw new Error("orphan_review_receipt");
+     db.exec("COMMIT");
+     return {
+       schemaVersion: 1,
