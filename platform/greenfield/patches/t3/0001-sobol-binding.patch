@@ -89,7 +89,7 @@ index a3439201..bd729a66 100644
  export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
 diff --git a/apps/server/src/persistence/Migrations/121_SobolBinding.ts b/apps/server/src/persistence/Migrations/121_SobolBinding.ts
 new file mode 100644
-index 00000000..e1f78b7b
+index 00000000..8ed0871b
 --- /dev/null
 +++ b/apps/server/src/persistence/Migrations/121_SobolBinding.ts
 @@ -0,0 +1,22 @@
@@ -106,7 +106,7 @@ index 00000000..e1f78b7b
 +    provider_instance_id TEXT NOT NULL, provider_thread_id TEXT NOT NULL,
 +    native_session_id TEXT NOT NULL, worker_id TEXT NOT NULL UNIQUE,
 +    credential_digest TEXT NOT NULL UNIQUE, criteria_digest TEXT NOT NULL, artifact_digest TEXT NOT NULL,
-+    fixture_url TEXT NOT NULL, max_model_attempts INTEGER NOT NULL, allowed_commands TEXT NOT NULL,
++    fixture_url TEXT NOT NULL, max_model_attempts INTEGER NOT NULL, allowed_commands TEXT NOT NULL, browser_url TEXT,
 +    UNIQUE(provider_instance_id, native_session_id)
 +  ) STRICT`;
 +  yield* sql`CREATE TABLE sobol_tool_reservations (
@@ -152,10 +152,10 @@ index e76c6504..ad83ea8e 100644
      PreviewTunnel.routeLayer,
 diff --git a/apps/server/src/sobol/admission.test.ts b/apps/server/src/sobol/admission.test.ts
 new file mode 100644
-index 00000000..e6506ab9
+index 00000000..ab49f64f
 --- /dev/null
 +++ b/apps/server/src/sobol/admission.test.ts
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,194 @@
 +import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 +import assert from "node:assert/strict";
 +import { test } from "node:test";
@@ -163,6 +163,11 @@ index 00000000..e6506ab9
 +import { tmpdir } from "node:os";
 +import { join } from "node:path";
 +import * as Effect from "effect/Effect";
++import * as Context from "effect/Context";
++import * as Layer from "effect/Layer";
++import { HttpRouter, HttpClient, HttpClientRequest } from "effect/http";
++import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
++import * as SobolHttp from "./http.ts";
 +import * as SqlClient from "effect/sql/SqlClient";
 +import migrate from "../persistence/Migrations/121_SobolBinding.ts";
 +import { admit, bindTurn } from "./admission.ts";
@@ -299,19 +304,65 @@ index 00000000..e6506ab9
 +    rmSync(dir, { recursive: true, force: true });
 +  }
 +});
++
++test("T3 loopback listener admits shell and an independently scoped observation", () =>
++  Effect.runPromise(
++    Effect.gen(function* () {
++      const sql = yield* setup;
++      const browserUrl = "http://127.0.0.1:4180/";
++      yield* sql.withTransaction(bindTurn(sql, parseIntent({ ...intent, browserUrl }), turn, 17));
++      const services = yield* Layer.build(
++        HttpRouter.serve(
++          SobolHttp.layer.pipe(Layer.provide(Layer.succeed(SqlClient.SqlClient, sql))),
++          { disableLogger: true, disableListenLog: true },
++        ).pipe(Layer.provideMerge(NodeHttpServer.layerTest)),
++      );
++      const client = Context.get(services, HttpClient.HttpClient);
++      const send = (payload: Record<string, unknown>, headers: Record<string, string> = {}) =>
++        client.execute(
++          HttpClientRequest.post("/api/sobol/v1/admit").pipe(
++            HttpClientRequest.setHeaders({ authorization: "Bearer " + token, ...headers }),
++            HttpClientRequest.bodyJsonUnsafe(payload),
++          ),
++        );
++      const browser = {
++        ...body,
++        tool: "browser_screenshot",
++        invocationId: "observation",
++        input: { url: browserUrl },
++      };
++      assert.equal((yield* send(body, { origin: "https://example.invalid" })).status, 403);
++      assert.equal(
++        (yield* send({ ...browser, input: { url: "http://127.0.0.1:9999/" } })).status,
++        403,
++      );
++      assert.equal((yield* send(body)).status, 200);
++      const observed = yield* send(browser);
++      assert.equal(observed.status, 200);
++      assert.deepStrictEqual(yield* observed.json, {
++        allowed: true,
++        workOrderId: "order",
++        generation: 1,
++        workerId: intent.workerId,
++        invocationId: "observation",
++      });
++      assert.equal((yield* send(browser)).status, 403);
++      assert.equal((yield* sql`SELECT * FROM sobol_tool_reservations`).length, 2);
++    }).pipe(Effect.scoped, Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
++  ));
 diff --git a/apps/server/src/sobol/admission.ts b/apps/server/src/sobol/admission.ts
 new file mode 100644
-index 00000000..ccb6a0ef
+index 00000000..6c8b56e7
 --- /dev/null
 +++ b/apps/server/src/sobol/admission.ts
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,111 @@
 +import * as Effect from "effect/Effect";
 +import type * as SqlClient from "effect/sql/SqlClient";
 +import {
 +  checkTurn,
 +  credentialMatches,
 +  digest,
-+  validateShell,
++  validateTool,
 +  type SobolIntent,
 +  type SobolTurn,
 +} from "./intent.ts";
@@ -353,10 +404,10 @@ index 00000000..ccb6a0ef
 +    yield* sql`INSERT INTO sobol_bindings
 +      (work_order_id,generation,command_id,command_digest,thread_id,run_id,attempt_id,provider_instance_id,
 +       provider_thread_id,native_session_id,worker_id,credential_digest,criteria_digest,artifact_digest,
-+       fixture_url,max_model_attempts,allowed_commands)
++       fixture_url,max_model_attempts,allowed_commands,browser_url)
 +      VALUES (${intent.workOrderId},${intent.generation},${commandId},${commandDigest},${turn.threadId},${turn.runId},
 +       ${turn.attemptId},${intent.providerInstanceId},${turn.providerThreadId},${turn.sessionID},${intent.workerId},
-+       ${intent.credentialDigest},${intent.criteriaDigest},${intent.artifactDigest},${intent.fixtureUrl},${intent.maxModelAttempts},${JSON.stringify(intent.allowedCommands)})`;
++       ${intent.credentialDigest},${intent.criteriaDigest},${intent.artifactDigest},${intent.fixtureUrl},${intent.maxModelAttempts},${JSON.stringify(intent.allowedCommands)},${intent.browserUrl ?? null})`;
 +  });
 +
 +export const admit = (
@@ -379,8 +430,9 @@ index 00000000..ccb6a0ef
 +        fixtureUrl: string;
 +        maxModelAttempts: number;
 +        commands: string;
++        browserUrl: string | null;
 +      }>`SELECT b.worker_id AS workerId, b.credential_digest AS credentialDigest, b.fixture_url AS fixtureUrl,
-+       b.max_model_attempts AS maxModelAttempts, b.allowed_commands AS commands
++       b.max_model_attempts AS maxModelAttempts, b.allowed_commands AS commands,b.browser_url AS browserUrl
 +       FROM sobol_bindings b
 +       JOIN orchestration_v2_projection_runs r ON r.run_id=b.run_id AND r.thread_id=b.thread_id
 +        AND r.status='running' AND json_extract(r.payload_json,'$.activeAttemptId')=b.attempt_id
@@ -407,7 +459,7 @@ index 00000000..ccb6a0ef
 +        );
 +      if (body.kind !== undefined) return yield* Effect.fail("unsupported_action");
 +      const { invocationId, actionDigest } = yield* Effect.try(() =>
-+        validateShell(body, JSON.parse(row.commands)),
++        validateTool(body, JSON.parse(row.commands), row.browserUrl),
 +      );
 +      // A committed reservation whose reply was lost cannot authorize a second start.
 +      yield* sql`INSERT INTO sobol_tool_reservations (work_order_id,generation,invocation_id,action_digest)
@@ -470,10 +522,10 @@ index 00000000..bcf31865
 +);
 diff --git a/apps/server/src/sobol/intent.ts b/apps/server/src/sobol/intent.ts
 new file mode 100644
-index 00000000..4e0520d4
+index 00000000..f4c7ea1d
 --- /dev/null
 +++ b/apps/server/src/sobol/intent.ts
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,138 @@
 +import { createHash, timingSafeEqual } from "node:crypto";
 +import { constants, openSync, fstatSync, readFileSync, closeSync } from "node:fs";
 +
@@ -528,7 +580,12 @@ index 00000000..4e0520d4
 +    raw.fixtureUrl,
 +    /^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}\/v1\/chat\/completions$/,
 +  );
++  const browserUrl =
++    raw.browserUrl === undefined
++      ? undefined
++      : textField(raw.browserUrl, /^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}\/$/);
 +  new URL(fixtureUrl); // Reject invalid TCP ports.
++  if (browserUrl !== undefined) new URL(browserUrl);
 +  const intent = {
 +    commandId: textField(raw.commandId, id),
 +    workOrderId: textField(raw.workOrderId, /^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/),
@@ -540,6 +597,7 @@ index 00000000..4e0520d4
 +    criteriaDigest: textField(raw.criteriaDigest, hash),
 +    artifactDigest: textField(raw.artifactDigest, hash),
 +    fixtureUrl,
++    ...(browserUrl === undefined ? {} : { browserUrl }),
 +    maxModelAttempts: integer(raw.maxModelAttempts, 1000),
 +    allowedCommands: [...new Set(allowedCommands)].sort(),
 +  };
@@ -578,19 +636,33 @@ index 00000000..4e0520d4
 +  );
 +}
 +
-+export function validateShell(body: Record<string, unknown>, allowedCommands: readonly string[]) {
++export function validateTool(
++  body: Record<string, unknown>,
++  allowedCommands: readonly string[],
++  browserUrl: string | null,
++) {
 +  const input = body.input;
++  if (!isRecord(input) || Object.keys(input).length !== 1) throw new Error("permission_denied");
++  let value: string;
 +  if (
-+    body.tool !== "shell" ||
-+    !isRecord(input) ||
-+    Object.keys(input).length !== 1 ||
-+    !Object.hasOwn(input, "command") ||
-+    typeof input.command !== "string" ||
-+    !allowedCommands.includes(input.command)
-+  )
++    body.tool === "shell" &&
++    Object.hasOwn(input, "command") &&
++    typeof input.command === "string" &&
++    allowedCommands.includes(input.command)
++  ) {
++    value = input.command;
++  } else if (
++    body.tool === "browser_screenshot" &&
++    Object.hasOwn(input, "url") &&
++    browserUrl !== null &&
++    input.url === browserUrl
++  ) {
++    value = browserUrl;
++  } else {
 +    throw new Error("permission_denied");
++  }
 +  const invocationId = textField(body.invocationId, id);
-+  return { invocationId, actionDigest: digest(JSON.stringify([body.tool, input.command])) };
++  return { invocationId, actionDigest: digest(JSON.stringify([body.tool, value])) };
 +}
 diff --git a/packages/provider-opencode/src/server/OpenCodeRuntime.ts b/packages/provider-opencode/src/server/OpenCodeRuntime.ts
 index 1a2291b5..bf0b3027 100644

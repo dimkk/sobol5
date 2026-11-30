@@ -1,24 +1,27 @@
 {
   "scope": "T3 A1 admission module only",
   "t3SourceCommit": "c16ad0ce179d46c0ae335e6547e81d1cc3522fda",
-  "patchSha256": "e15ab1c3ce9d986984a9a1c2d08c19ae3df39b4f5a1cc1ace0e723ce75e18ee1",
+  "patchSha256": "8e24d491f0b24b44034cf742f025db2dd4a719f613237ed53be05787ba169eae",
   "executor": {
     "node": "24.22.3",
     "effect": "4.1.6",
     "effectPatchSha256": "c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1",
-    "sqlite": "T3 nodeSqliteClient and Node built-in node:sqlite"
+    "sqlite": "T3 nodeSqliteClient and Node built-in node:sqlite",
+    "httpDriver": "@effect/platform-node@4.1.6 with T3 locked platform-node-shared patch"
   },
   "checks": [
     {
       "command": "node --test apps/server/src/sobol/admission.test.ts",
       "result": "PASS",
-      "tests": 3,
+      "tests": 4,
       "coverage": [
         "stored command replay and changed binding conflict",
         "wrong bearer, stale run, stale generation, alias and changed final inputs",
         "no reservation on denial; lost ACK and new ID cannot repeat the same action",
         "owner-only regular intent file; reject shared permission bits and symlink",
-        "reopen file database and reconcile spent reservation"
+        "reopen file database and reconcile spent reservation",
+        "T3 Effect Node HTTP listener and actual JSON request/response on loopback",
+        "separate one-shot shell and browser grants; reject wrong observation target and browser Origin"
       ]
     },
     {

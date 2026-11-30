@@ -10,6 +10,7 @@ Apply the T3 patches in filename order to the pinned upstream checkout. The patc
 | `credentialDigest` | Lowercase SHA-256 hex of the 64-lowercase-hex scoped bearer, hashed as UTF-8 |
 | `criteriaDigest`, `artifactDigest` | SHA-256 hex of frozen criteria and initial artifact |
 | `fixtureUrl`, `maxModelAttempts` | Loopback HTTP chat completions fixture with an explicit port and a 1–1000 attempt limit |
+| `browserUrl` | Optional exact worker loopback target such as `http://127.0.0.1:4180/` for one `browser_screenshot` |
 | `allowedCommands` | Array of up to 32 literal native shell command strings; an empty array closes shell admission |
 
 The native run-start transaction stores its receipt, the final provider session binding and the worker scope before the provider turn executes. Admission checks the active native thread, run, attempt, generation, exact invocation and worker bearer at the existing T3 listener. Loss of a tool reply leaves the reservation spent. The first profile admits a literal shell action at most once per work order and generation; it cannot infer whether an interrupted action finished. It supports one run/attempt per order. New work, continuation or handoff requires a separate qualified binding protocol.
