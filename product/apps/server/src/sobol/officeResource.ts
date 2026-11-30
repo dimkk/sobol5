@@ -1,6 +1,6 @@
 import type * as SqlClient from "effect/sql/SqlClient";
-import type {ResourceDescriptor,SobolOutput} from "@t3tools/contracts/sobol-office";
-import {authorize,identify,contains,keyOf,fail,rows,type OfficeCaller} from "./officeAuthority.ts";
+import {parseSobolResourcePayload,type ResourceDescriptor,type SobolOutput} from "@t3tools/contracts/sobol-office";
+import {authorize,identify,contains,keyOf,fail,hash,rows,type OfficeCaller} from "./officeAuthority.ts";
 import {graphAtCut} from "./officeBranches.ts";
 import {resolveArtifactResource} from "./officeAcceptance.ts";
 import {publishNative} from "./officeNativeHistory.ts";
@@ -47,3 +47,32 @@ function* readSubject(caller:OfficeCaller,descriptor:ResourceDescriptor) {
 
 export const readOfficeSubject=(sql:SqlClient.SqlClient,caller:OfficeCaller,descriptor:ResourceDescriptor) =>
   sql.withTransaction(execute(sql,readSubject(caller,descriptor)));
+
+// Used by the native subscription post before acknowledgment and immediately
+// before each addressed notification. No other binding sees the URI.
+export function resourceVersion(sql:SqlClient.SqlClient,caller:OfficeCaller,descriptor:ResourceDescriptor) {
+  return sql.withTransaction(execute(sql,(function*(){
+    const {scope,readPoint,kind,subjectId}=descriptor;
+    const actor=yield* identify(caller);
+    const args={scope,readPoint};
+    let snapshot:unknown;
+    switch(kind) {
+      case "state": snapshot=yield* officeProgram(caller,"organization.get",{...args,args:{}});break;
+      case "attention": snapshot=yield* officeProgram(caller,"attention.list",{...args,args:{}});break;
+      case "entity": snapshot=yield* officeProgram(caller,"entity.get",{...args,args:{entityId:subjectId}});break;
+      case "operation": snapshot=yield* officeProgram(caller,"operation.get",{...args,args:{operationId:subjectId}});break;
+      case "acceptance": snapshot=yield* officeProgram(caller,"acceptance.get",{...args,args:{acceptanceId:subjectId}});break;
+      default: snapshot=yield* readSubject(caller,descriptor);
+    }
+    const validated=parseSobolResourcePayload({descriptor,kind,snapshot}).snapshot;
+    const [row]=yield* rows(`SELECT a.id,a.policy,b.generation FROM sobol_control_authority a
+      JOIN sobol_control_branches b ON b.branch=? AND b.org=? WHERE a.singleton=1`,scope.branchId,scope.organizationId);
+    if(!row)fail("FORBIDDEN","Resource is unavailable.");
+    return {
+      stamp:hash([row.id,actor.principal,actor.epoch,row.policy,row.generation]),
+      // Pagination cursors and publication clock positions change even when
+      // no fact visible through this particular descriptor has changed.
+      version:hash([validated.data,"page" in validated?validated.page.hasMore:null]),
+    };
+  })()));
+}

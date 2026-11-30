@@ -1,4 +1,4 @@
-import { encodeSobolResource, type Scope } from "@t3tools/contracts/sobol-office";
+import { encodeSobolResource, parseSobolWire, type Scope } from "@t3tools/contracts/sobol-office";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -2761,7 +2761,52 @@ it.effect("a privately provisioned MCP client reads the Office cut and loses acc
       body:HttpBody.text('{"jsonrpc":"2.0","id":8,"method":"resources/read","params":{"uri":"ignored","uri":'+JSON.stringify(uri)+'}}',"application/json"),
     });
     expect(duplicate.status).toBe(400);
+    const {address}=yield* HttpServer.HttpServer;
+    if(!NetAddress.isInetAddress(address)) throw new Error("Expected a TCP endpoint");
+    const listener=yield* Effect.tryPromise(()=>fetch(`http://127.0.0.1:${address.port}/mcp`,{
+      method:"POST",headers:{...headers,"content-type":"application/json","mcp-method":"subscriptions/listen","mcp-protocol-version":"2026-07-28"},
+      body:JSON.stringify({jsonrpc:"2.0",id:11,method:"subscriptions/listen",params:{
+        _meta:{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},
+          "io.modelcontextprotocol/clientInfo":clientInfo},notifications:{resourceSubscriptions:[uri]}}}),
+      signal:AbortSignal.timeout(6000),
+    }));
+    expect(listener.status).toBe(200);
+    expect(listener.headers.get("content-type")).toContain("text/event-stream");
+    const reader=listener.body!.pipeThrough(new TextDecoderStream()).getReader();
+    let incoming="";
+    const message=()=>Effect.tryPromise(async()=>{
+      for(;;) {
+        const end=incoming.indexOf("\n");
+        if(end!==-1) {
+          const line=incoming.slice(0,end).trimEnd();incoming=incoming.slice(end+1);
+          if(line.startsWith("data:") && line.slice(5).trim())return JSON.parse(line.slice(5));
+          continue;
+        }
+        const part=await reader.read();
+        if(part.done)throw new Error("Incomplete native subscription");
+        incoming+=part.value;
+      }
+    });
+    const ack=yield* message();
+    expect(ack.method).toBe("notifications/subscriptions/acknowledged");
+    parseSobolWire("ModernSubscriptionsAcknowledged",ack.params);
+    expect(ack.params.notifications.resourceSubscriptions).toEqual([uri]);
+    const edit=(yield* dispatchOfficeRpc(sql,owner.sessionId,"mutation",{operation:"workOrder.create",input:{
+      requestId:randomUUID(),scope,expected:{policyRevision:grant.policyRevision,branchRevision:created.branchRevision,activationGeneration:0},
+      args:{title:"A new scoped order",description:"Change the subscribed organization",priority:"normal",assigneeId:null,
+        parentWorkOrderId:null,criteria:{kind:"draft",draft:{items:[{id:"change",description:"Observe the commit",
+        verification:"independent_check",required:true}]}}}}})) as {status:string};
+    expect(edit.status).toBe("succeeded");
+    const changed=yield* message();
+    expect(changed.method).toBe("notifications/resources/updated");
+    parseSobolWire("ModernResourceUpdatedNotification",changed.params);
+    expect(changed.params.uri).toBe(uri);
+    expect(changed.params._meta).toMatchObject({"io.modelcontextprotocol/subscriptionId":11});
     yield* provision("control.revoke", grant.policyRevision);
+    const complete=yield* message();
+    expect(complete.id).toBe(11);
+    parseSobolWire("ModernSubscriptionsComplete",complete.result);
+    yield* Effect.promise(()=>reader.cancel());
     const denied = (yield* read(false)).packet;
     expect(denied.error || denied.result?.isError).toBeTruthy();
     expect(JSON.stringify(denied)).not.toContain("Transport test");

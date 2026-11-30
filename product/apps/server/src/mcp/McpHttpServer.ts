@@ -16,9 +16,11 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as SqlClient from "effect/sql/SqlClient";
+import {OfficeSubscriptionAccess,officeProtocol} from "../sobol/officeSubscription.ts";
+import {resourceVersion} from "../sobol/officeResource.ts";
 import { resolveOfficeSession } from "@t3tools/shared/sobolLaunchGrant";
 import { parseSobolJson, sobolOperation, sobolOperations, sobolResources, sobolTools, SobolContractError } from "@t3tools/contracts/sobol-office";
-import { invokeSobolTool, readSobolResource } from "../sobol/officeMcp.ts";
+import { currentCaller, invokeSobolTool, readSobolResource } from "../sobol/officeMcp.ts";
 import * as Stream from "effect/Stream";
 import type * as Types from "effect/Types";
 import { AiError, McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
@@ -201,7 +203,7 @@ const normalizeMcpHttpResponse = (
 };
 
 // The first protocol is the fallback for clients that offer an unknown version.
-const mcpProtocols = [McpProtocol.v2025_06_18, McpProtocol.v2026_07_28] as const;
+const mcpProtocols = [McpProtocol.v2025_06_18, officeProtocol] as const;
 
 /**
  * Effect answers 400 to a notification a sessionless protocol does not define, because it requires
@@ -258,7 +260,7 @@ const checkSobolEnvelope = Effect.fnUntraced(function* (request: HttpServerReque
   }
   // Other native T3 resources may support notifications. A Sobol URI may
   // advertise subscriptions only once that protocol can recheck its grant.
-  if (subscription) return HttpServerResponse.jsonUnsafe({jsonrpc:"2.0",id,error:{
+  if (subscription && packet.method!=="subscriptions/listen") return HttpServerResponse.jsonUnsafe({jsonrpc:"2.0",id,error:{
     code:-32601,message:"UNSUPPORTED_CAPABILITY"}});
 });
 
@@ -354,6 +356,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
   const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
   const sessions = yield* Effect.serviceOption(SessionStore.SessionStore);
+  const officeSql=yield* Effect.serviceOption(SqlClient.SqlClient);
   // Auth runs once per request, so a response that streams on ends when the outside client's
   // session is revoked or expires. `events/stream` ends itself first with
   // `notifications/events/terminated`, which cutting the body here would lose.
@@ -467,7 +470,19 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     if (invalidSobol) return invalidSobol;
     if (yield* isUndefinedNotification(request)) return HttpServerResponse.empty({ status: 202 });
     const linkExpiresAt = admitted.client?.linkExpiresAt;
-    return yield* httpEffect.pipe(
+    const guarded=Option.isSome(officeSql) && request.headers["mcp-method"]==="subscriptions/listen"
+      ? Effect.provideService(httpEffect,OfficeSubscriptionAccess,{
+          key:admitted.requestNamespace,
+          read:(descriptor)=>Effect.gen(function*(){
+            const fresh=yield* authenticateRequest(request);
+            if(HttpServerResponse.isHttpServerResponse(fresh) || fresh.requestNamespace!==admitted.requestNamespace)
+              return yield* Effect.fail("BINDING_STALE");
+            const caller=yield* currentCaller(false).pipe(Effect.provideService(McpInvocationContext.McpInvocationContext,fresh));
+            return yield* resourceVersion(officeSql.value,caller,descriptor);
+          }),
+        })
+      : httpEffect;
+    return yield* guarded.pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, admitted),
       Effect.map(normalizeMcpHttpResponse),
       Effect.map((response) => endWithSession(response, request, admitted.client)),
