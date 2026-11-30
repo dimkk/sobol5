@@ -1,3 +1,4 @@
+import {uuidV4Unsafe} from "effect/crypto/SecureRandom";
 import { useMemo, useRef, useState } from "react";
 import {
   parseSobolInput,
@@ -93,7 +94,7 @@ export function Action({
         ...(scope && { scope }),
         args: { ...(value as Record<string, Value>), ...locked },
         expected,
-        requestId: crypto.randomUUID(),
+        requestId: uuidV4Unsafe(),
       });
       if (!("requestId" in parsed)) throw Error("Требуется операция записи");
       setPending(parsed);

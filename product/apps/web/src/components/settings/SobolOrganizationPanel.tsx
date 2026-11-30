@@ -1,3 +1,4 @@
+import {uuidV4Unsafe} from "effect/crypto/SecureRandom";
 import {
   cloneElement,
   type ReactElement,
@@ -258,7 +259,7 @@ export function SobolOrganizationPanel({ send }: { send: Operation }) {
         : ({ op, branch, ...selected, expected: expected! } as const);
     const body = JSON.stringify(base);
     if (pending.current?.body !== body)
-      pending.current = { body, request: crypto.randomUUID() };
+      pending.current = { body, request: uuidV4Unsafe() };
     try {
       const reply = await send({ ...base, request: pending.current.request });
       pending.current = null;
