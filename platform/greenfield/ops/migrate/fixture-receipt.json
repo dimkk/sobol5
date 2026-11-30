@@ -6,7 +6,7 @@
     "git": "2.56.1"
   },
   "command": "PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -v -s platform/greenfield/ops/migrate/tests",
-  "tests_passed": 6,
+  "tests_passed": 7,
   "tests_skipped": 0,
   "checks": [
     "native ref count vs inventory including packed and custom refs",
@@ -17,11 +17,12 @@
     "external worktree, alternates, includes and clean filters",
     "entry, metadata size and time limits",
     "private stable names and changing revision tokens",
-    "SHA-256 objects and reftable refs"
+    "SHA-256 objects and reftable refs",
+    "CLI exit codes, JSON output and inherited key descriptor"
   ],
   "sha256": {
     "discover_git.py": "887b0567312a091b58d2d4a8a5e24e39cfeef39aa13dd2bcd3b469f8ef1073f6",
-    "tests/test_discover_git.py": "506c520d3d7f0b9338b59f037be887266327330e90856c929ee722b131e63475"
+    "tests/test_discover_git.py": "bdbfed2fe7581f6802c07ae787319e1726d6bad56e48e845c92a77602425c68f"
   },
   "runtime_sources_scanned": 0,
   "target_imports": 0
