@@ -9,7 +9,7 @@ import urllib.request
 
 from advisor_scenario import native_office_actor
 from branch_barrier import overlap_and_pause
-from execution_scenario import seed_topology
+from execution_scenario import approve_bounded_command, output_artifact, producer_script, seed_topology
 from experiment_results import build_result, compare_and_transfer, grade_result
 from handoff_host import branch_expected,canonical
 from native_mcp import NoRedirect
@@ -69,6 +69,12 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
            "authorizationRef":{"id":"seed-8017","digest":"sha256:"+hashlib.sha256(b"authorized 8017").hexdigest()}})
     wallet=write("budget.allocate",scope,{"sourceScope":scope,"targetScope":study,"sourceBudgetId":original["budgetId"],
            "sourceBudgetRevision":original["budgetRevision"],"targetExpected":branch_expected(read,study),"amount":amount(20000)})
+    product_scope={**scope,"rootId":ids["product"]}
+    product_work=draft(product_scope,"Advance the neighboring product module",ids["builder"],"Retain the obligation while research is replayed.")
+    keeper_order=draft(product_scope,"Coordinate the independent product change",ids["keeper_product"],"Submit the authorized factual update.")
+    keeper_self={**scope,"rootId":keeper_order,"extent":"self"}
+    write("scope.pause",keeper_self,{"reason":"Start the product guardian only after the research checkpoint"})
+    write("scope.pause",{**scope,"rootId":product_work,"extent":"self"},{"reason":"Keep the factual neighboring work pending"})
     def begin():
         return write("scope.resume",scope,{"reason":"Start the sole registered canonical advisor under the original research authorization"})
     with native_office_actor(args,origin,secret,database,witness,scope,"advisor",
@@ -93,6 +99,20 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
                               "continuation":"portable","closureRequired":True})
         ref={k:checkpoint["resultRef"][k] for k in ("id","digest")}
         source_data=read("organization.get",study,point,{"includeInactive":True})["data"]["entities"]
+        before_neighbor=read("entity.get",product_scope,point,{"entityId":product_work})["data"]
+        def begin_keeper():
+            return write("scope.resume",keeper_self,{"reason":"Commit one factual change through the product guardian"})
+        with native_office_actor(args,origin,secret,database,witness,product_scope,"coordinator",
+                assignment={"scope":product_scope,"workOrderId":keeper_order,"start":begin_keeper}) as keeper:
+            keeper.grant(product_scope,[by_op["workOrder.update"]["neededPermission"]])
+            new_title="Product obligation advanced after the frozen research cut"
+            updated=keeper.call("workOrder.update",envelope(product_scope,{"workOrderId":product_work,"title":new_title}))
+            if updated["status"]!="succeeded" or updated["commitSeq"]<=point["commitSeq"]:
+                raise AssertionError("the product guardian did not advance the neighboring live module")
+        if (read("entity.get",product_scope,point,{"entityId":product_work})["data"]!=before_neighbor or
+                read("entity.get",product_scope,arguments={"entityId":product_work})["data"]["entity"]["title"]!=new_title):
+            raise AssertionError("the neighboring module did not diverge from its immutable historical projection")
+        args.verified.append({"phase":"neighbor-advanced-after-research-cut","keeper":keeper.settlement,"receipt":updated})
         history={"scope":study,"studyMember":ids["researcher_a"],"at":point["commitSeq"],"expectedNodes":source_data}
         before_replay=len(witness.request_digests)
         with owner_browser(args,origin,secret,historical=history) as view:
@@ -112,17 +132,32 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
         if event_cut["readPoint"]["commitSeq"]!=point["commitSeq"]:
             raise AssertionError("advisor historical read escaped the fixed research cut")
         intent=envelope(study,{"checkpointRef":ref,"name":"experiment/model-b","initialState":"paused","continuation":"portable"})
+        source_before=read("organization.get",study,arguments={"includeInactive":True})["data"]
         actor.call("branch.fork",intent,discard_result=True)
         known=actor.call("operation.get",query(study,arguments={"requestId":intent["requestId"]}))["data"]["receipt"]
         recovered=actor.call("branch.fork",intent)
         if known!=recovered or recovered["status"]!="succeeded":
             raise AssertionError("the advisor could not recover the same committed branch receipt")
         child=recovered["resultRef"]["scope"]
-        inherited=read("organization.get",child)["data"]["entities"]
+        branches=read("branches.list",study)["data"]["items"]
+        if (sum(b["name"]=="experiment/model-b" for b in branches)!=1 or
+                read("organization.get",study,arguments={"includeInactive":True})["data"]!=source_before):
+            raise AssertionError("retry created another branch or mutated the source")
+        if read("resources.get",child)["data"]["groups"]:
+            raise AssertionError("the newly forked research scope inherited active funds")
+        from office_mcp_scenario import assert_denied
+        assert_denied(mcp,by_op["organization.get"]["mcpName"],query(child),"FORBIDDEN")
+        inherited=read("organization.get",child,arguments={"includeInactive":True})["data"]["entities"]
         target_by_origin={row["originId"]:row for row in inherited}
         if set(target_by_origin)!={row["originId"] for row in source_data}:
             raise AssertionError("child lost scoped portable identities")
-        alternate=target_by_origin[source_by_id[primary]["originId"]]["id"]
+        remap={row["id"]:target_by_origin[row["originId"]]["id"] for row in source_data}
+        if not set(remap).isdisjoint(remap.values()):
+            raise AssertionError("a fork retained a source instance ID")
+        for row in source_data:
+            if row["parentId"] in remap and target_by_origin[row["originId"]]["parentId"]!=remap[row["parentId"]]:
+                raise AssertionError("a forked member retains an incorrect internal parent")
+        alternate=remap[primary]
         strategy=target_by_origin[strategy_origin]
         rights=sorted({by_op[k]["neededPermission"] for k in ("branch.configure","scope.resume","budget.allocate","compare","organization.get","operation.get","branches.list","resources.get")}|{"sobol:model:select:"+selections[1]})
         actor.grant(child,rights)
@@ -141,20 +176,21 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
         args.verified.append({"phase":"native-advisor-configures-portable-fork","sourceCut":point,"child":child,
               "checkpoint":ref,"plan":authored["operationId"],"workspaceTree":staged["tree"],"calls":list(actor.calls),
               "childOpening":allocated["resultRef"],"sourceWalletXTS":20000})
-        # Finance both slices prior to pausing the running experiment. No new
-        # authority, budget or amount is introduced for its later continuation.
-        follow=draft(child,"Complete the interrupted research",None,"Complete the remaining funded research in a fresh native session.")
-        hold={**child,"rootId":follow,"extent":"self"}
-        write("scope.pause",hold,{"reason":"Leave this existing funded obligation pending during the first experiment round"})
-        child_good=owner_command(origin,owner,http,{"op":"control.stageInput","scope":child,"workOrderId":follow,
-              "requestId":request_id(),"expected":branch_expected(read,child),"reviewInputPath":"app.mjs",
-              "files":[{"path":"app.mjs","executable":False,"contentBase64":base64.b64encode(source_bytes).decode()}]})
-        write("plan.set",child,{"workOrderId":follow,"basedOnPlanVersion":None,"steps":steps})
         target_fund=allocated["resultRef"]["id"]
-        for offset,(ordering,units) in enumerate(((alternate,5000),(follow,5000))):
-            write("budget.allocate",child,{"sourceScope":child,"targetScope":{**child,"rootId":ordering},
-                   "sourceBudgetId":target_fund,"sourceBudgetRevision":1+offset,
-                   "targetExpected":branch_expected(read,child),"amount":amount(units)})
+        write("budget.allocate",child,{"sourceScope":child,"targetScope":{**child,"rootId":alternate},
+            "sourceBudgetId":target_fund,"sourceBudgetRevision":1,
+            "targetExpected":branch_expected(read,child),"amount":amount(5000)})
+        follow=None
+        def prepare_obligation_and_pause():
+            nonlocal follow
+            # Both HTTP requests are in flight. The new obligation is funded
+            # from the original allocation before the owner acknowledges pause.
+            follow=draft(child,"Complete the interrupted research",None,"Publish the remaining pre-funded research in a fresh session.")
+            write("plan.set",child,{"workOrderId":follow,"basedOnPlanVersion":None,"steps":steps})
+            write("budget.allocate",child,{"sourceScope":child,"targetScope":{**child,"rootId":follow},
+                "sourceBudgetId":target_fund,"sourceBudgetRevision":2,
+                "targetExpected":branch_expected(read,child),"amount":amount(5000)})
+            return write("scope.pause",child,{"reason":"Pause the experiment while both physical requests are present"})
         # Observe on independently authenticated Office and external MCP channels.
         child_policy=read("capabilities.get",child)["data"]["policyRevision"]
         change_grant(origin,owner,http,session_id,child,child_policy,"control.grant",observer_rights)
@@ -167,22 +203,32 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
             external=mcp.call(by_op["branches.list"]["mcpName"],query(child))
             second=next(b for b in external["data"]["items"] if b["id"]==child["branchId"])
             return selected["executionState"]==second["executionState"]=="paused" and external["readPoint"]["commitSeq"]>=out["commitSeq"]
+        source_plan=read("plan.get",study,arguments={"workOrderId":primary})["data"]
+        handler,build_calls=producer_script(source_plan)
+        main_approvals=[]
+        def approve_main(row):
+            if build_calls and not main_approvals:
+                approve_bounded_command(args,origin,secret,row,"mkdir -p results && cp app.mjs results/app.mjs",main_approvals)
         race=overlap_and_pause(witness,database,primary,alternate,
               lambda:domain("Command","scope.resume",source_start),lambda:actor.call("scope.resume",alternate_start),
-              lambda:write("scope.pause",child,{"reason":"Pause the experiment while both physical requests are present"}),paused)
+              prepare_obligation_and_pause,paused,handler,approve_main)
         args.verified.append(race)
-        reopened=write("scope.resume",child,{"reason":"Reopen only the root fence over retained pre-funded experiment work"})
+        if len(build_calls)!=2 or "outcomeSha256" not in build_calls[-1] or not follow:
+            raise AssertionError("main build or the funded child obligation was not observed across the pause")
+        main_job=race["sourceSettlement"]
+        main_artifact=output_artifact(args,database,primary,study,main_job["thread"],read,source_bytes,repair=True,marker="branch-a")
+        # Preserve the observed old order and its late response. Only the new,
+        # independently funded obligation may enter the worker after reopening.
+        write("scope.pause",{**child,"rootId":alternate,"extent":"self"},{"reason":"Fence the old interrupted native attempt"})
+        child_good=owner_command(origin,owner,http,{"op":"control.stageInput","scope":child,"workOrderId":follow,
+            "requestId":request_id(),"expected":branch_expected(read,child),"reviewInputPath":"app.mjs",
+            "files":[{"path":"app.mjs","executable":False,"contentBase64":base64.b64encode(source_bytes).decode()}]})
         child_plan=read("plan.get",child,arguments={"workOrderId":follow})["data"]
         next_job,child_artifact=build_result(args,origin,secret,database,witness,child,follow,child_plan,
-            lambda:write("scope.resume",hold,{"reason":"Complete the pre-funded pending research with its remaining amount"}),
+            lambda:write("scope.resume",child,{"reason":"Complete the pre-funded pending research with its remaining amount"}),
             read,source_bytes,"b")
         if next_job["thread"] in (race["source"]["thread"],race["child"]["thread"]) or next_job["model"]!=witness.alternate_selection:
             raise AssertionError("continued experiment reused an old session or the wrong model")
-        source_plan=read("plan.get",study,arguments={"workOrderId":primary})["data"]
-        write("scope.pause",source_local,{"reason":"Bind the main producer to its existing researched input"})
-        main_job,main_artifact=build_result(args,origin,secret,database,witness,study,primary,source_plan,
-            lambda:write("scope.resume",source_local,{"reason":"Publish the main branch result with its current allowance"}),
-            read,source_bytes,"a")
         # The review module is outside the forked research subtree. Provision the
         # experiment's own reviewer from the fixture definition under its remapped root.
         definition=next(e for e in fixture["organization"]["nodes"] if e["alias"]=="reviewer_b")
@@ -199,7 +245,7 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
         final_cost=read("resources.get",child)["data"]
         if sum(g["limit"]["money"]["minorUnits"] for g in final_cost["groups"] if g["limit"] and g["limit"]["money"])!=20000:
             raise AssertionError("experiment renewed or lost its original shared allocation")
-        args.verified.append({"phase":"bounded-experiment-resumed","openingReceipt":reopened["operationId"],
+        args.verified.append({"phase":"bounded-experiment-resumed","fundingReceipt":allocated["operationId"],
                               "workOrder":follow,"nativeRun":next_job["run"],"nativeAttempt":next_job["attempt"],
                               "workspaceTree":child_good["tree"],"resources":final_cost})
     return {"phase":"physical-scoped-advisor-experiment","seed":8017,"advisorSettlement":actor.settlement,

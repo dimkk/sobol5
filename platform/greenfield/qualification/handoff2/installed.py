@@ -19,6 +19,28 @@ import urllib.request
 from native_mcp import Mcp
 
 
+def routed_reply(routes, request, ordinal):
+    # Office tool results often contain other active order IDs. Only the original
+    # T3 user capsule identifies the producer of the current physical request.
+    for message in reversed(request.get("messages", [])):
+        if message.get("role") != "user":
+            continue
+        content = message.get("content")
+        texts = [content] if isinstance(content, str) else [
+            part.get("text", "") for part in content or [] if isinstance(part, dict) and part.get("type") == "text"]
+        for text in texts:
+            for marker in re.finditer(r'\{\s*"plan"\s*:', text):
+                try:
+                    envelope, _ = json.JSONDecoder().raw_decode(text[marker.start():])
+                except ValueError:
+                    continue
+                if not {"workOrderId", "workspaceTree", "criteria", "resultDelivery"} <= envelope.keys():
+                    continue
+                route = routes.get(envelope["workOrderId"])
+                return route(request, ordinal) if route else None
+    return None
+
+
 def digest(path):
     with path.open("rb") as source:
         h = hashlib.sha256()
@@ -49,11 +71,7 @@ def launch(kit, generation, exercise_provider, *, route_provider=True, alternate
             from native_inference import deterministic_provider
             routes = {}
             def respond(request, ordinal):
-                actual = json.dumps(request.get("messages", []), ensure_ascii=False)
-                matches = [route for order_id, route in routes.items() if order_id in actual]
-                if len(matches) > 1:
-                    raise ValueError("fixture capsule named multiple actively routed work orders")
-                return matches[0](request, ordinal) if matches else None
+                return routed_reply(routes, request, ordinal)
             fixture_options = {"reply_to_request": respond} if route_provider else {}
             if alternate_model:
                 fixture_options["alternate_model"] = alternate_model
@@ -179,7 +197,9 @@ def run(args):
                 from experiment_scenario import exercise_experiment
                 standard = standard_turn()
                 args.verified.append({"phase":"installed-standard-provider",**standard})
-                observation=exercise_experiment(args,origin,secret,session_id,mcp,database,witness,standard,specs)
+                from rendezvous import use_owner_rpc_channel
+                with use_owner_rpc_channel(args,origin,secret):
+                    observation=exercise_experiment(args,origin,secret,session_id,mcp,database,witness,standard,specs)
                 args.verified.append(observation)
                 if not observation.get("acceptedBranchResults"):
                     raise AssertionError("complete independent branch-result and transfer witnesses are required")

@@ -22,7 +22,7 @@ def native_attempt(database, order, operation):
     return dict(rows[0])
 
 
-def overlap_and_pause(witness, database, main, experiment, launch_main, launch_experiment, pause, read_paused):
+def overlap_and_pause(witness, database, main, experiment, launch_main, launch_experiment, pause, read_paused, main_reply, approve_main):
     """Both launch functions submit native funded canonical commands and return their receipts."""
     if not witness.alternate_selection or witness.selection==witness.alternate_selection:
         raise AssertionError("the stock provider registry needs two distinct permitted model selections")
@@ -32,6 +32,8 @@ def overlap_and_pause(witness, database, main, experiment, launch_main, launch_e
     released=threading.Event()
     def route(order, selection, branch):
         def respond(request, ordinal):
+            if order == main and released.is_set() and order in observations:
+                return main_reply(request, ordinal)
             stamp=time.monotonic_ns()
             with guard:
                 if order in observations:
@@ -45,7 +47,7 @@ def overlap_and_pause(witness, database, main, experiment, launch_main, launch_e
             if not released.wait(30):
                 problems.append("branch pause and provider-release barrier timed out")
             observations[order]["releasedNs"]=time.monotonic_ns()
-            return "FIXTURE_BRANCH_MODEL_ONLY_"+branch
+            return main_reply(request, ordinal) if order == main else "FIXTURE_BRANCH_MODEL_ONLY_"+branch
         return respond
     witness.routes[main]=route(main,witness.selection,"main")
     witness.routes[experiment]=route(experiment,witness.alternate_selection,"experiment")
@@ -81,10 +83,10 @@ def overlap_and_pause(witness, database, main, experiment, launch_main, launch_e
             time.sleep(.05)
         if len(observations)!=2 or any(not (r["enteredNs"]<=cut<=r.get("releasedNs",0)) for r in observations.values()):
             raise AssertionError("the two physical provider intervals do not overlap the acknowledged pause")
-        observed=observe_settlement(database,main,a["operationId"],time.monotonic()+120)
+        observed=observe_settlement(database,main,a["operationId"],time.monotonic()+120,approve_main)
         if observed["thread"]!=source_identity["thread"]:
             raise AssertionError("pausing the experiment interrupted the main branch or admitted another physical request")
-        return {"phase":"two-physical-provider-requests-across-pause","source":source_identity,"child":fork_identity,
+        return {"phase":"two-physical-provider-requests-across-pause","source":source_identity,"sourceSettlement":observed,"child":fork_identity,
                 "nativeSourceActivation":a["operationId"],"nativeExperimentActivation":b["operationId"],
                 "pauseCommitSeq":paused["commitSeq"],"pauseMonotonicNs":cut,
                 "overlapNs":min(r["releasedNs"] for r in observations.values())-max(r["enteredNs"] for r in observations.values()),
