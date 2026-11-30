@@ -1079,6 +1079,38 @@ export function* acceptedBinding(
     fail("stale decision binding");
   return { item, decision, proof, criteria };
 }
+
+// A publication is a new fact in the target. Its only Git payload is the selected
+// result blob. Native links stay qualified to the source, including its verifier.
+export function* publishOfficeArtifact(
+  target: Graph, source: Graph, resultKey: string, decisionKey: string, targetParent: string | null,
+  provenance: {artifactDigest:string; acceptanceDigest:string; criteriaDigest:string; criteriaRevision:number; sourceCommitSeq:number},
+) {
+  const {item,decision,criteria,proof} = yield* acceptedBinding(source,resultKey,decisionKey);
+  if (proof.mode !== "verified" || !item.origin || !decision.origin || !criteria.origin)
+    fail("independent verified result required");
+  const data = item.refs.filter(ref=>ref.kind === "artifact");
+  if (data.length !== 1) fail("ambiguous result content");
+  if (target.branch === source.branch) fail("transfer requires distinct branches");
+  const collision = target.nodes.get(resultKey);
+  if (collision && (collision.origin !== item.origin || canonical(collision.refs)!==canonical(item.refs)))
+    fail("target result conflict");
+  const key = "p." + digest([source.namespace,item.origin,targetParent]).slice(0,38);
+  const body = {format:"sobol.office.publication.v1",sourceBranch:source.branch,sourceNamespace:source.namespace,
+    sourceRevision:source.at,sourceOrigin:item.origin,decisionOrigin:decision.origin,criteriaOrigin:criteria.origin,...provenance};
+  const projected:Entity = {key, kind:"artifact", parent:targetParent, refs:[data[0]!],links:[
+    {rel:"published-from",to:item.key,external:source.namespace},
+    {rel:"source-acceptance",to:decision.key,external:source.namespace},
+    {rel:"source-criteria",to:criteria.key,external:source.namespace},
+  ],state:"published",text:canonical(body)};
+  const current=target.nodes.get(key);
+  if (current) {
+    if (canonical({...projected,origin:current.origin})!==canonical(current)) fail("target result conflict");
+    return {at:target.at,key,id:instanceId(target.namespace,key),digest:digest(current)};
+  }
+  return yield* save(target,parseEntity(projected),false,true);
+}
+
 export function* recordParentAgreement(
   branch: string,
   expected: number,
