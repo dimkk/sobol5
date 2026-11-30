@@ -117,6 +117,8 @@ def qualify(args, origin, bootstrap, session_id, mcp, catalog, specs, crash_and_
         grant = change_grant(origin, owner, http, session_id, scope, 1, "control.grant", permissions)
         branch = next(b for b in read("branches.list", scope)["data"]["items"] if b["id"] == scope["branchId"])
         snapshot = read("organization.get", scope)
+        args.verified.append({"phase": "native-owner-and-external-grant", "createdCommitSeq": created["commitSeq"],
+                              "grantSeq": grant["commitSeq"], "oldAccessDenied": True})
         assert branch["executionState"] == "paused" and branch["policyRevision"] == grant["policyRevision"]
         assert snapshot["readPoint"]["commitSeq"] >= grant["commitSeq"]
         pre = {"policyRevision": branch["policyRevision"], "activationGeneration": branch["activationGeneration"],
@@ -147,11 +149,31 @@ def qualify(args, origin, bootstrap, session_id, mcp, catalog, specs, crash_and_
         latest = read("branches.list", scope)
         assert latest["readPoint"]["commitSeq"] >= paused["commitSeq"]
         assert next(b for b in latest["data"]["items"] if b["id"] == scope["branchId"])["executionState"] == "paused"
+        args.verified.append({"phase": "two-client-live-control-and-history", "workId": order,
+                              "draftCommitSeq": draft["commitSeq"], "fixed": created["commitSeq"],
+                              "pauseCommitSeq": paused["commitSeq"], "errorOnStaleCas": "STALE_REVISION"})
+
+        # Kill the writer only after its receipt became observable in the other transport.
+        # A new MCP connection authenticates using the original scoped native session.
+        crash_and_restart()
+        mcp = Mcp(origin, mcp.token)
+        mcp.initialize()
+        retained = read("operation.get", scope, arguments={"requestId": work["requestId"]})
+        assert retained["data"]["receipt"] == draft, "post-crash native receipt changed"
+        assert mcp.call(name("workOrder.create"), work) == draft, "retry after crash duplicated the order"
+        assert [it["id"] for it in read("workOrders.list", scope)["data"]["items"]] == [order]
+        assert all(it["id"] != order for it in read("organization.get", scope, cut)["data"]["entities"])
+        args.verified.append({"phase": "same-install-sigkill-and-durable-retry", "signal": "SIGKILL",
+                              "retainedReceipt": draft["intentDigest"], "orderCount": 1})
+
+        # Exchange a fresh owner bearer after the physical restart. Native authentication
+        # can rotate the desktop session while the separately issued MCP grant survives.
+        owner = administrative_token(origin, bootstrap, http)
         final_policy = next(b for b in latest["data"]["items"] if b["id"] == scope["branchId"])["policyRevision"]
         revoke = change_grant(origin, owner, http, session_id, scope, final_policy, "control.revoke", permissions)
         assert_denied(mcp, name("organization.get"), {"scope": scope, "args": {}, "readPoint": cut}, "FORBIDDEN")
     return {"scope": "installed-office-mcp-draft-and-history", "elapsedNs": time.monotonic_ns() - started,
             "catalog": sorted(required), "created": created, "grantCommitSeq": grant["commitSeq"],
             "work": {k: draft[k] for k in ("requestId", "operationId", "intentDigest", "commitSeq", "branchRevision")},
-            "historicalCut": observed["fixedCut"], "paused": paused, "revokedAt": revoke["commitSeq"],
+            "historicalCut": observed["fixedCut"], "sigkillReceiptRecovered": True, "paused": paused, "revokedAt": revoke["commitSeq"],
             "forcedWebGlLossReachedTable": initial["forcedWebGlLossReachedTable"]}
