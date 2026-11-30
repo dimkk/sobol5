@@ -145,7 +145,19 @@ def qualify(cli, *, upstream=None):
         assert conversation_links==[last]
         assert len(notes)==result["visibleObservations"] and all(r["issuerSignature"]=="not-exposed-by-format" for r in notes)
         assert m.signed_commit(m.git(repo,"cat-file","commit",third),trust,"different-archive-principal")=="signature-present-unverified"
-        return {**result,"pinnedSourceReaderExercised":bool(adapter),"pinnedNativeMessageCreation":bool(adapter),"sameCommitLinkResolvedWithoutBackdating":True,"rawCommitAndTreeProofsMatched":True,
+        # Exercise the cross-file normalization separately using real, retained source locators.
+        sample=next(r for r in notes if r["path"]=="visible/message.json" and r["commit"]==first)
+        original=m.load(store.git("cat-file","blob",sample["blob"]))
+        def row(view,name):
+            return view,{**sample,"path":name,"blob":store.blob(m.canonical(view))}
+        for cut,conflicts in [
+            ([row({**original,"revision":2},"a.json"),row(original,"z.json")],0),
+            ([row({**original,"result_summary":"Different claim"},"a.json"),row(original,"z.json")],2),
+        ]:
+            projected,issues=m.facts(dataset,cut,store)
+            assert issues["conflicting-history"]==conflicts
+            assert sum(e["state"]=="legacy-conflict" for e in projected.values())==conflicts
+        return {**result,"pinnedSourceReaderExercised":bool(adapter),"pinnedNativeMessageCreation":bool(adapter),"sameCutVersionsAndAmbiguityChecked":True,"sameCommitLinkResolvedWithoutBackdating":True,"rawCommitAndTreeProofsMatched":True,
                 "resumedAndReplayedWithoutDuplicates":True,"foreignSignerDeclined":True}
 
 

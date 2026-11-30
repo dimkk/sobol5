@@ -24,3 +24,28 @@ The regression suite creates native Git repositories, compares HEAD, index, stat
 ```sh
 python3 -B -m unittest discover -s platform/greenfield/ops/migrate/tests -p test_worktree_capture.py -v
 ```
+
+## Rehearse one complete declared mount
+
+Run the following on a stationary ordinary Linux filesystem with reliable inode and ctime metadata. Place the manifest and new output outside the selected worktrees. Use the repository's reviewed public candidate lock. Declare each application configuration reference as a separate ordinary file with a single hard link, outside the selected Git trees, DBs and sidecars. Configure only worktrees whose working and historical Git contents have been approved for this private migration.
+
+```json
+{
+  "format": "sobol.closed-rehearsal-input.v1",
+  "repositories": [{"path": "checkouts/team", "selectedUntracked": ["draft.txt"]}],
+  "databases": ["state/statev2.sqlite"],
+  "configReferences": [{"role": "t3-settings", "path": "config/settings.json"}]
+}
+```
+
+```sh
+python3 -B platform/greenfield/ops/migrate/closed_rehearsal.py \
+  /offline/mount /private/operator-manifest.json \
+  platform/greenfield/candidate.lock.json /private/new-result
+```
+
+The command runs mounted preflight, retains each approved Git worktree and coherent SQLite backup, and restores both into new private directories. Source SQLite files and committed WAL frames are copied into scratch before SQLite opens anything. The quarantined restoration remains read-only. Config values remain on the source. The private receipt binds the manifest, candidate lock, source metadata boundary, configuration-reference metadata, original Git layers, copied main/WAL file hashes, recovered standalone database hash and recovery kit. The public stdout receipt contains aggregate counts and preflight limitations.
+
+Each declared scope is bracketed by a filesystem metadata comparison. The joint scan includes all files under the approved worktrees (including Git refs/index), main databases, WAL/SHM/journal markers, and declared config references. It compares physical identities, sizes, link counts, modes, mtimes and ctimes before retention and after restoration. Concurrent edits including a write followed by a rollback to identical bytes put the scoped rehearsal on hold. Source atime updates are outside the witness. This closed-mount observation cannot fence concurrent live writers or settle external effects, remote state, permissions or financial obligations. Production remains on hold even when the scoped rehearsal passes.
+
+A fresh successful output contains `aggregate.json`, `private-receipt.json`, `worktrees/`, `sqlite-kits/` and `restored/`. On a refused scope or observed source change the command returns exit 2, emits a bounded reason and leaves the destination uncreated. Defaults allow up to 16 declarations per role, 100,000 metadata entries per boundary and 128 MiB of captured data per source. Filesystem metadata and exact private anchors belong only in the operator's private location.

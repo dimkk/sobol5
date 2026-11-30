@@ -17,6 +17,7 @@
   "rawCommitAndTreeProofsMatched": true,
   "resumedAndReplayedWithoutDuplicates": true,
   "sameCommitLinkResolvedWithoutBackdating": true,
+  "sameCutVersionsAndAmbiguityChecked": true,
   "schema": "sobol.e1.broker-message-archive.v1",
   "unresolvedPrincipalBindings": 18,
   "verifiedMessageAuthors": 0,

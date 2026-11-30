@@ -1,6 +1,6 @@
 """Read a first-parent range of private Git snapshots of native sobol.message.v1 views."""
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import datetime
 from itertools import groupby
 import fcntl
@@ -141,7 +141,16 @@ def facts(dataset, observations, store):
                 identity=store.blob(canonical({"source":"sobol.message.v1","identity":quoted}))
                 nodes[parent]={"key":parent,"parent":None,"kind":"message","state":"legacy-archived","links":[],
                                "refs":[{"kind":"message-identity","oid":identity}]}
-        for v,s in cut:
+        # Multiple files may archive earlier and later replies at the same Git cut.
+        # A conflicting same-revision business record is evidence of ambiguity on both files.
+        def version(v):
+            return v["installation_id"],v["project"],v["message_id"],v["revision"]
+        competing=defaultdict(set)
+        for v,_ in cut:
+            stable={k:v[k] for k in [*IMMUTABLE,"status","result_summary","updated_at"]}
+            stable["clientAcknowledged"]=v["receipts"]["client_acknowledged"]
+            competing[version(v)].add(sha(canonical(stable)))
+        for v,s in sorted(cut,key=lambda entry:(version(entry[0]),entry[0]["receipts"]["client_read"],entry[1]["path"])):
             quoted=(v["installation_id"],v["project"],v["message_id"])
             parent=key("identity",*quoted)
             current = key("observation",*quoted,s["commit"],s["path"])
@@ -165,6 +174,8 @@ def facts(dataset, observations, store):
             if thread!=parent:
                 if thread in nodes: links.append({"rel":"observed-conversation","to":thread})
                 else: anomalies.append("unresolved-conversation")
+            if len(competing[version(v)])>1 and "conflicting-history" not in anomalies:
+                anomalies.append("conflicting-history")
             counts.update(anomalies)
             conflicts = "conflicting-history" in anomalies
             if not conflicts: history[parent]=(v,current)

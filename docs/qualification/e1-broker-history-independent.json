@@ -10,24 +10,27 @@
     "historyIssues": {
       "conflicting-history": 1,
       "revision-gap": 1,
-      "unresolved-conversation": 4
+      "unresolved-conversation": 3
     },
-    "nativeMessages": 2,
+    "nativeMessages": 3,
     "pinnedNativeMessageCreation": true,
     "pinnedSourceReaderExercised": true,
     "rawCommitAndTreeProofsMatched": true,
     "resumedAndReplayedWithoutDuplicates": true,
+    "sameCommitLinkResolvedWithoutBackdating": true,
+    "sameCutVersionsAndAmbiguityChecked": true,
     "schema": "sobol.e1.broker-message-archive.v1",
-    "unresolvedPrincipalBindings": 16,
+    "unresolvedPrincipalBindings": 18,
     "verifiedMessageAuthors": 0,
-    "visibleObservations": 8
+    "visibleObservations": 9
   },
-  "adapterSha256": "027ff43d4a3771080e85a1842ae8f79ec7be1c8fe3eca8fee2e684ec73c65c3a",
+  "adapterSha256": "b6083006b47c8c78761ff16ca3b2e8b9d92582c83b9216ed23593857e5d99966",
   "data": "synthetic source rows only",
   "earlierReplyDoesNotSeeFutureRoot": true,
   "format": "sobol.independent-mig06-visible-slots.v1",
   "laterObservationCanResolveNewRoot": true,
   "sameCommitReplySortedBeforeRootResolved": true,
   "sourceReaderSha256": "2b99367efbc0b7dffb929de5a2f797d56055a5a33258e8f3e1c932a812b99b9f",
+  "twoDistinctSameRevisionClaimsBothQuarantined": true,
   "verdict": "pass"
 }

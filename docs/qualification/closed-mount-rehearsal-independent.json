@@ -1,0 +1,33 @@
+{
+  "format": "sobol.independent-closed-mount-rehearsal.v1",
+  "scope": "synthetic Git/SQLite mount",
+  "priorRuntimeGeneration": "9cb2b132881dedda21ca05f1297669d92094123fc95b3baf9ae1a996e1fd183d",
+  "status": "pass",
+  "clean": {
+    "worktrees": 2,
+    "restoredDatabaseCount": 1,
+    "sameRawMainAndWal": true,
+    "nativeDecisionRetained": true,
+    "walRowRetained": true,
+    "modeZeroConfig": true,
+    "exactHeadIndexWorktrees": true,
+    "selectedPerRepo": 1,
+    "excludedPerRepo": 1,
+    "servicesStartedByRehearsal": 0,
+    "activation": false,
+    "productionDecision": "hold",
+    "acknowledgedNativeDecisionSha256": "72bedbc59ccf877516cf94a5d961b9a2b7c93b85782c78176579d98b850c0a8c"
+  },
+  "siblingRefRestoredDuringCapture": {
+    "outcome": "hold",
+    "reason": "source_changed_during_rehearsal",
+    "newOutputExists": false
+  },
+  "duplicatePhysicalRole": {
+    "outcome": "hold",
+    "reason": "unresolved_or_aliased_config_reference",
+    "newOutputExists": false
+  },
+  "reviewerScope": "Current shipped T3 created native state solely for setup; the closed rehearsal itself started zero services. All mounted files were synthetic; production remained held.",
+  "implementationSha256": "67dfede3c6262ceec52ae982e81c509983f4d36b11b4ac26bbacee6e1fe08b8c"
+}
