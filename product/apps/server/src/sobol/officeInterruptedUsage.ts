@@ -2,7 +2,7 @@ import { rows, type Program } from "./officeAuthority.ts";
 import { validAmount } from "./officeBudget.ts";
 import { observeNativeOrder } from "./officeOrderHistory.ts";
 
-function tokenCount(value:unknown):value is number {
+export function tokenCount(value:unknown):value is number {
   return typeof value==="number" && Number.isSafeInteger(value) && value>=0;
 }
 
