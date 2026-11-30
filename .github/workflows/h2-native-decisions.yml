@@ -20,10 +20,12 @@ jobs:
           sparse-checkout: |
             product/apps/server/src/sobol
             product/packages/contracts
+            product/packages/shared
       - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
         with:
           node-version: '26.13.1'
       - run: |
           mkdir -p product/node_modules/@t3tools
           ln -s ../../packages/contracts product/node_modules/@t3tools/contracts
+          ln -s ../../packages/shared product/node_modules/@t3tools/shared
           node --test --test-name-pattern="decisions consume" product/apps/server/src/sobol/officeProgram.test.ts
