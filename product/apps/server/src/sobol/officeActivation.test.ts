@@ -7,6 +7,7 @@ import { officeSchema } from "./officeSchema.ts";
 import { nativeHistorySchema } from "./officeNativeHistory.ts";
 import { officeActivationSchema } from "./officeActivationSchema.ts";
 import { officeBudgetSchema } from "./officeBudgetSchema.ts";
+import { officeRestoreSchema } from "./officeRestoreSchema.ts";
 import { officeHostSchema } from "./officeHostSchema.ts";
 import { openOfficeBudget } from "./officeBudget.ts";
 import { officeProgram } from "./officeProgram.ts";
@@ -21,7 +22,7 @@ const selection={instanceId:"test-instance",model:"local-catalog/lab-model-v42"}
 const catalog=new Map([[nativeSelectionId(selection),selection]]);
 function fixture(){
   const db=new DatabaseSync(":memory:");
-  for(const statement of [...orgSchema,...officeSchema,...nativeHistorySchema,...officeActivationSchema,...officeBudgetSchema,...officeHostSchema])db.exec(statement);
+  for(const statement of [...orgSchema,...officeSchema,...nativeHistorySchema,...officeActivationSchema,...officeBudgetSchema,...officeRestoreSchema,...officeHostSchema])db.exec(statement);
   db.exec(`CREATE TABLE auth_sessions(session_id TEXT,subject TEXT,scopes TEXT,expires_at TEXT,revoked_at TEXT);
     INSERT INTO auth_sessions VALUES ('owner','desktop-bootstrap','["access:write"]','2100-01-01',NULL);
     CREATE TABLE projection_projects(project_id TEXT,workspace_root TEXT,default_model_selection_json TEXT,archived_at TEXT,deleted_at TEXT);

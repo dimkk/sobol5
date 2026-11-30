@@ -1,3 +1,4 @@
+import { observeNativeOrder } from "./officeOrderHistory.ts";
 import { assertOfficeHostCanRun } from "./officeHostAuthority.ts";
 import { historicalOrgGraph, orgAdmissionProgram } from "./orgTime.ts";
 import { assertActivationAuthority, failPendingActivation, recordActivation } from "./officeActivation.ts";
@@ -43,6 +44,7 @@ export function* admitOfficeNativeTurn(turn:SobolTurn):Program<void> {
     WHERE thread=? AND attempt IS NULL RETURNING thread`, turn.runId,turn.attemptId,turn.providerThreadId,turn.t3ProviderSessionId,
     turn.sessionID,turn.mcpCredentialId,turn.threadId);
   if(!bound.length)fail("BINDING_STALE","The native work order was already admitted.");
+  yield* observeNativeOrder(turn.threadId,"running");
   const [pending]=yield* rows("SELECT 1 FROM sobol_control_native_orders WHERE activation=? AND attempt IS NULL LIMIT 1",String(a.id));
   if(!pending)yield* recordActivation(a,"running");
 }
@@ -89,7 +91,7 @@ export function* settleOfficeNativeUsage(thread:string):Program<{operation:strin
     if(a)yield* failPendingActivation(a,"TEMPORARILY_UNAVAILABLE");
     return;
   }
-  const [job]=yield* rows(`SELECT j.order_id,j.attempt,j.thread FROM sobol_control_native_orders j
+  const [job]=yield* rows(`SELECT j.order_id,j.attempt,j.thread,r.status FROM sobol_control_native_orders j
     JOIN orchestration_v2_projection_runs r ON r.run_id=j.run AND r.thread_id=j.thread AND r.status IN ('completed','failed','interrupted','cancelled')
     WHERE j.thread=? AND j.attempt IS NOT NULL AND j.settled=0`,thread);
   if(!job)return;
@@ -97,9 +99,14 @@ export function* settleOfficeNativeUsage(thread:string):Program<{operation:strin
     json_extract(payload_json,'$.tokenUsage.outputTokens') AS output FROM orchestration_v2_projection_provider_turns
     WHERE run_attempt_id=? AND thread_id=? AND status='completed'`,String(job.attempt),thread);
   // Keep the reservation outstanding where the native driver did not yield a full accounting.
-  if(!turns.length || turns.some(t=>typeof t.input!=="number"||typeof t.output!=="number"))return;
+  const state=job.status==="completed"?"completed":job.status==="failed"?"failed":"paused";
+  if(!turns.length || turns.some(t=>typeof t.input!=="number"||typeof t.output!=="number")){
+    yield* observeNativeOrder(thread,state);
+    return;
+  }
   const input=turns.reduce((total,t)=>total+Number(t.input),0), output=turns.reduce((total,t)=>total+Number(t.output),0);
   yield* chargeOfficeAttempt(String(job.order_id),String(job.attempt),"settle",input,output);
+  yield* observeNativeOrder(thread,state,input+output);
   yield* rows("UPDATE sobol_control_native_orders SET settled=1 WHERE thread=? AND settled=0",thread);
   const [next]=yield* rows(`SELECT j.thread FROM sobol_control_native_orders j JOIN sobol_control_activations a ON a.id=j.activation AND a.status=\'ready\' WHERE j.activation=? AND j.settled=0 AND j.attempt IS NULL ORDER BY j.thread LIMIT 1`,String(owned.activation));
   return next ? {operation:String(owned.activation),thread:String(next.thread)} : undefined;

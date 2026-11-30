@@ -17,6 +17,11 @@ export const officeActivationSchema = [
   "CREATE INDEX sobol_native_order_lookup ON sobol_control_native_orders(order_id,activation)",
   `CREATE TABLE sobol_control_activation_receipts(operation TEXT NOT NULL REFERENCES sobol_control_activations(id),
     seq INTEGER NOT NULL PRIMARY KEY, receipt TEXT NOT NULL) STRICT`,
-  ...["sobol_control_activations","sobol_control_native_orders","sobol_control_activation_receipts"].map(name =>
+  `CREATE TABLE sobol_control_native_observations(seq INTEGER PRIMARY KEY REFERENCES sobol_control_commits(seq),
+    thread TEXT NOT NULL REFERENCES sobol_control_native_orders(thread), branch TEXT NOT NULL, subject TEXT NOT NULL,
+    digest TEXT NOT NULL, body TEXT NOT NULL) STRICT`,
+  "CREATE INDEX sobol_native_observation_cut ON sobol_control_native_observations(branch,subject,seq)",
+  "CREATE TRIGGER sobol_native_observation_immutable BEFORE UPDATE ON sobol_control_native_observations BEGIN SELECT RAISE(ABORT,'retained observation'); END",
+  ...["sobol_control_native_observations","sobol_control_activations","sobol_control_native_orders","sobol_control_activation_receipts"].map(name =>
     `CREATE TRIGGER ${name}_keep BEFORE DELETE ON ${name} BEGIN SELECT RAISE(ABORT,'retained activation'); END`),
 ] as const;

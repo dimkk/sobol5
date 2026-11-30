@@ -1,3 +1,4 @@
+import { observeNativeOrder } from "./officeOrderHistory.ts";
 import { assertOfficeHostCanRun } from "./officeHostAuthority.ts";
 import { randomUUID } from "node:crypto";
 import { sobolOperation } from "@t3tools/contracts/sobol-office";
@@ -160,5 +161,6 @@ export function* releasePreparedActivation(id:string,catalog:ModelCatalog):Progr
     fail("PAUSED","A native order remains fenced.");
   yield* rows("UPDATE sobol_control_branches SET generation=generation+1 WHERE branch=?",branch);
   yield* rows("DELETE FROM sobol_control_pending WHERE branch=?",branch);
+  for(const j of batch.jobs)yield* observeNativeOrder(String(j.thread),"ready");
   yield* recordActivation(a,"ready");
 }

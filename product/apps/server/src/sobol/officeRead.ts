@@ -1,3 +1,4 @@
+import { orderObservationsAt, type OrderObservation } from "./officeOrderHistory.ts";
 import {activationReceipt} from "./officeActivation.ts";
 import {editOperations,metadata} from "./officeEdits.ts";
 import { permittedModelIds, requireFreshPausedFork, type ModelCatalog } from "./officeModels.ts";
@@ -42,18 +43,24 @@ function authored(e:Entity){
   if(!e.text?.startsWith('{"officeV1":'))return undefined;
   try{return JSON.parse(e.text).officeV1;}catch{return undefined;}
 }
-function entitySummary(g:Graph,e:Entity,visible:Set<string>){
+function entitySummary(g:Graph,e:Entity,visible:Set<string>,observations:Map<string,OrderObservation>){
+  const own=observations.get(e.key);
+  const active=e.kind==="matryoshka"?[...observations].filter(([key,o])=>visible.has(key) && o.state==="running"
+    && g.nodes.get(key)?.links.some(l=>l.rel==="assigned" && !l.external && l.to===e.key)): [];
+  const observed=own??(active.length===1?active[0]?.[1]:undefined);
   const f=authored(e);
   const paused=[...g.fences.values()].some(s=>s.scope==="self"?s.root===e.key:contains(g,s.root,e.key));
   return {id:instanceId(g.namespace,e.key),originId:e.origin,kind:e.kind,
     parentId:e.parent&&visible.has(e.parent)?instanceId(g.namespace,e.parent):null,role:f?.role??null,
-    title:f?.title??Array.from(e.text||e.key).slice(0,160).join(""),executionState:f?.inactive?"idle":paused?"paused":"unknown",
-    stateEvidenceRef:null,modelId:officeEntityModel(g,e.key)??null,runtimeId:null,nativeSessionId:null,activeWorkOrderId:null};
+    title:f?.title??Array.from(e.text||e.key).slice(0,160).join(""),executionState:paused?"paused":observed?.state??(f?.inactive?"idle":"unknown"),
+    stateEvidenceRef:observed?.evidence??null,modelId:observed?.modelId??officeEntityModel(g,e.key)??null,
+    runtimeId:observed?.thread??null,nativeSessionId:observed?.nativeSession??null,
+    activeWorkOrderId:observed?.state==="running"&&!paused?instanceId(g.namespace,own?e.key:active[0]![0]):null};
 }
-function orderSummary(g:Graph,e:Entity,visible:Set<string>){
+function orderSummary(g:Graph,e:Entity,visible:Set<string>,observations:Map<string,OrderObservation>){
   const f=authored(e);
   if(!f?.criteriaRef) return null;
-  const item=entitySummary(g,e,visible);
+  const item=entitySummary(g,e,visible,observations);
   const assigned=e.links.find(l=>l.rel==="assigned"&&!l.external&&visible.has(l.to));
   const parent=e.parent&&visible.has(e.parent)?g.nodes.get(e.parent):null;
   const criterion=[...g.nodes.values()].find(c=>c.kind==="criteria" && authored(c)?.criteriaRef?.id===f.criteriaRef.id
@@ -87,27 +94,30 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
     .sort((a,b)=>a.key<b.key?-1:a.key>b.key?1:0);
   const visible=new Set(selected.map(e=>e.key));
   const cut=readPoint.mode==="time"&&!cursor?Number(point.seq):seq;
+  const observations=yield* orderObservationsAt(g.branch,cut);
+  const hasNative=[...observations.keys()].some(key=>visible.has(key));
   const pos={branchId:scope.branchId,commitSeq:cut,branchRevision:g.at};
   const [unmapped]=yield* rows("SELECT MAX(seq) AS last FROM sobol_control_commits WHERE branch=? AND operation IN (\'native.observe\',\'legacy.observe\') AND seq<=?",scope.branchId,cut);
   const nativeGap=unmapped?.last!=null;
-  const coverage={stateCoverage:"complete",nativeCoverage:"unavailable",history:{available:true,firstCommitSeq:first,
+  const coverage={stateCoverage:"complete",nativeCoverage:hasNative?"partial":"unavailable",history:{available:true,firstCommitSeq:first,
     lastCommitSeq:head,timeMapping:nativeGap?"partial":"complete",ordinalOnlyThroughCommitSeq:nativeGap?Number(unmapped!.last):null},gaps:[{layer:"runtime",
-    reason:"Runtime metrics are unavailable at this cut.",sinceCommitSeq:null,untilCommitSeq:null},...(nativeGap?[{layer:"timestamps",reason:"Native writes retain revisions but have no original transaction timestamps; the position names a later coherent observation.",sinceCommitSeq:null,untilCommitSeq:Number(unmapped!.last)}]:[])]};
+    reason:"Coverage is limited to retained native order observations and reported usage.",sinceCommitSeq:null,untilCommitSeq:null},...(nativeGap?[{layer:"timestamps",reason:"Native writes retain revisions but have no original transaction timestamps; the position names a later coherent observation.",sinceCommitSeq:null,untilCommitSeq:Number(unmapped!.last)}]:[])]};
   const paginate=<T>(all:T[])=>makePage(all,cursor?.index??0,req.page?.limit??50,ctx,cut);
   const reply=(data:unknown)=>({readPoint:pos,coverage,data});
   if(op==="organization.get"){
-    const entities=selected.filter(e=>args.includeInactive!==false||!authored(e)?.inactive).map(e=>entitySummary(g,e,visible));
+    const entities=selected.filter(e=>args.includeInactive!==false||!authored(e)?.inactive).map(e=>entitySummary(g,e,visible,observations));
     const page=paginate(entities), advisor=branch.advisor?String(branch.advisor):null;
     return {...reply({organizationId:scope.organizationId,advisorId:advisor&&visible.has(advisor)?instanceId(g.namespace,advisor):null,
-      entities:page.items,summary:{active:0,blocked:0,inactive:entities.filter(e=>e.executionState==="paused"||e.executionState==="idle").length,
+      entities:page.items,summary:{active:entities.filter(e=>e.executionState==="running"||e.executionState==="ready").length,blocked:entities.filter(e=>e.executionState==="failed").length,inactive:entities.filter(e=>e.executionState==="paused"||e.executionState==="idle").length,
       unavailable:entities.filter(e=>e.executionState==="unknown").length}}),page:page.page};
   }
   if(op==="entity.get"){
     const e=selected.find(n=>instanceId(g.namespace,n.key)===args.entityId);
     if(!e)fail("NOT_FOUND","Entity is unavailable.");
-    return reply({entity:entitySummary(g,e,visible),workOrder:e.kind==="order"?orderSummary(g,e,visible):null,
-      metrics:{spent:null,reserved:null,tokens:null,elapsedMs:null,coverage:"unavailable",measuredThroughCommitSeq:cut},
-      links:[],checkpointRefs:[]});
+    const observed=observations.get(e.key);
+    return reply({entity:entitySummary(g,e,visible,observations),workOrder:e.kind==="order"?orderSummary(g,e,visible,observations):null,
+      metrics:{spent:null,reserved:null,tokens:observed?.tokens??null,elapsedMs:null,coverage:observed?.tokens!=null?"partial":"unavailable",measuredThroughCommitSeq:observed?.seq??cut},
+      links:observed?[{kind:"t3_session",ref:observed.thread,label:"T3 thread"}]:[],checkpointRefs:[]});
   }
   if(op==="plan.get"){
     const order=selected.find(n=>n.kind==="order"&&instanceId(g.namespace,n.key)===args.workOrderId);
@@ -132,7 +142,7 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
     return {...reply({items:p.items}),page:p.page};
   }
   if(op==="workOrders.list"){
-    const orders=selected.filter(e=>e.kind==="order").map(e=>orderSummary(g,e,visible));
+    const orders=selected.filter(e=>e.kind==="order").map(e=>orderSummary(g,e,visible,observations));
     if(orders.some(o=>o===null))fail("HISTORY_UNAVAILABLE","An order has no retained versioned criteria.");
     const p=paginate(orders.filter(o=>o&&(args.assigneeId===undefined||o.assigneeId===args.assigneeId)
       &&(args.parentWorkOrderId===undefined||o.parentWorkOrderId===args.parentWorkOrderId)
@@ -190,7 +200,7 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
     for(const r of batch){
       if(events.length>=limit || (Number(r.seq)===Number(batch[500]?.seq))) {hasMore=true;break;}
       const native=r.principal==="native-writer";
-      if((root===null||visible.has(String(r.subject))||native) &&
+      if((root===null||visible.has(String(r.subject))||(native&&r.subject===null)) &&
           (args.subjectId===undefined||(r.subject&&args.subjectId===instanceId(g.namespace,String(r.subject)))) &&
           (!Array.isArray(args.types)||args.types.includes(r.event_type)) && (actor.owner||r.principal===actor.principal||native)){
         const receipt=r.receipt?JSON.parse(String(r.receipt)):null,legacy=r.operation==="legacy.observe";
