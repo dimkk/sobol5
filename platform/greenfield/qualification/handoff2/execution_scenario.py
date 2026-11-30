@@ -311,9 +311,13 @@ def delegate_fixture_work(args, origin, bootstrap, database, witness, scope, ids
     owner_command(origin, owner, http, {"op": "delegation.fund", "branch": scope["branchId"],
                   "request": request_id(), "expected": branch_expected(read, scope)["branchRevision"],
                   "order": instance_key(parent), "units": 24, "actions": [*actions,*read_actions]})
-    profile = owner_command(origin, owner, http, {"op": "control.delegationProfile", "branchId": scope["branchId"],
-                  "parentWorkOrderId": parent, "expectedPolicyRevision": branch_expected(read, scope)["policyRevision"],
-                  "requestId": request_id(), "attemptUnits": 12, "actionClasses": {"read": read_actions, "produce": actions}})
+    profile_request = {"op":"control.delegationProfile","branchId":scope["branchId"],"parentWorkOrderId":parent,
+                       "expectedPolicyRevision":branch_expected(read,scope)["policyRevision"],"requestId":request_id(),
+                       "attemptUnits":12,"actionClasses":{"read":read_actions,"produce":actions}}
+    profile = owner_command(origin, owner, http, profile_request)
+    if (profile["parent"] != parent or
+            profile["profileDigest"] != "sha256:"+hashlib.sha256(canonical(profile_request)).hexdigest()):
+        raise AssertionError("The installed writer retained a different delegation profile")
     args_for_child = {"title": "Build the shared tally", "description": draft["args"]["description"],
                       "assigneeId": ids["builder"], "parentWorkOrderId": parent, "criteriaRef": prior["criteriaRef"],
                       "bounds": {"targetScope": {**scope, "rootId": ids["builder"]},
@@ -370,7 +374,7 @@ def delegate_fixture_work(args, origin, bootstrap, database, witness, scope, ids
                "parentMoneyLimit": parent_money, "parentWalletPages": parent_wallet, "childWalletPages": child_wallet,
                "funding": funding, "fundedParentWalletPages":funded_wallet, "delegationRequest":command,
                "delegationRows": {"parent": grants[parent], "child": grants[order]},
-               "delegationProfile": profile, "inputTree": parent_input["tree"]}
+               "delegationProfile":profile, "delegationProfileRequest":profile_request, "inputTree":parent_input["tree"]}
     args.verified.append(receipt)
     return child_scope, receipt
 
