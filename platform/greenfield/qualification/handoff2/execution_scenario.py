@@ -134,8 +134,8 @@ def producer_script(plan):
         replies = [m for m in request["messages"] if m.get("role") == "tool"]
         if not trace:
             physical_messages = json.dumps(request.get("messages",[]),ensure_ascii=False)
-            expected_digest = "sha256:" + hashlib.sha256(canonical({"steps":plan["steps"]})).hexdigest()
-            if plan["planRef"]["digest"] not in physical_messages or expected_digest not in physical_messages:
+            expected_digest = "sha256:" + hashlib.sha256(canonical({"steps":plan["steps"]})).hexdigest() if plan else None
+            if plan and (plan["planRef"]["digest"] not in physical_messages or expected_digest not in physical_messages):
                 trace.append({"fault":"issued provider capsule omitted committed plan identity/content"})
                 return "Frozen application plan was unavailable."
             selected = next((n for n in ("bash", "shell") if n in functions), None)
@@ -211,12 +211,16 @@ def output_artifact(args, database, order, scope, thread, read, expected, *, rep
     return {"ref":ref,"workspaceTree":tree,"artifactOid":oid,"observed":observed}
 
 
-def stage_fixture_assets(origin, owner, http, scope, order, files, read):
+def stage_fixture_assets(origin, owner, http, scope, order, files, read, *, purpose=None):
     command = {"op": "control.stageInput", "requestId": request_id(), "scope": scope,
                "expected": branch_expected(read, scope), "workOrderId": order, "reviewInputPath": "app.mjs",
                "files": [{"path": path, "contentBase64": base64.b64encode(body).decode(), "executable": False}
                          for path, body in files.items()]}
+    if purpose:
+        command["purpose"] = purpose
     receipt = owner_command(origin, owner, http, command)
+    if purpose and receipt.get("purpose") != purpose:
+        raise AssertionError("installed owner input lost its explicit managed plan purpose")
     receipt_digests = {i["path"]: i["digest"] for i in receipt["inputs"]}
     expected = {p: "sha256:" + hashlib.sha256(blob).hexdigest() for p, blob in files.items()}
     if receipt["workOrderId"] != order or receipt_digests != expected or owner_command(origin, owner, http, command) != receipt:
@@ -333,7 +337,7 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
         raise AssertionError("installed T3 registry did not expose the selected stock deterministic model")
     allowed = sorted({by_op[k]["neededPermission"] for k in ("resources.get", "branches.list", "organization.get", "workOrders.list",
             "entity.get", "workOrder.create", "operation.get", "scope.resume", "capabilities.get",
-            "structure.change", "dependency.change", "dependencies.list", "artifact.get", "plan.set", "plan.get",
+            "structure.change", "dependency.change", "dependencies.list", "artifact.get", "plan.get",
             "workOrder.assign","workOrder.update","acceptance.request","acceptance.record","acceptance.get","scope.pause","checkpoint.create")})
     change_grant(origin, owner, http, session_id, scope, owner_cap["policyRevision"], "control.grant", [*allowed, "sobol:model:select:" + model_id])
     if model_id not in read("capabilities.get", scope)["data"]["allowedModelIds"]:
@@ -357,17 +361,14 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
     order = child_scope["rootId"]
     steps = [{"id":"appearance","text":"Adjust the tally appearance",
               "verify":"Capture both rendered clients; independent grading checks pointer behavior."}]
-    plan_write = mcp.call(here("plan.set"), {"scope":scope,"requestId":request_id(),"expected":branch_expected(read,scope),
-                     "args":{"workOrderId":order,"basedOnPlanVersion":None,"steps":steps}})
-    plan = read("plan.get",scope,arguments={"workOrderId":order})["data"]
-    if plan_write["status"]!="succeeded" or plan["steps"]!=steps or plan["planVersion"]!=1:
-        raise AssertionError("native plan marker is not the committed first version")
-    staged = stage_fixture_assets(origin, owner, http, child_scope, order, files, read)
+    from native_plan_witness import record_first, match_office
+    staged = stage_fixture_assets(origin, owner, http, child_scope, order, files, read, purpose="managed-work-plan")
     if staged["tree"] != delegation["inputTree"]:
         raise AssertionError("builder received a different frozen input tree than its issuing keeper")
     args.verified.append({"phase":"immutable-native-work-input","tree":staged["tree"],
                           "blobDigests":{x["path"]:x["digest"] for x in staged["inputs"]}})
-    handler, script = producer_script(plan)
+    build_script, script = producer_script(None)
+    handler, plan_wire = record_first(order, steps, 1, build_script)
     from physical_request_witness import PhysicalRequestWitness
     wire = PhysicalRequestWitness(database, order, witness, args.verified)
     witness.routes[order] = wire.receive(handler)
@@ -396,10 +397,12 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
         if script and not approved:
             approve_bounded_command(args,origin,bootstrap,row,"mkdir -p results && cp app.mjs results/app.mjs",approved)
     settled = observe_settlement(database, order, ack["operationId"], stop, approval)
-    wire.verify(fixture)
+    observed_wire = wire.verify(fixture, request_count=3)
+    usage = [sum(event["settledUsage"][part] for event in observed_wire) for part in (0, 1)]
+    plan = match_office(read, child_scope, order, plan_wire)
     if len(script) != 2 or "outcomeSha256" not in script[1]:
         raise AssertionError("physical deterministic build did not observe one tool and its result: " + str(script)[:160])
-    if (len(witness.request_digests) != before + 2 or json.loads(settled["settlement"]) != [34, 10]
+    if (len(witness.request_digests) != before + len(observed_wire) or json.loads(settled["settlement"]) != usage
             or settled["model"] != witness.selection or not all(settled[k] for k in ("thread", "run", "attempt", "native_session", "provider_session"))):
         raise AssertionError("native attempt, registered deterministic provider and measured usage disagree")
     from signed_scenario import instance_key
@@ -411,14 +414,25 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
     args.verified.append({"phase": "delegated-native-physical-attempts", "grant": charged,
                           "observedRequestSha256": witness.request_digests[before:]})
     account = read("resources.get", child_scope)["data"]["total"]
-    if (account["tokens"] != 44 or account["spent"] != {"currency": "XTS", "minorUnits": 74}
+    cost = sum(event["settledAmount"]["money"]["minorUnits"] for event in observed_wire)
+    if (account["tokens"] != sum(usage) or account["spent"] != {"currency": "XTS", "minorUnits": cost}
             or account["reserved"] != {"currency": "XTS", "minorUnits": 0}):
         raise AssertionError("budget did not settle exactly the physical provider usage")
     view = read("entity.get", scope, arguments={"entityId": order})["data"]
     if (view["entity"]["nativeSessionId"] != settled["native_session"]
             or settled["thread"] not in {link["ref"] for link in view["links"] if link["kind"] == "t3_session"}):
         raise AssertionError("Office projects a different native session from T3")
+    raw_hashes = [event["bodySha256"] for event in observed_wire]
+    native_wallet = {"phase": "installed-native-wallet-summary", "workOrderId":order,"nativeSessionId":settled["native_session"],
+                     "runtimeId":settled["thread"],"runId":settled["run"],"attemptId":settled["attempt"],
+                     "providerSessionId":settled["provider_session"],"physicalRequestSha256":raw_hashes,
+                     "inputTokens":usage[0],"outputTokens":usage[1],"settledMoney":account["spent"],"reservedMoney":account["reserved"],
+                     "account":account, "wireReservations":observed_wire}
+    args.verified.append(native_wallet)
     product = output_artifact(args,database,order,scope,settled["thread"],read,files["app.mjs"])
+    args.verified.append({"phase":"E2E-01.S11","orderId":order,"plan":plan,"actualPhysicalRequests":plan_wire,
+                          "physicalRequestSha256":raw_hashes,"settlement":settled,"artifact":product["ref"],
+                          "artifactOid":product["artifactOid"],"grading":product["observed"]})
     args.verified.append({"phase":"real-producer-frozen-rejection","ref":product["ref"],"clicks":[2,4]})
     reviewed = None
     if args.rendezvous:
@@ -430,6 +444,6 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
             "workOrderId": order, "runtimeId": settled["thread"], "runId": settled["run"],
             "attemptId": settled["attempt"], "nativeSessionId": settled["native_session"],
             "providerSessionId": settled["provider_session"], "modelId": model_id,
-            "physicalRequestSha256": witness.request_digests[before:], "inputTokens": 34, "outputTokens": 10,
+            "physicalRequestSha256": raw_hashes, "inputTokens": usage[0], "outputTokens": usage[1],
             "script":script,"frozenProduct":product,"boundedNativeApprovals":approved,
             "settledMoney": account["spent"], "funding": opening["budgetId"], "operator": "independently-granted-external-MCP", "topology":topology}

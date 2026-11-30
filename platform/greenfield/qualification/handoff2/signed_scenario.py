@@ -95,7 +95,8 @@ def review_frozen_result(args, origin, bootstrap, owner, http, database, witness
                "binding":{"workOrderId":order,"generation":producer["generation"],
                           "input":hashlib.sha256(input_bytes).hexdigest(),"artifact":hashlib.sha256(artifact_bytes).hexdigest(),
                           "criteria":hashlib.sha256(canonical(criteria_draft)).hexdigest(),
-                          "plan":hashlib.sha256(canonical({"steps":issued_plan["steps"]})).hexdigest()}}
+                          "plan":(issued_plan["planRef"]["digest"].removeprefix("sha256:") if request_review else
+                                  hashlib.sha256(canonical({"steps":issued_plan["steps"]})).hexdigest())}}
     signal(args.rendezvous,"grade-"+slot+".json",{"native":disclosed,"artifactBase64":base64.b64encode(artifact_bytes).decode(),
              "database":str(database),"artifactOid":physical["artifactOid"],"workspaceTree":physical["workspaceTree"]})
     external=await_signal(args.rendezvous,"graded-"+slot+".json")
@@ -195,23 +196,20 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
                           "record":first["evidenceRef"],"png":first["pngSha256"]})
     changes=[{"id":"fix-increment","text":"Restore one hit per canvas click",
               "verify":"Use two independent browser clients, restart Node and verify both identities and totals."}]
-    updated=send("plan.set",scope,{"workOrderId":order,"basedOnPlanVersion":plan["planVersion"],"steps":changes})
-    second_plan=read("plan.get",scope,arguments={"workOrderId":order})["data"]
     historic={"mode":"at","branchId":scope["branchId"],"commitSeq":first["receipt"]["commitSeq"]}
     original_plan=read("plan.get",scope,historic,{"workOrderId":order})["data"]
     if original_plan!=plan:
         raise AssertionError("the first signed verdict no longer resolves to its original issued plan")
-    if updated["status"]!="succeeded" or second_plan["planVersion"]!=2 or second_plan["steps"]!=changes:
-        raise AssertionError("the legitimate signed repair could not commit the second native plan")
     command="sed -i 's/) + 2;/) + 1;/' app.mjs && cp app.mjs results/app.mjs"
     trace=[]
+    from native_plan_witness import record_first,match_office
+    def signed_context(request):
+        messages=json.dumps(request["messages"],ensure_ascii=False)
+        if (first["pngSha256"] not in witness.image_digests or "sobol.verdict.v1" not in messages
+                or first["reviewer"]["attemptId"] not in messages):
+            raise AssertionError("signed original rejection, its actual reviewer or PNG missing from the repair request")
     def repair(request,ordinal):
         if not trace:
-            messages=json.dumps(request["messages"],ensure_ascii=False)
-            if (first["pngSha256"] not in witness.image_digests or "sobol.verdict.v1" not in messages
-                    or first["reviewer"]["attemptId"] not in messages or second_plan["planRef"]["digest"] not in messages):
-                trace.append({"fault":"signed rejection, native reviewer, PNG or retained plan absent in physical request"})
-                return "Required signed repair context was unavailable."
             advertised={t["function"]["name"]:t["function"] for t in request["tools"]}
             tool=next((x for x in ("bash","shell") if x in advertised),None)
             if not tool:
@@ -227,7 +225,7 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
             return "FIXTURE_REPAIR_CANDIDATE"
         trace.append({"fault":"unexpected repair model input"})
         return "Stopped unexpected repair."
-    witness.routes[order]=repair
+    witness.routes[order], repair_plan = record_first(order,changes,2,repair,before_record=signed_context)
     try:
         target = {**scope,"rootId":order,"extent":"self"}
         if send("scope.pause",target,{"reason":"Retain the signed repair return on its original producer"})["status"]!="succeeded":
@@ -249,7 +247,7 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
             fixed=observe_settlement(database,order,issued["operationId"],time.monotonic()+150,approve)
         after=allowance()
         if (before["units"]!=12 or after["units"]!=12 or before["parentOrderId"]!=parent or after["parentOrderId"]!=parent or
-                after["spent"]-before["spent"]!=len(trace) or before["available"]-after["available"]!=len(trace) or
+                after["spent"]-before["spent"]!=len(repair_plan["requests"]) or before["available"]-after["available"]!=len(repair_plan["requests"]) or
                 fixed["attempt"]==prior["attempt"] or not fixed["native_session"]):
             raise AssertionError("the keeper renewed the child's allowance or lost its independent physical continuation")
         args.verified.append({"phase":"E2E-01.S15","keeperId":keeper,"keeperWorkOrderId":local["rootId"],"producerWorkOrderId":order,
@@ -262,6 +260,7 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
         raise AssertionError("producer's stock model did not consume signed repair and make the scoped edit")
     good=Path(__file__).with_name("shared-canvas.mjs").read_bytes()
     after=output_artifact(args,database,order,scope,fixed["thread"],read,good,repair=True)
+    second_plan=match_office(read,scope,order,repair_plan)
     final=review("b",fixed,after,second_plan,"accepted")
     args.verified.append({"phase":"E2E-01.S19",**{k:final["nativeFinalization"][k] for k in ("reviewerId","signedEvidenceRef","tupleDigest","receipt","binding","calls")}})
     if (final["verifierSha256"]==first["verifierSha256"] or final["artifactRef"]==first["artifactRef"] or

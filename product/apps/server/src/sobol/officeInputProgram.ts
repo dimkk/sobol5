@@ -39,7 +39,11 @@ export function parseStageInput(raw:unknown){
   if(raw.reviewInputPath!==undefined && (typeof raw.reviewInputPath!=="string"||!paths.has(raw.reviewInputPath)))fail("INVALID_ARGUMENT","The review input must be a staged file.");
   const reviewInputPath=typeof raw.reviewInputPath==="string"?raw.reviewInputPath:(files.length===1?files[0]!.path:null);
   const purpose=raw.purpose;
-  if(purpose!==undefined && (purpose!=="review-finalization" || reviewInputPath!==reviewFinalizationPath ||
+  if(purpose!==undefined && purpose!=="review-finalization" && purpose!=="managed-work-plan")
+    fail("INVALID_ARGUMENT","Unknown staged input purpose.");
+  if(purpose==="managed-work-plan" && !reviewInputPath)
+    fail("INVALID_ARGUMENT","Managed work plans require a designated immutable input.");
+  if(purpose==="review-finalization" && (reviewInputPath!==reviewFinalizationPath ||
      files.length!==1 || files[0]!.executable || effects.length))
     fail("INVALID_ARGUMENT","Review finalization requires one designated non-executable tuple and no declared effects.");
   const scope=raw.scope as Scope;
