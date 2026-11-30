@@ -176,17 +176,29 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
     let through=after,encodedBytes=0,hasMore=false;
     for(const r of batch){
       if(events.length>=limit || (Number(r.seq)===Number(batch[500]?.seq))) {hasMore=true;break;}
-      const native=r.principal==="native-writer";
-      if((root===null||visible.has(String(r.subject))||native) &&
-          (args.subjectId===undefined||(r.subject&&args.subjectId===instanceId(g.namespace,String(r.subject)))) &&
-          (!Array.isArray(args.types)||args.types.includes(r.event_type)) && (actor.owner||r.principal===actor.principal||native)){
-        const receipt=r.receipt?JSON.parse(String(r.receipt)):null,legacy=r.operation==="legacy.observe";
+      const native=r.principal==="native-writer",subject=r.subject===null?null:String(r.subject);
+      const owned=actor.owner||r.principal===actor.principal;
+      // Rejections are principal-private. An observer can see a successful
+      // change in their own scope without receiving another grant's receipt.
+      const receipt=r.receipt?JSON.parse(String(r.receipt)):null;
+      const branchWide=subject===null&&(native||["scope.paused","scope.resumed","coverage.changed"].includes(String(r.event_type)));
+      let wasVisible=root===null||branchWide;
+      if(!wasVisible && subject!==null && visible.has(subject)){
+        const at=Number(r.rev)===g.at?g:yield* historicalOrgGraph(scope.branchId,Number(r.rev));
+        wasVisible=scope.extent==="self"?root===subject:contains(at,root,subject);
+      }
+      if(wasVisible && (owned||!receipt||receipt.status!=="rejected")
+          && (args.subjectId===undefined||(subject&&args.subjectId===instanceId(g.namespace,subject)))
+          && (!Array.isArray(args.types)||args.types.includes(r.event_type))){
+        const legacy=r.operation==="legacy.observe";
+        const ownAudit=owned?receipt?.audit:null;
+        const reference=owned&&receipt?.resultRef?.scope?.branchId===scope.branchId?receipt.resultRef:null;
         const event={id:r.operation_id,commitSeq:Number(r.seq),branchId:scope.branchId,branchRevision:Number(r.rev),
           transactionId:r.operation_id,transactionIndex:0,transactionCount:1,type:r.event_type,
-          subjectId:r.subject?instanceId(g.namespace,String(r.subject)):null,recordedAt:legacy?null:r.recorded,sourceOccurredAt:null,
-          causationRequestId:receipt?r.request:null,observation:receipt?"domain":legacy?"legacy_import":"native",
-          changedRefs:receipt?.resultRef?[receipt.resultRef]:[],payloadRef:null,
-          audit:receipt?.audit??{actorRef:null,channel:legacy?"legacy_unknown":"native",causationRequestId:null,
+          subjectId:subject?instanceId(g.namespace,subject):null,recordedAt:legacy?null:r.recorded,sourceOccurredAt:null,
+          causationRequestId:ownAudit?r.request:null,observation:receipt?"domain":legacy?"legacy_import":"native",
+          changedRefs:reference?[reference]:[],payloadRef:null,
+          audit:ownAudit??{actorRef:null,channel:receipt?.audit?.channel??(legacy?"legacy_unknown":"native"),causationRequestId:null,
             operation:null,expected:null,actual:null,recordedAt:legacy?null:r.recorded}};
         const bytes=Buffer.byteLength(JSON.stringify(event));
         if(bytes>28000)fail("RESNAPSHOT_REQUIRED","One atomic group exceeds the frame budget.");

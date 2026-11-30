@@ -15,6 +15,8 @@ import {officeBudgetSchema} from "./officeBudgetSchema.ts";
 import {chargeOfficeAttempt,openOfficeBudget} from "./officeBudget.ts";
 import {provisionProgram} from "./officeProvision.ts";
 import {officeSchema} from "./officeSchema.ts";
+import {observeOfficeFrames,readOfficeFrame} from "./officeStream.ts";
+import {notifyOfficeCommit} from "./officeSignal.ts";
 import {officeProgram} from "./officeProgram.ts";
 import {type OfficeCaller} from "./officeAuthority.ts";
 import {orgAdmissionProgram,orgTransaction,runOrg} from "./orgTime.ts";
@@ -227,5 +229,40 @@ test("delegated action classes and child funding narrow the existing D1 escrow a
       args:{...args,bounds:{...args.bounds,allowedActionClasses:["request_review"]}}});
     assert.equal(refused.error.code,"FORBIDDEN");
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sobol_delegation_grants WHERE parent_order=?").get(parent)?.n,1);
+  }finally{db.close();}
+});
+
+test("stream survives a native write between snapshot and catch-up, resumes once and detects invalid cursors",async()=>{
+  const db=install();
+  try{
+    const created=call(db,owner,"organization.create",create()),scope=created.resultRef.scope;
+    let injected=false;
+    const input={scope,afterCommitSeq:created.commitSeq};
+    const frames=observeOfficeFrames(input,async(selector,start,cursor)=>{
+      const frame=runOrg(db,null,readOfficeFrame(owner,selector,start,cursor));
+      if(!injected){
+        injected=true;
+        call(db,ownerMcp,"workOrder.create",draft(scope,created.branchRevision));
+        notifyOfficeCommit();
+      }
+      return frame;
+    });
+    const initial=(await frames.next()).value;
+    assert.equal(initial?.kind,"events");if(initial?.kind!=="events")throw Error("Missing initial events");
+    assert.deepEqual(initial.events,[]);
+    const delta=(await frames.next()).value;
+    assert.equal(delta?.kind,"events");if(delta?.kind!=="events")throw Error("Missing stream delta");
+    assert.equal(delta.events.length,1);assert.equal(delta.events[0]!.type,"workOrder.changed");
+    await frames.return();
+    const resume={scope,afterCommitSeq:delta.deliveredThroughCommitSeq,cursor:delta.cursor,grantEpoch:delta.grantEpoch,
+      bindingEpoch:delta.bindingEpoch,serverEpoch:delta.serverEpoch};
+    const frame=runOrg(db,null,readOfficeFrame(owner,resume,resume.afterCommitSeq,undefined));
+    assert.equal(frame.reason,null);assert.deepEqual(frame.page.data.events,[]);
+    assert.equal(runOrg(db,null,readOfficeFrame(owner,{...resume,cursor:"broken"},resume.afterCommitSeq,undefined)).reason,"expired");
+    assert.equal(runOrg(db,null,readOfficeFrame(owner,{...resume,serverEpoch:randomUUID()},resume.afterCommitSeq,undefined)).reason,"epoch_changed");
+    db.exec("UPDATE sobol_control_authority SET policy=policy+1");
+    assert.equal(runOrg(db,null,readOfficeFrame(owner,resume,resume.afterCommitSeq,undefined)).reason,"policy_changed");
+    db.prepare("UPDATE auth_sessions SET revoked_at='2030-01-01' WHERE session_id=?").run("owner");
+    assert.throws(()=>runOrg(db,null,readOfficeFrame(owner,resume,resume.afterCommitSeq,undefined)),/expired or revoked/);
   }finally{db.close();}
 });
