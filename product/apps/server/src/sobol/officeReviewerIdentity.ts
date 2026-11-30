@@ -20,7 +20,7 @@ export function* managedWitness(orderId:string,thread:unknown,generation:unknown
   return job;
 }
 
-function owner(g:Graph,e:Entity):Entity|undefined{
+export function reviewWorker(g:Graph,e:Entity):Entity|undefined{
   const assigned=e.links.filter(l=>l.rel==="assigned");
   if(assigned.length>1||assigned[0]?.external)return fail("EVIDENCE_INVALID","Native work order assignment is ambiguous.");
   if(assigned[0])return g.nodes.get(assigned[0].to);
@@ -34,7 +34,7 @@ export function* independentReviewIdentity(g:Graph,producer:Entity,reviewer:Enti
   const producerId=id(g,producer),reviewerId=id(g,reviewer);
   if(producerId===reviewerId||witness.workOrderId===producerId)return fail("SELF_ACCEPTANCE_FORBIDDEN","The producer cannot review its own result.");
   if(witness.workOrderId!==reviewerId || proof.workOrderId!==producerId)return fail("EVIDENCE_INVALID","The signed work order identities differ.");
-  const p=owner(g,producer),r=owner(g,reviewer);
+  const p=reviewWorker(g,producer),r=reviewWorker(g,reviewer);
   if(!p||!r||p.kind!=="matryoshka"||r.kind!=="matryoshka")return fail("EVIDENCE_INVALID","Organizational reviewer lineage is unavailable.");
   if(p.origin===r.origin || contains(g,producer.key,reviewer.key)||contains(g,reviewer.key,producer.key)||
     contains(g,p.key,r.key)||contains(g,r.key,p.key))return fail("LINEAGE_ACCEPTANCE_FORBIDDEN","Reviewer and producer share an execution lineage.");
