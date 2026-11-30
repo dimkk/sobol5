@@ -18,11 +18,16 @@
     "./relay": {
       "types": "./src/relay.ts",
       "import": "./src/relay.ts"
+    },
+    "./sobol-office": {
+      "types": "./src/sobol-office/index.ts",
+      "import": "./src/sobol-office/index.ts"
     }
   },
   "scripts": {
     "typecheck": "effect-tsgo tsrs --noEmit",
-    "test": "vp test run --config ../../vite.config.ts --dir ."
+    "test": "vp test run --config ../../vite.config.ts --dir .",
+    "test:sobol-contracts": "node scripts/generate-sobol-types.mjs --check && node --test test/sobol-office/registry.node.mjs"
   },
   "dependencies": {
     "effect": "catalog:"
