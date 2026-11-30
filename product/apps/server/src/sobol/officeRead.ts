@@ -1,4 +1,4 @@
-import {budgetGroups} from "./officeBudget.ts";
+import {scopeResources} from "./officeResources.ts";
 import {editOperations,metadata} from "./officeEdits.ts";
 import {createHmac,randomBytes,randomUUID,timingSafeEqual} from "node:crypto";
 import {sobolOperations,sobolOperation,type SobolOperation} from "@t3tools/contracts/sobol-office";
@@ -129,8 +129,7 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
     return {...reply({items:p.items}),page:p.page};
   }
   if(op==="resources.get"){
-    const result=budgetGroups(g,scope,cut);
-    if(args.groupBy!==undefined&&args.groupBy!=="organization")fail("UNSUPPORTED_CAPABILITY","The requested grouping has no measured roll-up.");
+    const result=yield* scopeResources(g,scope,cut,args.groupBy as Parameters<typeof scopeResources>[3]);
     const p=paginate(result.groups);
     return {...reply({total:result.total,groups:p.items}),page:p.page};
   }

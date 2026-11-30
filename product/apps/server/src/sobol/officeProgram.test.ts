@@ -11,6 +11,7 @@ import {nativeHistorySchema} from "./officeNativeHistory.ts";
 import {delegationProgram,delegationSchema} from "./delegation.ts";
 import {provisionDelegation} from "./officeDelegation.ts";
 import {officeDelegationSchema} from "./officeDelegationSchema.ts";
+import {officeUsageSchema} from "./officeUsageSchema.ts";
 import {officeBudgetSchema} from "./officeBudgetSchema.ts";
 import {chargeOfficeAttempt,openOfficeBudget} from "./officeBudget.ts";
 import {provisionProgram} from "./officeProvision.ts";
@@ -29,7 +30,7 @@ const create=(name="Research")=>({requestId:randomUUID(),expected:{policyRevisio
 function install(path=":memory:"){
   const db=new DatabaseSync(path);
   db.exec("PRAGMA foreign_keys=ON");
-  for(const statement of [...orgSchema,...officeSchema,...nativeHistorySchema,...officeBudgetSchema])db.exec(statement);
+  for(const statement of [...orgSchema,...officeSchema,...nativeHistorySchema,...officeBudgetSchema,...officeUsageSchema])db.exec(statement);
   db.exec(`CREATE TABLE auth_sessions(session_id TEXT PRIMARY KEY,subject TEXT,scopes TEXT,expires_at TEXT,revoked_at TEXT);
     INSERT INTO auth_sessions VALUES ('owner','desktop-bootstrap','["access:write"]','2100-01-01',NULL),
       ('paired','paired-client','["access:write"]','2100-01-01',NULL)`);
@@ -284,5 +285,33 @@ test("reassigning a draft changes its actual native home, preserves its logical 
     assert.equal(call(db,owner,"scope.pause",{requestId:randomUUID(),scope:{...scope,rootId:worker},expected:cas(),args:{reason:"Hold this team"}}).status,"succeeded");
     const denied=edit("workOrder.assign",{workOrderId:child,assigneeId:advisor});
     assert.equal(denied.error.code,"PAUSED");assert.equal(call(db,owner,"entity.get",live(scope,{entityId:child})).data.entity.parentId,worker);
+  }finally{db.close();}
+});
+
+test("an organization wallet pays a specific worker and preserves its true charge on every fixed cut",()=>{
+  const db=install();
+  try{
+    const c=call(db,owner,"organization.create",create()),scope=c.resultRef.scope;
+    const advisor=call(db,owner,"organization.get",live(scope)).data.advisorId;
+    const work=call(db,owner,"workOrder.create",{...draft(scope,3),args:{...draft(scope,3).args,assigneeId:advisor}});
+    const tx=<T>(p:Parameters<typeof runOrg<T>>[2]):T=>{
+      db.exec("BEGIN IMMEDIATE");try{const value=runOrg<T>(db,null,p);db.exec("COMMIT");return value;}catch(e){db.exec("ROLLBACK");throw e;}
+    };
+    tx(openOfficeBudget("owner",{op:"control.fund",scope,expected:{policyRevision:1,activationGeneration:0,branchRevision:work.branchRevision},
+      requestId:randomUUID(),authorizationRef:{id:"root-wallet",digest:"sha256:"+"3".repeat(64)},amount:{money:{currency:"XTS",minorUnits:100},tokens:50,wallTimeMs:null},
+      tariff:{inputTokenMinorUnits:1,outputTokenMinorUnits:2}}));
+    tx(chargeOfficeAttempt(work.resultRef.id,"order-attribution","reserve"));
+    const pending=call(db,owner,"resources.get",live(scope,{groupBy:"matryoshka"}));
+    assert.equal(pending.data.groups[0].subjectId,advisor);assert.equal(pending.data.groups[0].metrics.reserved.minorUnits,100);
+    assert.equal(pending.data.groups[0].limit,null);
+    tx(chargeOfficeAttempt(work.resultRef.id,"order-attribution","settle",3,4));
+    const orderScope={...scope,rootId:work.resultRef.id,extent:"self"};
+    const orders=call(db,owner,"resources.get",live(scope,{groupBy:"workOrder"}));
+    assert.equal(orders.data.groups[0].subjectId,work.resultRef.id);assert.equal(orders.data.groups[0].metrics.spent.minorUnits,11);
+    assert.equal(orders.data.total.spent.minorUnits,11);assert.equal(orders.data.total.tokens,7);
+    assert.equal(call(db,owner,"resources.get",live(orderScope,{groupBy:"organization"})).data.total.spent.minorUnits,11);
+    const retained=call(db,owner,"resources.get",{scope,readPoint:{mode:"at",branchId:scope.branchId,commitSeq:pending.readPoint.commitSeq},args:{groupBy:"workOrder"}});
+    assert.equal(retained.data.groups[0].metrics.spent.minorUnits,0);assert.equal(retained.data.total.reserved.minorUnits,100);
+    assert.throws(()=>db.exec("UPDATE sobol_control_charge_evidence SET amount='{}'"),/immutable scoped usage evidence/);
   }finally{db.close();}
 });

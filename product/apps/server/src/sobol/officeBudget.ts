@@ -47,19 +47,7 @@ function positive(a:Amount){return dimensions.some(k=>(numbers(a)[k]??0)>0);}
 export function* officeBudgetReady(g:Graph,scope:Scope):Program<boolean>{
   const key=keyOf(g,scope.rootId);
   const root=key??[...g.nodes.values()].find(e=>e.parent===null)?.key??null;
-  return officeAccounts(g).some(a=>contains(g,a.subject,root)&&positive(free(a)));
-}
-export function budgetGroups(g:Graph,scope:Scope,cut:number){
-  const k=keyOf(g,scope.rootId),current=officeAccounts(g).filter(a=>scope.extent==="self"?a.subject===k:contains(g,k,a.subject));
-  const metrics=(a:Account)=>({spent:a.spent.money,reserved:a.reserved.money,tokens:a.spent.tokens,elapsedMs:a.spent.wallTimeMs,
-    coverage:"partial",measuredThroughCommitSeq:cut});
-  const groups=current.map(a=>({subjectId:instanceId(g.namespace,a.subject),metrics:metrics(a),limit:a.limit}));
-  const dim=current[0]?.spent;
-  // Different currencies/dimensions cannot be aggregated as if interchangeable.
-  if(!dim||current.some(a=>a.currency!==(dim.money?.currency??null)||dimensions.some(k=>(numbers(a.spent)[k]===null)!==(numbers(dim)[k]===null))))
-    return {groups,total:{spent:null,reserved:null,tokens:null,elapsedMs:null,coverage:"unavailable",measuredThroughCommitSeq:cut}};
-  const spent=current.reduce((sum,a)=>calc(sum,a.spent,1),none(dim)),reserved=current.reduce((sum,a)=>calc(sum,a.reserved,1),none(dim));
-  return {groups,total:{spent:spent.money,reserved:reserved.money,tokens:spent.tokens,elapsedMs:spent.wallTimeMs,coverage:"partial",measuredThroughCommitSeq:cut}};
+  return officeAccounts(g).some(a=>contains(g,a.subject,root)&&dimensions.every(k=>numbers(free(a))[k]!==0));
 }
 export function* transferBudget(actor:Actor,g:Graph,scope:Scope,args:SobolInput<"budget.allocate">["args"]|SobolInput<"budget.adjust">["args"],policy:number,delegation?:{parent:string;child:string}):Program<Change>{
   const target=args.targetScope;
@@ -201,7 +189,7 @@ export function* chargeOfficeAttempt(workOrderId:string,attempt:string,action:"r
   const g=yield* historicalOrgGraph(String(managed.branch));
   if(g.nodes.get(key)?.kind!=="order")fail("BINDING_STALE","Work order is unavailable.");
   const [charge]=yield* rows("SELECT * FROM sobol_control_charges WHERE attempt=?",attempt);
-  let a:Account|undefined;
+  let a:Account|undefined,observed:Amount;
   const wallets=officeAccounts(g);
   if(action==="reserve"){
     if(charge)fail("IDEMPOTENCY_CONFLICT","Physical attempt already reserved.");
@@ -216,6 +204,7 @@ export function* chargeOfficeAttempt(workOrderId:string,attempt:string,action:"r
     // Without a qualified smaller upper bound, hold the entire available
     // envelope for this physical dispatch. A lost reply remains reserved.
     const hold=free(a);
+    observed=hold;
     if(dimensions.some(k=>numbers(hold)[k]===0))fail("INSUFFICIENT_BUDGET","A resource dimension is exhausted.");
     a.reserved=calc(a.reserved,hold,1);
     yield* rows("INSERT INTO sobol_control_charges(attempt,branch,account,hold,started) VALUES(?,?,?,?,?)",attempt,g.branch,a.key,JSON.stringify(hold),Date.now());
@@ -231,10 +220,23 @@ export function* chargeOfficeAttempt(workOrderId:string,attempt:string,action:"r
     if(!unit(inputTokens)||!unit(outputTokens)||!unit(usedTokens)||!unit(cost)||!unit(wall))fail("OUTCOME_UNKNOWN","Observed usage is ambiguous.");
     const used:Amount={money:hold.money?{currency:hold.money.currency,minorUnits:cost}:null,
       tokens:hold.tokens===null?null:usedTokens,wallTimeMs:hold.wallTimeMs===null?null:wall};
+    observed=used;
     calc(hold,used,-1);
     a.reserved=calc(a.reserved,hold,-1);a.spent=calc(a.spent,used,1);
     yield* rows("UPDATE sobol_control_charges SET settlement=? WHERE attempt=?",usage,attempt);
   }
   a.revision++;
-  yield* put(g,a);
+  const saved=yield* put(g,a);
+  const [journal]=yield* rows("SELECT 1 FROM sqlite_schema WHERE name='sobol_control_charge_evidence'");
+  if(journal){
+    const path:{key:string;kind:string}[]=[];
+    let node=g.nodes.get(key);
+    while(node){
+      const module=node.kind==="organization"&&node.parent!==null;
+      path.push({key:node.key,kind:module?"module":node.kind});
+      node=node.parent===null?undefined:g.nodes.get(node.parent);
+    }
+    yield* rows("INSERT INTO sobol_control_charge_evidence(branch,rev,attempt,action,account,work,path,amount) VALUES(?,?,?,?,?,?,?,?)",
+      g.branch,saved.at,attempt,action,a.key,key,JSON.stringify(path),JSON.stringify(observed));
+  }
 }

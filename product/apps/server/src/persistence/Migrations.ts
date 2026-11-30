@@ -1,3 +1,4 @@
+import Migration0149 from "./Migrations/149_SobolOfficeUsage.ts";
 import * as Migrator from "effect/sql/Migrator";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -286,6 +287,7 @@ const migrationEntries = [
   [141, "SobolPublication", Migration0141],
   [143, "SobolFunding", Migration0143],
   [147, "SobolOfficeDelegation", Migration0147],
+  [149, "SobolOfficeUsage", Migration0149],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
