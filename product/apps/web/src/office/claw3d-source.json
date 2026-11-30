@@ -4,7 +4,8 @@
   "license": "Claw3D.LICENSE",
   "files": {
     "src/features/retro-office/objects/primitives.tsx": "0df0ef105174701c24384336a76425e194067bff6c252db189f95072a0a7a685",
-    "src/features/retro-office/objects/furniture.tsx": "b95e619ae9c2185286625704987f4056daf38cb94201c4f7ea92b60bc57dfafa"
+    "src/features/retro-office/objects/furniture.tsx": "b95e619ae9c2185286625704987f4056daf38cb94201c4f7ea92b60bc57dfafa",
+    "src/features/retro-office/objects/agents.tsx": "896d05f3f5c2c6771b7853f36a49fa927637ea8ac587e13337a3685248fd345f"
   },
-  "adaptation": "Instanced wall segments with scaled unit boxes and the kanban desk monitor and keyboard are ported to WebGL2. Module layout and selection bind to Sobol entity IDs. All GPU geometry is generated locally."
+  "adaptation": "Instanced wall segments, the kanban desk loadout, KeyboardModel and the standing AgentModel cuboids are ported to a local WebGL2 instanced mesh. The office maps permanent entity identities and recorded states to these workstations."
 }

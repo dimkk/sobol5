@@ -1,31 +1,70 @@
-import {describe,expect,it} from "vite-plus/test";
-import {ancestry,officeSearch,rooms,type Entity} from "./model";
-import {buildScene} from "./scene";
+import { describe, expect, it } from "vite-plus/test";
+import { ancestry, officeSearch, rooms, type Entity } from "./model";
+import { buildScene } from "./scene";
 
-function entity(id:string,parentId:string|null=null):Entity{
-  return {id,parentId,originId:id,kind:"matryoshka",title:id,role:"worker",executionState:"idle",
-    stateEvidenceRef:null,modelId:null,runtimeId:null,nativeSessionId:null,activeWorkOrderId:null};
+function entity(id: string, parentId: string | null = null): Entity {
+  return {
+    id,
+    parentId,
+    originId: id,
+    kind: "matryoshka",
+    title: id,
+    role: "worker",
+    executionState: "idle",
+    stateEvidenceRef: null,
+    modelId: null,
+    runtimeId: null,
+    nativeSessionId: null,
+    activeWorkOrderId: null,
+  };
 }
-describe("canonical Office projection",()=>{
-  it.each([1,4,9,10,20,100,300,500])("gives %d inactive identities distinct non-overlapping workstations",count=>{
-    const input=Array.from({length:count},(_,i)=>entity("m-"+i));
-    const a=buildScene(input),b=buildScene([...input].reverse());
-    expect(a.positions).toEqual(b.positions);
-    expect(a.instances).toEqual(b.instances);
-    expect(a.positions.map(p=>p.id).sort()).toEqual(input.map(e=>e.id).sort());
-    expect(a.instances.length).toBeGreaterThan(count*9);
-    const overlap=a.positions.some((left,i)=>a.positions.slice(i+1).some(right=>
-      Math.abs(left.x-right.x)<3.12 && Math.abs(left.z-right.z)<2.64));
-    expect(overlap).toBe(false);
-    if(count===10)expect(rooms(input.map(e=>e.id))[9]).not.toMatchObject({x:a.positions[0]!.x,z:a.positions[0]!.z});
+describe("canonical Office projection", () => {
+  it.each([1, 4, 9, 10, 20, 100, 300, 500])(
+    "gives %d inactive identities distinct non-overlapping workstations",
+    (count) => {
+      const input = Array.from({ length: count }, (_, i) => entity("m-" + i));
+      const a = buildScene(input),
+        b = buildScene([...input].reverse());
+      expect(a.positions).toEqual(b.positions);
+      expect(a.instances).toEqual(b.instances);
+      expect(a.positions.map((p) => p.id).sort()).toEqual(input.map((e) => e.id).sort());
+      expect(a.instances.length).toBeGreaterThan(count * 9);
+      const overlap = a.positions.some((left, i) =>
+        a.positions
+          .slice(i + 1)
+          .some((right) => Math.abs(left.x - right.x) < 3.12 && Math.abs(left.z - right.z) < 2.64),
+      );
+      expect(overlap).toBe(false);
+      if (count === 10)
+        expect(rooms(input.map((e) => e.id))[9]).not.toMatchObject({
+          x: a.positions[0]!.x,
+          z: a.positions[0]!.z,
+        });
+    },
+  );
+  it("preserves the full canonical path and stops at an unavailable parent", () => {
+    const tree = Array.from({ length: 64 }, (_, i) =>
+      entity("m-" + i, i === 0 ? null : "m-" + (i - 1)),
+    );
+    expect(ancestry(tree, "m-63").map((e) => e.id)).toEqual(tree.map((e) => e.id));
+    expect(ancestry(tree.slice(60), "m-63").map((e) => e.id)).toEqual(
+      tree.slice(60).map((e) => e.id),
+    );
   });
-  it("preserves the full canonical path and stops at an unavailable parent",()=>{
-    const tree=Array.from({length:64},(_,i)=>entity("m-"+i,i===0?null:"m-"+(i-1)));
-    expect(ancestry(tree,"m-63").map(e=>e.id)).toEqual(tree.map(e=>e.id));
-    expect(ancestry(tree.slice(60),"m-63").map(e=>e.id)).toEqual(tree.slice(60).map(e=>e.id));
-  });
-  it("retains fixed cut zero, valid opaque entity IDs and rejects unsafe route fields",()=>{
-    expect(officeSearch({cut:"0",selected:"m/a:b",view:"table"})).toEqual({cut:0,selected:"m/a:b",view:"table"});
-    expect(officeSearch({cut:Number.MAX_SAFE_INTEGER+1,root:"<root>",branch:"",view:"script",grant:"owner"})).toEqual({});
+  it("retains fixed cut zero, valid opaque entity IDs and rejects unsafe route fields", () => {
+    expect(officeSearch({ cut: "0", selected: "m/a:b", view: "table" })).toEqual({
+      cut: 0,
+      selected: "m/a:b",
+      view: "table",
+    });
+    expect(
+      officeSearch({
+        cut: Number.MAX_SAFE_INTEGER + 1,
+        root: "<root>",
+        branch: "",
+        view: "script",
+        grant: "owner",
+      }),
+    ).toEqual({});
   });
 });
