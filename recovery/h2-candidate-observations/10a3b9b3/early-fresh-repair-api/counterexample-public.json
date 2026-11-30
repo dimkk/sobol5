@@ -1,0 +1,35 @@
+{
+  "cleanReceiptSha256": "aa004d08eedbd828abd96f771c858b2acfe6b68fa897b486a5638663625111bb",
+  "completed": [
+    "S01",
+    "S02",
+    "S03"
+  ],
+  "countsBeforeInstall": {
+    "activations": 0,
+    "branches": 0,
+    "charges": 0,
+    "commits": 0,
+    "grants": 0,
+    "modelAttempts": 0,
+    "nativeOrders": 0,
+    "providerRequests": 0
+  },
+  "distinctFixturePorts": 2,
+  "distinctProviderInstances": 2,
+  "failed": {
+    "httpStatus": 409,
+    "operation": "control.importAssets",
+    "source": "real old installation owner endpoint",
+    "step": "S04"
+  },
+  "format": "sobol.h2.historical-fresh-repair-diagnostic.v1",
+  "generation": "9eb3ce1cdbed4725cbde268484427e62b0e320f823360169cb0d08aa4eda95b5",
+  "kitSha256": "59f7729ca8b8d253837a217fcc601dbba001f1181939d9d6ee886310740c8015",
+  "originalReceiptSha256": "ac78d0b380c998b5ce0474860f54a20a128bacaf7c23124dcedb5381891b9ee9",
+  "programSha256": "11812cd747580853d932c04f9c6423974c93c7197fc754f4be2d714f4a9d7d02",
+  "runLogSha256": "e3dabc8185302178cfe22fe992674843cd96005698036726bbb20f2a7f365003",
+  "source": "10a3 installed product with separately supplied newer receiver and deferred deterministic operator",
+  "variant": "api",
+  "writeScopePresent": true
+}
