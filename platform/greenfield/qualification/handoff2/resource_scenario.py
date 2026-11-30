@@ -43,7 +43,8 @@ def read(mcp, desc):
     uri = address(desc)
     result = mcp.post("resources/read", {"uri": uri})
     items = result.get("contents", [])
-    if len(items) != 1 or items[0].get("uri") != uri or items[0].get("mimeType") != "application/json":
+    if (len(items) != 1 or set(items[0]) != {"uri", "mimeType", "text"} or items[0].get("uri") != uri
+            or items[0].get("mimeType") != "application/json"):
         raise AssertionError("native MCP read returned a different resource or media type")
     value = json.loads(items[0]["text"])
     if set(value) != {"descriptor", "kind", "snapshot"} or value["descriptor"] != desc or value["kind"] != desc["kind"]:
@@ -86,27 +87,47 @@ def fixed_query(mcp, desc, ids, snapshot):
             seen.add(cursor)
     if kind == "artifact":
         artifact = reread["data"]["artifact"]
-        if artifact["digest"] != ids["artifactRef"]["digest"] or artifact["availability"] != "available":
+        if (artifact["digest"] != ids["artifactRef"]["digest"] or artifact["availability"] != "available"
+                or ids.get("acceptanceId") and ids["acceptanceId"] not in artifact["acceptanceIds"]):
             raise AssertionError("resource did not resolve the produced, immutable physical object")
     if kind == "acceptance":
         acceptance = reread["data"]["decision"]
         if (acceptance["mode"], acceptance["decision"], acceptance["independence"]) != ("independent", "accepted", "verified"):
             raise AssertionError("resource is not an independently verified acceptance record")
-        if acceptance["artifactRef"] != ids["artifactRef"]:
-            raise AssertionError("review record refers to a different asset")
+        if (acceptance["artifactRef"] != ids["artifactRef"] or not acceptance["validForReadPoint"]
+                or acceptance["reviewWorkOrderId"] == acceptance["producerWorkOrderId"]
+                or not re.fullmatch(r"sha256:[0-9a-f]{64}", acceptance["evidenceRef"]["digest"])):
+            raise AssertionError("review record does not bind independent frozen evidence to the produced asset")
     return fixed_desc
 
 
 def assert_hidden(mcp, desc):
-    try:
-        read(mcp, desc)
-    except ProtocolFailure as exc:
-        # Permit the domain's public, non-disclosing forms; metadata, URIs and
-        # entity content included in an error would fail this full-string match.
-        if not re.fullmatch(r"MCP -\d+: (FORBIDDEN|NOT_FOUND|BINDING_STALE|RESOURCE_UNAVAILABLE)", str(exc)):
-            raise AssertionError("unexpected resource denial or unredacted error") from exc
-    else:
-        raise AssertionError("MCP returned a resource outside its current authorization")
+    request_id = str(uuid4())
+    request = urllib.request.Request(mcp.url, data=canonical({"jsonrpc": "2.0", "id": request_id,
+              "method": "resources/read", "params": {"uri": address(desc)}}), headers={
+              "Accept": "application/json, text/event-stream", "Content-Type": "application/json",
+              "Authorization": "Bearer " + mcp.token, "Mcp-Session-Id": mcp.session, "Mcp-Protocol-Version": mcp.protocol})
+    with mcp.http.open(request, timeout=20) as reply:
+        raw = reply.read(65537)
+        if len(raw) > 65536:
+            raise AssertionError("resource denial exceeded its wire budget")
+        if reply.headers.get_content_type() == "application/json":
+            packets = [json.loads(raw)]
+        elif reply.headers.get_content_type() == "text/event-stream":
+            packets = [json.loads(line[5:].strip()) for line in raw.splitlines() if line.startswith(b"data:")]
+        else:
+            raise AssertionError("unexpected media type for a native resource denial")
+    if len(packets) != 1:
+        raise AssertionError("resource denial emitted unsolicited packets")
+    packet = packets[0]
+    if set(packet) != {"jsonrpc", "id", "error"} or packet["id"] != request_id or packet["jsonrpc"] != "2.0":
+        raise AssertionError("resource denial returned data or lost its request binding")
+    error = packet["error"]
+    safe = {"FORBIDDEN", "NOT_FOUND", "BINDING_STALE", "RESOURCE_UNAVAILABLE"}
+    if (set(error) - {"code", "message", "data"} or not isinstance(error.get("code"), int)
+            or error["code"] >= 0 or error.get("message") not in safe
+            or error.get("data") not in (None, {"code": error["message"]})):
+        raise AssertionError("resource denial exposed details outside its permitted error vocabulary")
 
 
 @contextlib.contextmanager
@@ -155,9 +176,11 @@ def listen(mcp, uris):
 
 
 def ack(message, sub_id, expected):
-    if (message.get("method") != "notifications/subscriptions/acknowledged"
+    if (set(message) != {"method","params","jsonrpc"} or set(message["params"]) != {"_meta","notifications"}
+            or set(message["params"]["notifications"]) != {"resourceSubscriptions"}
+            or message.get("method") != "notifications/subscriptions/acknowledged"
             or message["params"]["notifications"].get("resourceSubscriptions", []) != expected
-            or message["params"]["_meta"].get(META + "subscriptionId") != sub_id):
+            or message["params"]["_meta"] != {META + "subscriptionId": sub_id}):
         raise AssertionError("native listener acknowledged different authorized descriptors")
 
 
@@ -165,8 +188,8 @@ def complete(message, sub_id):
     result = message.get("result") or {}
     meta = result.get("_meta") or {}
     info = meta.get(META + "serverInfo") or {}
-    if (message.get("id") != sub_id or result.get("resultType") != "complete" or meta.get(META + "subscriptionId") != sub_id
-            or not info.get("name") or not info.get("version") or set(result) != {"resultType", "_meta"}
+    if (set(message) != {"jsonrpc","id","result"} or message.get("id") != sub_id or result.get("resultType") != "complete" or meta.get(META + "subscriptionId") != sub_id
+            or set(info) != {"name","version"} or not info.get("name") or not info.get("version") or set(result) != {"resultType", "_meta"}
             or set(meta) != {META + "subscriptionId", META + "serverInfo"}):
         raise AssertionError("native subscription completion leaked data or had the wrong identity")
 
@@ -198,6 +221,10 @@ def exercise_resources(origin, native_mcp, scope, ids, issue_grant, revoke_grant
     expected = uris + fixed_uris
     with listen(native_mcp, expected) as (sub_id, take):
         ack(take(), sub_id, expected)
+        if len(expected) * 2 > 16:
+            with listen(native_mcp, expected) as (over_id, take_over):
+                ack(take_over(), over_id, [])
+                complete(take_over(), over_id)
         receipt = mutate()
         if receipt.get("status") != "succeeded" or not isinstance(receipt.get("commitSeq"), int):
             raise AssertionError("subscription stimulus requires a durably committed scoped change")
@@ -210,7 +237,7 @@ def exercise_resources(origin, native_mcp, scope, ids, issue_grant, revoke_grant
         observed = set()
         def changed(message):
             params = message.get("params", {})
-            if (message.get("method") != "notifications/resources/updated" or set(params) != {"uri", "_meta"}
+            if (set(message) != {"method","params","jsonrpc"} or message.get("method") != "notifications/resources/updated" or set(params) != {"uri", "_meta"}
                     or params["_meta"] != {META + "subscriptionId": sub_id} or params["uri"] not in changes):
                 raise AssertionError("unexpected recipient, content, historical update or out-of-scope URI")
             if params["uri"] in observed:
@@ -237,6 +264,7 @@ def exercise_resources(origin, native_mcp, scope, ids, issue_grant, revoke_grant
             "revokeCommitSeq": revoked["commitSeq"], "changedFamilies": sorted(k for k, d in descs.items() if address(d) in observed),
             "foreignScopeDenied": sorted(descs), "historicalUrisWithoutFalseUpdates": len(fixed),
             "revokedReadDenied": len(expected), "revokedSubscriptionsHonored": 0,
+            "concurrentOverLimitRejected": len(expected) * 2 > 16,
             "snapshotDigests": {k: hashlib.sha256(canonical(v["data"])).hexdigest() for k, v in first.items()}}
 
 

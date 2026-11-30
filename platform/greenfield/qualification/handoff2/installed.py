@@ -54,7 +54,10 @@ def launch(kit, generation, exercise_provider, *, route_provider=True):
                 if len(matches) > 1:
                     raise ValueError("fixture capsule named multiple actively routed work orders")
                 return matches[0](request, ordinal) if matches else None
-            fixture = deterministic_provider("4387", alternate_model="inert-alt", reply_to_request=respond) if route_provider and "alternate_model" in __import__("inspect").signature(deterministic_provider).parameters else (deterministic_provider("4387", reply_to_request=respond) if route_provider else deterministic_provider("4387"))
+            fixture_options = {"reply_to_request": respond} if route_provider else {}
+            if route_provider and "alternate_model" in __import__("inspect").signature(deterministic_provider).parameters:
+                fixture_options["alternate_model"] = "inert-alt"
+            fixture = deterministic_provider("4387", **fixture_options)
             witness = stack.enter_context(fixture)
             witness.routes = routes
             settings_file = home / "userdata/settings.json"
@@ -171,6 +174,16 @@ def run(args):
             specs = json.loads(args.catalog.read_bytes())
             specs = specs if isinstance(specs, list) else specs["operations"]
             state = database.parents[2]
+            if args.branch_experiment:
+                from experiment_scenario import exercise_experiment
+                standard = standard_turn()
+                args.verified.append({"phase":"installed-standard-provider",**standard})
+                observation=exercise_experiment(args,origin,secret,session_id,mcp,database,witness,standard,specs)
+                args.verified.append(observation)
+                if not observation.get("acceptedBranchResults"):
+                    raise AssertionError("complete independent branch-result and transfer witnesses are required")
+                return {"schema":"sobol.h2.installed-experiment.v1","runtimeSha256":args.runtime_sha256,
+                        "generation":args.generation,"verified":args.verified}
             if args.transport_in:
                 if not args.rendezvous and (not args.manifest_sha256 or not args.signer_sha256):
                     raise ValueError("recovery needs independent manifest and signer digest inputs")
@@ -271,6 +284,7 @@ def main():
     parser.add_argument("--playwright-root", type=Path)
     parser.add_argument("--catalog", type=Path, help="independent frozen Handoff 2 operation catalog")
     transport = parser.add_mutually_exclusive_group()
+    transport.add_argument("--branch-experiment", action="store_true")
     transport.add_argument("--transport-out", type=Path)
     transport.add_argument("--transport-in", type=Path)
     parser.add_argument("--rendezvous", type=Path, help="public receipt exchange directory for two simultaneously running hosts")

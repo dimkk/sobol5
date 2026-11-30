@@ -4,7 +4,7 @@ role=$1
 runtime_sha=$2
 generation=$3
 extractor_sha=$4
-case "$role" in donor|receiver) ;; *) exit 2 ;; esac
+case "$role" in donor|receiver|experiment) ;; *) exit 2 ;; esac
 work=$5
 user="sobol-cutover"
 finish() {
@@ -42,7 +42,7 @@ sudo useradd --no-create-home --home-dir "$work/home" --user-group "$user"
 sudo install -d -m 700 -o "$user" -g "$user" "$work/home"
 sudo install -d -m 755 -o "$user" -g "$user" "$work/exchange/out"
 here=$(cd "$(dirname "$0")" && pwd)
-install -m 444 "$here"/{installed.py,native_mcp.py,office_mcp_scenario.py,installed_office.mjs,handoff_host.py,rendezvous.py,execution_scenario.py,effect_scenario.py,signed_scenario.py,verify_grading_input.py,provider_mcp_scenario.py,resource_scenario.py,office_visual_decision.mjs,office_browser_profile.mjs,tally_grader.mjs,tally_grading.py} "$work/independent/"
+install -m 444 "$here"/{installed.py,native_mcp.py,office_mcp_scenario.py,installed_office.mjs,handoff_host.py,rendezvous.py,execution_scenario.py,effect_scenario.py,signed_scenario.py,verify_grading_input.py,provider_mcp_scenario.py,resource_scenario.py,advisor_scenario.py,branch_barrier.py,experiment_scenario.py,office_historical_replay.mjs,office_visual_decision.mjs,office_browser_profile.mjs,tally_grader.mjs,tally_grading.py} "$work/independent/"
 install -m 444 "$here/fixtures/organization.fixture.v1.json" "$here/../../worker/fixtures/shared-canvas.mjs" "$work/independent/"
 install -m 444 "$here/../../production-repair/contract.py" "$work/independent/tally_contract.py"
 install -m 444 "$here/contracts/mcp-tool-catalog.v1.json" "$work/independent/catalog.json"
@@ -77,7 +77,11 @@ sudo unshare --mount --net -- bash -euc '
       work=$1
       python3 -I "$work/extract.py" extract "$work/runtime.tar.gz" "$2" "$HOME/kit" >/dev/null
       cd "$HOME/kit"
-      if [[ $5 == receiver ]]; then transfer=(--transport-in "$work/handoff"); else transfer=(--transport-out "$HOME/export"); fi
+      case "$5" in
+        receiver) transfer=(--transport-in "$work/handoff") ;;
+        donor) transfer=(--transport-out "$HOME/export") ;;
+        experiment) transfer=(--branch-experiment) ;;
+      esac
       exec python3 -B "$work/independent/installed.py" --kit "$HOME/kit" --archive "$work/runtime.tar.gz" \
         --runtime-sha256 "$2" --generation "$3" --chromium "$4" --playwright-root "$work/independent/driver" \
         --catalog "$work/independent/catalog.json" --output "$HOME/receipt.json" --rendezvous "$work/exchange" "${transfer[@]}"
