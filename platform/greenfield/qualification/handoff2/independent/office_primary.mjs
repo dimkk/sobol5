@@ -165,7 +165,8 @@ export async function observeOffice({browser,context,page,origin,bootstrap,outpu
         stage(mode);if(label)await button(label).click();
         d.lastEntrance={mode,point:urlPoint(),headings:await page.getByRole("heading").allTextContents(),
           pinCount:await page.locator(".so-pin").count(),asideCount:await page.getByRole("complementary",{name:"Инспектор"}).count()};
-        await setSelected(id);
+        // The mode transition itself must retain the selection before any probe click.
+        assert.equal(urlPoint().selected,id);
         const entrance={point:urlPoint(),inspector:await inspect(id)};
         const observation=await view(mode,id);await setSelected(id);
         const image="OF-04-"+d.modes.length+"-"+mode;

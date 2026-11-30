@@ -162,7 +162,7 @@ def examine(case,meta,doc,trace,shots):
                 require(sorted((n["title"],n["state"]) for n in reference)==sorted((n["title"],n["badge"].rsplit("· ",1)[-1]) for n in dom["graph"]),
                         "node state differs from native graph badge")
             else:
-                require(rows(dom["pins"])==rows([{"id":n["id"],"title":n["title"]} for n in reference]),
+                require(m["priorSelected"]==[member] and rows(dom["pins"])==rows([{"id":n["id"],"title":n["title"]} for n in reference]),
                         "node identities differ from native spatial pins")
             require(m["nodes"]==reference and m["entrance"]["inspector"]["id"]==member and m["entrance"]==modes[0]["entrance"]
                     and point==m["exit"] and point["branch"]==scope["branchId"] and point["root"]==fixture["nested"]
