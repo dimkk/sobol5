@@ -36,23 +36,25 @@ export function WorkOrders({
   const [plan, setPlan] = useState<Plan | null>(null),
     [planError, setPlanError] = useState(""),
     [mode, setMode] = useState<SobolOperation | null>(null);
-  const [nextCursor, setNextCursor] = useState<string | null>(null),
-    [cursor, page] = useState<string | null>(null);
+  type Cursor = { token: string; cut: number };
+  const [nextCursor, setNextCursor] = useState<Cursor | null>(null),
+    [cursor, page] = useState<Cursor | null>(null);
+  const listCut = cursor?.cut ?? head;
   const canList = available.includes("workOrders.list");
   useEffect(() => {
     if (!canList) return;
     let active = true;
     void call("workOrders.list", {
       scope,
-      readPoint: { mode: "at", branchId: branch, commitSeq: head },
+      readPoint: { mode: "at", branchId: branch, commitSeq: listCut },
       args: {},
-      page: { limit: 50, cursor },
+      page: { limit: 50, cursor: cursor?.token ?? null },
     })
       .then((v) => {
         const data = checked(v);
         if (active) {
           setOrders(data.data.items);
-          setNextCursor(data.page.nextCursor);
+          setNextCursor(data.page.nextCursor ? {token:data.page.nextCursor,cut:data.readPoint.commitSeq} : null);
           setError("");
         }
       })
@@ -66,7 +68,7 @@ export function WorkOrders({
     return () => {
       active = false;
     };
-  }, [call, scope, branch, head, cursor, canList]);
+  }, [call, scope, branch, listCut, cursor, canList]);
   const current =
     orders.find((o) => o.id === id) ?? orders.find((o) => o.assigneeId === selected) ?? orders[0];
   const orderId = current?.id,
@@ -76,7 +78,7 @@ export function WorkOrders({
     let active = true;
     void call("plan.get", {
       scope,
-      readPoint: { mode: "at", branchId: branch, commitSeq: head },
+      readPoint: { mode: "at", branchId: branch, commitSeq: listCut },
       args: { workOrderId: orderId },
     })
       .then((v) => {
@@ -95,7 +97,7 @@ export function WorkOrders({
     return () => {
       active = false;
     };
-  }, [call, scope, branch, head, orderId, canPlan]);
+  }, [call, scope, branch, listCut, orderId, canPlan]);
   const currentPlan = plan?.workOrderId === orderId ? plan : null;
   const choices: readonly [SobolOperation, string][] = [
     ["workOrder.create", "Создать поручение"],

@@ -42,7 +42,7 @@ export function QueryPanel({
   scope: Scope;
   snapshot: Snapshot;
 }) {
-  const { schema, defs } = useMemo(() => argsSchema(op), [op]),
+  const { schema, defs, paged } = useMemo(() => argsSchema(op), [op]),
     [args, setArgs] = useState(() => initial(schema, defs));
   const [answer, setAnswer] = useState<unknown>(null),
     [cursor, setCursor] = useState<string | null>(null);
@@ -61,12 +61,13 @@ export function QueryPanel({
         scope,
         readPoint: { mode: "at", branchId: scope.branchId, commitSeq: seq },
         args: queryArgs,
-        ...(next && cursor ? { page: { cursor, limit: 50 } } : {}),
+        ...(paged ? {page:{limit:50, cursor:next ? cursor : null}} : {}),
       };
       const response = await call(tool, parseSobolInput(tool, req));
       if ("error" in response && response.error)
         throw Error(response.error.code + " · " + response.error.detail);
       if (!("data" in response)) throw Error("Ответ без данных");
+      if (response.readPoint.branchId!==scope.branchId || response.readPoint.commitSeq!==seq) throw Error("Сменился срез");
       setAnswer(response.data);
       setFixed({ seq, args: queryArgs });
       setCursor("page" in response ? response.page.nextCursor : null);

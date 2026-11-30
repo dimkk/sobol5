@@ -54,25 +54,16 @@ export async function loadPage(
     branchId: scope.branchId,
     commitSeq: snap.readPoint.commitSeq,
   };
-  const entities = [...snap.data.entities];
-  let page = snap.page;
-  const seen = new Set<string>();
-  while (page.hasMore && page.nextCursor && entities.length < limit) {
-    if (!active()) throw Error("Scope changed");
-    if (seen.has(page.nextCursor)) throw Error("Сервер повторил курсор");
-    seen.add(page.nextCursor);
-    const next = checked(
-      await call("organization.get", {
-        ...input,
-        readPoint: fixed,
-        page: { limit: Math.min(200, limit - entities.length), cursor: page.nextCursor },
-      }),
-    );
-    if (next.readPoint.commitSeq !== fixed.commitSeq || next.readPoint.branchId !== fixed.branchId)
-      throw Error("Сменился срез");
-    entities.push(...next.data.entities);
-    page = next.page;
-  }
+  const result = await collectPages(
+    { rows: snap.data.entities, page: snap.page, readPoint: snap.readPoint },
+    input,
+    limit,
+    async (nextInput) => {
+      const next = checked(await call("organization.get", nextInput));
+      return { rows: next.data.entities, page: next.page, readPoint: next.readPoint };
+    },
+    active,
+  );
   const branches = cap.availableOperations.includes("branches.list")
     ? checked(
         await call("branches.list", { scope, args: {}, readPoint: fixed, page: { limit: 200 } }),
@@ -109,11 +100,43 @@ export async function loadPage(
       }
     : null;
   return {
-    snapshot: { ...snap, data: { ...snap.data, entities } },
+    snapshot: { ...snap, data: { ...snap.data, entities: result.rows } },
     capabilities: cap,
     branches,
-    more: page.hasMore,
+    more: result.more,
     limit,
     liveExpected,
   };
+}
+
+type Slice<Row> = {
+  rows: readonly Row[];
+  page: {hasMore:boolean;nextCursor:string|null};
+  readPoint: {branchId:string;commitSeq:number};
+};
+
+/** The cursor authenticates the original live/fixed selector and the original page size. */
+export async function collectPages<Row>(
+  first: Slice<Row>,
+  initial: SobolInput<"organization.get">,
+  limit: number,
+  fetchNext: (input: SobolInput<"organization.get">) => Promise<Slice<Row>>,
+  active: () => boolean,
+): Promise<{rows:Row[];more:boolean}> {
+  const rows = [...first.rows];
+  let page = first.page;
+  const seen = new Set<string>();
+  while (page.hasMore && rows.length < limit) {
+    if (!active()) throw Error("Scope changed");
+    if (!page.nextCursor || seen.has(page.nextCursor)) throw Error("Некорректный курсор следующей страницы");
+    seen.add(page.nextCursor);
+    const next = await fetchNext({...initial, page: {...initial.page, cursor: page.nextCursor}});
+    if (!active()) throw Error("Scope changed");
+    if (next.readPoint.commitSeq !== first.readPoint.commitSeq || next.readPoint.branchId !== first.readPoint.branchId) {
+      throw Error("Сменился срез");
+    }
+    rows.push(...next.rows);
+    page = next.page;
+  }
+  return {rows:rows.slice(0,limit),more:rows.length>limit||page.hasMore};
 }

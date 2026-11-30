@@ -25,7 +25,7 @@ export function argsSchema(op: SobolOperation) {
     tool = sobolTools.find((t) => t.name === name);
   if (!tool) throw Error("Операция отсутствует в каталоге");
   const schema = tool.inputSchema as unknown as Schema & { $defs?: Defs };
-  return { schema: schema.properties!.args!, defs: schema.$defs ?? {} };
+  return { schema: schema.properties!.args!, defs: schema.$defs ?? {}, paged: !!schema.properties?.page };
 }
 const resolve = (s: Schema, defs: Defs): Schema => (s.$ref ? defs[s.$ref.split("/").pop()!]! : s);
 const variants = (s: Schema) =>
