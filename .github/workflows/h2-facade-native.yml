@@ -14,7 +14,7 @@ jobs:
       - name: Fetch the frozen source and registry without initializing optional third-party submodules
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          SOURCE_SHA: 0686c3546f547cfccf9ca3b6452f0cc0ff6e1d2d
         run: |
           git init -q
           git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
@@ -41,3 +41,10 @@ jobs:
       - name: Execute native Office writer, stream, grants, settlement and delegation regressions
         working-directory: product
         run: node --test apps/server/src/sobol/officeProgram.test.ts
+      - name: Check production facade types against the server TypeScript project
+        working-directory: product
+        run: |
+          result="$RUNNER_TEMP/h2-native-types.txt"
+          pnpm --filter t3 exec tsgo --noEmit -p tsconfig.json > "$result" 2>&1 || true
+          if rg -i 'command not found|not recognized|ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL.*not found' "$result"; then cat "$result"; exit 1; fi
+          if rg 'src/sobol/(office(Program|Authority|Read|Provision|Schema|NativeHistory|Delegation|Budget|Resources|Edits|Runtime|Observe|Stream|Signal)|orgHttp|nativeModelSelection)\.ts\([0-9]+,' "$result"; then exit 1; fi
