@@ -1,0 +1,45 @@
+name: Installed Office controlled subscription comparison
+on:
+  push:
+    branches: [qualification/office-observer-10a3]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  observe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: '15397442241'
+          run-id: 46454831809
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/incoming
+          merge-multiple: true
+      - name: Install the exact frozen product and the independent measurement driver
+        run: |
+          src=platform/greenfield/qualification/handoff2
+          input="$RUNNER_TEMP/incoming"
+          echo "df9fab57b7f8ac7641b691ebb0dcc4899d7cf820951b08ce10c7b931b2672c29  $input/extract_kit.py" | sha256sum -c -
+          python3 -I "$input/extract_kit.py" extract "$input/sobol-engineering-linux-x64.tar.gz" 59f7729ca8b8d253837a217fcc601dbba001f1181939d9d6ee886310740c8015 "$RUNNER_TEMP/kit"
+          mkdir -p "$RUNNER_TEMP/independent" "$RUNNER_TEMP/driver"
+          bash "$src/stage_receiver.sh" "$RUNNER_TEMP/independent"
+          cp "$src/fixtures/organization.fixture.v1.json" "$RUNNER_TEMP/independent/"
+          cp platform/greenfield/qualification/owner-ui/{package.json,package-lock.json} "$RUNNER_TEMP/driver/"
+          npm ci --prefix "$RUNNER_TEMP/driver" --ignore-scripts --no-fund --no-audit
+      - name: Measure headless, idle sockets, native subscriptions and real Office tabs
+        run: |
+          python3 -B recovery/h2-office-load/run.py --staged "$RUNNER_TEMP/independent" --source-root "$(realpath platform/greenfield/qualification/handoff2)" \
+            --kit "$RUNNER_TEMP/kit" --driver "$RUNNER_TEMP/driver" --chrome "$(command -v google-chrome)" --output "$RUNNER_TEMP/measurements" \
+            --source 10a3b9b3f0e401ea8000680b245389da206618ef --generation 9eb3ce1cdbed4725cbde268484427e62b0e320f823360169cb0d08aa4eda95b5 \
+            --tree 7c08abe932ef1ceab2b9fbc327700ec4653e8b27
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: installed-controlled-office-load
+          path: ${{ runner.temp }}/measurements
+          if-no-files-found: error
