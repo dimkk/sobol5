@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import urllib.request
 
-from office_mcp_scenario import administrative_token, assert_denied, change_grant, owner_browser, receive, request_id
+from office_mcp_scenario import administrative_token, assert_denied, change_grant, owner_browser, owner_command, receive, request_id
 from native_mcp import NoRedirect
 import rendezvous
 
@@ -34,6 +34,37 @@ def semantic_digest(entities):
     return hashlib.sha256(canonical(sorted(rows, key=lambda row: row["origin"]))).hexdigest()
 
 
+
+def portable_relations(entities, *, rendered):
+    by_key = {entity["key"]: entity for entity in entities}
+    origins = {entity["origin"] for entity in entities}
+    if len(by_key) != len(entities) or len(origins) != len(entities) or not all(origins):
+        raise AssertionError("portable organization contains duplicate keys or semantic identities")
+    ids = {entity["id"] for entity in entities} if rendered else set()
+    if rendered and (len(ids) != len(entities) or not all(ids)):
+        raise AssertionError("a restored organization member has a missing or duplicated local identity")
+    result = {}
+    for entity in entities:
+        parent = by_key[entity["parent"]] if entity["parent"] is not None else None
+        if rendered and entity["parentId"] != (parent["id"] if parent else None):
+            raise AssertionError("a restored parent link did not resolve to its local identity")
+        edges = []
+        for link in entity["links"]:
+            if link.get("external"):
+                source = link["source"] if rendered else link["external"]
+                if rendered and link["id"] is not None:
+                    raise AssertionError("an external link acquired a live local target")
+                edges.append((link["rel"], "external", source, link["to"]))
+            else:
+                target = by_key[link["to"]]
+                if rendered and link["id"] != target["id"]:
+                    raise AssertionError("an internal relation did not resolve to a restored member")
+                edges.append((link["rel"], "internal", target["origin"]))
+        result[entity["origin"]] = {"kind": entity["kind"], "parent": parent["origin"] if parent else None,
+                                     "links": sorted(edges), "refs": sorted((ref["kind"], ref["oid"]) for ref in entity["refs"])}
+    return result
+
+
 def machine(origin):
     http = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     with http.open(origin + "/.well-known/t3/environment", timeout=15) as response:
@@ -53,10 +84,24 @@ def branch_expected(read, scope):
 
 
 def public_snapshot(read, scope, point):
-    snapshot = read("organization.get", scope, point)
-    if snapshot["page"]["hasMore"]:
-        raise AssertionError("fixture snapshot exceeds the verifier page, refusing an incomplete closure")
-    return snapshot["data"]["entities"]
+    cursor = None
+    seen = set()
+    entities = []
+    while True:
+        snapshot = read("organization.get", scope, point, page={"limit": 32, "cursor": cursor})
+        if snapshot["readPoint"]["commitSeq"] != point["commitSeq"]:
+            raise AssertionError("a page of the organization escaped its fixed cut")
+        entities.extend(snapshot["data"]["entities"])
+        page = snapshot["page"]
+        if not page["hasMore"]:
+            break
+        cursor = page["nextCursor"]
+        if not cursor or cursor in seen:
+            raise AssertionError("complete organization pagination did not advance")
+        seen.add(cursor)
+    if len({e["id"] for e in entities}) != len(entities):
+        raise AssertionError("complete organization pagination repeated an entity")
+    return entities
 
 
 def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart, bootstrap):
@@ -94,6 +139,10 @@ def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart
     if args.rendezvous:
         effect=args.external_effect
         frozen=json.loads(path.read_bytes())["snapshot"]["entities"]
+        archive_review=args.accepted_source
+        native_decision=next(row for row in frozen if row["key"]==archive_review["nativeCommand"]["key"] and row["kind"]=="decision")
+        archive_review["sourceDecisionOrigin"]=native_decision["origin"]
+        archive_review["nativeDigest"]=json.loads(path.read_bytes())["officeOrigin"]["nativeDigest"]
         native_item=next(row for row in frozen if row["kind"]=="effect" and row["origin"]==effect["effectOrigin"])
         body=json.loads(native_item["text"])
         expected={"format":"sobol.native-tool-effect.v1","workOrderId":effect["workOrderId"],
@@ -115,6 +164,7 @@ def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart
     if native:
         manifest["nativeCutover"] = native
         manifest["externalEffect"] = args.external_effect
+        manifest["independentlyAccepted"] = args.accepted_source
     output = destination / "manifest.json"
     output.write_bytes(canonical(manifest))
     with tempfile.TemporaryDirectory() as private:
@@ -215,7 +265,10 @@ def accept_export(args, origin, secret, session_id, mcp, state, specs):
         if target_handle != native["target"]:
             raise AssertionError("native donor seal was addressed to a different reservation")
         from effect_scenario import reconcile_receiver
-        reconciled = reconcile_receiver(args,origin,secret,owner,http,target,read,record)
+        from signed_scenario import reattest_receiver
+        rechecked=reattest_receiver(args,origin,secret,owner,http,target,state,read,record)
+        args.verified.append(rechecked)
+        reconciled = reconcile_receiver(args,origin,secret,owner,http,target,read,record,entities)
         args.verified.append(reconciled)
         activated = rendezvous.activate(origin, owner, http, target, branch_expected(read, target), native, pins["sealDigest"])
         args.verified.append({"phase": "receiver-authorized-paused", "sealDigest": activated["sealDigest"]})
@@ -243,7 +296,7 @@ def accept_export(args, origin, secret, session_id, mcp, state, specs):
                   "expectedSealDigest": pins["sealDigest"]}, "FORBIDDEN")
             if before_other != rendezvous.status(other_origin, other_owner, other_http, other_target):
                 raise AssertionError("denied competing handover changed receiver authority")
-        transfer = {"activated": activated, "competingTarget": competing, "otherReceiverRefused": True, "effectReconciled":reconciled}
+        transfer = {"activated": activated, "competingTarget": competing, "otherReceiverRefused": True, "effectReconciled":reconciled,"archivedAcceptance":rechecked}
         if model_attempts()!=before_model or len(args.physical_witness.request_digests)!=before_physical:
             raise AssertionError("receiver replay, reconciliation or activation triggered an unexpected model call")
         transfer["checkedIdleModelAttempts"]=0
@@ -270,14 +323,16 @@ def restore(args, origin, secret, session_id, mcp, state, specs, directory, reco
         if browser.wait(timeout=30):
             raise RuntimeError("receiver bootstrap browser did not close normally")
     owner = administrative_token(origin, secret, http)
-    rights = sorted({by_op[k]["neededPermission"] for k in ("branches.list", "organization.get", "state.restore")})
+    rights = sorted({by_op[k]["neededPermission"] for k in ("branches.list", "organization.get", "operation.get", "state.restore")})
     policy = change_grant(origin, owner, http, session_id, destination, 1, "control.grant", rights)["policyRevision"]
     portable = args.kit / "generation/tools/portable.py"
-    def stage(path, check):
-        return subprocess.run(["python3", "-I", portable, "receive", path, record["bundleSha256"],
+    def stage(path, check, expected=record["bundleSha256"]):
+        return subprocess.run(["python3", "-I", portable, "receive", path, expected,
                                state / "artifacts.git", state / "manifests", json.dumps(destination)],
                               check=check, capture_output=True, text=True, timeout=75)
     bundle = directory / "portable.json"
+    branches_before = {row["id"] for row in read("branches.list", destination)["data"]["items"]}
+    manifests_before = {p.name for p in (state / "manifests").iterdir()}
     # A one-byte-different archive must be rejected even though the evidence file arrived intact.
     with tempfile.TemporaryDirectory() as tmp:
         bad = Path(tmp) / "corrupt.json"
@@ -286,8 +341,45 @@ def restore(args, origin, secret, session_id, mcp, state, specs, directory, reco
             old = f.read(1)
             f.seek(0)
             f.write(bytes([old[0] ^ 1]))
-        if stage(bad, False).returncode == 0:
-            raise AssertionError("corrupt portable archive was admitted")
+        rejected = stage(bad, False)
+        if rejected.returncode != 2 or "wrong received bundle digest" not in rejected.stderr:
+            raise AssertionError("corrupt portable archive did not fail its transport digest check")
+        if args.rendezvous:
+            # Re-pin the outer digest so the packaged verifier must walk the
+            # native Git closure and identify the missing transitive object.
+            incomplete = json.loads(bundle.read_bytes())
+            roots = {r["oid"] for e in incomplete["snapshot"]["entities"] for r in e["refs"]}
+            transitive = next((item for item in incomplete["objects"] if item["oid"] not in roots), None)
+            if not transitive:
+                raise AssertionError("full cold cut supplied no transitive Git object to challenge")
+            incomplete["objects"].remove(transitive)
+            damaged = Path(tmp) / "incomplete.json"
+            damaged.write_bytes(canonical(incomplete))
+            incomplete_digest = file_sha(damaged)
+            rejected = stage(damaged, False, incomplete_digest)
+            if rejected.returncode != 2 or "bundle is missing a required Git object" not in rejected.stderr:
+                raise AssertionError("receiver did not reject the incomplete transitive Git closure")
+            invalid_ref = {"id":"manifest-" + incomplete_digest,"digest":"sha256:" + incomplete_digest}
+            invalid = {"requestId":request_id(),"scope":destination,"expected":branch_expected(read,destination),
+                       "args":{"manifestRef":invalid_ref,"expectedManifestDigest":invalid_ref["digest"],
+                               "name":"Invalid incomplete closure 9001","initialState":"paused"}}
+            assert_denied(mcp, name("state.restore"), invalid, "MANIFEST_INVALID")
+            # Receipts are scoped to the issuing principal. Reconnect a separate
+            # native MCP client with its existing, explicitly granted session.
+            from native_mcp import Mcp
+            observer = Mcp(origin, mcp.token)
+            observer.initialize()
+            denied = observer.call(name("operation.get"), {"scope":destination,"readPoint":{"mode":"live"},
+                                   "args":{"requestId":invalid["requestId"]}})["data"]["receipt"]
+            if denied["status"] != "rejected" or denied["error"]["code"] != "MANIFEST_INVALID" or denied["resultRef"] is not None:
+                raise AssertionError("native writer failed to retain the rejected incomplete restore")
+    if ({p.name for p in (state/"manifests").iterdir()} != manifests_before or
+            {row["id"] for row in read("branches.list", destination)["data"]["items"]} != branches_before):
+        raise AssertionError("rejected transfer published a manifest, recipient ticket or target branch")
+    if args.rendezvous:
+        args.verified.append({"phase":"incomplete-closure-refused","scenarioId":"E2E-03","stepId":"S14","surface":"mcp",
+                              "coverage":"operation_and_assertions","receipt":denied,"publishedInvalidTargets":0,
+                              "bundleSha256":incomplete_digest,"removedGitObject":transitive["oid"],"objectType":transitive["type"]})
     approved = json.loads(stage(bundle, True).stdout)
     reference = approved["manifestRef"]
     if reference["digest"] != "sha256:" + record["bundleSha256"]:
@@ -300,13 +392,32 @@ def restore(args, origin, secret, session_id, mcp, state, specs, directory, reco
         raise AssertionError("receiving installation did not idempotently restore the verified manifest")
     target = received["resultRef"]["scope"]
     assert_denied(mcp, name("organization.get"), {"scope": target, "args": {}, "readPoint": {"mode": "live"}}, "FORBIDDEN")
-    def owner_read(op, scope, point=None):
-        return rendezvous.owner_rpc(args, origin, secret, "Query", op, {"scope": scope, "args": {},
-                   "readPoint": point or {"mode": "live"}})
+    def owner_read(op, scope, point=None, page=None):
+        query = {"scope": scope, "args": {}, "readPoint": point or {"mode": "live"}}
+        if page:
+            query["page"] = page
+        return rendezvous.owner_rpc(args, origin, secret, "Query", op, query)
     at = {"mode": "at", "branchId": target["branchId"], "commitSeq": received["commitSeq"]}
     entities = public_snapshot(owner_read, target, at)
     if len(entities) != record["entityCount"] or semantic_digest(entities) != record["semanticSha256"]:
         raise AssertionError("restored organization changed origins, relationships, types or titles")
+    # The public map is paged and intentionally projects display fields. The
+    # owner-visible native graph also exposes all frozen relations and Git refs.
+    archived = json.loads(bundle.read_bytes())["snapshot"]
+    restored = owner_command(origin, owner, http, {"op": "view", "branch": target["branchId"],
+                             "root": None, "scope": "subtree", "at": received["resultRef"]["branchRevision"]})
+    if restored["namespace"] == archived["sourceId"] or restored["branch"] != target["branchId"]:
+        raise AssertionError("receiver retained the source namespace or viewed a different branch")
+    expected_graph = portable_relations(archived["entities"], rendered=False)
+    actual_graph = portable_relations(restored["entities"], rendered=True)
+    if actual_graph != expected_graph:
+        raise AssertionError("restored organization changed a frozen origin, parent, link or object reference")
+    args.verified.append({"phase": "restored-native-semantic-graph", "scenarioId":"E2E-03", "stepId":"S15", "surface":"mcp",
+                          "coverage":"partial", "receipt":received, "entities": len(actual_graph),
+                          "links": sum(len(row["links"]) for row in actual_graph.values()),
+                          "objectReferences": sum(len(row["refs"]) for row in actual_graph.values()),
+                          "graphSha256": hashlib.sha256(canonical(actual_graph)).hexdigest(),
+                          "branchRevision": restored["at"]})
     branch = next(x for x in owner_read("branches.list", target)["data"]["items"] if x["id"] == target["branchId"])
     if branch["executionState"] != "paused" or owner_read("resources.get", target)["data"]["groups"]:
         raise AssertionError("restored branch is executing or has spend authority")

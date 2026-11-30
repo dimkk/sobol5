@@ -24,14 +24,19 @@ class DeterministicProvider:
     offered_tools: set
     image_digests: list
     tool_result_digests: list
+    alternate_selection: str | None = None
 
 
 @contextmanager
-def deterministic_provider(seed, *, reply_to_request=None):
+def deterministic_provider(seed, *, reply_to_request=None, alternate_model=None):
     """Yield the native transport configuration and observed request hashes for one local receiver."""
     if not isinstance(seed, str) or not seed:
         raise ValueError("supply a nonempty receiver seed")
     model = "release-witness-model"
+    if alternate_model is not None and (not isinstance(alternate_model,str) or not alternate_model or alternate_model == model):
+        raise ValueError("the alternate deterministic model must be distinct")
+    models = (model,) if alternate_model is None else (model, alternate_model)
+    sequence = threading.Lock()
     provider = "release-witness-provider"
     question = "probe-" + hashlib.sha256(("question:" + seed).encode()).hexdigest()[:24]
     response = "reply-" + hashlib.sha256(("answer:" + seed).encode()).hexdigest()[:24]
@@ -51,7 +56,7 @@ def deterministic_provider(seed, *, reply_to_request=None):
                 return
             raw = self.rfile.read(size)
             request = json.loads(raw)
-            if request.get("model") != model or question not in json.dumps(request.get("messages", [])):
+            if request.get("model") not in models or question not in json.dumps(request.get("messages", [])):
                 self.send_error(422)
                 return
             for tool in request.get("tools", []):
@@ -71,17 +76,19 @@ def deterministic_provider(seed, *, reply_to_request=None):
                         url = image_url.get("url") if isinstance(image_url, dict) else image_url
                         if isinstance(url, str) and url.startswith("data:image/") and ";base64," in url:
                             image_digests.append(hashlib.sha256(base64.b64decode(url.split(";base64,", 1)[1], validate=True)).hexdigest())
-            observed.append(hashlib.sha256(raw).hexdigest())
+            with sequence:
+                observed.append(hashlib.sha256(raw).hexdigest())
+                ordinal = len(observed)
             # The receiving test can choose a single actual tool from this request
             # and await its owner-controlled gate. A default witness returns text.
-            selected = reply_to_request(request, len(observed)) if reply_to_request is not None else None
+            selected = reply_to_request(request, ordinal) if reply_to_request is not None else None
             if isinstance(selected, dict):
                 name, arguments = selected.get("name"), selected.get("arguments")
                 offered = {t.get("function", {}).get("name") for t in request.get("tools", [])}
                 if name not in offered or not isinstance(arguments, dict):
                     self.send_error(422)
                     return
-                call = {"index":0,"id":"call-witness-" + str(len(observed)),"type":"function",
+                call = {"index":0,"id":"call-witness-" + str(ordinal),"type":"function",
                         "function":{"name":name,"arguments":json.dumps(arguments)}}
                 frames = (({"role":"assistant"}, None), ({"tool_calls":[call]}, None), ({}, "tool_calls"))
             else:
@@ -90,7 +97,7 @@ def deterministic_provider(seed, *, reply_to_request=None):
                     self.send_error(422)
                     return
                 frames = (({"role":"assistant"}, None), ({"content":reply}, None), ({}, "stop"))
-            base = {"id":"chatcmpl-witness","object":"chat.completion.chunk","created":1,"model":model}
+            base = {"id":"chatcmpl-witness","object":"chat.completion.chunk","created":1,"model":request["model"]}
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.end_headers()
@@ -112,11 +119,12 @@ def deterministic_provider(seed, *, reply_to_request=None):
                               {"action":"provider.use","resource":provider,"effect":"allow"}],
                   "providers":{provider:{"name":"Local receiver","package":"@opencode/ai/providers/openai-compatible",
                                   "settings":{"baseURL":f"http://127.0.0.1:{http.server_port}/v1","apiKey":"deterministic"},
-                                  "models":{model:model_spec}}}}
+                                  "models":{name:{**model_spec,"modelID":name} for name in models}}}}
         worker = threading.Thread(target=http.serve_forever, daemon=True)
         worker.start()
         try:
-            yield DeterministicProvider(provider + "/" + model, config, question, response, observed, offered_tools, image_digests, tool_result_digests)
+            yield DeterministicProvider(provider + "/" + model, config, question, response, observed, offered_tools, image_digests, tool_result_digests,
+                                        provider + "/" + alternate_model if alternate_model else None)
         finally:
             http.shutdown()
             worker.join()

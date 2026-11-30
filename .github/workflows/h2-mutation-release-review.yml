@@ -1,0 +1,115 @@
+name: Independent H2 source mutation review
+on:
+  workflow_call:
+    inputs:
+      source: {type: string, required: true}
+      subject: {type: string, required: true}
+      manifest: {type: string, required: true}
+      frozen_artifact: {type: string, default: h2-release-subject}
+      runtime_artifact: {type: string, default: engineering-runtime-linux-x64}
+      producer_artifact: {type: string, default: business-source-mutations}
+    outputs:
+      review_sha256: {value: '${{ jobs.sign.outputs.review }}'}
+      trust_sha256: {value: '${{ jobs.sign.outputs.trust }}'}
+      review_artifact: {value: '${{ jobs.sign.outputs.artifact }}'}
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      digest: ${{ steps.observe.outputs.digest }}
+      artifact: ${{ steps.observe.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.source }}
+          persist-credentials: false
+          sparse-checkout: |
+            platform/greenfield
+            product/apps/server/src/sobol
+            product/packages/contracts
+            product/packages/shared
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ inputs.frozen_artifact }}
+          path: ${{ runner.temp }}/subject
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ inputs.runtime_artifact }}
+          path: ${{ runner.temp }}/runtime
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ inputs.producer_artifact }}
+          path: ${{ runner.temp }}/producer
+      - id: observe
+        name: Replay the isolated native controls with the delivered Node
+        env:
+          SUBJECT: ${{ inputs.subject }}
+          MANIFEST: ${{ inputs.manifest }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/frozen" product/node_modules/@t3tools
+          ln -s ../../packages/contracts product/node_modules/@t3tools/contracts
+          ln -s ../../packages/shared product/node_modules/@t3tools/shared
+          python3 -m tarfile --filter data -e "$RUNNER_TEMP/subject/h2-release-subject.tar" "$RUNNER_TEMP/frozen"
+          python3 -B platform/greenfield/qualification/handoff2/independent/review_mutations.py \
+            --repo "$GITHUB_WORKSPACE" --frozen "$RUNNER_TEMP/frozen" --report "$RUNNER_TEMP/producer/business-mutations.json" \
+            --subject "$SUBJECT" --manifest "$MANIFEST" --replay-only \
+            --runtime-archive "$RUNNER_TEMP/runtime/sobol-engineering-linux-x64.tar.gz" --out "$RUNNER_TEMP/observed" > "$RUNNER_TEMP/result.json"
+          jq -er '"digest=" + .replaySha256' "$RUNNER_TEMP/result.json" >> "$GITHUB_OUTPUT"
+          echo "artifact=h2-mutation-replay-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ steps.observe.outputs.artifact }}
+          path: ${{ runner.temp }}/observed/replayed-mutations.json
+          if-no-files-found: error
+  sign:
+    needs: replay
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      review: ${{ steps.sign.outputs.review }}
+      trust: ${{ steps.sign.outputs.trust }}
+      artifact: ${{ steps.sign.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.source }}
+          persist-credentials: false
+          sparse-checkout: |
+            platform/greenfield
+            product/apps/server/src/sobol
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ inputs.frozen_artifact }}
+          path: ${{ runner.temp }}/subject
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ inputs.producer_artifact }}
+          path: ${{ runner.temp }}/producer
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.replay.outputs.artifact }}
+          path: ${{ runner.temp }}/independent
+      - id: sign
+        name: Verify both observations and sign eleven scoped review receipts
+        env:
+          SUBJECT: ${{ inputs.subject }}
+          MANIFEST: ${{ inputs.manifest }}
+          REPLAY: ${{ needs.replay.outputs.digest }}
+        run: |
+          mkdir "$RUNNER_TEMP/frozen"
+          python3 -m tarfile --filter data -e "$RUNNER_TEMP/subject/h2-release-subject.tar" "$RUNNER_TEMP/frozen"
+          python3 -B platform/greenfield/qualification/handoff2/independent/review_mutations.py \
+            --repo "$GITHUB_WORKSPACE" --frozen "$RUNNER_TEMP/frozen" --report "$RUNNER_TEMP/producer/business-mutations.json" \
+            --subject "$SUBJECT" --manifest "$MANIFEST" --replayed "$RUNNER_TEMP/independent/replayed-mutations.json" \
+            --replay-sha256 "$REPLAY" --out "$RUNNER_TEMP/review" > "$RUNNER_TEMP/anchors.json"
+          jq -er '"review=" + .reviewSha256, "trust=" + .trustSha256' "$RUNNER_TEMP/anchors.json" >> "$GITHUB_OUTPUT"
+          echo "artifact=h2-mutation-receipts-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ steps.sign.outputs.artifact }}
+          path: ${{ runner.temp }}/review
+          if-no-files-found: error
+          retention-days: 30

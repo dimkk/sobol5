@@ -1,0 +1,133 @@
+name: Independent installed MCP review
+on:
+  pull_request:
+    paths: ['.github/workflows/h2-mcp-release-review.yml', 'platform/greenfield/qualification/handoff2/independent/*mcp*']
+  workflow_call:
+    inputs:
+      source: {type: string, required: true}
+      subject: {type: string, required: true}
+      manifest: {type: string, required: true}
+      runtime: {type: string, required: true}
+      generation: {type: string, required: true}
+      extractor: {type: string, required: true}
+    outputs:
+      review_sha256: {value: '${{ jobs.sign.outputs.review }}'}
+      trust_sha256: {value: '${{ jobs.sign.outputs.trust }}'}
+      review_artifact: {value: '${{ jobs.sign.outputs.artifact }}'}
+permissions:
+  contents: read
+jobs:
+  reviewer-controls:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.source || github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          sparse-checkout: platform/greenfield
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 95fd6a6eda31aceb842f5a737de8bfc7117aa548
+          persist-credentials: false
+          path: historical
+          sparse-checkout: evidence/2026-11-30-installed-mcp-374af
+      - run: python3 -B platform/greenfield/qualification/handoff2/independent/check_mcp_reviewer.py historical/evidence/2026-11-30-installed-mcp-374af
+
+  receive:
+    if: ${{ inputs.subject != '' }}
+    needs: reviewer-controls
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      index: ${{ steps.received.outputs.index }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.source }}
+          persist-credentials: false
+          sparse-checkout: platform/greenfield/qualification/handoff2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: engineering-runtime-linux-x64
+          path: ${{ runner.temp }}/runtime
+      - name: Exercise the delivered native MCP in a fresh loopback-only installation
+        env:
+          RUNTIME: ${{ inputs.runtime }}
+          GENERATION: ${{ inputs.generation }}
+          EXTRACTOR: ${{ inputs.extractor }}
+        run: |
+          work=$(mktemp -d /tmp/sobol-mcp-XXXXXXXX)
+          echo "MCP_RECEIVER=$work" >> "$GITHUB_ENV"
+          echo "$EXTRACTOR  $RUNNER_TEMP/runtime/extract_kit.py" | sha256sum --check --strict
+          mv "$RUNNER_TEMP/runtime/sobol-engineering-linux-x64.tar.gz" "$work/runtime.tar.gz"
+          cp "$RUNNER_TEMP/runtime/extract_kit.py" "$work/"
+          cp -R platform/greenfield/qualification/handoff2 "$work/handoff2"
+          chmod 755 "$work"
+          sudo unshare --mount --net -- bash -euc '
+            mount --make-rprivate /
+            ip link set lo up
+            mount -t tmpfs -o size=1m tmpfs /home/runner
+            cd "$1"
+            exec setpriv --reuid="$2" --regid="$3" --init-groups --no-new-privs env -i HOME="$1" PATH=/usr/bin:/bin bash -euc '\''
+              python3 -I extract_kit.py extract runtime.tar.gz "$1" kit
+              python3 -B handoff2/installed_mcp_cases.py --kit kit --archive runtime.tar.gz --runtime-sha256 "$1" --generation "$2" --output observed
+            '\'' _ "$4" "$5"
+          ' _ "$work" "$(id -u)" "$(id -g)" "$RUNTIME" "$GENERATION"
+      - if: ${{ !cancelled() }}
+        id: received
+        run: |
+          if test -f "$MCP_RECEIVER/observed/index.json"; then
+            echo "index=$(sha256sum "$MCP_RECEIVER/observed/index.json" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          fi
+      - if: ${{ !cancelled() && steps.received.outputs.index != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: installed-mcp-raw
+          path: ${{ env.MCP_RECEIVER }}/observed/
+          retention-days: 30
+          if-no-files-found: error
+
+  sign:
+    needs: receive
+    if: ${{ !cancelled() && needs.receive.outputs.index != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      review: ${{ steps.sign.outputs.review }}
+      trust: ${{ steps.sign.outputs.trust }}
+      artifact: ${{ steps.sign.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.source }}
+          persist-credentials: false
+          sparse-checkout: platform/greenfield
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: h2-release-subject
+          path: ${{ runner.temp }}/frozen-input
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: installed-mcp-raw
+          path: ${{ runner.temp }}/observed
+      - name: Recompute case outcomes from the raw native journal and sign scoped results
+        id: sign
+        env:
+          SUBJECT: ${{ inputs.subject }}
+          MANIFEST: ${{ inputs.manifest }}
+          INDEX: ${{ needs.receive.outputs.index }}
+        run: |
+          cd "$RUNNER_TEMP"
+          mkdir frozen
+          python3 -m tarfile --filter data -e frozen-input/h2-release-subject.tar frozen
+          python3 -B "$GITHUB_WORKSPACE/platform/greenfield/qualification/handoff2/independent/review_mcp.py" \
+            --frozen frozen --reports observed --output public --subject "$SUBJECT" --manifest "$MANIFEST" --index "$INDEX" > result.json
+          jq -er '"review="+.review,"trust="+.trust' result.json >> "$GITHUB_OUTPUT"
+          echo artifact=installed-mcp-release-review >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: installed-mcp-release-review
+          path: ${{ runner.temp }}/public/
+          retention-days: 30
+          if-no-files-found: error

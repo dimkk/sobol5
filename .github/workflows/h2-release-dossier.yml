@@ -1,0 +1,73 @@
+name: Freeze delivered H2 release subject
+on:
+  workflow_call:
+    inputs:
+      source: {type: string, required: true}
+      runtime: {type: string, required: true}
+      generation: {type: string, required: true}
+      extractor: {type: string, required: true}
+      worker: {type: string, required: true}
+      checkpoint: {type: string, required: true}
+      producer: {type: string, required: true}
+    outputs:
+      subject:
+        value: ${{ jobs.freeze.outputs.subject }}
+      manifest:
+        value: ${{ jobs.freeze.outputs.manifest }}
+permissions:
+  contents: read
+jobs:
+  freeze:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    outputs:
+      subject: ${{ steps.freeze.outputs.subject }}
+      manifest: ${{ steps.freeze.outputs.manifest }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.source }}
+          persist-credentials: false
+          sparse-checkout: |
+            platform/greenfield
+            product/apps/server/src/sobol
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: engineering-runtime-linux-x64
+          path: ${{ runner.temp }}/incoming/runtime
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: engineering-worker-oci-linux-x64
+          path: ${{ runner.temp }}/incoming/worker
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: native-child-checkpoint
+          path: ${{ runner.temp }}/incoming/checkpoint
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: physical-delegated-siblings
+          path: ${{ runner.temp }}/incoming/siblings
+      - name: Freeze the exact artifacts and publish the independent review coordinates
+        id: freeze
+        env:
+          SOURCE: ${{ inputs.source }}
+          RUNTIME: ${{ inputs.runtime }}
+          GENERATION: ${{ inputs.generation }}
+          EXTRACTOR: ${{ inputs.extractor }}
+          WORKER: ${{ inputs.worker }}
+          CHECKPOINT: ${{ inputs.checkpoint }}
+          PRODUCER: ${{ inputs.producer }}
+        run: |
+          python3 -B platform/greenfield/ops/release/freeze_handoff2.py "$GITHUB_WORKSPACE" "$RUNNER_TEMP/incoming" "$RUNNER_TEMP/h2-release" \
+            --source "$SOURCE" --runtime "$RUNTIME" --generation "$GENERATION" --extractor "$EXTRACTOR" \
+            --worker "$WORKER" --checkpoint "$CHECKPOINT" --producer "$PRODUCER"
+          jq -r '"subject=" + .subject, "manifest=" + .manifest' "$RUNNER_TEMP/h2-release/anchors.json" >> "$GITHUB_OUTPUT"
+          tar -C "$RUNNER_TEMP/h2-release" -cf "$RUNNER_TEMP/h2-release-subject.tar" .
+          jq -r '"Initial release decision: " + .decision + "; missing " + (.missing | length | tostring) + " of " + (.required | tostring)' "$RUNNER_TEMP/h2-release/initial-assessment.json" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: h2-release-subject
+          path: ${{ runner.temp }}/h2-release-subject.tar
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 1

@@ -51,11 +51,20 @@ class Mcp:
         if not notify:
             self.sequence += 1
             message["id"] = self.sequence
+        if self.protocol == "2026-07-28":
+            meta = {"io.modelcontextprotocol/protocolVersion": self.protocol,
+                    "io.modelcontextprotocol/clientInfo": {"name": "sobol-independent-verifier", "version": "1"},
+                    "io.modelcontextprotocol/clientCapabilities": {}}
+            params = {**(params or {}), "_meta": meta}
         if params is not None:
             message["params"] = params
         headers = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json",
                    "Authorization": "Bearer " + self.token}
-        if self.session:
+        if self.protocol == "2026-07-28":
+            headers["Mcp-Method"] = method
+            if method == "tools/call":
+                headers["Mcp-Name"] = params["name"]
+        elif self.session:
             headers["Mcp-Session-Id"] = self.session
         if self.protocol:
             headers["Mcp-Protocol-Version"] = self.protocol

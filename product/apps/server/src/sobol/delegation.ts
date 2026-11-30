@@ -18,6 +18,8 @@ type Member = {
   parent: string | null;
   kind: string;
   state?: string;
+  text?: string;
+  links: {rel: string; to: string; external: boolean}[];
 };
 type View = { at: number; entities: Member[] };
 type Grant = {
@@ -112,6 +114,26 @@ function lineage(v: View, target: Member): string[] {
   }
   return path;
 }
+// A keeper and a worker are separate members of a canonical Office module.
+// Only a live, scoped Office caller may issue this kind of child allocation.
+function keeperLineage(v: View, parent: Member, child: Member, moduleId: string) {
+  const module = v.entities.find((entity) => entity.id === moduleId);
+  const keeper = v.entities.find((entity) => entity.key === parent.parent);
+  const worker = v.entities.find((entity) => entity.key === child.parent);
+  if (module?.kind !== "organization" || module.parent === null || keeper?.kind !== "matryoshka" ||
+      keeper.parent !== module.key || worker?.kind !== "matryoshka" || worker.id === keeper.id) return null;
+  const definition = (entity: Member) => entity.text?.startsWith('{"officeV1":') ? JSON.parse(entity.text).officeV1 : null;
+  const assignment = module.links.filter((link) => link.rel === "guardian" && !link.external);
+  const keeperDefinition = definition(keeper);
+  if (definition(module)?.module !== true || keeperDefinition?.role !== "guardian" || keeperDefinition.inactive ||
+      assignment.length !== 1 || assignment[0]?.to !== keeper.key) return null;
+  let branch: Member | undefined = worker;
+  while (branch && branch.key !== module.key) {
+    const parentKey = branch.parent;
+    branch = v.entities.find((entity) => entity.key === parentKey);
+  }
+  return branch ? {owners: lineage(v, child), module: module.id, keeper: keeper.id} : null;
+}
 function* balance(work: string): Program<Grant | undefined> {
   const [row] = yield* sql(
     `SELECT g.*, (SELECT COUNT(*) FROM sobol_model_attempts WHERE work_order_id=g.work_order) AS spent,
@@ -161,13 +183,14 @@ function* validChain(v: View, grant: Grant, at: number): Program<boolean> {
   const seen = new Set<string>();
   while (current) {
     const entry = v.entities.find((e) => e.id === current?.work_order);
-    if (
-      seen.has(current.work_order) ||
-      !live(current, at) ||
-      !entry ||
-      canonical(lineage(v, entry)) !== current.lineage
-    )
-      return false;
+    if (seen.has(current.work_order) || !live(current, at) || !entry) return false;
+    if (canonical(lineage(v, entry)) !== current.lineage) {
+      const retained = JSON.parse(current.lineage);
+      const parentId = current.parent_order;
+      const parent = v.entities.find((entity) => entity.id === parentId);
+      if (!parent || typeof retained?.module !== "string" ||
+          canonical(keeperLineage(v, parent, entry, retained.module)) !== current.lineage) return false;
+    }
     seen.add(current.work_order);
     if (current.parent_order === null) return true;
     current = yield* balance(current.parent_order);
@@ -197,10 +220,12 @@ export function* checkDelegatedOrder(
     target = member(v, key);
   if (target.id !== workId) return false;
   if (!protectedBy(v, target)) return true;
+  // A restored obligation needs a live local D1 ledger before it can act.
+  if (!(yield* sql("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='sobol_delegation_grants'")).length) return false;
   const grant = yield* balance(workId);
   return !!grant && (yield* validChain(v, grant, yield* now()));
 }
-export function* delegationProgram(c: Cmd): Program<Record<string, unknown>> {
+export function* delegationProgram(c: Cmd, keeperModule?: string): Program<Record<string, unknown>> {
   if (c.op === "delegation.repair-profile") {
     requireValue(Object.keys(c).every(key => key === "op" || key === "branch"), "unsupported repair profile parameters");
     return {profile: "sobol.workspace-checksum-health.v1", command: checksumRepairCommand,
@@ -288,7 +313,7 @@ export function* delegationProgram(c: Cmd): Program<Record<string, unknown>> {
       links: parent ? [{ rel: "delegated-by", to: parent.key }] : [],
       refs: [],
       text: canonical({ op, ...details }),
-    });
+    }, op === "delegation.fund");
     rev = Number(saved.at);
     published.push(key);
   }
@@ -344,6 +369,11 @@ export function* delegationProgram(c: Cmd): Program<Record<string, unknown>> {
       activity?.started === 0,
       "work already admitted before delegation",
     );
+    if (op === "delegation.fund" &&
+        (yield* sql("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='sobol_control_native_orders'")).length) {
+      const issued = yield* sql("SELECT 1 FROM sobol_control_native_orders WHERE order_id=? LIMIT 1",target.id);
+      requireValue(!issued.length, "work already issued before delegation");
+    }
     const repairing = op === "delegation.repair";
     const units = repairing ? 1 : c.units;
     requireValue(
@@ -367,6 +397,7 @@ export function* delegationProgram(c: Cmd): Program<Record<string, unknown>> {
     let deadline: number | null =
       typeof proposed === "number" ? proposed : null;
     let parent: Member | undefined;
+    let issuedLineage: string[] | NonNullable<ReturnType<typeof keeperLineage>> = line;
     if (op === "delegation.allocate" || repairing) {
       parent = member(v, id(c.parent, 40));
       requireValue(!(yield* enrolledRepair(parent.id)), "repair cannot delegate authority");
@@ -379,10 +410,11 @@ export function* delegationProgram(c: Cmd): Program<Record<string, unknown>> {
         "insufficient live parent escrow",
       );
       const [parentOwner] = lineage(v, parent);
-      requireValue(
-        parentOwner && line.indexOf(parentOwner) > 0,
-        "child must belong to a subordinate instance",
-      );
+      if (!repairing && keeperModule) {
+        const assignment = keeperLineage(v, parent, target, keeperModule);
+        requireValue(assignment, "child must belong to a subordinate instance");
+        issuedLineage = assignment;
+      } else requireValue(parentOwner && line.indexOf(parentOwner) > 0, "child must belong to a subordinate instance");
       if (repairing) {
         requireValue(deadline !== null && deadline <= t + 900, "repair requires a bounded deadline");
         repair = yield* healthScope(branch, parent, target, id(c.health, 40), v.entities);
@@ -422,7 +454,7 @@ export function* delegationProgram(c: Cmd): Program<Record<string, unknown>> {
       parent?.id ?? null,
       units,
       JSON.stringify(allowed),
-      canonical(line),
+      canonical(issuedLineage),
       deadline,
     );
     yield* fact(target, "enrolled", parent, {
@@ -430,7 +462,7 @@ export function* delegationProgram(c: Cmd): Program<Record<string, unknown>> {
       ...(repair ? { repair } : {}),
       actions: allowed,
       expiresAt: deadline,
-      lineage: line,
+      lineage: issuedLineage,
     });
   }
   const receipt = {

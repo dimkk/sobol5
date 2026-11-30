@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 import {execFileSync} from "node:child_process";
 import {generateKeyPairSync,randomUUID,sign} from "node:crypto";
-import {mkdtempSync,rmSync,writeFileSync} from "node:fs";
+import {mkdtempSync,readFileSync,rmSync,writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import * as Effect from "effect/Effect";
@@ -18,7 +18,7 @@ import {officeAcceptanceSchema} from "./officeAcceptanceSchema.ts";
 import {resolveArtifactResource,resolveAcceptedResult} from "./officeAcceptance.ts";
 import {officeRepairEvidence} from "./officeRepairEvidence.ts";
 import {rows,type Scope} from "./officeAuthority.ts";
-import {historicalOrgGraph,parseInstanceId} from "./orgTime.ts";
+import {historicalOrgGraph,instanceId,parseInstanceId} from "./orgTime.ts";
 import {execute,organizationCommand} from "./orgRuntime.ts";
 import {officeRequest} from "./officeRuntime.ts";
 import {submitReview} from "./review.ts";
@@ -27,7 +27,12 @@ import {canonicalPlan} from "./planFormat.ts";
 import {handlePlan} from "./plan.ts";
 import type {SobolOperation} from "@t3tools/contracts/sobol-office";
 
-for (const verdict of ["accepted","rejected"] as const) test("H2 "+verdict+" verdict binds a separate native reviewer and exact Git bytes across current and historical Office reads",async()=>{
+type Generated = {seed:number;sequence:number;limit:number;extra:number;retries:number;verdict:"accepted"|"rejected"};
+const campaign=process.env.SOBOL_ACCEPTANCE_CASES;
+const cases: {verdict:"accepted"|"rejected";generated?:Generated}[]=campaign
+  ? (JSON.parse(readFileSync(campaign,"utf8")) as Generated[]).map(g=>({verdict:g.verdict,generated:g}))
+  : [{verdict:"accepted"},{verdict:"rejected"}];
+for (const {verdict,generated} of cases) test("H2 "+verdict+(generated?" "+generated.seed+"/"+generated.sequence:"")+" verdict binds a separate native reviewer and exact Git bytes across current and historical Office reads",async()=>{
   const dir=mkdtempSync(join(tmpdir(),"sobol-office-review-")),git=join(dir,"objects.git"),pem=join(dir,"key.pem");
   const keysA=generateKeyPairSync("ed25519"),keysB=generateKeyPairSync("ed25519");
   const keys=verdict==="accepted"?keysB:keysA;
@@ -36,7 +41,9 @@ for (const verdict of ["accepted","rejected"] as const) test("H2 "+verdict+" ver
   const previous=[process.env.SOBOL_ORG_GIT_DIR,process.env.SOBOL_VERIFIER_PUBLIC_KEY,process.env.SOBOL_PLAN_PROFILE];
   process.env.SOBOL_ORG_GIT_DIR=git;process.env.SOBOL_VERIFIER_PUBLIC_KEY=pem;process.env.SOBOL_PLAN_PROFILE="1";
   const blob=(bytes:string|Buffer)=>execFileSync("git",["--git-dir",git,"hash-object","-w","--stdin"],{input:bytes}).toString().trim();
-  const artifact="result version 1",criterion="check final bytes",input="owner brief";
+  const suffix=generated?" "+generated.seed+"/"+generated.sequence:"";
+  const artifact="result version 1"+suffix,criterion="check final bytes"+suffix,input="owner brief"+suffix;
+  let signedBody:unknown, signature="";
   const artifactOid=blob(artifact),criteriaOid=blob(criterion),inputOid=blob(input);
   const png=Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAEElEQVR4AQEFAPr/ANw8I/8FbgI7ljPmmgAAAABJRU5ErkJggg==","base64");
   const image={name:"defect.png",oid:blob(png),digest:"sha256:"+shaBytes(png),mediaType:"image/png"};
@@ -97,6 +104,7 @@ for (const verdict of ["accepted","rejected"] as const) test("H2 "+verdict+" ver
         const body={format:"sobol.verdict.v1",decision:verdict==="accepted"?"accepted":"repair",binding:{workOrderId:producerId,generation:1,input:shaBytes(input),criteria:shaBytes(criterion),plan,artifact:shaBytes(artifact)},
           evidence:{...(repair?{repair}:{}),reviewer:witness,producer:{workOrderId:producerId,generation:1,threadId:"thread",runId:"run",attemptId:"attempt",nativeSessionId:"native"},observation:"Pinned bytes match the declared criterion "+key}};
         const receipt={body,signature:sign(null,Buffer.from(canonical(body)),keys.privateKey).toString("base64")};
+        if(key==="signed"){signedBody=body;signature=receipt.signature;}
         const cmd={op:"review.submit",branch,request:key,expected:yield* at(),order:"producer",result:"result",criteria:"criteria",key,generation:1,expectedPlanRevision:1,artifactOid,criteriaOid,inputOid,receiptOid:blob(canonical(receipt))};
         const submitted=yield* submitReview(sql,cmd,git,pem);
         const [event]=yield* sql<{event_id:string}>`SELECT event_id FROM orchestration_events WHERE event_type='sobol.review.recorded' AND json_extract(payload_json,'$.record.command.key')=${key}`;
@@ -120,7 +128,48 @@ for (const verdict of ["accepted","rejected"] as const) test("H2 "+verdict+" ver
       assert.equal((yield* record({...real,digest:"sha256:"+"0".repeat(64)})).error.code,"EVIDENCE_INVALID");
       yield* org({op:"pause",branch,expected:yield* at(),request:randomUUID(),root:null,scope:"subtree"});
       yield* call("organization.get",{});
-      const decision=yield* record(real);
+      if(generated) {
+        yield* org({op:"resume",branch,expected:yield* at(),request:randomUUID(),root:null,scope:"subtree"});
+        for(let n=0;n<generated.extra;n++)yield* put("generated-"+n,"knowledge","org");
+        yield* org({op:"pause",branch,expected:yield* at(),request:randomUUID(),root:null,scope:"subtree"});
+        yield* call("organization.get",{});
+      }
+      const page=(limit:number,cursor?:string)=>Effect.gen(function*(){
+        return JSON.parse(JSON.stringify(yield* officeRequest(sql,caller,"organization.get",{
+          scope,args:{},readPoint:{mode:"live"},page:{limit,...(cursor?{cursor}:{})}})));
+      });
+      const before=generated?yield* execute(sql,historicalOrgGraph(branch)):null;
+      const initial=generated?yield* page(generated.limit):null;
+      const req={scope,args:{...subject,reviewWorkOrderId:reviewerId,signedEvidenceRef:real,verdict},
+        requestId:randomUUID(),expected:{branchRevision:yield* at(),policyRevision:1,activationGeneration:
+          Number((yield* sql<{generation:number}>`SELECT generation FROM sobol_control_branches WHERE branch='main'`)[0]?.generation??0)}};
+      const submit=()=>Effect.map(officeRequest(sql,caller,"acceptance.record",req),v=>JSON.parse(JSON.stringify(v)));
+      const decision=generated?yield* submit():yield* record(real);
+      const pages:{cut:number;ids:string[]}[]=[];
+      const retries:{request:string;operation:string;commit:number}[]=[];
+      let frozenIds:string[]=[];
+      if(generated && before) {
+        frozenIds=[...before.nodes.keys()].sort().map(k=>instanceId(before.namespace,k));
+        assert.equal(initial.page.hasMore,true);
+        for(let n=0;n<generated.retries;n++){
+          const same=yield* submit();assert.deepEqual(same,decision);
+          retries.push({request:same.requestId,operation:same.operationId,commit:same.commitSeq});
+        }
+        let frame=initial;
+        const seen=new Set<string>();
+        for(;;) {
+          assert.equal(frame.readPoint.commitSeq,initial.readPoint.commitSeq);
+          pages.push({cut:frame.readPoint.commitSeq,ids:frame.data.entities.map((e:{id:string})=>e.id)});
+          if(!frame.page.hasMore)break;
+          const cursor=frame.page.nextCursor as string;
+          assert.ok(cursor && !seen.has(cursor));seen.add(cursor);
+          frame=yield* page(generated.limit,cursor);
+        }
+        assert.deepEqual(pages.flatMap(p=>p.ids),frozenIds);
+        assert.ok(decision.commitSeq>initial.readPoint.commitSeq);
+        const duplicate=yield* sql<{n:number}>`SELECT COUNT(*) AS n FROM sobol_control_commits WHERE request=${req.requestId}`;
+        assert.equal(duplicate[0]!.n,1);
+      }
       assert.equal(decision.status,"succeeded",JSON.stringify(decision));
       assert.equal((yield* record(real)).error.code,"EVIDENCE_INVALID");
       // Historical trust is pinned by the native signed event and immutable Office decision.
@@ -161,6 +210,19 @@ for (const verdict of ["accepted","rejected"] as const) test("H2 "+verdict+" ver
       assert.equal((yield* call("acceptance.get",args,false,{mode:"at",branchId:branch,commitSeq:decision.commitSeq})).data.decision.validForReadPoint,true);
       assert.equal((yield* call("artifact.get",{artifactRef})).error.code,"ARTIFACT_CHANGED");
       assert.ok(worker.id && parseInstanceId(reviewerId));
+      if(generated){
+        const historic=(yield* call("acceptance.get",args,false,{mode:"at",branchId:branch,commitSeq:decision.commitSeq})).data.decision;
+        const current=(yield* call("acceptance.get",args)).data.decision;
+        const output=process.env.SOBOL_ACCEPTANCE_REPORTS!;
+        writeFileSync(join(output,generated.seed+"-"+generated.sequence+".json"),JSON.stringify({
+          generated,artifact,criterion,input,artifactOid,criteriaOid,inputOid,plan,publicKey:keys.publicKey.export({type:"spki",format:"pem"}),
+          signedBody,signature,real,producerId,reviewerId,artifactRef,criteriaRef,frozenIds,pages,retries,
+          ...(verdict==="rejected"?{repairPng:png.toString("base64")} : {}),
+          decision:{request:decision.requestId,operation:decision.operationId,commit:decision.commitSeq,ref:decision.resultRef},
+          historical:historic,
+          current:{id:current.id,valid:current.validForReadPoint},verdict
+        })+"\n");
+      }
     }).pipe(Effect.scoped,Effect.provide(NodeSqlite.layer({filename:join(dir,"state.sqlite")}))));
   }finally{
     for(const [i,k]of ["SOBOL_ORG_GIT_DIR","SOBOL_VERIFIER_PUBLIC_KEY","SOBOL_PLAN_PROFILE"].entries()){if(previous[i]===undefined)delete process.env[k];else process.env[k]=previous[i];}

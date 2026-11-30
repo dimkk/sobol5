@@ -66,7 +66,7 @@ def observe_settlement(database, order, activation, until, approval=None):
     raise TimeoutError("native attempt did not reach matching terminal run, attempt and Sobol budget settlement")
 
 
-def seed_topology(fixture, scope, mcp, protocol, read):
+def seed_topology(fixture, scope, mcp, protocol, read, *, owner_write=None):
     nodes = fixture["organization"]["nodes"]
     edges = fixture["organization"]["dependencies"]
     root = read("organization.get", scope)["data"]
@@ -75,7 +75,10 @@ def seed_topology(fixture, scope, mcp, protocol, read):
     ids = {"org": org["id"], "advisor": root["advisorId"]}
     receipts = []
     def mutate(op, arguments):
-        receipt = mcp.call(protocol(op), {"scope": scope, "requestId": request_id(), "expected": branch_expected(read, scope), "args": arguments})
+        payload = {"scope": scope, "requestId": request_id(), "expected": branch_expected(read, scope), "args": arguments}
+        receipt = owner_write(op, payload) if owner_write else mcp.call(protocol(op), payload)
+        if owner_write and receipt["audit"]["actorRef"] != "installation-owner":
+            raise AssertionError("frozen topology mutation lacks the installed owner identity")
         if receipt["status"] != "succeeded":
             raise AssertionError("native topology action did not commit " + op)
         receipts.append(receipt["commitSeq"])
@@ -161,7 +164,7 @@ def frozen_seed(args):
     return {"app.mjs":good.replace(GOOD,BAD),"reviewer-contract.py":(directory / "tally_contract.py").read_bytes()}
 
 
-def output_artifact(args, database, order, scope, thread, read, expected, *, repair=False):
+def output_artifact(args, database, order, scope, thread, read, expected, *, repair=False, marker=None):
     from tally_grading import grade
     deadline = time.monotonic() + 30
     with contextlib.closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as connection:
@@ -191,7 +194,7 @@ def output_artifact(args, database, order, scope, thread, read, expected, *, rep
     artifact = read("artifact.get",scope,arguments={"artifactRef":ref})["data"]["artifact"]
     if artifact["producerWorkOrderId"] != order or artifact["availability"] != "available":
         raise AssertionError("owner and native public artifact disagree on producer or availability")
-    marker = "fixed" if repair else "defective"
+    marker = marker or ("fixed" if repair else "defective")
     frozen = args.output.with_suffix("."+marker+".tally.mjs")
     with frozen.open("xb") as out:
         out.write(blob)
@@ -201,6 +204,100 @@ def output_artifact(args, database, order, scope, thread, read, expected, *, rep
     if (observed["decision"],observed["evidence"]["clickTotals"]) != (("accepted",[1,2]) if repair else ("repair",[2,4])):
         raise AssertionError("independent physical grader observed the wrong behavior for the native producer phase")
     return {"ref":ref,"workspaceTree":tree,"artifactOid":oid,"observed":observed}
+
+
+def stage_fixture_assets(origin, owner, http, scope, order, files, read):
+    command = {"op": "control.stageInput", "requestId": request_id(), "scope": scope,
+               "expected": branch_expected(read, scope), "workOrderId": order, "reviewInputPath": "app.mjs",
+               "files": [{"path": path, "contentBase64": base64.b64encode(body).decode(), "executable": False}
+                         for path, body in files.items()]}
+    receipt = owner_command(origin, owner, http, command)
+    receipt_digests = {i["path"]: i["digest"] for i in receipt["inputs"]}
+    expected = {p: "sha256:" + hashlib.sha256(blob).hexdigest() for p, blob in files.items()}
+    if receipt["workOrderId"] != order or receipt_digests != expected or owner_command(origin, owner, http, command) != receipt:
+        raise AssertionError("installed asset import lost the exact order, bytes or replay receipt")
+    return receipt
+
+
+def delegate_fixture_work(args, origin, bootstrap, database, witness, scope, ids, draft, opening, read, owner_op, owner, http, files):
+    from advisor_scenario import native_office_actor
+    from signed_scenario import instance_key
+
+    def owner_mutation(op, target, arguments):
+        receipt = owner_op("Command", op, {"scope": target, "expected": branch_expected(read, target),
+                           "requestId": request_id(), "args": arguments})
+        if receipt["status"] not in {"succeeded", "accepted", "running"}:
+            raise AssertionError(op + " refused the explicit owner preparation: " + str(receipt.get("error")))
+        return receipt
+
+    work = owner_op("Command", "workOrder.create", draft)
+    if work["status"] != "succeeded" or work["audit"]["actorRef"] != "installation-owner":
+        raise AssertionError("the installed owner did not issue the work to keeper_product")
+    parent = work["resultRef"]["id"]
+    parent_scope = {**scope, "rootId": parent}
+    summary = read("workOrders.list", scope)["data"]["items"]
+    prior = next(item for item in summary if item["id"] == parent)
+    if prior["assigneeId"] != ids["keeper_product"]:
+        raise AssertionError("the issuer's order was not assigned to the frozen module keeper")
+    parent_input = stage_fixture_assets(origin, owner, http, parent_scope, parent, files, read)
+    args.verified.append({"phase": "E2E-01.S07", "ownerReceipt": work, "keeperId": ids["keeper_product"],
+                          "parentOrderId": parent, "criteriaRef": prior["criteriaRef"], "stagedInput": parent_input})
+    def amount(units):
+        return {"money": {"currency": "XTS", "minorUnits": units}, "tokens": units, "wallTimeMs": None}
+    owner_mutation("budget.allocate", scope, {"sourceScope": scope, "sourceBudgetId": opening["budgetId"],
+        "sourceBudgetRevision": opening["budgetRevision"], "targetScope": parent_scope,
+        "targetExpected": branch_expected(read, parent_scope), "amount": amount(40000)})
+    approved = ["mkdir -p results && cp app.mjs results/app.mjs",
+                "sed -i 's/) + 2;/) + 1;/' app.mjs && cp app.mjs results/app.mjs"]
+    actions = [hashlib.sha256(canonical(["shell", command])).hexdigest() for command in approved]
+    def inspect(order):
+        return owner_command(origin, owner, http, {"op": "delegation.inspect", "branch": scope["branchId"],
+                             "order": instance_key(order)})
+    owner_command(origin, owner, http, {"op": "delegation.fund", "branch": scope["branchId"],
+                  "request": request_id(), "expected": branch_expected(read, scope)["branchRevision"],
+                  "order": instance_key(parent), "units": 24, "actions": actions})
+    profile = owner_command(origin, owner, http, {"op": "control.delegationProfile", "branchId": scope["branchId"],
+                  "parentWorkOrderId": parent, "expectedPolicyRevision": branch_expected(read, scope)["policyRevision"],
+                  "requestId": request_id(), "attemptUnits": 12, "actionClasses": {"read": [], "produce": actions}})
+    args_for_child = {"title": "Build the shared tally", "description": draft["args"]["description"],
+                      "assigneeId": ids["builder"], "parentWorkOrderId": parent, "criteriaRef": prior["criteriaRef"],
+                      "bounds": {"targetScope": {**scope, "rootId": ids["builder"]},
+                                 "budget": amount(20000), "allowedActionClasses": ["read", "produce"]}}
+    assignment = {"scope": scope, "workOrderId": parent,
+                  "start": lambda: owner_mutation("scope.resume", scope, {"reason": "Admit the funded keeper only"})}
+    with native_office_actor(args, origin, bootstrap, database, witness, scope, "keeper", assignment=assignment) as actor:
+        actor.grant(parent_scope, ["sobol:work:delegate"])
+        command = {"scope": parent_scope, "requestId": request_id(), "expected": branch_expected(read, parent_scope),
+                   "args": args_for_child}
+        child = actor.call("workOrder.delegate", command)
+        if child["status"] != "succeeded" or child["audit"]["actorRef"] != "native:" + actor.binding["threadId"]:
+            raise AssertionError("workOrder.delegate was not committed by the physically running bound keeper: " + str(child.get("error")))
+        if actor.call("workOrder.delegate", command) != child:
+            raise AssertionError("replaying the native keeper request changed its receipt")
+        actor.revoke(parent_scope, ["sobol:work:delegate"])
+    order = child["resultRef"]["id"]
+    child_scope = {**scope, "rootId": order}
+    parent_grant, child_grant = inspect(parent), inspect(order)
+    if (child_grant["units"] != 12 or child_grant["available"] != 12 or not child_grant["admissible"]
+            or child_grant["parentOrderId"] != parent or parent_grant["activeEscrow"] != 12
+            or parent_grant["spent"] + parent_grant["available"] + parent_grant["activeEscrow"] != 24):
+        raise AssertionError("native attempt budgets disagree with the installed owner envelope")
+    after = read("workOrders.list", scope)["data"]["items"]
+    children = [item for item in after if item["parentWorkOrderId"] == parent]
+    if len(children) != 1 or children[0]["id"] != order or children[0]["assigneeId"] != ids["builder"] or children[0]["criteriaRef"] != prior["criteriaRef"]:
+        raise AssertionError("the child/replay lost its canonical parent, assignee or pinned criteria")
+    def retained_limit(target):
+        groups = read("resources.get", target)["data"]["groups"]
+        return sum(g["limit"]["money"]["minorUnits"] for g in groups)
+    if retained_limit(parent_scope) != 20000 or retained_limit(child_scope) != 20000:
+        raise AssertionError("delegation changed the conserved parent/child wallet limit")
+    owner_mutation("scope.pause", child_scope, {"reason": "Stage the bounded producer's frozen inputs before its first native run"})
+    receipt = {"phase": "E2E-01.S08", "workOrderId": order, "parentOrderId": parent, "keeperBinding": actor.binding,
+               "settlement": actor.settlement, "delegation": child, "calls": actor.calls, "grants": actor.grants,
+               "childEnvelope": child_grant, "parentEnvelope": parent_grant, "childMoneyLimit": 20000,
+               "delegationProfile": profile, "inputTree": parent_input["tree"]}
+    args.verified.append(receipt)
+    return child_scope, receipt
 
 
 def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard, witness, previous_scope):
@@ -229,25 +326,30 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
     owner_cap = owner_op("Query", "capabilities.get", {"scope": scope, "args": {}, "readPoint": {"mode": "live"}})["data"]
     if model_id not in owner_cap["allowedModelIds"]:
         raise AssertionError("installed T3 registry did not expose the selected stock deterministic model")
-    allowed = sorted({by_op[k]["neededPermission"] for k in ("resources.get", "branches.list", "organization.get",
+    allowed = sorted({by_op[k]["neededPermission"] for k in ("resources.get", "branches.list", "organization.get", "workOrders.list",
             "entity.get", "workOrder.create", "operation.get", "scope.resume", "capabilities.get",
             "structure.change", "dependency.change", "dependencies.list", "artifact.get", "plan.set", "plan.get",
             "workOrder.assign","workOrder.update","acceptance.request","acceptance.record","acceptance.get","scope.pause","checkpoint.create")})
     change_grant(origin, owner, http, session_id, scope, owner_cap["policyRevision"], "control.grant", [*allowed, "sobol:model:select:" + model_id])
     if model_id not in read("capabilities.get", scope)["data"]["allowedModelIds"]:
         raise AssertionError("scoped native MCP did not receive its separately authorized registered selection")
-    ids, topology = seed_topology(fixture, scope, mcp, here, read)
+    ids, topology = seed_topology(fixture, scope, mcp, here, read,
+                                  owner_write=lambda op, payload: owner_op("Command", op, payload))
     args.verified.append({"phase":"frozen-native-fixture-topology", **topology})
+    opening = owner_command(origin, owner, http, {"op": "control.fund", "requestId": request_id(), "scope": scope,
+             "expected": branch_expected(read, scope), "authorizationRef": {"id": "deterministic-4387", "digest": definition["digest"]},
+             "amount": {"money": {"currency": "XTS", "minorUnits": 100000}, "tokens": 100000, "wallTimeMs": None},
+             "tariff": {"inputTokenMinorUnits": 1, "outputTokenMinorUnits": 4}})
     draft = {"scope": scope, "requestId": request_id(), "expected": branch_expected(read, scope),
              "args": {"title": "Repair the shared tally", "description": witness.prompt + " Every click must add one hit shared by two clients after a Node restart.",
                       "criteria": {"kind": "draft", "draft": {"items": [{"id": "two-clients",
                          "description": "Two independent clients score 1 and 2 and both see 2 after a Node restart.",
                          "verification": {"kind": "test", "instruction": "Click both canvases, restart Node, then verify both totals and distinct stable identities."},
-                         "required": True}]}}, "assigneeId": ids["builder"], "parentWorkOrderId": None, "priority": "normal"}}
-    work = mcp.call(here("workOrder.create"), draft)
-    if work["status"] != "succeeded":
-        raise AssertionError("external scoped draft was not committed")
-    order = work["resultRef"]["id"]
+                         "required": True}]}}, "assigneeId": ids["keeper_product"], "parentWorkOrderId": None, "priority": "normal"}}
+    files = frozen_seed(args)
+    child_scope, delegation = delegate_fixture_work(args, origin, bootstrap, database, witness, scope, ids, draft,
+                                                 opening, read, owner_op, owner, http, files)
+    order = child_scope["rootId"]
     steps = [{"id":"appearance","text":"Adjust the tally appearance",
               "verify":"Capture both rendered clients; independent grading checks pointer behavior."}]
     plan_write = mcp.call(here("plan.set"), {"scope":scope,"requestId":request_id(),"expected":branch_expected(read,scope),
@@ -255,25 +357,15 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
     plan = read("plan.get",scope,arguments={"workOrderId":order})["data"]
     if plan_write["status"]!="succeeded" or plan["steps"]!=steps or plan["planVersion"]!=1:
         raise AssertionError("native plan marker is not the committed first version")
-    files = frozen_seed(args)
-    control = {"op":"control.stageInput","requestId":request_id(),"scope":scope,
-               "expected":branch_expected(read,scope),"workOrderId":order,"reviewInputPath":"app.mjs",
-               "files":[{"path":path,"contentBase64":base64.b64encode(body).decode(),"executable":False}
-                        for path,body in files.items()]}
-    staged = owner_command(origin,owner,http,control)
-    if owner_command(origin,owner,http,control) != staged or {x["path"]:x["digest"] for x in staged["inputs"]} != {
-            path:"sha256:" + hashlib.sha256(body).hexdigest() for path,body in files.items()}:
-        raise AssertionError("native installation did not seal the exact frozen input idempotently")
+    staged = stage_fixture_assets(origin, owner, http, child_scope, order, files, read)
+    if staged["tree"] != delegation["inputTree"]:
+        raise AssertionError("builder received a different frozen input tree than its issuing keeper")
     args.verified.append({"phase":"immutable-native-work-input","tree":staged["tree"],
                           "blobDigests":{x["path"]:x["digest"] for x in staged["inputs"]}})
     handler, script = producer_script(plan)
     witness.routes[order] = handler
-    opening = owner_command(origin, owner, http, {"op": "control.fund", "requestId": request_id(), "scope": scope,
-             "expected": branch_expected(read, scope), "authorizationRef": {"id": "deterministic-4387", "digest": definition["digest"]},
-             "amount": {"money": {"currency": "XTS", "minorUnits": 100000}, "tokens": 100000, "wallTimeMs": None},
-             "tariff": {"inputTokenMinorUnits": 1, "outputTokenMinorUnits": 4}})
     before = len(witness.request_digests)
-    command = {"scope": scope, "requestId": request_id(), "expected": branch_expected(read, scope),
+    command = {"scope": child_scope, "requestId": request_id(), "expected": branch_expected(read, child_scope),
                "args": {"reason": "Start the explicitly funded deterministic native work order"}}
     ack = mcp.call(here("scope.resume"), command)
     if ack["status"] not in {"accepted", "running", "succeeded"} or not ack["operationId"]:
@@ -302,7 +394,15 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
     if (len(witness.request_digests) != before + 2 or json.loads(settled["settlement"]) != [34, 10]
             or settled["model"] != witness.selection or not all(settled[k] for k in ("thread", "run", "attempt", "native_session", "provider_session"))):
         raise AssertionError("native attempt, registered deterministic provider and measured usage disagree")
-    account = read("resources.get", scope)["data"]["total"]
+    from signed_scenario import instance_key
+    charged = owner_command(origin, owner, http, {"op": "delegation.inspect", "branch": scope["branchId"],
+                            "order": instance_key(order)})
+    observed_requests = len(witness.request_digests) - before
+    if charged["spent"] != observed_requests or charged["spent"] + charged["available"] != 12:
+        raise AssertionError(f"child escrow charged {charged['spent']} of {observed_requests} physical model requests")
+    args.verified.append({"phase": "delegated-native-physical-attempts", "grant": charged,
+                          "observedRequestSha256": witness.request_digests[before:]})
+    account = read("resources.get", child_scope)["data"]["total"]
     if (account["tokens"] != 44 or account["spent"] != {"currency": "XTS", "minorUnits": 74}
             or account["reserved"] != {"currency": "XTS", "minorUnits": 0}):
         raise AssertionError("budget did not settle exactly the physical provider usage")
@@ -318,7 +418,7 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
         reviewed = repair_and_review(args,origin,bootstrap,database,mcp,here,read,witness,scope,order,ids,files,
                                      staged,settled,product,plan,draft,session_id,[*allowed,"sobol:model:select:"+model_id])
         args.verified.append(reviewed)
-    return {"phase": "funded-organizational-native-work-order", "seed": 4387, "signedRepair":reviewed,
+    return {"phase": "funded-organizational-native-work-order", "organizationScope":scope, "seed": 4387, "keeperDelegation":delegation, "signedRepair":reviewed,
             "workOrderId": order, "runtimeId": settled["thread"], "runId": settled["run"],
             "attemptId": settled["attempt"], "nativeSessionId": settled["native_session"],
             "providerSessionId": settled["provider_session"], "modelId": model_id,

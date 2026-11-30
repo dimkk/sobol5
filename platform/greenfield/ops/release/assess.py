@@ -17,6 +17,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1] / "acceptance"))
 from freeze import canonical, sha
 from verify import openssl
+from scenario_evidence import trace_evidence
 
 HASH = re.compile("[0-9a-f]{64}")
 SUBJECT_FIELDS = {"candidateLock","buildInventory","buildInputsSBOM","t3Executable","openCodeExecutable",
@@ -135,6 +136,9 @@ def validate_h2_observation(dossier, ref, subject, criterion, inputs):
             and len(set(observations)) == len(observations), "missing H2 observed outputs")
     for observed in observations:
         verify_object(dossier, observed)
+    if criterion.startswith("E2E-"):
+        trace_evidence(record, lambda ref: object_record(dossier/"objects"/ref, ref),
+                       lambda ref: verify_object(dossier, ref))
 
 
 def verify_subject_inputs(dossier, inputs, profile=None):

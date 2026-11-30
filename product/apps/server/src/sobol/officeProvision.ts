@@ -63,7 +63,7 @@ export function* provisionProgram(sessionId:string,cmd:unknown,registeredModels:
     if(cmd.op==="control.grant"){
       if(selectionPermission(permission)&&!registeredModels.has(permission.slice(selectionPrefix.length)))
         fail("MODEL_NOT_ALLOWED","The selected native model is unavailable in the current catalog.");
-      yield* boundPermission(recipient,permission);
+      yield* boundPermission(recipient,permission,scope,g);
     }
     const args=[recipient.principal,scope.branchId,root??"",permission,recipient.epoch] as const;
     if(cmd.op==="control.grant")

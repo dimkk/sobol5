@@ -54,12 +54,12 @@ function* bootstrap(actor:Actor,intent:Intent):Program<Change>{
   return {scope:{organizationId:org,branchId:branch,rootId:null,extent:"subtree"},rev:Number(pause.at),
     kind:"organization",id:org,key:org,digest:null,event:"entity.changed",phase:"paused"};
 }
-function* mutate(op:SobolOperation,intent:Intent,g:Graph,scope:Scope,actor:Actor,branch:OrgRow,catalog:ModelCatalog):Program<Change>{
+function* mutate(op:SobolOperation,intent:Intent,g:Graph,scope:Scope,actor:Actor,branch:OrgRow,catalog:ModelCatalog,evidence:ActivationEvidence):Program<Change>{
   if(op==="acceptance.request")return yield* requestAcceptance(g,scope,intent.args as SobolInput<"acceptance.request">["args"]);
   if(op==="acceptance.record")return yield* recordAcceptance(actor,g,scope,intent.args as SobolInput<"acceptance.record">["args"]);
   if(op==="branch.configure")return yield* configureOfficeBranch(actor,branch,scope,g,intent.args as SobolInput<"branch.configure">["args"],catalog);
   if(op==="decision.record")return yield* recordOfficeDecision(g,scope,intent.args as SobolInput<"decision.record">["args"]);
-  if(editOperations.has(op))return yield* editOffice(op,intent.args,g,scope);
+  if(editOperations.has(op))return yield* editOffice(op,intent.args,g,scope,evidence);
   const root=keyOf(g,scope.rootId);
   if(op==="scope.pause"){
     yield* cancelOfficeActivations(g,scope);
@@ -161,7 +161,7 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
     else if (op === "branch.fork") result = yield* forkOfficePoint(actor,parsed as SobolInput<"branch.fork">,branch!,g!,operationId,verifiedRoots);
     else if(op==="scope.resume")result=yield* enqueueOfficeActivation(g!,scope!,intent,actor,operationId,policy,{catalog,workspaceRoot,caller,...evidence});
     else if (op==="state.export" || op==="state.restore") result=yield* commitTransfer(actor,op,parsed,branch!,g!,operationId,transferProof);
-    else result = yield* mutate(op,intent,g!,scope!,actor,branch!,catalog);
+    else result = yield* mutate(op,intent,g!,scope!,actor,branch!,catalog,evidence);
   }catch(e){
     const known=classified(e);if(!known)throw e;
     yield* rows("ROLLBACK TO office_transition");fault=known;
