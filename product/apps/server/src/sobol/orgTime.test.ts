@@ -549,7 +549,7 @@ test("only a fresh paused fork can select an inventoried model and retained stra
   db.exec("CREATE TABLE sobol_control_lineage(branch TEXT PRIMARY KEY,parent_branch TEXT); CREATE TABLE sobol_control_grants(principal TEXT,branch TEXT,root TEXT,permission TEXT,epoch INTEGER)");
   const cfg = { instanceId: "custom-provider", model: "vendor/preview/test-7" };
   const id = nativeSelectionId(cfg), catalog = new Map([[id, cfg]]);
-  const owner = { owner: true, principal: "installation-owner", epoch: 0 };
+  const owner = { owner: true, write: true, principal: "installation-owner", epoch: 0 };
   const branch = { creator: owner.principal };
   const scope = { organizationId: "organization", branchId: "child", rootId: null, extent: "subtree" as const };
   const graph = () => runOrg(db, null, historicalOrgGraph("child"));
@@ -565,7 +565,7 @@ test("only a fresh paused fork can select an inventoried model and retained stra
   cmd("pause", { branch: "child", request: "pause", root: null, scope: "subtree" });
   assert.throws(() => configure({ ...args, modelId: "invented" }), /unavailable/);
   assert.throws(() => configure({ ...args, targetBranchId: "base" }), /entire target/);
-  const binding = { owner: false, principal: "binding:test", epoch: 3 };
+  const binding = { owner: false, write: true, principal: "binding:test", epoch: 3 };
   assert.deepEqual(runOrg(db, null, permittedModelIds(binding, branch, scope, graph(), catalog)), []);
   db.prepare("INSERT INTO sobol_control_grants VALUES(?,?,?,?,?)").run(binding.principal, "child", "", "sobol:model:select:" + id, 3);
   assert.deepEqual(runOrg(db, null, permittedModelIds(binding, branch, scope, graph(), catalog)), [id]);
