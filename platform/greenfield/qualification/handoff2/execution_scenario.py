@@ -71,6 +71,32 @@ def observe_settlement(database, order, activation, until, approval=None):
     raise TimeoutError("native attempt did not reach matching terminal run, attempt and Sobol budget settlement")
 
 
+def fixed_pages(read, operation, scope, cut, arguments, collection):
+    pages, items, cursors = [], [], set()
+    cursor = None
+    while True:
+        page = {"limit": 8, "cursor": cursor}
+        request = {"scope": scope, "readPoint": cut, "args": arguments, "page": page}
+        response = read(operation, scope, cut, arguments, page=page)
+        if (response["readPoint"]["branchId"] != cut["branchId"]
+                or response["readPoint"]["commitSeq"] != cut["commitSeq"]):
+            raise AssertionError("The installed query escaped its fixed organization cut")
+        subset = response["data"][collection]
+        pagination = response["page"]
+        if pagination["returned"] != len(subset):
+            raise AssertionError("A fixed query page reported a different row count")
+        pages.append({"operation": operation, "request": request, "response": response})
+        items.extend(subset)
+        cursor = pagination["nextCursor"]
+        if not pagination["hasMore"]:
+            if cursor is not None:
+                raise AssertionError("The terminal page has a continuation cursor")
+            return pages, items
+        if not cursor or cursor in cursors or not subset:
+            raise AssertionError("The installed query did not advance its page")
+        cursors.add(cursor)
+
+
 def seed_topology(fixture, scope, mcp, protocol, read, *, owner_write=None, expected_actor="installation-owner"):
     nodes = fixture["organization"]["nodes"]
     edges = fixture["organization"]["dependencies"]
@@ -107,9 +133,14 @@ def seed_topology(fixture, scope, mcp, protocol, read, *, owner_write=None, expe
         mutate("dependency.change", {"action":"add","fromId":ids[edge["from"]],"toId":ids[edge["to"]],
                                     "relation":edge["type"],"sourceBranchId":None})
     fixed = {"mode":"at","branchId":scope["branchId"],"commitSeq":receipts[-1]}
-    snapshot = read("organization.get", scope, fixed)["data"]["entities"]
+    members, snapshot = fixed_pages(read, "organization.get", scope, fixed, {"includeInactive": True}, "entities")
+    active, visible = fixed_pages(read, "organization.get", scope, fixed, {"includeInactive": False}, "entities")
+    dormant = {ids[record["alias"]] for record in nodes if record["initialState"] == "inactive"}
+    active_ids = [row["id"] for row in visible]
+    if len(active_ids) != len(set(active_ids)) or set(active_ids) != set(ids.values()) - dormant:
+        raise AssertionError("The fixed active membership did not exclude precisely the dormant fixture members")
     by_id = {row["id"]:row for row in snapshot}
-    if set(by_id) != set(ids.values()) or len(by_id) != len(nodes):
+    if set(by_id) != set(ids.values()) or len(by_id) != len(nodes) or len(snapshot) != len(by_id):
         raise AssertionError("frozen topology lost or duplicated a canonical member")
     for record in nodes:
         member = by_id[ids[record["alias"]]]
@@ -118,13 +149,14 @@ def seed_topology(fixture, scope, mcp, protocol, read, *, owner_write=None, expe
         if (member["parentId"] != parent or member["role"] != role
                 or member["kind"] != ("organization" if record["kind"] == "module" else record["kind"])):
             raise AssertionError("immutable native topology differs at " + record["alias"])
-    listed = read("dependencies.list", scope, fixed)["data"]["items"]
+    links, listed = fixed_pages(read, "dependencies.list", scope, fixed, {}, "items")
     expected = {(ids[e["from"]],ids[e["to"]],e["type"]) for e in edges}
     actual = {(e["fromId"],e["toId"],e["relation"]) for e in listed}
-    if actual != expected or any(e["external"] for e in listed):
+    if actual != expected or len(listed) != len(actual) or any(e["external"] for e in listed):
         raise AssertionError("fixed native dependency graph differs from the three seeded edges")
     return ids, {"commitSeq":receipts[-1], "members":len(nodes), "dependencies":len(edges),
-                 "nativeMutations":len(receipts), "fixtureDigest":hashlib.sha256(canonical(fixture)).hexdigest()}
+                 "nativeMutations":len(receipts), "fixtureDigest":hashlib.sha256(canonical(fixture)).hexdigest(),
+                 "membersWithInactive":members, "membersWithoutInactive":active, "dependencyPages":links}
 
 
 def producer_script(plan):
@@ -302,15 +334,34 @@ def delegate_fixture_work(args, origin, bootstrap, database, witness, scope, ids
     children = [item for item in after if item["parentWorkOrderId"] == parent]
     if len(children) != 1 or children[0]["id"] != order or children[0]["assigneeId"] != ids["builder"] or children[0]["criteriaRef"] != prior["criteriaRef"]:
         raise AssertionError("the child/replay lost its canonical parent, assignee or pinned criteria")
-    def retained_limit(target):
-        groups = read("resources.get", target)["data"]["groups"]
+    cut = {"mode":"at","branchId":scope["branchId"],"commitSeq":read("organization.get", scope)["readPoint"]["commitSeq"]}
+    parent_wallet, parent_groups = fixed_pages(read, "resources.get", parent_scope, cut, {}, "groups")
+    child_wallet, child_groups = fixed_pages(read, "resources.get", child_scope, cut, {}, "groups")
+    def money_limit(groups):
+        if not groups or any(g["limit"]["money"]["currency"] != "XTS" for g in groups):
+            raise AssertionError("The installed wallet has no qualifying XTS budget")
         return sum(g["limit"]["money"]["minorUnits"] for g in groups)
-    if retained_limit(parent_scope) != 20000 or retained_limit(child_scope) != 20000:
+    parent_money, child_money = money_limit(parent_groups), money_limit(child_groups)
+    if parent_money != 20000 or child_money != 20000:
         raise AssertionError("delegation changed the conserved parent/child wallet limit")
+    with contextlib.closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        rows = db.execute("""SELECT work_order,parent_order,actions,lineage,expires_at,units,state
+            FROM sobol_delegation_grants WHERE work_order IN (?,?)""",(parent,order)).fetchall()
+    grants = {row["work_order"]:dict(row) for row in rows}
+    if (set(grants) != {parent, order} or grants[order]["parent_order"] != parent
+            or grants[parent]["parent_order"] is not None
+            or any(row["state"] != "active" for row in rows)
+            or (grants[parent]["units"], grants[order]["units"]) != (24,12)
+            or set(json.loads(grants[parent]["actions"])) != set(actions + read_actions)
+            or not set(json.loads(grants[order]["actions"])).issubset(json.loads(grants[parent]["actions"]))):
+        raise AssertionError("The live delegation and parent grant do not prove the authorized action subset")
     owner_mutation("scope.pause", child_scope, {"reason": "Stage the bounded producer's frozen inputs before its first native run"})
     receipt = {"phase": "E2E-01.S08", "workOrderId": order, "parentOrderId": parent, "keeperBinding": actor.binding,
                "settlement": actor.settlement, "delegation": child, "calls": actor.calls, "grants": actor.grants,
-               "childEnvelope": child_grant, "parentEnvelope": parent_grant, "childMoneyLimit": 20000,
+               "childEnvelope": child_grant, "parentEnvelope": parent_grant, "childMoneyLimit": child_money,
+               "parentMoneyLimit": parent_money, "parentWalletPages": parent_wallet, "childWalletPages": child_wallet,
+               "delegationRows": {"parent": grants[parent], "child": grants[order]},
                "delegationProfile": profile, "inputTree": parent_input["tree"]}
     args.verified.append(receipt)
     return child_scope, receipt
@@ -325,8 +376,11 @@ def _exercise(args, origin, bootstrap, session_id, mcp, specs, database, standar
     fixture = json.loads(Path(__file__).with_name("organization.fixture.v1.json").read_bytes())
     by_op = {op["operation"]: op for op in specs}
     here = lambda op: by_op[op]["mcpName"]
-    def read(op, scope, point=None, arguments=None):
-        return mcp.call(here(op), {"scope": scope, "args": arguments or {}, "readPoint": point or {"mode": "live"}})
+    def read(op, scope, point=None, arguments=None, page=None):
+        request = {"scope": scope, "args": arguments or {}, "readPoint": point or {"mode": "live"}}
+        if page is not None:
+            request["page"] = page
+        return mcp.call(here(op), request)
     def owner_op(kind, op, payload):
         return owner_rpc(args, origin, bootstrap, kind, op, payload)
     http = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
