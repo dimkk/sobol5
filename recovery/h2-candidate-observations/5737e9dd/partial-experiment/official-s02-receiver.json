@@ -1,0 +1,39 @@
+{
+  "source": "5737e9ddd0a807805f3f10b715b422e6693dfc0d",
+  "run": 46466780985,
+  "scope": "official installed experiment, partial",
+  "artifact": 15407619279,
+  "zipSha256": "d438c901eebe853256e0c19945540b495c03f8d6e3204152cc7b20bc2095c8f6",
+  "receiptSha256": "3d133a74a01d9d94134bfd9ee2d0956128aad13f26c6ce00d71663dd1ebd5a5d",
+  "runtimeTar": "b4be6186d03d2409c85b90a3d12bfd154ebcc37b6d69342121825a0fc512086e",
+  "generation": "f0b470b21d915982f192b479fc9cec9f6d33eb85fcc91bb7b2b5ccbc91ac4a02",
+  "completed": [
+    {
+      "phase": "installed-standard-provider",
+      "physicalRequests": 1
+    },
+    {
+      "phase": "research-fixture-native-owner",
+      "commitSeq": 25,
+      "members": 16,
+      "nativeMutations": 24
+    },
+    {
+      "phase": "seed-8017-scoped-funding",
+      "commitSeq": 39,
+      "currency": "XTS"
+    },
+    {
+      "phase": "research-portable-checkpoint",
+      "stepId": "S02",
+      "surface": "api"
+    }
+  ],
+  "nextFailure": {
+    "sourceFile": "provider_mcp_scenario.py",
+    "line": 32,
+    "type": "AssertionError",
+    "reason": "the registered OpenCode model received no callable native Sobol tool"
+  },
+  "disposition": "hold"
+}
