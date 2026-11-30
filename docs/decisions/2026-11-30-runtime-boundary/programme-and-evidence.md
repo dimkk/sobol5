@@ -25,7 +25,7 @@
 | #29 | Open qualification branch; base work/h2-control-facade, а не main/integration; последнее прочитанное head 19d8f8de9a0317bb9aefd9abb06847a165ebc951 |
 | Проектирование | Исходный нормативный bundle и его reviews сохранены; отдельного более нового design PR, отменявшего monorepo, до текущего поручения не обнаружено |
 
-**#27 не следует считать полностью неинтегрированным.** Последний e83196 исправляет signedObservation: вместо первого PEM использует набор installedVerifierKeys, требует одну matching signature и добавляет multi-key/duplicate negative controls. Это оставшийся самостоятельный функциональный fix.
+**#27 не следует считать полностью неинтегрированным.** Последний e83196 исправляет signedObservation: вместо первого PEM использует набор installedVerifierKeys, требует одну matching signature и добавляет multi-key/duplicate-public-key negative controls. Это оставшийся самостоятельный функциональный fix.
 
 **#30 нельзя повторно применять целиком.** В f45 и integration279 файлы RpcInstrumentation.ts, runtimeLayer.ts, contract json.ts и provider driver.ts byte-identical. Owner-cutover validation присутствует с более поздним effect-evidence code. Есть перенесённые и переработанные patches; старый candidate.lock нельзя возвращать поверх нового. Проверять patch-equivalence и фактический diff перед продолжением.
 

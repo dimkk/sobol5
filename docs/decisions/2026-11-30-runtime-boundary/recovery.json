@@ -95,7 +95,7 @@
       "state": "open",
       "head": "e83196d6bbbc871d79867b8a65a0598a1576701c",
       "ancestorOfIntegration": false,
-      "remaining": "Installed witness key-set verification and duplicate-signature negative controls; one unique commit"
+      "remaining": "Installed witness key-set verification and duplicate-public-key negative controls; one unique commit"
     },
     {
       "number": 30,
@@ -270,5 +270,21 @@
     "Check preservation.json and preserve exact bytes before expiry",
     "Wait for explicit owner decision before architecture implementation",
     "Keep evidence on exact subject SHA/digest and update WORKLOG/checkpoint after every material increment"
-  ]
+  ],
+  "documentationReview": {
+    "reviewedCommit": "2a2852507b294961428a6f8688df68da59674f9b",
+    "independentTracks": 3,
+    "runtimeAcceptance": false,
+    "ownerApproval": false,
+    "correctedFindings": [
+      "PROPOSED ADR authority vs owner's binding instruction",
+      "PR27 duplicate public key not duplicate signature",
+      "provider-neutral inventory/loop ownership",
+      "native migration MAX cursor namespace adoption test",
+      "outbox evidence source",
+      "read-only preflight vs external side effects",
+      "unmanaged native provider regression gate"
+    ],
+    "record": "independent-review.md"
+  }
 }

@@ -12,6 +12,8 @@
 4. Сверить live GitHub с [recovery.json](recovery.json); нельзя считать HEAD неизменным после этой даты.
 5. Проверить [preservation.json](preservation.json): для intermediate runtime/OCI468eb постоянная копия ещё не подтверждена; срок Actions — 7 декабря.
 
+Документ прошёл [независимую проверку точности и ограничений](independent-review.md); замечания внесены. Это не runtime acceptance и не согласование владельца.
+
 ## Что является действующим поручением
 
 [Дополнение владельца в issue #11](https://github.com/dimkk/sobol5/issues/11#issuecomment-7281680020) заменяет только предписание поглотить исходники T3/AE1. Все Handoff2 функциональные требования и гарантии сохраняются. [PR #23](https://github.com/dimkk/sobol5/pull/23) остаётся draft/open; [hold](https://github.com/dimkk/sobol5/pull/23#issuecomment-7281681903) записан в его conversation.

@@ -8,7 +8,7 @@
 
 ## 1. Предлагаемое решение
 
-Соболь владеет предметной логикой, контрактами, политиками, приёмкой и Office. T3 остаётся внешней версионированной зависимостью; OpenCode сохраняет единственный нативный цикл работы с моделью. Один устанавливаемый комплект собирается из нескольких закреплённых исходных компонентов.
+Соболь владеет предметной логикой, контрактами, политиками, приёмкой и Office. T3 остаётся внешней версионированной зависимостью и владеет общим provider inventory/lifecycle. Цикл модели, инструменты и native session принадлежат выбранному штатному provider runtime. OpenCode сохраняется как закреплённый внешний execution provider; Соболь не создаёт параллельного agent loop и не связывает предметное ядро с конкретным provider. Один устанавливаемый комплект собирается из нескольких закреплённых исходных компонентов.
 
 Предлагается **вариант 2: закреплённый upstream T3 + минимальная проверяемая очередь патчей интерфейсов расширения + собственные пакеты Соболя**. Патчи не должны содержать организационные правила Соболя: они только открывают строго ограниченные точки подключения к native transaction, admission, outbox, lifecycle, migrations и authenticated transport. На этапе выделения кода сначала сохраняется текущая дельта без изменения поведения; сокращение и обобщение патчей — последующие отдельные шаги с регрессионной проверкой.
 
@@ -24,7 +24,7 @@
 
 [Handoff 2](https://docs.google.com/document/d/1eETMbtc5eRebK8GGOf7nx5h29R_3OmaWDhThWn6t5os) и APPLICATION_ARCHITECTURE действительно предписывали T3-derived product monorepo и AE1 mechanical import. Это объясняет реализацию, но **не доказывает отдельного человеческого согласования владельцем**. Комментарий под GitHub identity владельца также не доказывает происхождения согласования: connector публикует от связанной identity.
 
-Новое поручение заменяет именно Handoff 2 §3 «Один репозиторий и build», положения APPLICATION_ARCHITECTURE об ownership/canonical source path и AE1 в части поглощения исходников T3. Остальные требования сохраняются. Исторические документы не редактируются задним числом; новая ADR явно имеет приоритет по этому вопросу.
+Новое поручение заменяет именно Handoff 2 §3 «Один репозиторий и build», положения APPLICATION_ARCHITECTURE об ownership/canonical source path и AE1 в части поглощения исходников T3. Остальные требования сохраняются. Исторические документы не редактируются задним числом. Новое поручение владельца имеет приоритет по source ownership; эта ADR фиксирует ограничение и предлагает способ исполнения, ожидающий согласования.
 
 Архив Handoff 2: SHA256 `9b57a18272a35178933c03186a07af7204769f90ac942047d643ecffd47bd2cf`. Проверены все 80 записей FILES.sha256. [Инвентаризация программы](programme-and-evidence.md) отделяет реализацию, исторические инженерные PASS и текущую приёмку.
 
@@ -59,7 +59,7 @@ T3 EventSink прямо импортирует несколько модулей
 
 ### 3.3. Второй agent loop в проверенном пути не обнаружен
 
-[OfficeActivationWorker](https://github.com/dimkk/sobol5/blob/279c8411c5fd767212f4037cd58cad04d28379d4/product/apps/server/src/sobol/officeActivationWorker.ts) вызывает native ThreadLaunchService и OrchestratorV2.dispatch; [Office native effects](https://github.com/dimkk/sobol5/blob/279c8411c5fd767212f4037cd58cad04d28379d4/product/apps/server/src/sobol/officeNativeEffects.ts) используют существующий outbox. Это orchestration domain intents, а не собственный цикл модели.
+[OfficeActivationWorker](https://github.com/dimkk/sobol5/blob/279c8411c5fd767212f4037cd58cad04d28379d4/product/apps/server/src/sobol/officeActivationWorker.ts) вызывает native ThreadLaunchService и OrchestratorV2.dispatch. [officeRuntime](https://github.com/dimkk/sobol5/blob/279c8411c5fd767212f4037cd58cad04d28379d4/product/apps/server/src/sobol/officeRuntime.ts) и [EventSink](https://github.com/dimkk/sobol5/blob/279c8411c5fd767212f4037cd58cad04d28379d4/product/apps/server/src/orchestration-v2/EventSink.ts) связывают предметные переходы с существующим EffectOutboxV2 в общей транзакции; задания исполняет native EffectWorker. officeNativeEffects наблюдает уже полученные tool events и записывает evidence — его нельзя считать final pre-effect guard. Это orchestration domain intents, а не собственный цикл модели.
 
 В миграции сохраняются native command receipts, effect lanes, retries, provider sessions, interrupts и recovery. Ни sidecar orchestrator, ни второй polling worker, ни новый job scheduler для тех же native effects не добавляются. Отсутствие второго loop установлено для проверенных основных путей; это не формальная верификация каждого возможного кода репозитория.
 
@@ -106,7 +106,7 @@ Stock Office path резервирует envelope при запуске и св�
 | Организации, матрёшки, поручения, планы, оргграф, бюджет/делегация, policies, acceptance | Соболь | Собственные packages и таблицы в существующей SQLite через T3 writer |
 | Семантическая история, lineage, namespace fork, checkpoints scope, accepted result transfer | Соболь | Domain ledger; native execution IDs только как references |
 | Execution commands, runs, provider sessions, native receipts/outbox/recovery | T3 | Adapter к native services, без параллельного scheduler |
-| Conversation messages, model/tool loop, provider retries/compaction | OpenCode | Native API/plugins; минимальный mandatory gate лишь если существующий API не обеспечивает контракт |
+| Conversation messages, model/tool loop, provider retries/compaction | Выбранный native provider runtime, включая OpenCode | Native API/plugins; минимальный mandatory gate лишь если существующий API не обеспечивает контракт |
 | Артефакты, знания, skills, workspace content | Git/content-addressed store | Exact OID/digest, immutable accepted versions |
 | Office 2D/Claw3D, UX/selection/history/attention | Соболь | Native authenticated transport/connection lifecycle, отдельный UI package |
 | Wire contracts и frozen 36-operation registry | Соболь | Один источник schema/types/fixtures; generated outputs сверяются |
@@ -119,9 +119,11 @@ Domain packages не импортируют `apps/server/src`, provider-specific
 
 ### Правило единственного источника истины
 
-Для каждого факта документируется один writer. Domain revision/authority/budget/acceptance — Соболь внутри native writer transaction; execution lifecycle — T3; transcript — OpenCode; content — Git. Cross-domain links имеют generation/epoch/IDs. Office state — проекция и UI selection, не самостоятельная БД. Notifications доставляют информацию о commit; после пропуска подписчик перечитывает durable state.
+Для каждого факта документируется один writer. Domain revision/authority/budget/acceptance — Соболь внутри native writer transaction; execution lifecycle и общий provider catalog — T3; transcript — выбранный native provider; content — Git. Cross-domain links имеют generation/epoch/IDs. Office state — проекция и UI selection, не самостоятельная БД. Notifications доставляют информацию о commit; после пропуска подписчик перечитывает durable state.
 
-Транзакционная граница для управляющей операции: auth/current grant → expected revision/CAS → idempotency key + canonical input → domain decision/events/projection → native outbox intent → receipt/commit sequence. Всё, что должно быть атомарным, коммитится на одном SqlClient/connection в одном T3 процессе. Внешние I/O выполняются только после commit штатным effect worker.
+Транзакционная граница для управляющей операции: auth/current grant → expected revision/CAS → idempotency key + canonical input → domain decision/events/projection → native outbox intent → receipt/commit sequence. Всё, что должно быть атомарным, коммитится на одном SqlClient/connection в одном T3 процессе. Внутри writer transaction нет сетевых или файловых I/O. Действия, изменяющие внешнее состояние, запускаются после commit штатным effect worker. Read-only preflight и проверка immutable Git/content-addressed objects могут выполняться вне транзакции до неё; результаты связываются с digest/revision/generation, а authority, CAS, binding и изменяемые preconditions повторно проверяются внутри транзакции.
+
+Transaction/admission hooks — доверенные модули установленного комплекта, закреплённые digest и проверенные при bootstrap. Это не API для загрузки произвольного кода моделью или недоверенным MCP-клиентом. Клиент не выбирает writer, SQL, principal или hook; native auth остаётся источником identity. Missing/incompatible required module закрывает admission.
 
 Повтор с тем же key и тем же input возвращает тот же outcome. Иной input с тем же key отклоняется. Unknown external effect не становится «не было эффекта» при replay, fork, retry или rollback. Нет сетевого dual write Соболь-БД → T3-БД.
 
@@ -145,7 +147,7 @@ UI links/routes, barrel exports, генерация route tree, names of own con
 
 ## 7. Граница OpenCode
 
-Stock OpenCode сохраняется по точному SHA и binary digest. Соболь использует его native model catalog, sessions, tools, permissions, MCP, retries/compaction и transcript. Рабочие инструменты не урезаются ради того, чтобы тестовый engineering profile был легче контролировать.
+Stock OpenCode сохраняется по точному SHA и binary digest. Общий каталог providers/models Соболь получает через T3 ProviderRegistry/nativeSelectionCatalog. В профиле OpenCode используются его штатные sessions, tools, permissions, MCP, retries/compaction и transcript; другие поддерживаемые native providers остаются за тем же capability-based adapter contract. Рабочие инструменты не урезаются ради того, чтобы тестовый engineering profile был легче контролировать.
 
 17 historical patches классифицируются в [реестре](runtime-change-register.md): guard/model-attempt seam; custom tool/browser/plan; local model fixtures; provenance/idle/acceptance; bound MCP. Отдельное наличие patch в lock не означает его участие в stock product path.
 
@@ -160,8 +162,8 @@ Stock OpenCode сохраняется по точному SHA и binary digest. 
 1. Ежедневное обнаружение новых upstream releases/commits и security updates создаёт запись кандидата. Плановое окно квалификации — раз в неделю; срочные исправления оцениваются отдельно. Pins production не меняются от факта обнаружения.
 2. Update PR фиксирует upstream SHA, dependency lock, patch hashes, adapter/domain/contracts versions, schema/launcher/protocol versions, OpenCode stock/guarded profile, toolchain и runtime/OCI digests. Branch head или floating tag не является release identity.
 3. Чистая сборка проверяет base-tree identity, применение patches без fuzz, generated schema/routes, absence of private imports outside adapter и diff allowlist. Несовместимость stops candidate; автоматическое удаление failing assertions/guards запрещено.
-4. Контрактная матрица выполняется на текущем и кандидатном runtime: auth/scope revocation/CAS/idempotency; rollback all-or-none; duplicate/late/missing acknowledgements; retained history/GC; snapshot-tail/reconnect/read-your-writes; pause/resume; fork four scopes and ID remap; new model/funding/grants; unknown external effects; same-artifact acceptance/transfer; native MCP/tool parity; physical budget retry paths.
-5. Прогоняет native migrations на копии реальной схемы, old→new, interrupted migration, crash before/after commit, старый client/launcher against new runtime. Numbers alone не доказывают schema compatibility; migrations имеют checksums и exact provenance.
+4. Контрактная матрица выполняется на текущем и кандидатном runtime: auth/scope revocation/CAS/idempotency; rollback all-or-none; duplicate/late/missing acknowledgements; retained history/GC; snapshot-tail/reconnect/read-your-writes; pause/resume; fork four scopes and ID remap; new model/funding/grants; unknown external effects; same-artifact acceptance/transfer; native MCP/tool parity; physical budget retry paths. Отдельный regression gate проверяет обычный T3 thread без Sobol metadata, обычный OpenCode instance без engineering variables и другой поддерживаемый native provider: сохраняются штатные tools/MCP, auth и lifecycle; Sobol policy не навязывается чужим unmanaged sessions.
+5. Прогоняет native migrations на копии реальной схемы, old→new, interrupted migration, crash before/after commit, старый client/launcher against new runtime. Numbers alone не доказывают schema compatibility; migrations имеют checksums и exact provenance. Отдельный обязательный тест: старая БД содержит Sobol migrations121–150, а candidate upstream вводит собственные121/122. Обе новые native migrations должны выполниться ровно один раз, исторические Sobol migrations — не повторяться. Native migrator использует MAX(recorded migration_id); active cursor не должен определяться чужим namespace. Разрешён проверяемый перенос активных migration metadata с immutable adoption mapping исходных ID/checksum/provenance, без переписывания domain events.
 6. Квалифицирует неизменённые Handoff E2E-01/02/03 (4387/8017/9001), 11 invariants и 146 gate entries. Required skip — HOLD. Независимый runner получает собранные bytes, не пересобирает subject; signed receipt связывает source+artifact+tests+limitations.
 7. Только после gate публикуется выбранный immutable kit, сохраняется предыдущий. Offline install содержит runtime, OpenCode, Office assets, selected worker image, contracts/manifest/SBOM/restore tools. Он не требует online package resolution.
 8. Установку и trial использует **native T3 launcher**: pending record, stop old writer, consistent SQLite snapshot, migration/preflight, prepared, durable commit, activation. Соболь добавляет свою compatibility evidence и lifecycle participation, а не переписывает updater.
@@ -183,7 +185,7 @@ Stock OpenCode сохраняется по точному SHA и binary digest. 
 | 2. Выделить собственные packages | Переместить domain/contracts/Office/qualification без смены алгоритмов; adapter содержит private imports | Один canonical source; behavior/tree manifest parity; старый integration сохраняется |
 | 3. External composition | Точный upstream + зафиксированная исходная delta + own packages собираются вне git source tree | Same contracts and behaviors; сравнение generated assets, schema и independent receipts |
 | 4. Сократить и обобщить delta | По одной группе убрать convenience patches, вынести generic hooks, предложить upstream | До/после по одной семантике; каждый removed patch покрыт native-interface evidence |
-| 5. Upgrade/restore qualification | Namespaced migration transition, actual old→new/failed-trial, OpenCode/storage closure, host fence | Все invariants, негативные controls и E2E на exact composed kit |
+| 5. Upgrade/restore qualification | Namespaced migration transition, включая old Sobol150 → new upstream121/122 без silent skip; actual old→new/failed-trial, native-provider storage closure, host fence | Все invariants, негативные controls и E2E на exact composed kit |
 | 6. Независимая приёмка | Другой исполнитель/runner проверяет artifact, auth/budgets/fork/Office/MCP/offline/cutover | Signed verdict с digest и без required skips |
 | 7. Сверка с планом и решение | Mapping каждого original requirement и каждого removed/retained patch к результату | Владелец видит scope/evidence/deviations; merge/release решение отдельно |
 
