@@ -48,3 +48,16 @@ No `installed-wire-reservation` was recorded, proving the verifier's route callb
 - API artifact 15430429085: 28840 B, SHA-256 `4be5e2b2e57086cee1c5da5fdafadcb930e2982c9c9d2f874f227cb37df5d9c2`
 - MCP artifact 15430653779: 28961 B, SHA-256 `c123ed379d8ac00bdc588284503e15ccd76c6062f03fbd00858d70dfdc174513`
 - Office artifact 15431225488: 31431 B, SHA-256 `c7a5dcdc712bbc33b0e87694162f0eb0dce05121d7c22381c5dacd5a3f92c028`
+
+
+## Route-decision correction and exact originals
+
+Exact-subject reuse run 46533073771 at verifier 5456f5944040a5db78d4cb5bcfb8c4c860594f2e disproves the earlier inference that the route callback was not reached. On API, MCP and Office, all three accepted physical requests had exactly one active route; the literal work-order ID matched and selected that route on every ordinal. The earlier “callback was not reached” sentence is superseded.
+
+Because no `installed-wire-reservation` was appended, the remaining fault is inside the selected callback before its reservation observation is committed. A follow-up bounded diagnostic records only exception type, a truncated message and its digest.
+
+- API artifact 15432996810: 29070 B, Actions ZIP SHA-256 `64c535f61b77e577ee1b1e8251a6c962568a3d5509595cf682e2443d51e19960`
+- MCP artifact 15431323773: 29171 B, Actions ZIP SHA-256 `29ac717744d65ad757d55442998ba4a2f82e07f25222894298090b2586fb10a0`
+- Office artifact 15431819529: 31512 B, Actions ZIP SHA-256 `1cc8a970960101e35437cf919183a3de73dc179c28c83214b930c135dedcf2e3`
+
+All three retain the unchanged subject SHA bed368d3b0e9411063b9be852f4e477c88bb5327 and identical native failure SHA-256 `153c48a4141df9a4018a2c3cea71a08b155241385b222f193ed3aef162d7c839`.
