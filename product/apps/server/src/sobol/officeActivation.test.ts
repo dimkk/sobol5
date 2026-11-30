@@ -13,9 +13,9 @@ import { officeRestoreSchema } from "./officeRestoreSchema.ts";
 import { requireOfficeHostQuiescence } from "./officeHostAuthority.ts";
 import { officeHostSchema } from "./officeHostSchema.ts";
 import { commitStageInput, parseStageInput } from "./officeInputProgram.ts";
-import { openOfficeBudget } from "./officeBudget.ts";
+import { officeAccounts,openOfficeBudget,transferBudget } from "./officeBudget.ts";
 import { officeProgram } from "./officeProgram.ts";
-import { historicalOrgGraph, nativeWorkState, recordNativeWorkState, retainHistoricalOfficePoint, orgAdmissionProgram, orgProgram, runOrg } from "./orgTime.ts";
+import { historicalOrgGraph, instanceId, nativeWorkState, recordNativeWorkState, retainHistoricalOfficePoint, orgAdmissionProgram, orgProgram, runOrg } from "./orgTime.ts";
 import { eligibleUnboundOrder, releasePreparedActivation } from "./officeActivation.ts";
 import { admitOfficeNativeTurn, nativeOfficeActor, settleOfficeNativeUsage, attachNativeWorkspace } from "./officeNativeAdmission.ts";
 import { nativeSelectionId } from "./nativeModelSelection.ts";
@@ -226,4 +226,53 @@ test("a cold host only issues explicitly pending inherited orders",()=>{
     assert.equal(nativeWorkState(cold,first.key),"terminal");assert.equal(eligibleUnboundOrder(cold,cold.nodes.get(first.key)!),false);
     assert.equal(orders.filter(n=>eligibleUnboundOrder(cold,n))[0]!.origin,second.resultRef.id);
   }finally{f.db.close();other.db.close();}
+});
+
+test("reopening a partially paused branch runs only its previously funded pending order",()=>{
+  const f=fixture();
+  try{
+    f.fund();
+    const graph=()=>f.tx(historicalOrgGraph(f.scope.branchId));
+    const current=()=>({policyRevision:1,branchRevision:graph().at,activationGeneration:Number(f.db.prepare("SELECT generation FROM sobol_control_branches WHERE branch=?").get(f.scope.branchId)?.generation)});
+    const cmd=(op:"scope.pause"|"scope.resume",scope:typeof f.scope)=>f.request(op,{scope,requestId:randomUUID(),expected:current(),args:{reason:"Controlled scoped transition"}});
+    const second=f.request("workOrder.create",{scope:f.scope,requestId:randomUUID(),expected:current(),args:{title:"Second task",description:"Finish the reserved work.",priority:"normal",assigneeId:null,parentWorkOrderId:null,
+      criteria:{kind:"draft",draft:{items:[{id:"ok",description:"Provide reply",verification:{kind:"test",instruction:"Verify reply."},required:true}]}}}});
+    const firstScope={...f.scope,rootId:f.work.resultRef.id,extent:"self"},secondScope={...f.scope,rootId:second.resultRef.id,extent:"self"};
+    for(const s of [firstScope,secondScope]){
+      const g=graph(),[parent]=officeAccounts(g).filter(a=>a.source===null);
+      assert.ok(parent);
+      f.tx(transferBudget({owner:true,write:true,principal:"installation-owner",epoch:0},g,f.scope,{
+        sourceScope:f.scope,sourceBudgetId:instanceId(g.namespace,parent.key),sourceBudgetRevision:parent.revision,
+        targetScope:s,targetExpected:current(),amount:{money:null,tokens:150,wallTimeMs:null}},1));
+    }
+    assert.equal(cmd("scope.pause",secondScope).status,"succeeded");
+    const issued=cmd("scope.resume",f.scope);
+    assert.equal(issued.status,"accepted");
+    const {turn,row}=f.job();assert.equal(row.order_id,firstScope.rootId);
+    assert.equal(f.db.prepare("SELECT count(*) n FROM sobol_control_native_orders").get()?.n,1);
+    f.db.prepare("UPDATE sobol_control_native_orders SET prepared=1").run();
+    f.tx(releasePreparedActivation(issued.operationId,catalog));
+    f.tx(admitOfficeNativeTurn(turn));
+    assert.equal(cmd("scope.pause",f.scope).status,"succeeded");
+    f.db.prepare("INSERT INTO orchestration_v2_projection_runs VALUES (?,?,'interrupted',?)").run(turn.threadId,turn.runId,JSON.stringify({userMessageId:turn.nativeMessageId}));
+    f.db.prepare("INSERT INTO orchestration_v2_projection_run_attempts VALUES (?,?,?,?,'interrupted')").run(turn.threadId,turn.runId,turn.attemptId,turn.providerThreadId);
+    f.tx(settleOfficeNativeUsage(turn.threadId));
+    f.tx(attachNativeWorkspace(turn.threadId,{tree:"c".repeat(40),results:[]}));
+    const opened=cmd("scope.resume",f.scope);
+    assert.equal(opened.status,"succeeded");assert.equal(opened.phase,"ready");
+    assert.equal(f.tx(orgAdmissionProgram(secondScope.rootId)).allowed,false);
+    const issuedNext=cmd("scope.resume",secondScope);
+    assert.equal(issuedNext.status,"accepted");
+    const fresh=f.db.prepare("SELECT * FROM sobol_control_native_orders WHERE order_id=?").get(secondScope.rootId)!;
+    f.db.prepare("UPDATE sobol_control_native_orders SET prepared=1 WHERE thread=?").run(fresh.thread);
+    f.tx(releasePreparedActivation(issuedNext.operationId,catalog));
+    const secondTurn={...turn,threadId:String(fresh.thread),nativeMessageId:String(fresh.message),runId:"fresh-run",attemptId:"fresh-attempt",
+      providerThreadId:"fresh-provider-thread",sessionID:"fresh-engine",mcpCredentialId:"fresh-credential"};
+    assert.throws(()=>f.tx(admitOfficeNativeTurn(turn)),/no current issued/);
+    f.tx(admitOfficeNativeTurn(secondTurn));
+    const charges=f.db.prepare("SELECT account,hold,settlement FROM sobol_control_charges").all();
+    assert.equal(charges.length,2);assert.notEqual(charges[0]!.account,charges[1]!.account);
+    assert.ok(charges.every(c=>c.settlement===null && JSON.parse(String(c.hold)).tokens===150));
+    assert.equal(f.db.prepare("SELECT COUNT(*) n FROM sobol_control_opening").get()?.n,1);
+  }finally{f.db.close();}
 });
