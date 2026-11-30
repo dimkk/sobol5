@@ -26,9 +26,11 @@ import {managedReviewSchema,officeAcceptanceSchema} from "./officeAcceptanceSche
 import {resolveArtifactResource,resolveAcceptedResult} from "./officeAcceptance.ts";
 import {officeReviewerContext} from "./officeManagedReview.ts";
 import {type Scope} from "./officeAuthority.ts";
-import {historicalOrgGraph,parseInstanceId} from "./orgTime.ts";
+import {historicalOrgGraph,instanceId,parseInstanceId} from "./orgTime.ts";
 import {execute,organizationCommand} from "./orgRuntime.ts";
 import {officeRequest} from "./officeRuntime.ts";
+import {submitReattestation} from "./reviewReattest.ts";
+import {artifactView,readDecision} from "./officeAcceptance.ts";
 import {submitReview} from "./review.ts";
 import {canonical,shaBytes} from "./reviewProof.ts";
 
@@ -48,7 +50,7 @@ test("native managed submission requires terminal producer + reviewer T3 project
   const steps=[{id:"verify",text:"Read the result",verify:"Compare actual result"}],plan={revision:1,steps,digest:"sha256:"+shaBytes(canonical({steps}))};
   const {officeActivationSchema}=await import(process.env.SOBOL_TEST_ACTIVATION_SCHEMA??new URL("./officeActivationSchema.ts",import.meta.url).href);
   try{
-    await Effect.runPromise(Effect.gen(function*(){
+    const transferPacket=await Effect.runPromise(Effect.gen(function*(){
       const sql=yield* setup;
       for(const stmt of [...orgSchema,...officeSchema,...nativeHistorySchema,...officeActivationSchema,...officeAcceptanceSchema.filter(sql=>!managedReviewSchema.some(m=>sql===m))])yield* sql.unsafe(stmt);
       // Open an original 144 database, then repeat the managed upgrade without rewriting old receipts.
@@ -122,7 +124,62 @@ test("native managed submission requires terminal producer + reviewer T3 project
       assert.equal(transfer.itemKey,"result");assert.equal(transfer.decisionKey,"verified");
       assert.equal((yield* sql<{n:number}>`SELECT COUNT(*) n FROM sobol_bindings`)[0]!.n,0);
       assert.ok(producerWorker.id);
+      const checkpoint=yield* org({op:"checkpoint",branch,request:"export-point",expected:yield* at(),root:null,scope:"subtree"});
+      const snapshot=yield* org({op:"export",checkpoint:checkpoint.checkpoint});
+      return {snapshot,checkpoint:String(checkpoint.checkpoint),command:cmd,source:signed,
+        sourceDecisionOrigin:instanceId(graph2.namespace,cmd.key),markerKey:parseInstanceId(claimed.resultRef.id)!.key,body};
     }).pipe(Effect.scoped,Effect.provide(NodeSqlite.layer({filename:join(dir,"test.sqlite")}))));
+    // Move only the portable objects to a separate database and Git store under an independent public trust root.
+    const receiverGit=join(dir,"receiver.git"),receiverPem=join(dir,"receiver.pem"),receiver=generateKeyPairSync("ed25519");
+    execFileSync("git",["init","--quiet","--bare",receiverGit]);
+    const exported=transferPacket.command;
+    for(const oid of [exported.artifactOid,exported.criteriaOid,exported.inputOid,exported.receiptOid]){
+      const bytes=execFileSync("git",["--git-dir",git,"cat-file","blob",oid]);
+      const restored=execFileSync("git",["--git-dir",receiverGit,"hash-object","-w","--stdin"],{input:bytes}).toString().trim();
+      assert.equal(restored,oid);
+    }
+    writeFileSync(receiverPem,receiver.publicKey.export({type:"spki",format:"pem"}));process.env.SOBOL_ORG_GIT_DIR=receiverGit;
+    process.env.SOBOL_VERIFIER_PUBLIC_KEY=receiverPem;
+    const {command:submitted,source,snapshot,checkpoint,sourceDecisionOrigin,markerKey}=transferPacket;
+    const sourceDigest="sha256:"+shaBytes(canonical(source)),manifestDigest="sha256:"+shaBytes(canonical({checkpoint,sourceId:snapshot.sourceId})),branch="receiver";
+    const attestation={format:"sobol.office.managed-reattest.v1",checkpoint,sourceReceiptDigest:sourceDigest,
+      sourceSigner:"verifier:"+shaBytes(keys.publicKey.export({type:"spki",format:"der"})),sourceDecisionOrigin,receiverBranch:branch,manifestDigest};
+    const signAtReceiver=(details:typeof attestation,signer=receiver)=>{
+      const body={format:"sobol.verdict.v1",decision:"accepted",binding:source.body.binding,evidence:{reattest:details,observations:{test:"independent fixture recheck"}}};
+      const receipt={body,signature:sign(null,Buffer.from(canonical(body)),signer.privateKey).toString("base64")};
+      return execFileSync("git",["--git-dir",receiverGit,"hash-object","-w","--stdin"],{input:canonical(receipt)}).toString().trim();
+    };
+    await Effect.runPromise(Effect.gen(function*(){
+      const sql=yield* setup;
+      for(const stmt of [...orgSchema,...officeSchema,...officeAcceptanceSchema])yield* sql.unsafe(stmt);
+      yield* organizationCommand(sql,{op:"restore",request:"receive",branch,snapshot});
+      const g=yield* execute(sql,historicalOrgGraph(branch)),scope:Scope={organizationId:instanceId(g.namespace,"org"),branchId:branch,rootId:null,extent:"subtree"};
+      const marker=g.nodes.get(markerKey)!;
+      yield* sql.unsafe("INSERT INTO sobol_control_branches(branch,org,name,creator) VALUES(?,?,?,?)",[branch,scope.organizationId,"Restored","installation-owner"]);
+      // This test models state.restore's already verified immutable lineage. The clean installer test drives the full receiver.
+      yield* sql.unsafe("CREATE TABLE sobol_control_restores(branch TEXT PRIMARY KEY,source_branch TEXT,source_namespace TEXT,native_digest TEXT,manifest_digest TEXT)");
+      yield* sql.unsafe("INSERT INTO sobol_control_restores VALUES(?,?,?,?,?)",[branch,"main",String(snapshot.sourceId),checkpoint,manifestDigest]);
+      const cmd={...submitted,op:"review.reattest",branch,expected:g.at,request:"b-review",checkpoint,sourceReceiptOid:submitted.receiptOid,receiptOid:signAtReceiver(attestation)};
+      assert.ok(yield* Effect.isFailure(execute(sql,readDecision(g,scope,marker))),"donor attestation is not receiver approval");
+      assert.ok(yield* Effect.isFailure(submitReattestation(sql,{...cmd,receiptOid:signAtReceiver(attestation,keys)},receiverGit,receiverPem)));
+      for(const wrong of [{receiverBranch:"other"},{sourceReceiptDigest:"sha256:"+"0".repeat(64)},{manifestDigest:"sha256:"+"1".repeat(64)},{sourceDecisionOrigin:"unrelated"}]){
+        assert.ok(yield* Effect.isFailure(submitReattestation(sql,{...cmd,receiptOid:signAtReceiver({...attestation,...wrong})},receiverGit,receiverPem)),"inconsistent receiver binding");
+      }
+      const ack=yield* submitReattestation(sql,cmd,receiverGit,receiverPem);
+      assert.equal(ack.result,"verified");assert.deepEqual(yield* submitReattestation(sql,cmd,receiverGit,receiverPem),ack);
+      const projection=yield* execute(sql,readDecision(g,scope,marker));
+      assert.equal(projection.data.id,instanceId(g.namespace,markerKey));assert.equal(projection.data.validForReadPoint,true);
+      assert.equal(projection.data.artifactRef.digest,"sha256:"+source.body.binding.artifact);
+      const visible=new Set(g.nodes.keys());
+      const inspected=yield* execute(sql,artifactView(g,scope,{artifactRef:projection.data.artifactRef},visible));
+      assert.deepEqual(inspected.artifact.acceptanceIds,[projection.data.id]);
+      const validated=yield* execute(sql,resolveAcceptedResult({owner:true,write:true,principal:"installation-owner",epoch:0},scope,g,
+        {artifactRef:projection.data.artifactRef,criteriaRef:projection.data.criteriaRef,acceptanceRef:{id:projection.data.id,digest:"sha256:"+shaBytes(canonical(marker))}}));
+      assert.equal(validated.decisionKey,submitted.key);
+      assert.ok(yield* Effect.isFailure(execute(sql,readDecision(g,{...scope,extent:"self",rootId:projection.data.id},marker))),"receiver approval still requires scope");
+      assert.equal((yield* sql`SELECT 1 FROM sobol_office_review_records`).length,0);
+      assert.equal((yield* sql`SELECT 1 FROM sobol_bindings`).length,0);
+    }).pipe(Effect.scoped,Effect.provide(NodeSqlite.layer({filename:join(dir,"receiver.sqlite")}))));
   }finally{
     for(const [i,key] of ["SOBOL_ORG_GIT_DIR","SOBOL_VERIFIER_PUBLIC_KEY"].entries()){if(environment[i]===undefined)delete process.env[key];else process.env[key]=environment[i];}
     rmSync(dir,{recursive:true,force:true});

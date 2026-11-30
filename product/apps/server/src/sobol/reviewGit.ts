@@ -16,7 +16,7 @@ import { canonical, command, shaBytes, signed } from "./reviewProof.ts";
 
 const git = promisify(execFile);
 
-async function blob(dir: string, oid: string, limit: number) {
+export async function readReviewBlob(dir: string, oid: string, limit: number) {
   const options = {
     encoding: "buffer" as const,
     timeout: 10000,
@@ -54,10 +54,10 @@ export async function prepareReview(
   if (!dir || !trust || !isAbsolute(dir) || !isAbsolute(trust))
     throw new Error("missing_verifier_authority");
   const [receiptBytes, artifact, criteria, input, pem] = await Promise.all([
-    blob(dir, cmd.receiptOid, 65536),
-    blob(dir, cmd.artifactOid, 12 * 1024 * 1024),
-    blob(dir, cmd.criteriaOid, 65536),
-    blob(dir, cmd.inputOid, 262144),
+    readReviewBlob(dir, cmd.receiptOid, 65536),
+    readReviewBlob(dir, cmd.artifactOid, 12 * 1024 * 1024),
+    readReviewBlob(dir, cmd.criteriaOid, 65536),
+    readReviewBlob(dir, cmd.inputOid, 262144),
     readFile(trust),
   ]);
 
