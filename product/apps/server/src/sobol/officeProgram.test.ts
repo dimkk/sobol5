@@ -12,6 +12,7 @@ import {delegationProgram,delegationSchema} from "./delegation.ts";
 import {provisionDelegation} from "./officeDelegation.ts";
 import {officeDelegationSchema} from "./officeDelegationSchema.ts";
 import {officeUsageSchema} from "./officeUsageSchema.ts";
+import {officeBranchSchema} from "./officeBranchSchema.ts";
 import {officeBudgetSchema} from "./officeBudgetSchema.ts";
 import {chargeOfficeAttempt,openOfficeBudget} from "./officeBudget.ts";
 import {nativeSelectionId} from "./nativeModelSelection.ts";
@@ -31,7 +32,7 @@ const create=(name="Research")=>({requestId:randomUUID(),expected:{policyRevisio
 function install(path=":memory:"){
   const db=new DatabaseSync(path);
   db.exec("PRAGMA foreign_keys=ON");
-  for(const statement of [...orgSchema,...officeSchema,...nativeHistorySchema,...officeBudgetSchema,...officeUsageSchema])db.exec(statement);
+  for(const statement of [...orgSchema,...officeSchema,...officeBranchSchema,...nativeHistorySchema,...officeBudgetSchema,...officeUsageSchema])db.exec(statement);
   db.exec(`CREATE TABLE auth_sessions(session_id TEXT PRIMARY KEY,subject TEXT,scopes TEXT,expires_at TEXT,revoked_at TEXT);
     INSERT INTO auth_sessions VALUES ('owner','desktop-bootstrap','["access:write"]','2100-01-01',NULL),
       ('paired','paired-client','["access:write"]','2100-01-01',NULL)`);
