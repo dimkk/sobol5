@@ -1,0 +1,256 @@
+{
+  "schema": "sobol.pr104.transport.v1",
+  "scope": "native-provider-adapters/local-loopback",
+  "protocolSha256": "998c5be627ae449a3ebc6f530763519695b6bac3945811bb7fc5a06fa8b9569d",
+  "pins": {
+    "stackblitz-labs/bolt.diy": "72db5ce846faee4a8b66e68f471635367602a77d",
+    "pingdotgg/t3code": "c16ad0ce179d46c0ae335e6547e81d1cc3522fda",
+    "anomalyco/opencode": "7badd5f1ff817201dc1f46e6fe59b90d72dea32b"
+  },
+  "opencodeCandidateTree": "00559a363928397a42149796a7b71223ebab31ce",
+  "packages": {
+    "esbuild": "0.28.2",
+    "effect": "4.1.0",
+    "playwright-core": "1.60.0",
+    "@ai-sdk/openai": "4.0.121",
+    "@ai-sdk/provider": "4.0.39",
+    "@ai-sdk/provider-utils": "5.0.82",
+    "@standard-schema/spec": "1.1.0",
+    "@workflow/serde": "4.1.0",
+    "eventsource-parser": "3.1.1",
+    "json-schema": "0.4.0",
+    "zod": "4.6.7"
+  },
+  "bundledModuleCount": 540,
+  "bundledModulesSha256": "cf811fa4646376931e0956ea95802a5e3a9cc0021f3bde87b57a2418a67e7e63",
+  "node": "24.22.3",
+  "browser": {
+    "engine": "158.0.8127.0",
+    "htmlSha256": "6ad466ea61681f153587b3077c176587b4e7eca24876eec1fcc24060cabbe619",
+    "pngBytes": 2258,
+    "pngSha256": "4b08a25a528372ae57691a9a09fd1e59af01f341e72c39df0ca6cb5f5991c138"
+  },
+  "arms": [
+    {
+      "arm": "B",
+      "logicalRequestId": "5b28fa59-9165-452c-88da-7ea87fc6c6f5",
+      "wire": {
+        "physicalAttemptId": "cd877f7e-dec7-4573-8353-53d2d183e608",
+        "bodySha256": "e425bf3a87832ec556dce5483ee1749b8e5dca4d7b54e8539bedea522b76effd",
+        "bytes": 5576,
+        "messages": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "type": "text",
+                "sha256": "a1de9d4542a50c9f4e429507fee835628077844ee79ce2e078076d107b11aaa6"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "parts": [
+              {
+                "type": "text",
+                "sha256": "695cdd340a030e45464c7675cc4d78370ac71e8da267a2e38207e0ec0f6d8079"
+              },
+              {
+                "type": "image/png",
+                "sha256": "4b08a25a528372ae57691a9a09fd1e59af01f341e72c39df0ca6cb5f5991c138"
+              }
+            ]
+          }
+        ],
+        "model": "inert",
+        "stream": true,
+        "temperature": 0,
+        "maxOutputTokens": 32,
+        "toolCount": 0
+      },
+      "control": []
+    },
+    {
+      "arm": "C",
+      "logicalRequestId": "618fc960-bb81-41aa-a0f3-c365947a3c62",
+      "wire": {
+        "physicalAttemptId": "3ab49520-ff9a-4d59-ae92-64c444e50358",
+        "bodySha256": "e425bf3a87832ec556dce5483ee1749b8e5dca4d7b54e8539bedea522b76effd",
+        "bytes": 5576,
+        "messages": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "type": "text",
+                "sha256": "a1de9d4542a50c9f4e429507fee835628077844ee79ce2e078076d107b11aaa6"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "parts": [
+              {
+                "type": "text",
+                "sha256": "695cdd340a030e45464c7675cc4d78370ac71e8da267a2e38207e0ec0f6d8079"
+              },
+              {
+                "type": "image/png",
+                "sha256": "4b08a25a528372ae57691a9a09fd1e59af01f341e72c39df0ca6cb5f5991c138"
+              }
+            ]
+          }
+        ],
+        "model": "inert",
+        "stream": true,
+        "temperature": 0,
+        "maxOutputTokens": 32,
+        "toolCount": 0
+      },
+      "control": [
+        {
+          "kind": "model.reserve",
+          "bodyDigest": "e425bf3a87832ec556dce5483ee1749b8e5dca4d7b54e8539bedea522b76effd",
+          "physicalAttemptId": "4a43e115-cd2d-42bf-a028-24e6f6c43aa6",
+          "logicalRequestId": "618fc960-bb81-41aa-a0f3-c365947a3c62"
+        },
+        {
+          "kind": "model.settle",
+          "bodyDigest": "e425bf3a87832ec556dce5483ee1749b8e5dca4d7b54e8539bedea522b76effd",
+          "physicalAttemptId": "4a43e115-cd2d-42bf-a028-24e6f6c43aa6",
+          "logicalRequestId": "618fc960-bb81-41aa-a0f3-c365947a3c62",
+          "inputTokens": 17,
+          "outputTokens": 1
+        }
+      ]
+    },
+    {
+      "arm": "A",
+      "logicalRequestId": "84a56b2e-f2c0-4ae5-af8f-7e1f8496ce07",
+      "wire": {
+        "physicalAttemptId": "e0ae1875-0cd0-4eae-9de0-ab391f8eb1a5",
+        "bodySha256": "caf4ee40b32d2112cf0cf5a98f42907729a2c5767ea30b13e17f659560403ebb",
+        "bytes": 5565,
+        "messages": [
+          {
+            "role": "user",
+            "parts": [
+              {
+                "type": "text",
+                "sha256": "a1de9d4542a50c9f4e429507fee835628077844ee79ce2e078076d107b11aaa6"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "parts": [
+              {
+                "type": "text",
+                "sha256": "695cdd340a030e45464c7675cc4d78370ac71e8da267a2e38207e0ec0f6d8079"
+              },
+              {
+                "type": "image/png",
+                "sha256": "4b08a25a528372ae57691a9a09fd1e59af01f341e72c39df0ca6cb5f5991c138"
+              }
+            ]
+          }
+        ],
+        "model": "inert",
+        "stream": true,
+        "temperature": 0,
+        "maxOutputTokens": 32,
+        "toolCount": 0
+      },
+      "control": []
+    }
+  ],
+  "charges": {
+    "physicalAttempts": 3,
+    "unit": "local-provider-USD-microunits",
+    "producerCharge": 0,
+    "externalAcceptanceCharge": 0,
+    "totalCharge": 0,
+    "chargePerAccepted": null
+  },
+  "chargeableLunaAttempts": 0,
+  "measuredLunaQuota": null,
+  "acceptedProducts": 0,
+  "conditions": [
+    {
+      "arm": "B",
+      "taskBodySha256": "a1de9d4542a50c9f4e429507fee835628077844ee79ce2e078076d107b11aaa6",
+      "budget": null,
+      "actualModelId": null,
+      "reasoningEffort": null,
+      "protocol": null,
+      "accountClass": null,
+      "quotaBasis": null,
+      "inputLimit": null,
+      "outputLimit": null,
+      "wallSeconds": null,
+      "samplingFingerprint": null,
+      "evaluatorRubricSha256": "36663e0da1ea10387fce04b704f6465ad3396b268efce4b5804c4f1da6636ac3",
+      "providerVisionReceipt": null,
+      "providerUsageReceipt": null,
+      "frozenEvaluationReceipt": null,
+      "fixture": true
+    },
+    {
+      "arm": "C",
+      "taskBodySha256": "a1de9d4542a50c9f4e429507fee835628077844ee79ce2e078076d107b11aaa6",
+      "budget": null,
+      "actualModelId": null,
+      "reasoningEffort": null,
+      "protocol": null,
+      "accountClass": null,
+      "quotaBasis": null,
+      "inputLimit": null,
+      "outputLimit": null,
+      "wallSeconds": null,
+      "samplingFingerprint": null,
+      "evaluatorRubricSha256": "36663e0da1ea10387fce04b704f6465ad3396b268efce4b5804c4f1da6636ac3",
+      "providerVisionReceipt": null,
+      "providerUsageReceipt": null,
+      "frozenEvaluationReceipt": null,
+      "fixture": true
+    },
+    {
+      "arm": "A",
+      "taskBodySha256": "a1de9d4542a50c9f4e429507fee835628077844ee79ce2e078076d107b11aaa6",
+      "budget": null,
+      "actualModelId": null,
+      "reasoningEffort": null,
+      "protocol": null,
+      "accountClass": null,
+      "quotaBasis": null,
+      "inputLimit": null,
+      "outputLimit": null,
+      "wallSeconds": null,
+      "samplingFingerprint": null,
+      "evaluatorRubricSha256": "36663e0da1ea10387fce04b704f6465ad3396b268efce4b5804c4f1da6636ac3",
+      "providerVisionReceipt": null,
+      "providerUsageReceipt": null,
+      "frozenEvaluationReceipt": null,
+      "fixture": true
+    }
+  ],
+  "comparison": {
+    "status": "DESCRIPTIVE_ONLY",
+    "reasons": [
+      "fixture-or-unverified-production",
+      "unverified:actualModelId",
+      "unverified:reasoningEffort",
+      "unverified:protocol",
+      "unverified:accountClass",
+      "unverified:quotaBasis",
+      "unverified:budget",
+      "unverified:inputLimit",
+      "unverified:outputLimit",
+      "unverified:wallSeconds",
+      "unverified:samplingFingerprint",
+      "missing-receipt:providerVisionReceipt",
+      "missing-receipt:providerUsageReceipt",
+      "missing-receipt:frozenEvaluationReceipt"
+    ]
+  }
+}

@@ -19,11 +19,14 @@ import worker_probe
 from contract import BRIEF, CRITERIA, READ_REPORT, READ_SOURCE, URL
 
 MODEL = "qwen3-vl-2b-instruct-q4km"
-PINS = {
-    "runtime/llama-server": "40c8df2baabed052e31d8750bd3c266f1544ec3043e3e09314f68b5b0bb0a918",
-    "Qwen3VL-2B-Instruct-Q4_K_M.gguf": "089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae",
-    "mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf": "f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82",
-}
+MODELS = json.loads((Path(__file__).resolve().parents[1]/"qualification/local-model/models.json").read_bytes())
+
+def model_pins(name):
+    selected=MODELS[name]
+    return {"runtime/llama-server":"40c8df2baabed052e31d8750bd3c266f1544ec3043e3e09314f68b5b0bb0a918",
+            selected["weights"]:selected["weightsSha256"], selected["projection"]:selected["projectionSha256"]}
+
+PINS = model_pins(MODEL)
 CONTEXT_TOKENS = 16384
 GENERATION_LIMITS = {"finite-grant-v1": 512, "scoped-line-cas-v1": 1536}
 
@@ -121,7 +124,10 @@ class LocalInference:
     browser_url = URL
     expected_attempts = 11
 
-    def __init__(self, root, output, scoped_editor_source=None):
+    def __init__(self, root, output, scoped_editor_source=None, model_name=MODEL):
+        require(model_name in MODELS and (model_name==MODEL or scoped_editor_source is not None), "invalid engineering model profile")
+        self.name = model_name
+        self.pins = model_pins(model_name)
         self.root = root.resolve()
         self.editor_sha = None
         if scoped_editor_source:
@@ -137,7 +143,7 @@ class LocalInference:
         self.process = None
 
     def __enter__(self):
-        for filename, expected in PINS.items():
+        for filename, expected in self.pins.items():
             with (self.root / filename).open("rb") as f:
                 require(hashlib.file_digest(f, "sha256").hexdigest() == expected, "engine or weights digest mismatch")
         with socket.socket() as sock:
@@ -145,10 +151,10 @@ class LocalInference:
             port = sock.getsockname()[1]
         url = f"http://127.0.0.1:{port}"
         self.url = url + "/v1/chat/completions"
-        binary, model, vision = [str(self.root / name) for name in PINS]
+        binary, model, vision = [str(self.root / name) for name in self.pins]
         self.log = tempfile.TemporaryFile()
         args = [binary, "--host", "127.0.0.1", "--port", str(port), "--model", model, "--mmproj", vision,
-                "--alias", MODEL, "--threads", "3", "--threads-batch", "3", "--ctx-size", str(CONTEXT_TOKENS), "--parallel", "1",
+                "--alias", self.name, "--threads", "3", "--threads-batch", "3", "--ctx-size", str(CONTEXT_TOKENS), "--parallel", "1",
                 "--jinja", "--seed", "4387", "--temp", "0", "--n-predict", str(self.generation["outputTokens"])]
         self.start = time.monotonic()
         self.process = subprocess.Popen(args, stdout=self.log, stderr=subprocess.STDOUT,
@@ -186,12 +192,12 @@ class LocalInference:
         provider = config["providers"].pop("sobol-fixture")
         provider["name"] = "Pinned CPU Qwen3-VL"
         profile = provider["models"].pop("inert")
-        profile.update(name="Qwen3-VL-2B-Instruct Q4_K_M", modelID=MODEL, limit={"context": CONTEXT_TOKENS, "output": self.generation["outputTokens"]})
-        provider["models"][MODEL] = profile
+        profile.update(name=MODELS[self.name]["name"], modelID=self.name, limit={"context": CONTEXT_TOKENS, "output": self.generation["outputTokens"]})
+        provider["models"][self.name] = profile
         # The scoped transport discards all provider headers before dispatch.
         provider["settings"]["apiKey"] = "local-loopback-no-credential"
         config["providers"]["sobol-local"] = provider
-        config["model"] = "sobol-local/" + MODEL
+        config["model"] = "sobol-local/" + self.name
         config["policies"][-1]["resource"] = "sobol-local"
         config["permissions"].append({"action":"replaceLine","resource":"*","effect":"allow"})
 
@@ -211,7 +217,7 @@ class LocalInference:
     def diagnostic(self, base, control):
         # All inputs are synthetic. Persist only shape, counts and immutable
         # request digests when the model fails the trial or exhausts its grant.
-        result = {"model":MODEL, "pins":PINS, "providerCharge":0, "attemptQuota":self.expected_attempts,
+        result = {"model":self.name, "pins":self.pins, "providerCharge":0, "attemptQuota":self.expected_attempts,
                   "generationProfile":self.generation, "modelTurns":[], "state":"incomplete"}
         def kind(command):
             for name,allowed in (("readSignedVerdict",READ_REPORT),("readSource",READ_SOURCE),("checkProduct",CHECK)):
@@ -292,9 +298,9 @@ class LocalInference:
             require(attempt["attempt_id"]==wire["attemptID"] and sha(raw)==attempt["body_digest"]
                     and attempt["session_id"]==binding["native_session_id"] and attempt["endpoint"]==self.url
                     and attempt["input_tokens"]>0 and attempt["output_tokens"]>0 and attempt["state"]=="settled"
-                    and attempt["model"]==MODEL and attempt["pricing_profile"]=="local-open-weight-v1", "physical attempt evidence mismatch")
+                    and attempt["model"]==self.name and attempt["pricing_profile"]=="local-open-weight-v1", "physical attempt evidence mismatch")
             body=json.loads(raw)
-            require(body["model"]==MODEL, "wrong wire model")
+            require(body["model"]==self.name, "wrong wire model")
             wire_limits.append(wire_output_limit(body, self.generation["outputTokens"]))
             msgs=body["messages"]
             tool_text=" ".join(message_text(m) for m in msgs if m["role"]=="tool")
@@ -344,14 +350,14 @@ class LocalInference:
                     "modelAuthoredRepairProven":True,"operatorInterventionsDuringTurn":0}
         return {"binding":binding,"attempts":attempts,"repair":self.proof,"plan":{"digest":self.plan_digest,"receiptAndEvent":True},
                 "browserImageAtModelBoundary":sorted(physical_images),"workerExecutions":len(entries),
-                "inference":{"model":MODEL,"pins":PINS,"providerCharge":0,"modelAttempts":len(wires),
+                "inference":{"model":self.name,"pins":self.pins,"providerCharge":0,"modelAttempts":len(wires),
                 "generationProfile":self.generation,"wireOutputLimits":wire_limits,
                 "runtimePosts":len(wires),"elapsedSeconds":round(time.monotonic()-self.start,2),
                 "totalInputTokens":sum(a["input_tokens"] for a in attempts),"totalOutputTokens":sum(a["output_tokens"] for a in attempts),
                 "appliedActionDigest":edits[0], **({"scopedEdit":{**json.loads(typed[0]["body"]),"workerProgramSha256":self.editor_sha}} if self.editor_sha else {}), "editMode":self.edit_mode}}
 
 
-def check_native(manifest,native,before,after,lock):
+def check_native(manifest,native,before,after,lock,expected_model=MODEL):
     repair=native["repair"]
     attempts=native["attempts"]
     info=native["inference"]
@@ -371,9 +377,9 @@ def check_native(manifest,native,before,after,lock):
             "physical open-weight ledger identity, context or totals differ")
     require(native["status"]=="PASS" and native["scope"]=="native-open-weight-tally"
             and native["sources"]["candidateLockSHA256"]==lock and native["executables"]["opencode"]["type"]=="compiled-binary"
-            and native["executables"]["t3"]["type"]=="node-bundle" and info["pins"]==PINS and info["model"]==MODEL
+            and native["executables"]["t3"]["type"]=="node-bundle" and info["pins"]==model_pins(expected_model) and info["model"]==expected_model
             and 2<=len(attempts)==info["modelAttempts"]==info["runtimePosts"]<=LocalInference.expected_attempts
-            and info["providerCharge"]==0 and all(a["model"]==MODEL and a["state"]=="settled" and a["pricing_profile"]=="local-open-weight-v1" for a in attempts)
+            and info["providerCharge"]==0 and all(a["model"]==expected_model and a["state"]=="settled" and a["pricing_profile"]=="local-open-weight-v1" for a in attempts)
             and repair["modelAuthoredRepairProven"] and repair["signedFailureInNativeRequest"] and repair["generation"]==1
             and native["browserImageAtModelBoundary"] and native["plan"]["receiptAndEvent"] and after["binding"]["plan"]==native["plan"]["digest"]
             and manifest["format"]=="sobol.repair-trial.v1" and repair["workOrderId"]==manifest["workOrderId"]
@@ -383,7 +389,7 @@ def check_native(manifest,native,before,after,lock):
             and native["binding"]["criteria_digest"]==grader.freeze.sha(grader.freeze.canonical(CRITERIA)), "native open-weight output tuple differs")
 
 
-def inspect_incomplete(bundle, output, native_path, expect_scoped_edit=False):
+def inspect_incomplete(bundle, output, native_path, expect_scoped_edit=False, expected_model=MODEL):
     native=json.loads(native_path.read_bytes())
     require(native.get("scope")=="native-open-weight-tally" and native.get("status")=="FAIL","expected a failed real native receipt")
     bound=native.get("incompleteEvidence",{})
@@ -391,7 +397,7 @@ def inspect_incomplete(bundle, output, native_path, expect_scoped_edit=False):
         require(bound.get(filename)==sha((bundle/filename).read_bytes()),"incomplete native receipt differs")
     diagnostic=json.loads((bundle/"incomplete.json").read_bytes())
     manifest=json.loads((bundle/"incomplete-product.json").read_bytes())
-    require(diagnostic["model"]==MODEL and diagnostic["pins"]==PINS and diagnostic["providerCharge"]==0
+    require(diagnostic["model"]==expected_model and diagnostic["pins"]==model_pins(expected_model) and diagnostic["providerCharge"]==0
             and diagnostic["attemptQuota"]==LocalInference.expected_attempts and manifest["format"]=="sobol.incomplete-product.v1",
             "incomplete open-weight model identity differs")
     attempts=diagnostic["nativeLedger"]
@@ -422,7 +428,7 @@ def inspect_incomplete(bundle, output, native_path, expect_scoped_edit=False):
                 "attempts":len(attempts),"inputTokens":sum((r["inputTokens"] or 0) for r in attempts),
                 "outputTokens":sum((r["outputTokens"] or 0) for r in attempts),"providerCharge":0,
                 "changed":manifest["before"]!=manifest["after"],"productDecisions":observations,
-                "nativeReceiptSha256":sha(native_path.read_bytes()),"generationProfile":generation_profile(mode)}
+                "nativeReceiptSha256":sha(native_path.read_bytes()),"generationProfile":generation_profile(mode),"model":expected_model}
         grader.freeze.publish_once(output/"incomplete-review.json",grader.freeze.canonical(report))
 
 

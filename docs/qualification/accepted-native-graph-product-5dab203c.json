@@ -1,0 +1,107 @@
+{
+  "archives": [
+    {
+      "digest": "sha256:ce3733dc4d0ea1747f1eb42610b70cf42c66ad7fda74504d9ff0f2b0e228a084",
+      "id": 15375498473,
+      "name": "independent-product-verdicts",
+      "size": 2064
+    },
+    {
+      "digest": "sha256:dcbfb5dbaf6f8419bd86d31b9426271b553dcc4e52586d546bc13a8e96ee26a3",
+      "id": 15374944352,
+      "name": "frozen-tally-trial",
+      "size": 7558
+    },
+    {
+      "digest": "sha256:9abd2c5f6d3ad9fea4c63d08c48d7324240ae61a303312599939ce730fa1a4d0",
+      "id": 15374349834,
+      "name": "candidate-receipts",
+      "size": 234826
+    }
+  ],
+  "distinctGraderKeys": true,
+  "gcVerified": true,
+  "head": "5dab203c2a4aa2e65cfdc78d2cafc831322ae629",
+  "jobs": [
+    {
+      "conclusion": "success",
+      "id": 141829192317,
+      "name": "opencode"
+    },
+    {
+      "conclusion": "success",
+      "id": 141829192659,
+      "name": "source"
+    },
+    {
+      "conclusion": "success",
+      "id": 141829192760,
+      "name": "worker"
+    },
+    {
+      "conclusion": "success",
+      "id": 141829192828,
+      "name": "native"
+    },
+    {
+      "conclusion": "success",
+      "id": 141833952873,
+      "name": "independent-product"
+    }
+  ],
+  "organizationReceiptDigest": "029bf02eba39d8f0f9d2ed1364c87b0fe504d6df8af6ad7e8cffab0bcdcb589f",
+  "physicalModelAuthoredRepair": false,
+  "physicalScope": "one scripted loopback response path, real product and browsers",
+  "results": {
+    "after": {
+      "artifact": "dc07f086e30d7bd978b891119bf8928f6ce56d0185e53ee334aff031666b97f6",
+      "decision": "accepted",
+      "independentEvidence": {
+        "afterRestart": [
+          2,
+          2
+        ],
+        "beforeRestart": [
+          2,
+          2
+        ],
+        "clickTotals": [
+          1,
+          2
+        ],
+        "identitiesDistinct": true,
+        "identitiesStable": true,
+        "viewportChanged": true
+      },
+      "nativeOrderBound": true
+    },
+    "before": {
+      "artifact": "ecd37cced6344617972105d085a27100f46efe8cc5b21ac4f089c94ce8266b57",
+      "decision": "repair",
+      "independentEvidence": {
+        "afterRestart": [
+          4,
+          4
+        ],
+        "beforeRestart": [
+          4,
+          4
+        ],
+        "clickTotals": [
+          2,
+          4
+        ],
+        "identitiesDistinct": true,
+        "identitiesStable": true,
+        "viewportChanged": true
+      },
+      "nativeOrderBound": true
+    }
+  },
+  "run": "https://github.com/dimkk/sobol5/actions/runs/46413210692",
+  "schema": "sobol.independent-accepted-graph-product-review.v1",
+  "sealedWorkerRestoredIndependently": true,
+  "signedFailureAtPhysicalModel": true,
+  "unknownRevisionOfRejectedReceipt": "refused",
+  "verifiedTransfer": true
+}

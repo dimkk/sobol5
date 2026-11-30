@@ -10,7 +10,7 @@ import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 
 const [origin, workspace, threadId, output, brief, selectedModel = "inert", providerInstance = "opencode", readyDirectory, priorRunId] = process.argv.slice(2);
-const realInference = selectedModel === "qwen3-vl-2b-instruct-q4km";
+const realInference = ["qwen3-vl-2b-instruct-q4km", "qwen3-vl-4b-instruct-q4km"].includes(selectedModel);
 const chunks = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
 const token = Buffer.concat(chunks).toString("utf8").trim();
@@ -51,7 +51,7 @@ await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
     runtimeMode: "full-access", interactionMode: "default", workspaceStrategy: { type: "root" },
   });
   if (readyDirectory) {
-    const counterpart = { "sobol-source":"sobol-alternative","sobol-alternative":"sobol-source" }[providerInstance];
+    const counterpart = { "sobol-source":"sobol-alternative","sobol-alternative":"sobol-source", "keeper-left":"keeper-right", "keeper-right":"keeper-left" }[providerInstance];
     if (!counterpart) throw new Error("unknown branch launch participant");
     yield* Effect.promise(() => writeFile(join(readyDirectory,providerInstance+".ready"),"ready",{ flag:"wx" }));
     for (let n=0; n<400; n++) {

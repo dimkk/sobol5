@@ -88,6 +88,8 @@ jobs:
       extractor_sha: ${{ steps.offline-test.outputs.extractor_sha }}
       org_manifest: ${{ steps.org-checkpoint.outputs.manifest }}
       product_ready: ${{ steps.product-upload.outcome }}
+      siblings_native: ${{ steps.siblings.outputs.native }}
+      siblings_reviewer: ${{ steps.siblings.outputs.reviewer }}
       audit_ready: ${{ steps.audit-upload.outcome }}
       audit_order: ${{ steps.audit.outputs.order }}
       audit_plan: ${{ steps.audit.outputs.plan }}
@@ -178,6 +180,29 @@ jobs:
           python3 platform/greenfield/native-smoke/run.py --t3 "$output/source/t3" --opencode "$output/source/opencode" \
             --t3-bundle --opencode-bin "$output/source/opencode/packages/cli/dist/cli-linux-x64/bin/opencode" \
             --graph-product --repair-output "$RUNNER_TEMP/tally" --receipt "$output/native-a2-repair.json"
+      - name: Run two delegated sibling orders against the same compiled T3 writer
+        id: siblings
+        if: ${{ !cancelled() && steps.prerequisites.outputs.qualified_build == 'true' }}
+        run: |
+          output="$RUNNER_TEMP/sobol-a1"
+          tools="$output/tools/node_modules"
+          export PATH="$tools/node-linux-x64/bin:$tools/@pnpm/exe.linux-x64:$tools/@oven/bun-linux-x64/bin:$tools/.bin:$PATH"
+          python3 -B platform/greenfield/native-smoke/run.py --t3 "$output/source/t3" --opencode "$output/source/opencode" \
+            --t3-bundle --opencode-bin "$output/source/opencode/packages/cli/dist/cli-linux-x64/bin/opencode" \
+            --delegated-siblings "$RUNNER_TEMP/delegated-siblings" --receipt "$RUNNER_TEMP/delegated-siblings/native.json"
+          cd "$RUNNER_TEMP/delegated-siblings"
+          for entry in 'native native.json' 'reviewer reviewer-public.pem'; do
+            read -r key file <<< "$entry"
+            echo "$key=$(sha256sum "$file" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          done
+      - name: Retain both frozen sibling levels, signed decisions and their parent agreement
+        if: ${{ !cancelled() && steps.siblings.outcome != 'skipped' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: physical-delegated-siblings
+          path: ${{ runner.temp }}/delegated-siblings
+          if-no-files-found: error
+          retention-days: 14
       - name: Produce and repair the synthetic audit documents using the existing compiled candidate
         id: audit
         if: ${{ !cancelled() && steps.prerequisites.outputs.qualified_build == 'true' }}
@@ -232,6 +257,7 @@ jobs:
             ${{ runner.temp }}/sobol-a1/native-org-parallel.json
             ${{ runner.temp }}/sobol-a1/release-fixture.json
             ${{ runner.temp }}/sobol-a1/offline-install.json
+            ${{ runner.temp }}/sobol-a1/routine-update.json
             ${{ runner.temp }}/sobol-a1/runtime-closure.json
             ${{ runner.temp }}/sobol-a1/negative-a1.json
             ${{ runner.temp }}/sobol-a1/build-inventory/
@@ -265,7 +291,7 @@ jobs:
     needs: native
     if: ${{ !cancelled() && needs.native.outputs.org_manifest != '' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 28
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -282,10 +308,18 @@ jobs:
         env:
           EXPECTED_MANIFEST: ${{ needs.native.outputs.org_manifest }}
         run: |
-          python3 platform/greenfield/ops/candidate.py prepare "$RUNNER_TEMP/candidate"
+          package=platform/greenfield
+          python3 "$package/ops/candidate.py" prepare "$RUNNER_TEMP/candidate"
+          python3 "$package/ops/candidate.py" verify "$RUNNER_TEMP/candidate"
+          mkdir -p "$RUNNER_TEMP/receiver-tools"
+          cp "$package/ops/demo-tools/"{package.json,package-lock.json} "$RUNNER_TEMP/receiver-tools/"
+          npm ci --prefix "$RUNNER_TEMP/receiver-tools" --include=optional --ignore-scripts --no-audit --no-fund
+          modules="$RUNNER_TEMP/receiver-tools/node_modules"
+          export PATH="$modules/node-linux-x64/bin:$modules/@pnpm/exe.linux-x64:$modules/@oven/bun-linux-x64/bin:$modules/.bin:$PATH"
+          (cd "$RUNNER_TEMP/candidate/t3" && pnpm --filter 't3...' install --frozen-lockfile --reporter=append-only && pnpm --filter t3 run build:bundle)
           python3 platform/greenfield/qualification/organization/physical_restore.py \
             --input "$RUNNER_TEMP/incoming-org" --manifest-sha256 "$EXPECTED_MANIFEST" \
-            --t3 "$RUNNER_TEMP/candidate/t3" --receipt "$RUNNER_TEMP/recovered-worker.json"
+            --compiled-owner --t3 "$RUNNER_TEMP/candidate/t3" --receipt "$RUNNER_TEMP/recovered-worker.json"
       - name: Preserve independent physical recovery receipt
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -357,3 +391,31 @@ jobs:
           name: independently-read-native-audit
           path: ${{ runner.temp }}/audit-domain-receipt.json
           if-no-files-found: error
+
+  independent-siblings:
+    needs: native
+    if: ${{ !cancelled() && needs.native.outputs.siblings_native != '' && needs.native.outputs.siblings_reviewer != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: physical-delegated-siblings
+          path: ${{ runner.temp }}/siblings
+      - name: Solve both frozen child products and reconcile their signed parent settlement
+        env:
+          NATIVE_SHA: ${{ needs.native.outputs.siblings_native }}
+          REVIEWER_SHA: ${{ needs.native.outputs.siblings_reviewer }}
+        run: |
+          python3 -B platform/greenfield/qualification/delegation/regrade_siblings.py \
+            "$RUNNER_TEMP/siblings" "$RUNNER_TEMP/independently-graded-siblings" \
+            --native-sha256 "$NATIVE_SHA" --reviewer-sha256 "$REVIEWER_SHA"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: independently-graded-siblings
+          path: ${{ runner.temp }}/independently-graded-siblings
+          if-no-files-found: error
+          retention-days: 14

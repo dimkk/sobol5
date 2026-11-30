@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -138,6 +139,24 @@ class Product:
                                 ORDER BY revision DESC LIMIT 1""",
                 (self.order,),
             ).fetchone()
+
+    def plan_history(self):
+        with contextlib.closing(sqlite3.connect(self.database.as_uri() + "?mode=ro", uri=True)) as db:
+            rows = db.execute(
+                """SELECT v.revision,v.expected_revision,v.digest,b.body,r.command_type,e.event_type
+                   FROM sobol_plan_versions v JOIN sobol_plan_blobs b ON b.digest=v.digest
+                   JOIN orchestration_command_receipts r ON r.command_id=v.native_command_id
+                   JOIN orchestration_events e ON e.sequence=r.result_sequence AND e.command_id=r.command_id
+                   WHERE v.work_order_id=? AND v.generation=1 ORDER BY v.revision""",
+                (self.order,),
+            ).fetchall()
+        versions = []
+        for index, (revision, previous, digest, body, command, event) in enumerate(rows, start=1):
+            require(revision == index and previous == index - 1 and command == "sobol.plan.record"
+                    and event == "sobol.plan.committed" and hashlib.sha256(body.encode()).hexdigest() == digest,
+                    "native plan history differs")
+            versions.append({"revision": revision, "digest": digest})
+        return versions
 
     def watch(self, model):
         def retain():
@@ -320,6 +339,9 @@ class Product:
             "isolatedRestoredWorker": True,
             "gcVerified": True,
         }
+        history = self.plan_history()
+        require(history and history[-1] == {"revision": revision, "digest": digest}, "final native plan history differs")
+        model.proof["organizationPlanVersions"] = history
         grader.freeze.publish_once(self.output / "organization.json", grader.freeze.canonical(result))
         model.proof["organizationReceiptDigest"] = hashlib.sha256(grader.freeze.canonical(result)).hexdigest()
 
@@ -355,12 +377,28 @@ def verify_public(bundle, native):
             git_tree(git_dir, frozen["entries"]) == evidence["workspace"],
             "fork workspace differs from frozen product",
         )
+    versions = native["repair"].get("organizationPlanVersions")
+    if versions is None:
+        # The first hosted engineering capsule shipped one canonical plan version
+        # in the separate native receipt. It can establish only that one revision.
+        current = native["plan"]
+        require(current.get("revision") == 1 and current.get("expectedRevision") == 0
+                and current.get("receiptAndEvent") is True, "missing retained native plan history")
+        versions = [{"revision": 1, "digest": current["digest"]}]
+    require(isinstance(versions, list) and versions and all(
+        isinstance(row, dict) and type(row.get("revision")) is int and row["revision"] == i
+        and isinstance(row.get("digest"), str) and re.fullmatch(r"[0-9a-f]{64}", row["digest"])
+        for i, row in enumerate(versions, start=1)
+    ) and versions[-1] == {"revision": evidence["planRevision"], "digest": evidence["planDigest"]},
+            "invalid retained native plan history")
     key = bundle / "producer-grader-public.pem"
     for name, slot in (("repair", "before"), ("accepted", "after")):
         item = evidence["signed"][name]
         r = item["signed"]
         digest = native["repair"][slot]["binding"]["artifact"]
-        plan = r["body"]["binding"]["plan"]
+        revision = item["command"].get("expectedPlanRevision")
+        require(type(revision) is int and 1 <= revision <= len(versions), "unknown native review plan revision")
+        plan = versions[revision - 1]["digest"]
         require(
             grader.verify_receipt(r, key, evidence["sourceOrder"], digest, plan) == name,
             "invalid organizational signature",
@@ -391,7 +429,7 @@ def verify_public(bundle, native):
             require(
                 r["body"] == native["repair"]["after"]
                 and cmd["artifactOid"] == evidence["artifact"]
-                and plan == evidence["planDigest"],
+                and revision == evidence["planRevision"] and plan == evidence["planDigest"],
                 "organization acceptance differs from native product",
             )
     return evidence

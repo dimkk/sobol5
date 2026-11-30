@@ -35,6 +35,7 @@ class GraphReviewTest(unittest.TestCase):
                 "sourceOrigin": owner,
                 "forkOrigin": owner,
                 "planDigest": PLAN_DIGEST,
+                "planRevision": 1,
                 "signed": {},
                 "transfer": {
                     "decisionMode": "verified",
@@ -46,7 +47,7 @@ class GraphReviewTest(unittest.TestCase):
                 "isolatedRestoredWorker": True,
                 "gcVerified": True,
             }
-            native = {"repair": {"workOrderId": owner}, "plan": {"digest": PLAN_DIGEST}}
+            native = {"repair": {"workOrderId": owner, "organizationPlanVersions": [{"revision": 1, "digest": PLAN_DIGEST}]}, "plan": {"digest": PLAN_DIGEST}}
             for name, slot, total in (("repair", "before", 4), ("accepted", "after", 2)):
                 (source / "app.mjs").write_text("export const total=" + str(total) + ";\n")
                 version = grader.freeze.freeze_closed(source, store)
@@ -87,6 +88,7 @@ class GraphReviewTest(unittest.TestCase):
                         "criteria": "criterion",
                         "key": name + "-decision",
                         "generation": 1,
+                        "expectedPlanRevision": 1,
                         "result": "initial" if slot == "before" else "release",
                         "receiptOid": oid(proof),
                         "inputOid": oid(BRIEF.encode()),
@@ -114,6 +116,7 @@ class GraphReviewTest(unittest.TestCase):
                 (("transfer", "decisionMode"), "owner"),
                 (("sourceOrigin",), "different"),
                 (("signed", "repair", "command", "artifactOid"), result["artifact"]),
+                (("signed", "repair", "command", "expectedPlanRevision"), 2),
                 (
                     ("signed", "accepted", "signed", "signature"),
                     result["signed"]["repair"]["signed"]["signature"],
@@ -127,6 +130,34 @@ class GraphReviewTest(unittest.TestCase):
                 write(forged)
                 with self.assertRaises((ValueError, subprocess.CalledProcessError)):
                     verify_public(bundle, native)
+            def resign(item, digest):
+                signed = item["signed"]
+                signed["body"]["binding"]["plan"] = digest
+                body = grader.freeze.canonical(signed["body"])
+                signed["signature"] = base64.b64encode(grader.verify.openssl(body, key)).decode()
+                raw = grader.freeze.canonical(signed)
+                item["ack"]["receiptRef"] = "sha256:" + grader.freeze.sha(raw)
+                item["command"]["receiptOid"] = oid(raw)
+
+            other = copy.deepcopy(result)
+            resign(other["signed"]["repair"], "f" * 64)
+            write(other)
+            with self.assertRaises(ValueError):
+                verify_public(bundle, native)
+
+            updated = copy.deepcopy(result)
+            next_plan = grader.freeze.sha(b"independent revision with different plan")
+            updated["planRevision"], updated["planDigest"] = 2, next_plan
+            accepted = updated["signed"]["accepted"]
+            accepted["command"]["expectedPlanRevision"] = 2
+            resign(accepted, next_plan)
+            updated_native = copy.deepcopy(native)
+            updated_native["plan"]["digest"] = next_plan
+            updated_native["repair"]["after"] = accepted["signed"]["body"]
+            updated_native["repair"]["organizationPlanVersions"].append({"revision": 2, "digest": next_plan})
+            write(updated)
+            updated_native["repair"]["organizationReceiptDigest"] = native["repair"]["organizationReceiptDigest"]
+            self.assertEqual(verify_public(bundle, updated_native)["planRevision"], 2)
             write(result)
             native["repair"]["organizationReceiptDigest"] = "0" * 64
             with self.assertRaisesRegex(ValueError, "receipt substitution"):

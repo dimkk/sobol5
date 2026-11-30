@@ -1,0 +1,108 @@
+diff --git a/apps/server/src/persistence/Migrations.ts b/apps/server/src/persistence/Migrations.ts
+index 5d9fdd10803f0eac0e900de1637a3fafe6400a44..94e030cb26935779b7001d87ded505acd1c4043a 100644
+--- a/apps/server/src/persistence/Migrations.ts
++++ b/apps/server/src/persistence/Migrations.ts
+@@ -139,6 +139,7 @@ import Migration0125 from "./Migrations/125_SobolOrgTime.ts";
+ import Migration0127 from "./Migrations/127_SobolReview.ts";
+ import Migration0129 from "./Migrations/129_SobolLocalModel.ts";
+ import Migration0128 from "./Migrations/128_SobolDelegation.ts";
++import Migration0136 from "./Migrations/136_SobolLocalRepairModel.ts";
+ import Migration0134 from "./Migrations/134_SobolScopedLineEdit.ts";
+ import Migration0130 from "./Migrations/130_SobolVisibleMessages.ts";
+ 
+@@ -274,6 +275,7 @@ const migrationEntries = [
+   [129, "SobolLocalModel", Migration0129],
+   [130, "SobolVisibleMessages", Migration0130],
+   [134, "SobolScopedLineEdit", Migration0134],
++  [136, "SobolLocalRepairModel", Migration0136],
+ ] as const;
+ 
+ export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
+diff --git a/apps/server/src/persistence/Migrations/136_SobolLocalRepairModel.ts b/apps/server/src/persistence/Migrations/136_SobolLocalRepairModel.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..2870e004c340203f5787f2ec8a1f46e5ce1bb146
+--- /dev/null
++++ b/apps/server/src/persistence/Migrations/136_SobolLocalRepairModel.ts
+@@ -0,0 +1,34 @@
++import * as Effect from "effect/Effect";
++import * as SqlClient from "effect/sql/SqlClient";
++
++export default Effect.gen(function* () {
++  const sql = yield* SqlClient.SqlClient;
++  // Preserve ledger rows and the existing retained-event triggers. Copying old rows
++  // before reattaching the triggers avoids appending duplicate physical attempts.
++  const schemaObjects = yield* sql<{ sql: string }>`SELECT sql FROM sqlite_schema
++    WHERE type IN ('trigger','index') AND tbl_name='sobol_model_attempts' AND sql IS NOT NULL ORDER BY name`;
++  yield* sql`
++    CREATE TABLE sobol_model_attempts_next (
++      attempt_id TEXT NOT NULL PRIMARY KEY,
++      work_order_id TEXT NOT NULL,
++      generation INTEGER NOT NULL CHECK (generation > 0),
++      session_id TEXT NOT NULL,
++      logical_id TEXT NOT NULL,
++      request_kind TEXT NOT NULL,
++      endpoint TEXT NOT NULL,
++      model TEXT NOT NULL,
++      body_digest TEXT NOT NULL,
++      pricing_profile TEXT NOT NULL CHECK ((model IN ('qwen3-vl-2b-instruct-q4km','qwen3-vl-4b-instruct-q4km') AND pricing_profile = 'local-open-weight-v1') OR (model IN ('inert','inert-alt') AND pricing_profile = 'local-inert-v1')),
++      state TEXT NOT NULL CHECK (state IN ('unknown', 'settled')),
++      input_tokens INTEGER,
++      output_tokens INTEGER,
++      CHECK ((state = 'unknown' AND input_tokens IS NULL AND output_tokens IS NULL)
++          OR (state = 'settled' AND input_tokens >= 0 AND output_tokens >= 0
++              AND input_tokens IS NOT NULL AND output_tokens IS NOT NULL))
++    )
++  `;
++  yield* sql`INSERT INTO sobol_model_attempts_next SELECT * FROM sobol_model_attempts ORDER BY rowid`;
++  yield* sql`DROP TABLE sobol_model_attempts`;
++  yield* sql`ALTER TABLE sobol_model_attempts_next RENAME TO sobol_model_attempts`;
++  for (const entry of schemaObjects) yield* sql.unsafe(entry.sql);
++});
+diff --git a/apps/server/src/sobol/fixturePolicyV1.ts b/apps/server/src/sobol/fixturePolicyV1.ts
+index 246855d0cf592dc0788dbb119237aef362a8dab8..7f08c58d7d1f8936fcc41ec900e3eaa3c7c65255 100644
+--- a/apps/server/src/sobol/fixturePolicyV1.ts
++++ b/apps/server/src/sobol/fixturePolicyV1.ts
+@@ -12,6 +12,7 @@ export const validFixtureUrl = (url: unknown, approved: string): url is string =
+   /^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}\/v1\/chat\/completions$/.test(url);
+ export const fixtureModel = "inert";
+ export const localModel = "qwen3-vl-2b-instruct-q4km";
+-export const pricingProfile = (model: string) => model === localModel ? "local-open-weight-v1" : "local-inert-v1";
+-export const supportedFixtureModel = (value: unknown): value is "inert" | "inert-alt" | typeof localModel =>
+-  value === fixtureModel || value === "inert-alt" || value === localModel;
++export const localRepairModel = "qwen3-vl-4b-instruct-q4km";
++export const pricingProfile = (model: string) => model === localModel || model === localRepairModel ? "local-open-weight-v1" : "local-inert-v1";
++export const supportedFixtureModel = (value: unknown): value is "inert" | "inert-alt" | typeof localModel | typeof localRepairModel =>
++  value === fixtureModel || value === "inert-alt" || value === localModel || value === localRepairModel;
+diff --git a/apps/server/src/sobol/orgRuntime.ts b/apps/server/src/sobol/orgRuntime.ts
+index a215e0d5caa9fbe507082430b7bfd54ae6648e0d..487936845472997335dd9a6cafc9037fa5de8aef 100644
+--- a/apps/server/src/sobol/orgRuntime.ts
++++ b/apps/server/src/sobol/orgRuntime.ts
+@@ -23,7 +23,7 @@ import {
+   delegationProgram,
+   recognizedDelegation,
+ } from "./delegation.ts";
+-import { fixtureModel, localModel, supportedFixtureModel } from "./fixturePolicyV1.ts";
++import { fixtureModel, localModel, localRepairModel, supportedFixtureModel } from "./fixturePolicyV1.ts";
+ 
+ // All reads and writes use the connection already owned by the native T3 transaction.
+ export function execute<A>(
+@@ -112,6 +112,10 @@ export function activeModel(
+   return Effect.gen(function* () {
+     const optedIn = process.env.SOBOL_LOCAL_MODEL === localModel;
+     if (!order.startsWith("s5.")) {
++      if (nativeSelection === "sobol-local/" + localRepairModel
++          && process.env.SOBOL_LOCAL_MODEL === localRepairModel
++          && process.env.SOBOL_SCOPED_LINE_EDIT === "1"
++          && process.env.SOBOL_ORG_GRANTS_DIR === undefined) return localRepairModel;
+       if (optedIn && nativeSelection === "sobol-local/" + localModel) return localModel;
+       return fixtureModel;
+     }
+@@ -121,7 +125,7 @@ export function activeModel(
+       !gate.tracked ||
+       !gate.allowed ||
+       !supportedFixtureModel(model) ||
+-      (model === localModel && !optedIn) ||
++      model === localRepairModel || (model === localModel && !optedIn) ||
+       nativeSelection !== (model === localModel ? "sobol-local/" : "sobol-fixture/") + model
+     )
+       return yield* Effect.fail("organization_execution_fenced");

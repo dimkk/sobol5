@@ -62,13 +62,17 @@ with Path(sys.argv[4]).open("x") as f:
 print(json.dumps(check, sort_keys=True))
 PY
 
+# Exercise the policy-gated selector on a second disposable installation with the verified A/B/A record.
+sudo chown -hR "$(id -u):$(id -g)" "$generation" "$older"
+python3 -B "$tools/../release/qualify_routine.py" "$older" "$older_anchor" "$generation" "$anchor" \
+  "$receipt" "$demo/routine-update.json"
+
 # Export the exact public file manifest exercised above. It contains only
 # relative qualified paths, sizes, mode bits, digests and links.
 sudo cat "$generation/runtime.json" > "$demo/runtime-closure.json"
 [[ $(sha256sum "$demo/runtime-closure.json" | cut -d" " -f1) == "$anchor" ]]
 # The explicit release lane retains just the reviewed runtime, notices and operator files.
 if [[ ${SOBOL_EXPORT_OFFLINE:-0} == 1 ]]; then
-  sudo chown -hR "$(id -u):$(id -g)" "$generation"
   python3 -B "$tools/offline_bundle.py" pack "$demo" "$generation" "$receipt" \
     "$private/node-linux-x64-26.13.0.tgz" "$RUNNER_TEMP/offline-runtime"
   jq -er '"runtime_sha=" + .tarSha256, "generation=" + .generation, "extractor_sha=" + .extractorSha256' \

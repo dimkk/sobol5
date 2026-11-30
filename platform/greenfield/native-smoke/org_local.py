@@ -40,12 +40,13 @@ def check(cleanup, model_directory, known_parent, earlier, origin, bearer, contr
        entity={"kind":"order","key":"work","model":MODEL})
     view=do(op="view",branch="cpu-fork",root="work",scope="self")
     order=next(e["id"] for e in view["entities"] if e["kind"]=="order" and e["key"]=="work")
-    tree=next(e["refs"][0]["oid"] for e in view["entities"] if e["kind"]=="workspace")
+    space=next(e for e in view["entities"] if e["kind"]=="workspace")
+    tree=space["refs"][0]["oid"]
     if order==known_parent["childOrder"]:
         raise ValueError("CPU fork reused its parent's work-order instance")
     worker=cleanup.enter_context(worker_probe.isolated(order))
     receipt=control/"cpu-workspace.json"
-    materialize(git_dir,tree,worker[0],order,1,receipt)
+    materialized=materialize(git_dir,tree,worker[0],order,1,receipt)
     provider="sobol-cpu-fork"
     thread=str(uuid.uuid4())
     project=control/"cpu-project"
@@ -93,10 +94,16 @@ def check(cleanup, model_directory, known_parent, earlier, origin, bearer, contr
             projected=json.loads(result.read_bytes())
             with sqlite3.connect((base/"userdata/statev2.sqlite").as_uri()+"?mode=ro",uri=True) as db:
                 binding=db.execute("SELECT run_id,native_session_id,provider_instance_id,max_model_attempts FROM sobol_bindings WHERE work_order_id=?",(order,)).fetchone()
+                parent_binding=db.execute("SELECT worker_id FROM sobol_bindings WHERE work_order_id=?",(known_parent["childOrder"],)).fetchone()
+                cpu_binding=db.execute("SELECT worker_id,generation FROM sobol_bindings WHERE work_order_id=?",(order,)).fetchone()
                 attempts=db.execute("SELECT attempt_id,body_digest,model,endpoint,state,input_tokens,output_tokens,pricing_profile FROM sobol_model_attempts WHERE work_order_id=? ORDER BY rowid",(order,)).fetchall()
                 effects=db.execute("SELECT count(*) FROM sobol_tool_reservations WHERE work_order_id=?",(order,)).fetchone()[0]
             if not binding or binding[0]!=projected["runId"] or binding[2]!=provider or binding[3]!=2 or effects:
                 raise ValueError("CPU reply did not come from the newly issued scoped grant")
+            if (not parent_binding or cpu_binding!=(worker[0],1) or parent_binding[0]==cpu_binding[0] or
+                    materialized["tree"]!=tree or materialized["workerId"]!=cpu_binding[0] or
+                    materialized["workOrderId"]!=order or space["id"]==known_parent["childWorkspace"]):
+                raise ValueError("CPU child shares a worker/workspace or uses a different materialization")
             wires=[json.loads(l) for l in witness.read_text().splitlines()]
             if not 1<=len(wires)==len(attempts)<=binding[3]:
                 raise ValueError("CPU physical requests disagree with the bounded ledger")
@@ -115,6 +122,10 @@ def check(cleanup, model_directory, known_parent, earlier, origin, bearer, contr
                     "childModel":MODEL,"childOrder":order,"nativeSession":binding[1],"providerInstance":provider,
                     "runtimeAndWeightSha256":PINS,"attemptIds":[r[0] for r in attempts],"wireSha256":[r[1] for r in attempts],
                     "inputTokens":sum(r[5] for r in attempts),"outputTokens":sum(r[6] for r in attempts),
+                    "sourceWorkerId":parent_binding[0],"childWorkerId":cpu_binding[0],"generation":cpu_binding[1],
+                    "sourceWorkspaceId":known_parent["childWorkspace"],"childWorkspaceId":space["id"],
+                    "workspaceTree":tree,"workspaceContentDigest":materialized["contentDigest"],
+                    "pricingProfile":"local-open-weight-v1","endpointClass":"numeric-loopback","settled":len(attempts),
                     "physicalContextChecked":True,"externalInference":False,"productActions":effects}
         finally:
             stop(owner)

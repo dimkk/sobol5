@@ -1,0 +1,100 @@
+diff --git a/packages/core/src/plugin/sobol-worker.ts b/packages/core/src/plugin/sobol-worker.ts
+index ef1165c8857bcfb8c55e8da836c9d71057d4eba5..704217839239d6d0b37c597b1125783be0eee66c 100644
+--- a/packages/core/src/plugin/sobol-worker.ts
++++ b/packages/core/src/plugin/sobol-worker.ts
+@@ -101,7 +101,8 @@ export const Plugin = define({
+   effect: Effect.fn(function* (ctx) {
+     const environment = yield* Environment.Service
+     const planEnabled = SobolPlan.enabled()
+-    const scopedEdit = process.env.SOBOL_LOCAL_MODEL === "qwen3-vl-2b-instruct-q4km"
++    const scopedEdit = process.env.SOBOL_LOCAL_MODEL === "qwen3-vl-2b-instruct-q4km" ||
++      (process.env.SOBOL_LOCAL_MODEL === "qwen3-vl-4b-instruct-q4km" && process.env.SOBOL_SCOPED_LINE_EDIT === "1" && process.env.SOBOL_ORG_GRANTS_DIR === undefined)
+     const names = [...(scopedEdit ? ["replaceLine"] : []), "shell", "browser_screenshot", ...(planEnabled ? ["recordPlan"] : [])]
+     if (planEnabled) yield* ctx.session.hook("context", SobolPlan.onContext)
+     yield* ctx.tool.hook("execute.before", (event) =>
+diff --git a/packages/core/src/session/sobol-model-attempt.ts b/packages/core/src/session/sobol-model-attempt.ts
+index d92474feb431037e7f65b9a397d50c87568862dc..7c57264acebc02d093b2c05a306829d195597d7f 100644
+--- a/packages/core/src/session/sobol-model-attempt.ts
++++ b/packages/core/src/session/sobol-model-attempt.ts
+@@ -5,6 +5,12 @@ import { Context, Effect, Layer } from "effect"
+ import { HttpClient, HttpClientResponse } from "effect/http"
+ 
+ const localModel = "qwen3-vl-2b-instruct-q4km"
++const localRepairModel = "qwen3-vl-4b-instruct-q4km"
++
++function permittedLocalModel(model: unknown) {
++  return model === localModel || (model === localRepairModel && process.env.SOBOL_LOCAL_MODEL === localRepairModel
++    && process.env.SOBOL_SCOPED_LINE_EDIT === "1" && process.env.SOBOL_ORG_GRANTS_DIR === undefined)
++}
+ 
+ // SessionInfo.fromRow materializes an omitted variant as "default"; native withVariant
+ // maps that sentinel to no overlay. Every actual option and every other route stays closed.
+@@ -14,7 +20,7 @@ export function isSobolFixtureSelection(
+ ) {
+   return (
+     ((model.providerID === "sobol-fixture" && (model.id === "inert" || model.id === "inert-alt")) ||
+-      (model.providerID === "sobol-local" && model.id === localModel)) &&
++      (model.providerID === "sobol-local" && permittedLocalModel(model.id))) &&
+     model.modelID === model.id &&
+     model.package === "@opencode/ai/providers/openai-compatible" &&
+     (variant === undefined || variant === "default")
+@@ -125,14 +131,14 @@ export async function sendFixtureAttempt(scope: Scope, url: string, bytes: Uint8
+   const body = Uint8Array.from(bytes)
+   const wire = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body))
+   if (
+-    (wire?.model !== "inert" && wire?.model !== "inert-alt" && wire?.model !== localModel) ||
++    (wire?.model !== "inert" && wire?.model !== "inert-alt" && !permittedLocalModel(wire?.model)) ||
+     wire.stream !== true ||
+     !Array.isArray(wire.messages) ||
+     wire.tools?.some((tool: { type?: string }) => tool?.type !== "function")
+   )
+     return denied()
+   const scopedEditor = process.env.SOBOL_SCOPED_LINE_EDIT === "1"
+-  if (wire.model === localModel && (scopedEditor || process.env.SOBOL_LOCAL_MODEL_WITNESS)) {
++  if (permittedLocalModel(wire.model) && (scopedEditor || process.env.SOBOL_LOCAL_MODEL_WITNESS)) {
+     const ceiling = scopedEditor ? 1536 : 512
+     // llama-server accepts a per-request override of its --n-predict default.
+     const limits = [wire.max_tokens, wire.max_completion_tokens].filter((value) => value !== undefined)
+@@ -174,10 +180,10 @@ export async function sendFixtureAttempt(scope: Scope, url: string, bytes: Uint8
+   // Optional owner-selected, private engineering witness. Only synthetic evidence
+   // runs enable this. Hashes are published, raw messages stay in temporary storage.
+   const witness = process.env.SOBOL_LOCAL_MODEL_WITNESS
+-  if (wire.model === localModel && witness) {
++  if (permittedLocalModel(wire.model) && witness) {
+     await appendFile(witness, JSON.stringify({ attemptID: attempt.attemptID, body: Buffer.from(body).toString("base64") }) + "\n", { mode: 0o600 })
+   }
+-  const response = await localPost(url, body, signal, undefined, wire.model === localModel ? 240_000 : 10_000)
++  const response = await localPost(url, body, signal, undefined, permittedLocalModel(wire.model) ? 240_000 : 10_000)
+   if (response.status !== 200 || response.contentType.split(";")[0] !== "text/event-stream") return denied()
+   const usage = fixtureUsage(response.text)
+   if (usage) await exchange({ kind: "model.settle", ...usage })
+diff --git a/packages/core/test/sobol-model-attempt.test.ts b/packages/core/test/sobol-model-attempt.test.ts
+index 5246c12cf6caadb79d036557d241777a7e2740ad..45592ba0051f27d32f8d1d8536ec29a41940eac8 100644
+--- a/packages/core/test/sobol-model-attempt.test.ts
++++ b/packages/core/test/sobol-model-attempt.test.ts
+@@ -148,3 +148,25 @@ test("terminal sender reserves each physical send, strips headers, rejects redir
+     await new Promise<void>((resolve) => server.close(() => resolve()))
+   }
+ })
++
++test("the separately named 4B model requires exact scoped engineering opt-in", () => {
++  const selected = "qwen3-vl-4b-instruct-q4km"
++  const model = { providerID: "sobol-local", id: selected, modelID: selected, package: "@opencode/ai/providers/openai-compatible" }
++  const keys = ["SOBOL_LOCAL_MODEL", "SOBOL_SCOPED_LINE_EDIT", "SOBOL_ORG_GRANTS_DIR"]
++  const old = Object.fromEntries(keys.map(k => [k,process.env[k]]))
++  try {
++    for (const k of keys) delete process.env[k]
++    expect(isSobolFixtureSelection(model, "default")).toBe(false)
++    process.env.SOBOL_LOCAL_MODEL = selected
++    expect(isSobolFixtureSelection(model, "default")).toBe(false)
++    process.env.SOBOL_SCOPED_LINE_EDIT = "1"
++    expect(isSobolFixtureSelection(model, "default")).toBe(true)
++    expect(isSobolFixtureSelection({...model,providerID:"sobol-fixture"}, "default")).toBe(false)
++    process.env.SOBOL_ORG_GRANTS_DIR = ""
++    expect(isSobolFixtureSelection(model, "default")).toBe(false)
++    process.env.SOBOL_ORG_GRANTS_DIR = "/private"
++    expect(isSobolFixtureSelection(model, "default")).toBe(false)
++  } finally {
++    for (const k of keys) if (old[k] === undefined) delete process.env[k]; else process.env[k] = old[k]
++  }
++})

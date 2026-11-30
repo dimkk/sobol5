@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import sys
 import tempfile
+import uuid
 
 sys.dont_write_bytecode = True
 
@@ -29,6 +30,7 @@ def init(root):
         marker = staged / "profile"
         marker.write_bytes(PROFILE)
         marker.chmod(0o400)
+        identifier(staged, create=True)
         for entry in (marker, staged / "epochs", staged):
             flush(entry)
         publish(staged, root)
@@ -52,12 +54,32 @@ def fence(root, *, exclusive=True):
         os.close(fd)
 
 
+def identifier(root, *, create=False):
+    """Create a durable identity only during initialization or explicit legacy enrollment."""
+    marker = root / "installation-id"
+    if create and not marker.exists():
+        with tempfile.TemporaryDirectory(dir=root) as tmp:
+            staged = Path(tmp) / "new-id"
+            staged.write_text(str(uuid.uuid4()) + "\n", encoding="ascii")
+            staged.chmod(0o400)
+            flush(staged)
+            publish(staged, marker)
+            flush(root)
+    require(not marker.is_symlink() and marker.is_file(), "engineering installation has no durable identity")
+    identity = marker.read_text(encoding="ascii").strip()
+    require(str(uuid.UUID(identity)) == identity, "invalid engineering installation identity")
+    return identity
+
+
 def status(root):
     pointer = root / "current"
     if not pointer.is_symlink():
         require(not pointer.exists(), "unexpected installation pointer")
         return {"epoch": 0, "anchor": None}
-    path = os.readlink(pointer)
+    return read_epoch(root, os.readlink(pointer))
+
+
+def read_epoch(root, path):
     match = EPOCH.fullmatch(path)
     require(bool(match), "unexpected installation epoch")
     slot = root / path
@@ -83,39 +105,46 @@ def verified(root, generation, anchor):
 
 
 def select(root, generation, anchor, expected, fault=None):
-    require(type(expected) is int and expected >= 0, "invalid expected epoch")
     with fence(root):
-        current = status(root)
-        path, compatibility = verified(root, generation, anchor)
-        next_state = {"epoch": expected + 1, "anchor": anchor, "generation": path, "compatibility": compatibility}
-        if next_state == current:
-            return current
-        require(current["epoch"] == expected, "stale installation epoch")
-        if expected:
-            require(current["compatibility"] == compatibility,
-                    "native state compatibility unqualified for this generation")
-        slot_name = f"epochs/{expected + 1}-{anchor}"
-        slot = root / slot_name
-        with tempfile.TemporaryDirectory(dir=root, prefix=".switching-") as tmp:
-            staging = Path(tmp)
-            ready = staging / "slot"
-            ready.mkdir(mode=0o700)
-            (ready / "transition.json").write_bytes(canonical(next_state))
-            (ready / "generation").symlink_to(path, target_is_directory=True)
-            flush(ready / "transition.json")
-            flush(ready)
-            publish(ready, slot)
-            require(not slot.is_symlink() and (slot / "transition.json").read_bytes() == canonical(next_state) and
-                    os.readlink(slot / "generation") == path, "conflicting prepared generation slot")
-            if fault:
-                fault("before_switch")
-            pointer = staging / "new-current"
-            pointer.symlink_to(slot_name)
-            os.replace(pointer, root / "current")
-            flush(root)
-            if fault:
-                fault("after_switch")
-        return next_state
+        return select_locked(root, generation, anchor, expected, fault=fault)
+
+
+def select_locked(root, generation, anchor, expected, *, evidence=None, fault=None):
+    """Publish one transition. The caller owns the exclusive installation fence."""
+    require(type(expected) is int and expected >= 0, "invalid expected epoch")
+    current = status(root)
+    path, compatibility = verified(root, generation, anchor)
+    next_state = {"epoch": expected + 1, "anchor": anchor, "generation": path, "compatibility": compatibility}
+    if evidence is not None:
+        next_state["routineSelection"] = evidence
+    if next_state == current or (evidence is None and all(current.get(k) == v for k, v in next_state.items())):
+        return current
+    require(current["epoch"] == expected, "stale installation epoch")
+    if expected:
+        require(current["compatibility"] == compatibility,
+                "native state compatibility unqualified for this generation")
+    slot_name = f"epochs/{expected + 1}-{anchor}"
+    slot = root / slot_name
+    with tempfile.TemporaryDirectory(dir=root, prefix=".switching-") as tmp:
+        staging = Path(tmp)
+        ready = staging / "slot"
+        ready.mkdir(mode=0o700)
+        (ready / "transition.json").write_bytes(canonical(next_state))
+        (ready / "generation").symlink_to(path, target_is_directory=True)
+        flush(ready / "transition.json")
+        flush(ready)
+        publish(ready, slot)
+        require(not slot.is_symlink() and (slot / "transition.json").read_bytes() == canonical(next_state) and
+                os.readlink(slot / "generation") == path, "conflicting prepared generation slot")
+        if fault:
+            fault("before_switch")
+        pointer = staging / "new-current"
+        pointer.symlink_to(slot_name)
+        os.replace(pointer, root / "current")
+        flush(root)
+        if fault:
+            fault("after_switch")
+    return next_state
 
 
 def start(root, expected, anchor, port, bootstrap_fd=None):
@@ -134,7 +163,7 @@ def start(root, expected, anchor, port, bootstrap_fd=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
-    for name in ("init", "status", "select", "serve"):
+    for name in ("init", "identity", "status", "select", "serve"):
         cmd = sub.add_parser(name)
         cmd.add_argument("installation", type=Path)
         if name in ("select", "serve"):
@@ -150,6 +179,9 @@ def main():
     try:
         if args.action == "init":
             result = init(root)
+        elif args.action == "identity":
+            with fence(root):
+                result = {"id":identifier(root, create=True), "path":str(root.resolve()), **status(root)}
         elif args.action == "status":
             with fence(root, exclusive=False):
                 result = status(root)

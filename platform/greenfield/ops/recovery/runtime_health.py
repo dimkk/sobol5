@@ -1,6 +1,7 @@
 """Start a private loopback T3 and OpenCode V2 for an installed generation."""
 import base64
 import contextlib
+import errno
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import signal
 import socket
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -35,6 +37,12 @@ def config(root, state, opencode=None):
     userdata.mkdir(mode=0o700, parents=True, exist_ok=True)
     workspace = state / "workspace"
     workspace.mkdir(mode=0o700, exist_ok=True)
+    artifacts = state / "artifacts.git"
+    if not artifacts.exists():
+        artifacts.mkdir(mode=0o700)
+        subprocess.run(["git", "init", "--bare", "--quiet", artifacts], check=True)
+    require(not artifacts.is_symlink() and artifacts.is_dir() and artifacts.stat().st_uid == os.getuid() and
+            artifacts.stat().st_mode & 0o077 == 0 and (artifacts / "HEAD").is_file(), "invalid engineering Git store")
     settings = userdata / "settings.json"
     body = canonical({"providerInstances": {"opencode": {"driver":"opencode", "enabled":True,
                       "config":{"binaryPath":str(opencode or root / "bin/opencode")}}}})
@@ -50,7 +58,7 @@ def config(root, state, opencode=None):
         "HOME":str(state), "PATH":str(root / "bin")+os.pathsep+os.defpath,
         "XDG_CONFIG_HOME":str(state / ".config"), "XDG_DATA_HOME":str(state / ".local/share"),
         "XDG_CACHE_HOME":str(state / ".cache"), "XDG_STATE_HOME":str(state / ".local/state"),
-        "LANG":"C.UTF-8", "CI":"1", "T3CODE_HOME":str(home), "NO_PROXY":"127.0.0.1,localhost",
+        "SOBOL_ORG_GIT_DIR":str(artifacts), "LANG":"C.UTF-8", "CI":"1", "T3CODE_HOME":str(home), "NO_PROXY":"127.0.0.1,localhost",
         "OPENCODE_DISABLE_MODELS_FETCH":"1", "OPENCODE_DISABLE_AUTOUPDATE":"1", "OPENCODE_DISABLE_FFF":"1",
         "OPENCODE_CONFIG_CONTENT":json.dumps({"automations":False,"share":"disabled","update":"disable",
             "policies":[{"action":"provider.use","resource":"*","effect":"deny"}]})}
@@ -83,7 +91,10 @@ def stop(process):
         process.wait()
 
 
-def read_when_ready(proc, request, log):
+def read_when_ready(proc, request, log, *, replayable=False):
+    # A TCP reset or incomplete reply can occur after the server commits.
+    # Only a read or a command bound to a stable idempotency key may be retried.
+    replayable = replayable or request.get_method() in {"GET", "HEAD"}
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     for _ in range(180):
         if proc.poll() is not None:
@@ -100,13 +111,78 @@ def read_when_ready(proc, request, log):
         except urllib.error.HTTPError as exc:
             if exc.code != 503:
                 raise
-        except (urllib.error.URLError, TimeoutError):
-            pass
+            if not replayable:
+                try:
+                    starting = json.loads(exc.read(4096)).get("status") == "starting"
+                except (ValueError, AttributeError):
+                    starting = False
+                if not starting:
+                    raise
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+            cause = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+            refused = isinstance(cause, OSError) and cause.errno == errno.ECONNREFUSED
+            transient = isinstance(cause, (ConnectionResetError, ConnectionAbortedError, TimeoutError))
+            if not refused and not (replayable and transient):
+                if isinstance(cause, (ConnectionResetError, ConnectionAbortedError)):
+                    raise cause
+                raise
         time.sleep(0.25)
     raise TimeoutError("installed service did not become ready")
 
 
-def drill(root):
+def check_owner_tools(directory, server, bearer, state):
+    directory = directory.resolve(strict=True)
+    def command(script, arguments, body=None):
+        with tempfile.TemporaryFile() as secret:
+            secret.write(bearer.encode())
+            secret.seek(0)
+            access = ["--server", server, "--token-fd", str(secret.fileno())]
+            argv = access + arguments if script == "control.py" else arguments + access
+            result = subprocess.run([sys.executable, "-B", directory / script, *argv],
+                input=canonical(body) if body is not None else None, stdout=subprocess.PIPE,
+                pass_fds=(secret.fileno(),), check=True, timeout=35)
+            return json.loads(result.stdout)
+
+    def org(*args, body=None):
+        return command("control.py",list(args),body)
+    source = "delivered-history"
+    org("init", source)
+    for rev, (key,kind,parent) in enumerate((("advisor","matryoshka",None),("order","order","advisor"))):
+        org("put",source,"--expected",str(rev),"--request","install-"+key,
+            body={"key":key,"kind":kind,"parent":parent})
+    prior = org("view",source,"--at","1")
+    require(prior==org("replay",source,"--at","1") and len(prior["entities"])==1, "owner historical replay differs")
+    point = org("checkpoint",source,"--root","advisor","--scope","subtree","--expected","2",
+                "--request","install-seal")["checkpoint"]
+    org("fork","delivered-child",point,"--request","install-fork")
+    org("put","delivered-child","--expected","0","--request","new-strategy",
+        body={"key":"strategy","kind":"decision","parent":"advisor","state":"recorded"})
+    delta = org("compare","delivered-child",source)
+    require("strategy" in delta["removed"] or "strategy" in delta["added"],"owner comparison omitted child strategy")
+    require(org("view",source)["at"]==2 and org("view","delivered-child")["at"]==1, "source or fork isolation failed")
+    bundle = state/"delivered-checkpoint.sobol"
+    repo = state/"artifacts.git"
+    send = command("portable.py",["save",point,repo,bundle])
+    restore_args = ["restore",bundle,send["bundleSha256"],repo,"delivered-restore","install-restore"]
+    first = command("portable.py",restore_args)
+    require(first == command("portable.py",restore_args) and len(org("view","delivered-restore")["entities"])==2,
+            "owner restore retry changed the branch")
+    return {"historicalRevision":1,"sourceRevision":2,"forkRevision":1,"point":point,
+            "bundleSha256":send["bundleSha256"],"restoreRetryMatched":True}
+
+
+def drill(root, owner_tools=None):
+    # A whole fresh disposable home can be retried after an uncertain socket
+    # close. No live service, receipt or database survives from that attempt.
+    try:
+        return _fresh_drill(root, owner_tools)
+    except (ConnectionResetError, ConnectionAbortedError):
+        result = _fresh_drill(root, owner_tools)
+        result["freshRetriesAfterSocketClose"] = 1
+        return result
+
+
+def _fresh_drill(root, owner_tools=None):
     with tempfile.TemporaryDirectory(prefix="sobol-installed-health-") as tmp, contextlib.ExitStack() as stack:
         state = Path(tmp)
         home, project, env = config(root, state)
@@ -154,7 +230,9 @@ def drill(root):
                 call = urllib.request.Request(f"http://127.0.0.1:{t3port}/api/sobol/v1/organization",
                         headers={"Authorization":"Bearer "+answer["access_token"],"Content-Type":"application/json"},
                         data=json.dumps(command).encode())
-                return read_when_ready(t3, call, t3log)
+                safe = command["op"] == "view" or (command["op"] == "put" and
+                        isinstance(command.get("request"), str) and type(command.get("expected")) is int)
+                return read_when_ready(t3, call, t3log, replayable=safe)
             organization({"op":"init","branch":branch})
             kits = state / "kits"
             old = retain(dbfile, root / "components/evidence/candidate.lock.json", kits)["anchor"]
@@ -170,6 +248,7 @@ def drill(root):
             require(written["at"] == now["at"] == 1 and any(e["key"] == "after-backup" for e in now["entities"]),
                     "new native fact was lost during failed recovery")
             retained_fact = True
-        return {"t3Authenticated":True,"sobolTables":sorted(required),"openCodeServerInfo":info["version"],
+        owner = check_owner_tools(owner_tools,f"http://127.0.0.1:{t3port}",answer["access_token"],state) if owner_tools else None
+        return {"deliveredOwnerCommands":owner,"t3Authenticated":True,"sobolTables":sorted(required),"openCodeServerInfo":info["version"],
                 "newNativeFactRetained":retained_fact,
                 "modelAttempts":0,"sourceCheckoutRequired":False}

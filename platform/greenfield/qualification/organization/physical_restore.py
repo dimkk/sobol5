@@ -34,7 +34,7 @@ def publish(do, repo, directory, saved, source_order):
             "manifestSha256":hashlib.sha256((root/"manifest.json").read_bytes()).hexdigest()}
 
 
-def restore(directory, expected, t3):
+def restore(directory, expected, t3, *, compiled=False):
     directory=Path(directory)
     raw=(directory/"manifest.json").read_bytes()
     if len(raw)>4096 or hashlib.sha256(raw).hexdigest()!=expected:
@@ -51,10 +51,17 @@ def restore(directory, expected, t3):
         a=SimpleNamespace(t3=t3,node="node",database=control/"fixture.sqlite",server=None,token_fd=None,
              git_repo=repo,bundle=directory/"organization.sobol",expected_sha256=m["bundleSha256"],
              branch="received",request="independent-host")
-        proof=portable.restore_native(a)
-        if portable.restore_native(a)!=proof or proof["checkpointDigest"]!=m["checkpointDigest"]:
-            raise ValueError("portable import failed to recover the same checkpoint after retry")
-        view=portable.native(a,{"op":"view","branch":"received","root":"work","scope":"self"})
+        if compiled:
+            import receiving_writer
+            proof, view, writer = receiving_writer.restore(a, control)
+        else:
+            proof=portable.restore_native(a)
+            if portable.restore_native(a)!=proof:
+                raise ValueError("portable import failed to recover the same checkpoint after retry")
+            view=portable.native(a,{"op":"view","branch":"received","root":"work","scope":"self"})
+            writer = {"transport":"native offline fixture SQLite"}
+        if proof["checkpointDigest"]!=m["checkpointDigest"]:
+            raise ValueError("receiver restored a different checkpoint")
         order=next(e for e in view["entities"] if e["key"]=="work" and e["kind"]=="order")
         files=next(e for e in view["entities"] if e["key"]=="files" and e["kind"]=="workspace")
         if order["id"]==m["sourceOrder"] or files["refs"]!=[{"kind":"workspace-tree","oid":m["tree"]}]:
@@ -68,7 +75,7 @@ def restore(directory, expected, t3):
         return {"schema":"sobol.physical-cross-host-receipt.v1","checkpointDigest":m["checkpointDigest"],
                 "manifestSha256":expected,"bundleSha256":m["bundleSha256"],"tree":m["tree"],
                 "newOrder":order["id"],"originOrder":order["origin"],"distinctHost":True,
-                "workspaceReceipt":materialized,"recoveredProduct":result,"branchFile":branch,
+                "workspaceReceipt":materialized,"recoveredProduct":result,"branchFile":branch,"writer":writer,
                 "inferenceRequests":0,"authorityImported":False}
 
 if __name__=="__main__":
@@ -77,5 +84,6 @@ if __name__=="__main__":
     p.add_argument("--manifest-sha256",required=True)
     p.add_argument("--t3",type=Path,required=True)
     p.add_argument("--receipt",type=Path,required=True)
+    p.add_argument("--compiled-owner",action="store_true",help="import twice through a restarted compiled T3 owner")
     a=p.parse_args()
-    a.receipt.write_text(json.dumps(restore(a.input,a.manifest_sha256,a.t3),sort_keys=True,indent=2)+"\n")
+    a.receipt.write_text(json.dumps(restore(a.input,a.manifest_sha256,a.t3,compiled=a.compiled_owner),sort_keys=True,indent=2)+"\n")

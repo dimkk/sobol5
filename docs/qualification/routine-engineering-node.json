@@ -1,0 +1,100 @@
+{
+  "author": "73bd9dfb802cfb570d5166a9707dc065533d422cba851ef27e5af9dfb44b7201",
+  "evidence": {
+    "criteria": {
+      "L1-INSTALL": {
+        "outcome": "pass",
+        "receipt": "de3910f78cbb5295131cf5e055fb6066ff658d1637bb4c858a4125b178f0c7bb"
+      },
+      "UPD-02": {
+        "outcome": "pass",
+        "receipt": "c603569ded4f2e6a37a80dd788dc5048157fa182dc1d8340a35354cbfb300317"
+      },
+      "UPD-05": {
+        "outcome": "pass",
+        "receipt": "2cca0f9d05566b2874ed9f615feec6741402aca418002a6f72247d01c0765fc2"
+      },
+      "UPD-09": {
+        "outcome": "pass",
+        "receipt": "a366e38e56a5f2c8f99bb8db8d497d257dc1822c8a8db9d6ed19f5428230a6f1"
+      },
+      "UPD-14": {
+        "outcome": "pass",
+        "receipt": "0f0f32d6b4f3605ef32b48a932ac9c81e3ca43a9838078e05b1a3c7245094417"
+      }
+    },
+    "format": "sobol.routine-selection/v1",
+    "fromVersion": "26.13.0",
+    "installationId": "02402622-07b4-4845-9111-fd3e3ea9567f",
+    "manifest": "97959c494c4d4e4ca6565f90a242d8304b7e8d6762467e4bad740e48baa7df17",
+    "policySha256": "87436036a8a52c97df1004c2def667eae99c9e35a00a08723e32210013aee9dc",
+    "rollback": {
+      "anchor": "07929a1ffa225b2ea1701d5426ed48f31e44d846a99300eadc23744a113e7028",
+      "epoch": 1
+    },
+    "subject": "7df08c32c80e9e6463ea9ab7e7e0c7f600e19bd366a85ff61e7bd701d5523a06",
+    "toVersion": "26.13.1",
+    "trust": "617554cc9800f9c7eab2643e450548fa0c511a92b79c58be5ee06a1fca314b83"
+  },
+  "format": "sobol.authorized-engineering-update-drill/v1",
+  "native": {
+    "changed": "node-linux-x64 patch",
+    "failedSchemaTrial": {
+      "activated": false,
+      "artifactSha256": "bb2bd92b340660f2fc75e88d5b27aa8456c54c9e2461f523f26decc39048dc5e",
+      "failure": "missing native event table after committed rename",
+      "gitArtifact": "6cdacac7fd3adf5da098dc5e696758a8127d9e41",
+      "recoveredDatabaseSha256": "498cb276df598a20915b778f8260f0c522856c08233dadc787eac15d2b8e87b9",
+      "rejectedDatabaseSha256": "b18eec45a718c0089546e40f6ca4f6bd1563fed072de32d7c5b90269ac0bda52",
+      "restoredRevisions": [
+        1,
+        2
+      ],
+      "restoredVersions": [
+        "6b9c8f1f3f6f831a8c7e59186e12dd55bd62d0a914c3cca3df97eca78cd2b3c7",
+        "2ca6399835c52d98c101b6d6ed7bdde79e6921b72f586f13cee171f69a76b615"
+      ],
+      "retainedManifestSha256": "2136ed57428503af50f1869be579fdbe6a003827c3494632d3f1909ee5952fe9"
+    },
+    "modelCalls": 0,
+    "sameDatabaseInode": true,
+    "sameQualifiedNativeTrees": true,
+    "steps": [
+      {
+        "epoch": 1,
+        "generation": "07929a1ffa225b2ea1701d5426ed48f31e44d846a99300eadc23744a113e7028",
+        "liveSwitchFenced": true,
+        "nodeSha256": "0adde40d1b7dfa57c8bc83cbc319758c3ec6ebba21363bb2fa752ea6b267ad1b",
+        "nodeVersion": "v26.13.0",
+        "revisionAfter": 1,
+        "revisionBefore": 0
+      },
+      {
+        "epoch": 2,
+        "generation": "9cb2b132881dedda21ca05f1297669d92094123fc95b3baf9ae1a996e1fd183d",
+        "liveSwitchFenced": true,
+        "nodeSha256": "d931c649850ffa7155b8ceffb400dc916ef325866e509cc52ae36e33e8fbb9a9",
+        "nodeVersion": "v26.13.1",
+        "revisionAfter": 2,
+        "revisionBefore": 1
+      },
+      {
+        "epoch": 3,
+        "generation": "07929a1ffa225b2ea1701d5426ed48f31e44d846a99300eadc23744a113e7028",
+        "liveSwitchFenced": true,
+        "nodeSha256": "0adde40d1b7dfa57c8bc83cbc319758c3ec6ebba21363bb2fa752ea6b267ad1b",
+        "nodeVersion": "v26.13.0",
+        "revisionAfter": 3,
+        "revisionBefore": 2
+      }
+    ],
+    "verdict": "pass"
+  },
+  "operatorPolicyExternalToDossier": true,
+  "productionActivation": false,
+  "reportedSubject": "7df08c32c80e9e6463ea9ab7e7e0c7f600e19bd366a85ff61e7bd701d5523a06",
+  "retryReusedEpoch": true,
+  "reviewer": "f70afe69c2e86221a8990f630c3485e077b100718f6821aad2eead9f927a95ed",
+  "trustScope": "disposable test keys for the engineering Node patch",
+  "verdict": "pass"
+}

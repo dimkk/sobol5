@@ -31,7 +31,7 @@ sudo unshare --mount --net -- bash -euc '
     /bin/bash -euc '\''python3 -I "$1/extract.py" extract "$1/runtime.tar.gz" "$2" "$HOME/kit" > extracted.json
       cd "$HOME/kit"
       python3 -I platform/greenfield/ops/recovery/verify_toolkit.py generation --expect "$3"
-      python3 -B platform/greenfield/ops/recovery/runtime_generation.py health generation --expect "$3" > "$HOME/health.json"
+      python3 -B platform/greenfield/ops/recovery/runtime_generation.py health generation --expect "$3" --owner-tools "$HOME/kit/platform/greenfield/ops/organization" > "$HOME/health.json"
     '\'' _ "$1" "$3" "$4"
 ' _ "$work" "$user" "$expected_tar" "$generation"
 # A different rootless store is selected explicitly for this physical receiving host.
@@ -61,6 +61,7 @@ w,archive,output=map(Path,sys.argv[1:])
 get=lambda name:json.loads((w/name).read_bytes())
 health,extracted,oci=get("health.json"),get("extracted.json"),get("oci.json")
 assert health["anchor"]==extracted["generation"] and health["health"]["t3Authenticated"]
+assert health["health"]["deliveredOwnerCommands"]["restoreRetryMatched"] is True
 assert health["health"]["newNativeFactRetained"] is True and health["health"]["modelAttempts"]==0
 with output.open("x") as destination:
     json.dump({"format":"sobol.second-linux-host-install.v1","verdict":"pass","checkoutBuilt":False,

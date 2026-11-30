@@ -2,12 +2,14 @@ name: Local open-weight product qualification
 on:
   workflow_dispatch:
   push:
-    branches: [qualification/local-model]
+    branches: [qualification/local-model, qualification/local-model-4b]
 permissions:
   contents: read
 concurrency:
   group: local-model-qualification
   cancel-in-progress: false
+env:
+  REPAIR_MODEL: ${{ github.ref_name == 'qualification/local-model-4b' && 'qwen3-vl-4b-instruct-q4km' || 'qwen3-vl-2b-instruct-q4km' }}
 jobs:
   produce:
     outputs:
@@ -21,7 +23,18 @@ jobs:
       - name: Prepare and compile exact native runtime
         run: bash platform/greenfield/ops/demo.sh --build-only "$RUNNER_TEMP/sobol-build"
       - name: Download exact public CPU model and inference runtime
-        run: bash platform/greenfield/qualification/local-model/prepare.sh "$RUNNER_TEMP/model"
+        run: bash platform/greenfield/qualification/local-model/prepare.sh "$RUNNER_TEMP/model" "$REPAIR_MODEL"
+      - name: Qualify the four-billion-parameter model on this standard Linux CPU runner
+        if: env.REPAIR_MODEL == 'qwen3-vl-4b-instruct-q4km'
+        run: |
+          python3 -B platform/greenfield/qualification/local-model/vision.py "$RUNNER_TEMP/model" "$RUNNER_TEMP/visual-preflight" --model "$REPAIR_MODEL"
+      - name: Retain the actual technical preflight outcome
+        if: always() && env.REPAIR_MODEL == 'qwen3-vl-4b-instruct-q4km'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: four-billion-visual-preflight
+          path: ${{ runner.temp }}/visual-preflight/visual-receipt.json
+          if-no-files-found: warn
       - name: Run bounded local inference in a real native repair session
         id: trial
         run: |
@@ -30,7 +43,7 @@ jobs:
           export PATH="$tools/node-linux-x64/bin:$tools/@pnpm/exe.linux-x64:$tools/@oven/bun-linux-x64/bin:$tools/.bin:$PATH"
           python3 platform/greenfield/native-smoke/run.py --t3 "$root/source/t3" --opencode "$root/source/opencode" \
             --t3-bundle --opencode-bin "$root/source/opencode/packages/cli/dist/cli-linux-x64/bin/opencode" \
-            --local-model-dir "$RUNNER_TEMP/model" --scoped-line-edit --repair-output "$RUNNER_TEMP/qwen-product" --receipt "$RUNNER_TEMP/native-openweight.json"
+            --local-model-dir "$RUNNER_TEMP/model" --local-model "$REPAIR_MODEL" --scoped-line-edit --repair-output "$RUNNER_TEMP/qwen-product" --receipt "$RUNNER_TEMP/native-openweight.json"
       - name: Preserve physical result or incomplete attempt evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -45,7 +58,7 @@ jobs:
           path: ${{ runner.temp }}/native-openweight.json
           if-no-files-found: warn
       - name: Test the model change in a separate organization on pinned CPU weights
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.REPAIR_MODEL == 'qwen3-vl-2b-instruct-q4km' }}
         run: |
           root="$RUNNER_TEMP/sobol-build"
           tools="$root/tools/node_modules"
@@ -54,7 +67,7 @@ jobs:
             --t3-bundle --opencode-bin "$root/source/opencode/packages/cli/dist/cli-linux-x64/bin/opencode" \
             --organization-cpu-model-dir "$RUNNER_TEMP/model" --receipt "$RUNNER_TEMP/cpu-model-fork.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.REPAIR_MODEL == 'qwen3-vl-2b-instruct-q4km' }}
         with:
           name: organization-cpu-model-fork
           path: ${{ runner.temp }}/cpu-model-fork.json
@@ -62,7 +75,7 @@ jobs:
 
   evaluate:
     needs: produce
-    if: ${{ always() && !cancelled() }}
+    if: ${{ !cancelled() && (needs.produce.outputs.trial_outcome == 'success' || needs.produce.outputs.trial_outcome == 'failure') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -79,7 +92,7 @@ jobs:
           path: ${{ runner.temp }}/proof
       - name: Regrade raw frozen bytes under a new verifier key
         run: |
-          flags=(--expect-open-weight --expect-scoped-edit)
+          flags=(--expect-open-weight --expect-scoped-edit --require-model "$REPAIR_MODEL")
           if [[ "${{ needs.produce.outputs.trial_outcome }}" != success ]]; then
             flags+=(--inspect-incomplete)
           fi

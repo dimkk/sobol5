@@ -109,6 +109,17 @@ def pack(demo,gen,receipt,prior_node,output):
         for name in ("verify_toolkit.py","runtime_generation.py","runtime_health.py","component_stage.py",
                      "recovery.py","runtime_switch.py","runtime_upgrade_drill.py","node_patch.py","worker_image.py"):
             shutil.copyfile(TOOLS/name,ops/name)
+        release=package/"ops/release";release.mkdir()
+        for name in ("select_routine.py","assess.py","attest.py","assemble.py","registry.json","README.md"):
+            shutil.copyfile(TOOLS.parent/"release"/name,release/name)
+        acceptance=package/"acceptance";acceptance.mkdir()
+        for name in ("freeze.py","verify.py"):
+            shutil.copyfile(TOOLS.parents[1]/"acceptance"/name,acceptance/name)
+        owner=package/"ops/organization"
+        owner.mkdir()
+        for name in ("control.py","portable.py","grant.py","controller.py","seal.py","resume.py",
+                     "workspace.py","README.md","runtime.md"):
+            shutil.copyfile(TOOLS.parent/"organization"/name,owner/name)
         worker=package/"worker";worker.mkdir()
         for name in ("image.lock.json","worker.py"):
             shutil.copyfile(TOOLS.parents[1]/"worker"/name,worker/name)
