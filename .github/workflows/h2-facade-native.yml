@@ -1,0 +1,42 @@
+name: Facade SQLite and stream qualification
+on:
+  push:
+    branches: [qualification/h2-facade-native]
+  pull_request:
+    branches: [work/h2-control-facade]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: caaf83256b6a0708ef05a9d40850ecc27fd0d13f
+          path: exact-contract
+          sparse-checkout: product/packages/contracts
+          persist-credentials: false
+      - name: Link the frozen registry and install pinned runtime
+        run: |
+          cp -a exact-contract/product/packages/contracts/src/sobol-office product/packages/contracts/src/
+          cp exact-contract/product/packages/contracts/package.json product/packages/contracts/package.json
+          dir="$RUNNER_TEMP/h2-tools"
+          mkdir "$dir"
+          cp platform/greenfield/ops/demo-tools/package*.json "$dir/"
+          npm ci --prefix "$dir" --include=optional --ignore-scripts --no-audit --no-fund
+          echo "$dir/node_modules/node-linux-x64/bin" >> "$GITHUB_PATH"
+          echo "$dir/node_modules/@pnpm/exe.linux-x64" >> "$GITHUB_PATH"
+      - name: Install locked T3 dependencies
+        working-directory: product
+        run: |
+          test "$(node --version)" = v26.13.1
+          test "$(pnpm --version)" = 12.14.0
+          pnpm --filter 't3...' install --frozen-lockfile --reporter=append-only
+      - name: Execute native Office writer, stream, grants, settlement and delegation regressions
+        working-directory: product
+        run: node --test apps/server/src/sobol/officeProgram.test.ts
