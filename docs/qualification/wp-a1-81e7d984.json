@@ -1,0 +1,113 @@
+{
+  "schema": "sobol.wp-a1.independent-review.v1",
+  "verdict": "PASS_ENGINEERING_FIXTURE",
+  "reviewedCommit": "81e7d98488f53751a3110bbfd6d91abb818362f8",
+  "scope": "Isolated Linux x86-64 T3 / OpenCode V2 candidate with a deterministic loopback model and a retained rootless worker.",
+  "run": "https://github.com/dimkk/sobol5/actions/runs/46380091708",
+  "jobs": {
+    "source": 141716854753,
+    "opencode": 141716855164,
+    "native": 141716855273,
+    "worker": 141716855313
+  },
+  "candidateLockSha256": "dfb9eaf143aff1d9b0d9f6754d7f55a3546c57bfbc0df7e1f27af0bcf253e3e3",
+  "reconstructedTrees": {
+    "t3": "59ff3799d3b24c6c5a676984796417897bc90d73",
+    "opencode": "b5e86a652d50feac9590cd11a9d84c3aec8311bc"
+  },
+  "downloadedArtifact": {
+    "id": 15357664197,
+    "sha256": "00f7cd40e85ab13cf36f4e7bdd64f553705fbf104209e9ec7a9cda8a1e2e2096",
+    "fileSha256": {
+      "source/source-receipt.json": "6ae3bbd1a4904264eedf7906122ff13131ba245942aa775f64342cf73d248657",
+      "native-a1.json": "f1e8e7dd0b781262d57058dfadd8e66581fe4ae130023f403905252f05be5037",
+      "negative-a1.json": "ae6ec7edb199a6a782bfaec9ab8f3b76908bdb78b011fea5eae3b574ff25b00c",
+      "build-inventory/build-inputs.cdx.json": "622bec28c8765e8a70db6daa8991e13061f66f200744f0f7b5a23da82cc122a5",
+      "build-inventory/build-output.sha256": "c386236accfb3cbd4e2bfd312c0e3c35bdc0a364c9d3b5d6b2d94c743d7a036c",
+      "build-inventory/source-receipt.json": "6ae3bbd1a4904264eedf7906122ff13131ba245942aa775f64342cf73d248657"
+    }
+  },
+  "observed": {
+    "nativeSessionBoundToT3Run": true,
+    "approvedBuild": {
+      "command": "node build.mjs",
+      "artifactSha256": "5410e3ba5bad279208fb91093aa2b034010aa4fdceb23002d0edf6ff5ce04423",
+      "observedReturnValue": 42
+    },
+    "physicalFixtureAttempts": {
+      "retainedWorker": 4,
+      "negativeControl": 2,
+      "allSettled": true,
+      "inputTokensPerAttempt": 17,
+      "outputTokensPerAttempt": 5,
+      "countsAreSynthetic": true
+    },
+    "retainedWorkerToolReservations": [
+      {
+        "invocation_id": "sobol_allowed_build",
+        "action_digest": "6af14c1cf78001796a6e10ff9561225ce86b2567f4cd81df57dd2281eb0eb394"
+      },
+      {
+        "invocation_id": "sobol_observe_build",
+        "action_digest": "6afb6aa61121de189bbb3de3cdc4e4b5966d718de3728c39542437174319b858"
+      }
+    ],
+    "inertProviderReceivedViewport": {
+      "sha256": "e2f64e267851c010b76d115d64e44892195c587f7e990f266bffeb6a49b3b802",
+      "bytes": 22512,
+      "width": 1280,
+      "height": 720,
+      "pageBackground": "#183b48"
+    },
+    "negativeControl": {
+      "toolReservations": 0,
+      "workerEntries": 0,
+      "markerCreated": false,
+      "denialReachedNativeTurn": true
+    },
+    "compiledEntrypoints": {
+      "t3": {
+        "type": "node-bundle",
+        "entrySHA256": "f374765e24ca097b87800a42ae71751c8a53dfb437fe8e68b19671de74d24f30"
+      },
+      "opencode": {
+        "type": "compiled-binary",
+        "entrySHA256": "d7982acb10c9b3998fdd91784a5c9ef43619328c1a9c9ac0b083368e9c8621ad",
+        "version": "opencode v2.4.3"
+      }
+    },
+    "recordedOutputChecksums": 111,
+    "cycloneDxBuildInputComponents": 3099,
+    "workerBrowserAndPersistence": {
+      "podman": "4.9.3",
+      "node": "v26.13.1",
+      "image": "sha256:4249270e0127b590470ae9e1e954319fec9171504f955ad97eb36eb31331662a",
+      "isolatedClients": 2,
+      "sharedHitsAfterNodeRestart": 2,
+      "imageSha256": [
+        "c38c53ff2571e0ef577e82d1b9d371f26e0f2fcea18e8d53515c22615b308181",
+        "6aa4bc1028d3123337db58086e7668c23baf553f269cc86734d643cef0a68122"
+      ],
+      "syntheticIsolation": "PASS"
+    }
+  },
+  "reviewerChecks": [
+    "Reconstructed both source trees in independent temporary Git indexes from the pinned commits and patch bytes. Verified the dependency lock and each patch digest.",
+    "Downloaded the hosted artifact; checked its SHA-256, ZIP integrity, source receipts, executable digests against the output inventory, and both admission receipts.",
+    "Checked the exact approved command and browser target against the two recorded action digests. Verified the artifact digest against the fixture source and checked that distinct physical requests settled on the same bound native session.",
+    "Reran the supplied-context Chromium component through native MCP stdio to the inert HTTP provider; the three tests passed, including identical PNG bytes at the serialization boundary.",
+    "Repeated a genuine local native negative turn with a reviewer-generated marker. Linked local dependencies limit that observation to diagnostic corroboration."
+  ],
+  "reviewerMarker": {
+    "nameSha256": "0a812880fad3b41c301ca753d824e74bf871f073ea8e426cd47bcfa3e403c7b3",
+    "physicalFixtureAttempts": 2,
+    "toolReservations": 0,
+    "workerEntries": 0,
+    "workspaceMarkerCreated": false
+  },
+  "limits": [
+    "Actual provider vision, pricing, production authorization and paid model behavior remain unqualified.",
+    "The compiled trial uses a prepared build fixture and an inert model. Autonomous product repair and A/B/C outcome comparisons require separate evidence.",
+    "Recovery, identity continuity, delegation, migration cutover and a production release require their own qualification."
+  ]
+}
