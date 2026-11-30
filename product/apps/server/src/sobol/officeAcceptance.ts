@@ -50,8 +50,12 @@ export function* criteriaVersion(g:Graph,e:Entity):Program<{id:string;revision:n
   if(!row || !Number.isSafeInteger(row.revision))return fail("HISTORY_UNAVAILABLE","Original criteria revision is unavailable.");
   return {id:id(g,e),digest,revision:Number(row.revision)};
 }
+function producerOutput(e:Entity){
+  return e.kind==="artifact" && e.state!=="input" && meta(e).role!=="input";
+}
 function* source(g:Graph,s:Scope,args:ReviewRequest,fresh:boolean) {
   const order=selected(g,s,args.producerWorkOrderId,"order"),item=selected(g,s,args.artifactRef.id,"artifact"),criteria=selected(g,s,args.criteriaRef.id,"criteria");
+  if(!producerOutput(item))return fail("EVIDENCE_INVALID","A staged input cannot be accepted as a produced result.");
   if(owningOrder(g,item).key!==order.key || owningOrder(g,criteria).key!==order.key)
     return fail("EVIDENCE_INVALID","The native result or criteria belong to another work order.");
   const object=reviewObject(oid(item,"artifact"),12*1024*1024,fresh);
@@ -257,7 +261,7 @@ export function* artifactView(g:Graph,s:Scope,args:Args<"artifact.get">,visible:
 export function* orderEvidence(g:Graph,s:Scope,e:Entity,visible:Set<string>) {
   const resultRefs:Ref[]=[];
   let acceptanceState:Extract<SobolOutput<"workOrders.list">,{data:unknown}>["data"]["items"][number]["acceptanceState"]="none";
-  const artifacts=[...g.nodes.values()].filter(i=>i.kind==="artifact" && !(i.key.startsWith("n.")&&!i.refs.some(ref=>ref.kind==="artifact")) && visible.has(i.key)&&contains(g,e.key,i.key)&&owningOrder(g,i).key===e.key);
+  const artifacts=[...g.nodes.values()].filter(i=>producerOutput(i) && !(i.key.startsWith("n.")&&!i.refs.some(ref=>ref.kind==="artifact")) && visible.has(i.key)&&contains(g,e.key,i.key)&&owningOrder(g,i).key===e.key);
   if(artifacts.length>20)return fail("PAYLOAD_TOO_LARGE","A work order exceeds this contract's artifact count.");
   for(const item of artifacts){
     try{

@@ -56,6 +56,7 @@ for (const verdict of ["accepted","rejected"] as const) test("H2 "+verdict+" ver
       const reviewerAgent=yield* put("reviewer-agent","matryoshka","org");
       const producer=yield* put("producer","order","org",{refs:[{kind:"input",oid:inputOid}],links:[{rel:"assigned",to:"producer-agent"}]});
       const criteria=yield* put("criteria","criteria","producer",{refs:[{kind:"criteria",oid:criteriaOid}]});
+      const staged=yield* put("staged","artifact","producer",{state:"input",text:JSON.stringify({officeV1:{role:"input",title:"Brief"}}),refs:[{kind:"artifact",oid:inputOid}]});
       const product=yield* put("result","artifact","producer",{refs:[{kind:"artifact",oid:artifactOid}]});
       const producerId=String(producer.id),artifactRef={id:String(product.id),digest:"sha256:"+shaBytes(artifact)};
       const criteriaRef={id:String(criteria.id),digest:"sha256:"+shaBytes(criterion),revision:Number(criteria.at)};
@@ -64,6 +65,9 @@ for (const verdict of ["accepted","rejected"] as const) test("H2 "+verdict+" ver
         const raw=yield* officeRequest(sql,caller,op,mutation?{scope,args,requestId:randomUUID(),expected:{branchRevision:yield* at(),policyRevision:1,activationGeneration:Number((yield* sql<{generation:number}>`SELECT generation FROM sobol_control_branches WHERE branch='main'`)[0]?.generation??0)}}:{scope,args,readPoint});
         return JSON.parse(JSON.stringify(raw));
       });
+      const stagedRef={id:String(staged.id),digest:"sha256:"+shaBytes(input)};
+      assert.equal((yield* call("acceptance.request",{...subject,artifactRef:stagedRef},true)).error.code,"EVIDENCE_INVALID");
+      assert.equal((yield* call("artifact.get",{artifactRef:stagedRef})).data.artifact.sizeBytes,Buffer.byteLength(input));
       const accepted=yield* call("acceptance.request",subject,true);
       assert.equal(accepted.status,"succeeded",JSON.stringify(accepted));
       const reviewerId=accepted.resultRef.id as string;
@@ -111,6 +115,8 @@ for (const verdict of ["accepted","rejected"] as const) test("H2 "+verdict+" ver
       const decision=yield* record(real);
       assert.equal(decision.status,"succeeded",JSON.stringify(decision));
       assert.equal((yield* record(real)).error.code,"EVIDENCE_INVALID");
+      // Historical trust is pinned by the native signed event and immutable Office decision.
+      const rotated=generateKeyPairSync("ed25519");writeFileSync(pem,rotated.publicKey.export({type:"spki",format:"pem"}));
       const args={acceptanceId:decision.resultRef.id};
       const view=yield* call("acceptance.get",args);
       assert.equal(view.data.decision.independence,"verified");
