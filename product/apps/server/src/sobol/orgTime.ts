@@ -1206,6 +1206,34 @@ function* retainOrganizationPoint(g: Graph, p: Point): Program<Reply> {
   return { branch: p.branch, at: p.at, checkpoint, entities: body.entities.length, nativeCoverage: p.nativeCoverage };
 }
 
+// Called inside the native attempt writer, or after its terminal workspace was
+// observed twice and pinned by the host. Only this issuer can attach the bytes.
+export function* recordNativeOrderWorkspace(g:Graph,order:string,workspace:string,tree?:string,files:readonly {name:string;oid:string}[]=[]){
+  if(g.nodes.get(order)?.kind!=="order" || (tree!==undefined&&!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(tree)))fail("invalid native work order workspace");
+  const prior=g.nodes.get(workspace);
+  if(prior && (prior.kind!=="workspace" || prior.parent!==order))fail("native work order workspace conflict");
+  const ws:Entity={...prior,key:workspace,kind:"workspace",parent:order,links:prior?.links??[],
+    refs:tree?[{kind:"workspace-tree",oid:tree}]:[],state:tree?"sealed":"unsealed"};
+  let current=g;
+  if(!prior || canonical(ws)!==canonical(prior)){
+    const point=yield* save(current,ws,false,true);
+    current=yield* graph(g.branch,point.at);
+  }
+  for(const file of files){
+    if(!file.name.startsWith("results/")||!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(file.oid))fail("invalid native result file");
+    const key="r."+digest([order,file.name,file.oid]).slice(0,38);
+    const artifact:Entity={key,kind:"artifact",parent:order,links:[],refs:[{kind:"artifact",oid:file.oid}],state:"produced",
+      text:JSON.stringify({officeV1:{title:Array.from(file.name).slice(0,160).join(""),path:file.name}})};
+    const known=current.nodes.get(key);
+    if(known){
+      if(canonical({...artifact,origin:known.origin})!==canonical(known))fail("conflicting native result artifact");
+      continue;
+    }
+    const point=yield* save(current,artifact,false,true);
+    current=yield* graph(g.branch,point.at);
+  }
+  return current.at;
+}
 export function* retainHistoricalOfficePoint(g: Graph, root: string | null, scope: Scope) {
   return yield* retainOrganizationPoint(g, {
     branch: g.branch, namespace: g.namespace, at: g.at, root, scope,

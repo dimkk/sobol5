@@ -36,12 +36,14 @@ export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{request
     VALUES(?,?,?,?,?,?,?,?,?,?,?,'preparing')`, operationId,g.branch,scope.organizationId,root,scope.extent,intent.requestId,
     JSON.stringify(context.caller),actor.principal,policy,Number(branch.generation),g.at);
   const strategy = officeConfiguration(g)?.strategy;
+  let queued=0;
   for (const e of orders) {
     const physical = instanceId(g.namespace,e.key);
     // Forks/independent resumes receive new T3 identities. A live or completed
     // launch for this exact work order cannot be issued again by another request.
-    const [prior] = yield* rows(`SELECT 1 FROM sobol_control_native_orders j JOIN sobol_control_activations a ON a.id=j.activation
+    const [prior] = yield* rows(`SELECT j.settled,j.sealed_tree FROM sobol_control_native_orders j JOIN sobol_control_activations a ON a.id=j.activation
       WHERE j.order_id=? AND (a.status NOT IN ('failed','cancelled') OR j.attempt IS NOT NULL) LIMIT 1`,physical);
+    if(prior?.settled && prior?.sealed_tree)continue;
     if (prior) fail("EXTERNAL_EFFECT_UNRESOLVED","This work order already has native execution evidence.");
     const modelId = officeEntityModel(g,e.key) ?? defaultId;
     const selection = modelId ? context.catalog.get(modelId) : undefined;
@@ -62,12 +64,15 @@ export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{request
     });
     if(!criterion)fail("CRITERIA_CHANGED","No matching retained acceptance criteria are available.");
     const prompt = JSON.stringify({workOrderId:physical,title:fields.title,description:fields.description,
+      resultDelivery:"Write deliverable files beneath results/ in this private workspace. Each regular file there can be independently reviewed.",
       criteria:{...fields.criteriaRef,id:instanceId(g.namespace,criterion.key),draft:JSON.parse(criterion.text!).officeV1.draft},
       ...(strategy?{strategy}:{})});
-    yield* rows(`INSERT INTO sobol_control_native_orders(thread,activation,order_id,order_key,project,model_id,instance,model,title,prompt,create_id,dispatch_id,message,stop_id,tree_oid)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,randomUUID(),operationId,physical,e.key,String(project.project_id),modelId,
-      selection.instanceId,selection.model,String(fields.title),prompt,randomUUID(),randomUUID(),randomUUID(),randomUUID(),roots[0]?.oid??null);
+    yield* rows(`INSERT INTO sobol_control_native_orders(thread,activation,order_id,order_key,project,model_id,instance,model,title,prompt,create_id,dispatch_id,message,stop_id,tree_oid,workspace_key)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,randomUUID(),operationId,physical,e.key,String(project.project_id),modelId,
+      selection.instanceId,selection.model,String(fields.title),prompt,randomUUID(),randomUUID(),randomUUID(),randomUUID(),roots[0]?.oid??null,workspaces[0]?.key??randomUUID());
+    queued++;
   }
+  if(!queued)fail("INVALID_ARGUMENT","The scope contains no pending native work orders.");
   return {scope,rev:g.at,kind:"scope",id:scope.rootId??g.branch,key:root,digest:null,event:"operation.changed",phase:"preparing" as const,status:"accepted" as const};
 }
 

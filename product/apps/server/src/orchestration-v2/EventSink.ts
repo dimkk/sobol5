@@ -28,7 +28,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 import { captureVisibleUpdate } from "../sobol/visibleTranscript.ts";
-import { admitOfficeNativeTurn, settleOfficeNativeUsage } from "../sobol/officeNativeAdmission.ts";
+import { admitOfficeNativeTurn, settleOfficeNativeUsage, terminalWorkspace } from "../sobol/officeNativeAdmission.ts";
 import { execute, portablePrompt } from "../sobol/orgRuntime.ts";
 import { assertOrdinaryNativeTurn, bindProfile } from "../sobol/admission.ts";
 import type { SobolIntent, SobolTurn } from "../sobol/intent.ts";
@@ -476,10 +476,12 @@ const layerBase: Layer.Layer<
           }
         }
         const changedRuns = new Set(storedEvents.flatMap(({event}) =>
-          event.type === "run.updated" || event.type === "provider-turn.updated" ? [event.threadId] : [],
+          event.type === "run.updated" || event.type === "run-attempt.updated" || event.type === "provider-turn.updated" ? [event.threadId] : [],
         ));
         for (const thread of changedRuns) {
           const next=yield* execute(sql, settleOfficeNativeUsage(thread));
+          if(yield* execute(sql,terminalWorkspace(thread)))yield* effectOutbox.enqueue([{id:"sobol.seal."+thread,
+            threadId:thread,commandId:CommandId.make("sobol.seal."+thread),request:{type:"sobol.order.seal"}}]);
           if (next) yield* effectOutbox.enqueue([{id:"sobol.activate.after."+thread,threadId:ThreadId.make(next.thread),
             commandId:CommandId.make(next.operation),request:{type:"sobol.scope.activate",operationId:next.operation}}]);
         }
