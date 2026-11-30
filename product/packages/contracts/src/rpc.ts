@@ -503,6 +503,8 @@ import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
 
 export const WS_METHODS = {
+  sobolOfficeQuery: "sobol.officeQuery",
+  sobolOfficeCommand: "sobol.officeCommand",
   projectsListEntries: "projects.listEntries",
   projectsListIgnoredFiles: "projects.listIgnoredFiles",
   projectsReadFile: "projects.readFile",
@@ -2568,7 +2570,16 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
   { error: EnvironmentAuthorizationError },
 ) {}
 
+// The canonical operation validates its closed input and output with the shared registry.
+const officeRpc = {
+  payload: Schema.Struct({ operation: Schema.String, input: Schema.Unknown }),
+  success: Schema.Unknown,
+  error: Schema.String,
+};
+
 export const WsRpcGroup = RpcGroup.make(
+  Rpc.make(WS_METHODS.sobolOfficeQuery, officeRpc),
+  Rpc.make(WS_METHODS.sobolOfficeCommand, officeRpc),
   WsIssuesListRpc,
   WsIssuesDetailRpc,
   WsIssuesCommentsRpc,
