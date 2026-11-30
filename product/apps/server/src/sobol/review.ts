@@ -5,10 +5,8 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import { isRecord } from "./intent.ts";
 import { recordOrgDecisionProgram, orgProgram } from "./orgTime.ts";
 import { execute } from "./orgRuntime.ts";
-import { prepareReview, pinReview } from "./reviewGit.ts";
+import { prepareReview, pinReview, invalidReview } from "./reviewGit.ts";
 import { canonical, fact, reviewCommandId, shaBytes, type ReviewFact } from "./reviewProof.ts";
-
-const invalidReview = (cause:unknown) => cause instanceof Error ? cause : new Error("invalid_signed_review",{cause});
 
 export function submitReview(
   sql: SqlClient.SqlClient,

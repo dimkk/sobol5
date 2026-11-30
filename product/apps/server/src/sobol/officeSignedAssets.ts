@@ -1,5 +1,4 @@
 // PNG checksums use the standard CRC-32 implemented by the native runtime.
-// @effect-diagnostics-next-line nodeBuiltinImport:off
 import {crc32} from "node:zlib";
 import {fail} from "./officeAuthority.ts";
 import {isRecord} from "./intent.ts";

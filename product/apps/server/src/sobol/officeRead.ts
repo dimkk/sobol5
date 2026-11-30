@@ -143,6 +143,11 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
       if(metrics.tokens===null&&observed?.tokens!=null)metrics={...metrics,tokens:observed.tokens,coverage:"partial"};
     }catch(error){if(!(error instanceof OfficeFault&&["FORBIDDEN","NOT_FOUND"].includes(error.code)))throw error;}
     const entity=entitySummary(g,e,visible,observations,pauses);
+    if(e.kind==="decision"&&/^d\.[a-f0-9]{38}$/.test(e.key)&&["accepted","rejected"].includes(e.state??"")&&
+      e.links.some(l=>l.rel==="native-review"&&!l.external)&&e.links.some(l=>l.rel==="review-order"&&!l.external)&&
+      e.refs.some(ref=>ref.kind==="evidence")&&e.refs.every(ref=>ref.kind==="evidence"||ref.kind==="review-image")){
+      entity.stateEvidenceRef={id:entity.id,digest:"sha256:"+hash(e)};
+    }
     return reply({entity,workOrder:e.kind==="order"?yield* orderSummary(g,e,visible,scope,observations,pauses):null,
       metrics,links:entity.runtimeId?[{kind:"t3_session",ref:entity.runtimeId,label:"T3 thread"}]:[],checkpointRefs:[]});
   }

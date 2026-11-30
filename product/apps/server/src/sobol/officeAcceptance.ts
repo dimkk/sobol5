@@ -13,6 +13,7 @@ import {fact,reviewCommandId,shaBytes,canonical as reviewCanonical,type ReviewFa
 import {isRecord} from "./intent.ts";
 import {reviewObject} from "./officeReviewObjects.ts";
 import {independentReviewIdentity} from "./officeReviewerIdentity.ts";
+import {importedDecision,importedMarkers,isTransportedMarker} from "./officeImportedReview.ts";
 import {managedCriterion} from "./officeManagedReview.ts";
 import {signedRepairImages} from "./officeSignedAssets.ts";
 import type {Change} from "./officeProgram.ts";
@@ -164,6 +165,7 @@ export function* recordAcceptance(actor:Actor,g:Graph,scope:Scope,args:Args<"acc
 }
 
 export function* readDecision(g:Graph,s:Scope,marker:Entity) {
+  if(isTransportedMarker(g,marker))return yield* importedDecision(g,s,marker);
   const [row]=yield* rows(`SELECT r.*,q.producer_origin,q.artifact_origin,q.criteria_origin,q.artifact_digest,q.criteria_digest,q.criteria_revision
     FROM sobol_office_review_records r JOIN sobol_office_review_requests q ON q.review_origin=r.review_origin WHERE r.marker_origin=?`,marker.origin!);
   if(!row||row.marker_digest!==hash(marker))return fail("NOT_FOUND","Independent decision is unavailable at this cut.");
@@ -204,7 +206,9 @@ function* markers(g:Graph,visible:Set<string>,origin:string) {
   const list=yield* rows(`SELECT marker_origin FROM sobol_office_review_records r JOIN sobol_office_review_requests q ON q.review_origin=r.review_origin
     WHERE q.artifact_origin=? ORDER BY marker_origin`,origin);
   const origins=new Set(list.map(r=>r.marker_origin));
-  return [...g.nodes.values()].filter(e=>visible.has(e.key)&&origins.has(e.origin));
+  const locals=[...g.nodes.values()].filter(e=>visible.has(e.key)&&origins.has(e.origin)&&!isTransportedMarker(g,e));
+  const imported=yield* importedMarkers(g,visible,origin);
+  return [...new Map([...locals,...imported].map(e=>[e.key,e])).values()];
 }
 export function* artifactView(g:Graph,s:Scope,args:Args<"artifact.get">,visible:Set<string>) {
   const e=selected(g,s,args.artifactRef.id,"artifact");
