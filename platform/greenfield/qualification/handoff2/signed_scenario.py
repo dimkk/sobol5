@@ -104,7 +104,11 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
               "verify":"Use two independent browser clients, restart Node and verify both identities and totals."}]
     updated=send("plan.set",scope,{"workOrderId":order,"basedOnPlanVersion":plan["planVersion"],"steps":changes})
     second_plan=read("plan.get",scope,arguments={"workOrderId":order})["data"]
-    if updated["status"]!="succeeded" or second_plan["planVersion"]!=2:
+    historic={"mode":"at","branchId":scope["branchId"],"commitSeq":first["receipt"]["commitSeq"]}
+    original_plan=read("plan.get",scope,historic,{"workOrderId":order})["data"]
+    if original_plan!=plan:
+        raise AssertionError("the first signed verdict no longer resolves to its original issued plan")
+    if updated["status"]!="succeeded" or second_plan["planVersion"]!=2 or second_plan["steps"]!=changes:
         raise AssertionError("the legitimate signed repair could not commit the second native plan")
     command="sed -i 's/) + 2;/) + 1;/' app.mjs && cp app.mjs results/app.mjs"
     trace=[]

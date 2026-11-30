@@ -194,9 +194,9 @@ def run(args):
         after = attempts()
         authorized_recovery = observation.get("resumedWork")
         if authorized_recovery:
-            if provider_count() != physical_before + 1:
+            if provider_count() != physical_before + authorized_recovery["physicalRequests"]:
                 raise AssertionError("restore, replay or reconciliation dispatched unauthorized inference")
-            observation["restoredPhysicalInferenceRequests"] = 1
+            observation["restoredPhysicalInferenceRequests"] = authorized_recovery["physicalRequests"]
         elif before != after or physical_before != provider_count():
             raise AssertionError("Control-plane observations issued unexpected inference")
         observation["controlPlaneModelAttempts"] = 0 if not authorized_recovery else observation["checkedIdleModelAttempts"]
@@ -211,6 +211,10 @@ def run(args):
                         specs, database, standard, witness, observation["testedScope"]),
                 "agentNativeMcp": lambda: exercise_bound_provider(args, origin, secret, database, witness, observation["testedScope"]),
             }
+            if not args.rendezvous:
+                from resource_scenario import exercise_seeded_resources
+                probes["independentResourceFamilies"] = lambda: exercise_seeded_resources(
+                    args, origin, secret, session_id, active_mcp, observation["testedScope"])[1]
             failed = []
             for phase, probe in probes.items():
                 try:

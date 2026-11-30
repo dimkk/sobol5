@@ -136,7 +136,26 @@ def source_order(args, origin, secret, session_id, mcp, state, specs, standard, 
         paused=write("scope.pause",scope,{"reason":"Preserve the unknown external delivery before host transfer"})
         if paused["status"]!="succeeded":
             raise AssertionError("whole active source could not be paused for physical export")
+        # Carry an actual pending obligation with its own portable input. Finished
+        # source work and its already-applied external action must remain historical.
+        obligation=write("workOrder.create",scope,{"title":"Verify the transferred recovery descriptor",
+                 "description":witness.prompt+" Inspect recovery-context.json for "+declaration["operationId"]+
+                               ". Report the retained disposition. Do not apply the external operation.",
+                 "priority":"normal","parentWorkOrderId":None,"assigneeId":None,
+                 "criteria":{"kind":"draft","draft":{"items":[{"id":"recover","description":"Read the exact retained recovery descriptor.",
+                     "verification":{"kind":"test","instruction":"Report the descriptor from the restored native workspace."},"required":True}]}}})["resultRef"]["id"]
+        descriptor={"schema":"sobol.receiver-obligation.v1","operationId":declaration["operationId"],
+                    "actionDigest":declaration["actionDigest"],"requirement":"inspect-reconciled-effect-once",
+                    "sourceNonce":str(uuid4())}
+        descriptor_bytes=canonical(descriptor)
+        portable=owner_command(origin,owner,http,{"op":"control.stageInput","scope":scope,"requestId":request_id(),
+                 "expected":branch_expected(read,scope),"workOrderId":obligation,"reviewInputPath":"recovery-context.json",
+                 "files":[{"path":"recovery-context.json","contentBase64":base64.b64encode(descriptor_bytes).decode(),"executable":False}]})
+        digest=hashlib.sha256(descriptor_bytes).hexdigest()
+        if portable["inputs"][0]["digest"]!="sha256:"+digest:
+            raise AssertionError("source failed to seal the pending obligation's actual workspace")
         point=read("organization.get",scope)
+        pending=next(e for e in point["data"]["entities"] if e["id"]==obligation and e["kind"]=="order")
         effects=[e for e in point["data"]["entities"] if e["kind"]=="effect"]
         if len(effects)!=1 or not effects[0]["originId"]:
             raise AssertionError("native projection has no single historical external obligation")
@@ -144,7 +163,9 @@ def source_order(args, origin, secret, session_id, mcp, state, specs, standard, 
         # remains unresolved when viewed from its exact source generation.
         return scope, {"workOrderId":order,"effectId":effects[0]["id"],"effectOrigin":effects[0]["originId"],
                       "run":native["run"],"attempt":native["attempt"],"thread":native["thread"],
-                      "pauseSeq":paused["commitSeq"],"nativeTool":delivered,"physical":physical}
+                      "pauseSeq":paused["commitSeq"],"nativeTool":delivered,"physical":physical,
+                      "pending":{"origin":pending["originId"],"tree":portable["tree"],"inputOid":portable["inputs"][0]["oid"],
+                                 "inputSha256":digest,"descriptor":descriptor}}
     finally:
         witness.routes.pop(order,None)
 
@@ -189,8 +210,9 @@ def reconcile_receiver(args,origin,secret,owner,http,target,read,record):
 
 
 def resume_receiver(args,origin,secret,owner,http,mcp,session_id,scope,seed,read,record,specs,restored_entities):
-    import urllib.request
-    from execution_scenario import observe_settlement
+    import contextlib
+    import sqlite3
+    from execution_scenario import approve_bounded_command, observe_settlement
     from handoff_host import branch_expected
     from office_mcp_scenario import owner_command,change_grant,request_id
     from rendezvous import public_rpc
@@ -205,8 +227,9 @@ def resume_receiver(args,origin,secret,owner,http,mcp,session_id,scope,seed,read
                "projectId":args.fresh_project,"defaultModelSelection":model})
     model_id="t3."+hashlib.sha256(canonical(["opencode",local.selection])).hexdigest()
     source=record["externalEffect"]
-    order=next(row for row in restored_entities if row["originId"]==source["workOrderId"] and row["kind"]=="order")
-    if order["id"]==source["workOrderId"]:
+    pending=source["pending"]
+    order=next(row for row in restored_entities if row["originId"]==pending["origin"] and row["kind"]=="order")
+    if order["id"]==pending["origin"]:
         raise AssertionError("recovered native order reused the donor's authority-bearing identifier")
     chart=branch_expected(read,seed)
     funding=owner_command(origin,owner,http,{"op":"control.fund","requestId":request_id(),"scope":seed,"expected":chart,
@@ -223,23 +246,54 @@ def resume_receiver(args,origin,secret,owner,http,mcp,session_id,scope,seed,read
     if allocation["status"]!="succeeded":
         raise AssertionError("restored installation did not receive its own budget")
     physical=[]
+    command="sha256sum recovery-context.json && cat recovery-context.json"
     def restored_call(request, ordinal):
         messages=json.dumps(request["messages"],ensure_ascii=False)
         if source["physical"]["operationId"] not in messages or "FIXTURE_EFFECT_UNKNOWN_RECONCILE" in messages:
-            physical.append({"context":"missing portable input or replayed archived response"})
-        else:
-            physical.append({"context":"retained-work-order-input","ordinal":ordinal})
+            physical.append({"error":"missing obligation or archived response replayed"})
+            return "The receiving workspace did not carry its current obligation."
+        if not physical:
+            offered={item["function"]["name"]:item["function"] for item in request["tools"]}
+            name=next((n for n in ("bash","shell") if n in offered),None)
+            if not name:
+                physical.append({"error":"native portable workspace reader missing"})
+                return "No authorized native workspace reader."
+            tool_args={"command":command}
+            if "description" in offered[name]["parameters"].get("properties",{}):
+                tool_args["description"]="Read the immutable recovery descriptor"
+            physical.append({"ordinal":ordinal,"tool":name})
+            return {"name":name,"arguments":tool_args}
+        outcomes=[m for m in request["messages"] if m.get("role")=="tool"]
+        result=canonical(outcomes[-1]).decode() if outcomes else ""
+        if len(physical)!=1 or pending["inputSha256"] not in result or pending["descriptor"]["sourceNonce"] not in result:
+            physical.append({"error":"physical restored workspace does not match the source"})
+            return "The inspected recovery descriptor did not match."
+        physical.append({"ordinal":ordinal,"observedDescriptorSha256":pending["inputSha256"]})
         return "FIXTURE_RESTORED_FRESH_SESSION"
     local.routes[order["id"]]=restored_call
     try:
-        issued=call("scope.resume",scope,{"reason":"Start the freshly funded restored work; the external effect was already applied"})
-        completed=observe_settlement(args.receiver_database,order["id"],issued["operationId"],time.monotonic()+140)
-        if len(physical)!=1 or physical[0]["context"]!="retained-work-order-input":
-            raise AssertionError("receiving provider lost its scoped portable input or replayed the archived external action")
+        issued=call("scope.resume",scope,{"reason":"Verify the pending portable obligation after external reconciliation"})
+        approvals=[]
+        def approve(row):
+            if physical and not approvals:
+                approve_bounded_command(args,origin,secret,row,command,approvals)
+        completed=observe_settlement(args.receiver_database,order["id"],issued["operationId"],time.monotonic()+140,approve)
+        if len(physical)!=2 or "observedDescriptorSha256" not in physical[-1]:
+            raise AssertionError("fresh B turn did not physically read the exact archived workspace")
         if {source["thread"],source["run"],source["attempt"]}&{completed["thread"],completed["run"],completed["attempt"]}:
             raise AssertionError("cold receiver reused source execution identifiers")
+        with contextlib.closing(sqlite3.connect(args.receiver_database.as_uri()+"?mode=ro",uri=True)) as db:
+            issued_jobs=db.execute("SELECT order_id,prompt FROM sobol_control_native_orders WHERE activation=?",
+                                   (issued["operationId"],)).fetchall()
+        if len(issued_jobs)!=1 or issued_jobs[0][0]!=order["id"]:
+            raise AssertionError("receiver dispatched a historical order during fresh activation")
+        prompt=json.loads(issued_jobs[0][1])
+        pinned=prompt.get("reviewInput") or {}
+        if prompt.get("workspaceTree")!=pending["tree"] or pinned.get("oid")!=pending["inputOid"] or pinned.get("digest")!="sha256:"+pending["inputSha256"]:
+            raise AssertionError("T3 receiving context differs from the sealed source obligation")
         return {"phase":"restored-fresh-native-run","order":order["id"],"run":completed["run"],"attempt":completed["attempt"],
-                "thread":completed["thread"],"providerRequestSha256":local.request_digests[physical[0]["ordinal"]-1],
+                "thread":completed["thread"],"providerRequestSha256":[local.request_digests[i["ordinal"]-1] for i in physical],
+                "workspaceTree":pending["tree"],"readDescriptorSha256":pending["inputSha256"],"physicalRequests":2,
                 "allocation":allocation["operationId"],"issued":issued["operationId"],"sourceExternalEffectResubmitted":False}
     finally:
         local.routes.pop(order["id"],None)
