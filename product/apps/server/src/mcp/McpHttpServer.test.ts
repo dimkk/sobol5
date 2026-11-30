@@ -2691,11 +2691,18 @@ it.effect("a privately provisioned MCP client reads the Office cut and loses acc
     const created = (yield* dispatchOfficeRpc(sql, owner.sessionId, "mutation", {
       operation: "organization.create", input: { requestId: randomUUID(), expected: { policyRevision: 1 },
         args: { name: "Transport test", initialState: "paused", advisorDefinitionRef: { id: "advisor", digest: "sha256:" + "a".repeat(64) } } },
-    })) as { status: string; resultRef: {scope: Scope} };
+    })) as { status: string; commitSeq:number; branchRevision:number; resultRef: {scope: Scope} };
     expect(created.status).toBe("succeeded");
     const scope = created.resultRef.scope;
+    const checkpoint=(yield* dispatchOfficeRpc(sql,owner.sessionId,"mutation",{
+      operation:"checkpoint.create",input:{scope,requestId:randomUUID(),
+        expected:{policyRevision:1,branchRevision:created.branchRevision,activationGeneration:0},
+        args:{fromReadPoint:{mode:"at",branchId:scope.branchId,commitSeq:created.commitSeq},label:"Transport point",
+          continuation:"portable",closureRequired:true}},
+    })) as {status:string;resultRef:{id:string;digest:string}};
+    expect(checkpoint.status).toBe("succeeded");
     const provision = (op: string, policyRevision: number) => sql.withTransaction(execute(sql, provisionProgram(owner.sessionId, {
-      op, requestId: randomUUID(), expected: { policyRevision }, scope, target: { sessionId: oauth.sessionId }, permissions: ["sobol:read"],
+      op, requestId: randomUUID(), expected: { policyRevision }, scope, target: { sessionId: oauth.sessionId }, permissions: ["sobol:read","sobol:history:read"],
     })));
     yield* HttpRouter.serve(McpHttpServer.layerMcpTransport(McpHttpServer.layerSobolTools).pipe(
       Layer.provide(McpOAuth.layerMcpClientAuthenticator), Layer.provide(ServerSettings.layerTest()),
@@ -2733,14 +2740,20 @@ it.effect("a privately provisioned MCP client reads the Office cut and loses acc
       expect(packet.result.structuredContent).toEqual(expected);
     }
     const uri=encodeSobolResource({kind:"state",scope,readPoint:{mode:"live"},subjectId:null});
-    const fetchResource = () => http.post("/mcp", {
+    const fetchResource = (location=uri) => http.post("/mcp", {
       headers:{...headers,"mcp-session-id":start.headers["mcp-session-id"]!,"mcp-protocol-version":"2025-06-18"},
-      body:HttpBody.text(JSON.stringify({jsonrpc:"2.0",id:8,method:"resources/read",params:{uri}}),"application/json"),
+      body:HttpBody.text(JSON.stringify({jsonrpc:"2.0",id:8,method:"resources/read",params:{uri:location}}),"application/json"),
     }).pipe(Effect.flatMap(r=>r.text));
     const resourceText=yield* fetchResource();
     const event=resourceText.split("\n").find(line=>line.startsWith("data:"));
     const resource=JSON.parse(event?event.slice(5):resourceText);
     expect(JSON.parse(resource.result.contents[0].text).snapshot).toEqual(expected);
+    const pointUri=encodeSobolResource({kind:"checkpoint",scope,readPoint:{mode:"live"},subjectId:checkpoint.resultRef.id});
+    const pointText=yield* fetchResource(pointUri);
+    const pointEvent=pointText.split("\n").find(line=>line.startsWith("data:"));
+    const pointReply=JSON.parse(pointEvent?pointEvent.slice(5):pointText);
+    const pointPayload=JSON.parse(pointReply.result.contents[0].text);
+    expect(pointPayload.snapshot.data.checkpoint.digest).toEqual(checkpoint.resultRef.digest);
     const duplicate=yield* http.post("/mcp",{
       headers:{...headers,"mcp-session-id":start.headers["mcp-session-id"]!,"mcp-protocol-version":"2025-06-18"},
       body:HttpBody.text('{"jsonrpc":"2.0","id":8,"method":"resources/read","params":{"uri":"ignored","uri":'+JSON.stringify(uri)+'}}',"application/json"),
