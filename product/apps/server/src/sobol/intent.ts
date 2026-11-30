@@ -46,6 +46,13 @@ export function readProviderIntent(provider: string) {
   return scoped ? parseIntent(scoped.intent) : readIntent();
 }
 
+/** A configured provider credential remains mandatory on every turn in that process. */
+export function readTurnIntent(provider: string, env: NodeJS.ProcessEnv = process.env) {
+  if (env.SOBOL_A1_INTENT === undefined && env.SOBOL_ORG_GRANTS_DIR === undefined) return undefined;
+  const scoped = providerGrant(provider, env.SOBOL_ORG_GRANTS_DIR);
+  return scoped ? parseIntent(scoped.intent) : parseIntent(readPrivateRecord(env.SOBOL_A1_INTENT));
+}
+
 export function parseIntent(raw: unknown) {
   if (!isRecord(raw)) throw new Error("invalid_sobol_intent");
   const { allowedCommands } = raw;

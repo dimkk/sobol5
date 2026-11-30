@@ -11,8 +11,8 @@ import { HttpRouter, HttpClient, HttpClientRequest } from "effect/http";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as SobolHttp from "./http.ts";
 import * as SqlClient from "effect/sql/SqlClient";
-import { admit, bindTurn } from "./admission.ts";
-import { parseIntent, readIntent } from "./intent.ts";
+import { admit, assertOrdinaryNativeTurn, bindTurn } from "./admission.ts";
+import { parseIntent, readIntent, readTurnIntent } from "./intent.ts";
 
 import { token, intent, turn, body, setup } from "./admissionTestFixture.ts";
 
@@ -156,4 +156,24 @@ test("T3 loopback listener admits shell and an independently scoped observation"
       assert.equal((yield* send(browser)).status, 403);
       assert.equal((yield* sql`SELECT * FROM sobol_tool_reservations`).length, 2);
     }).pipe(Effect.scoped, Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  ));
+
+test("a fresh native driver runs without a Sobol credential and a resumed organization thread retains its enrollment", () =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* setup;
+      const fresh = { ...turn, threadId: "fresh", runId: "fresh-run", providerThreadId: "fresh-provider-thread", sessionID: "fresh-session" };
+      assert.equal(readTurnIntent("standard-provider", {}), undefined);
+      assert.throws(() => readTurnIntent("standard-provider", { SOBOL_A1_INTENT: "" }), /missing_sobol_intent/);
+      yield* assertOrdinaryNativeTurn(sql, turn);
+      yield* sql.withTransaction(bindTurn(sql, intent, turn, 8));
+      yield* assertOrdinaryNativeTurn(sql, fresh);
+      for (const identity of [
+        { ...fresh, threadId: turn.threadId },
+        { ...fresh, providerThreadId: turn.providerThreadId },
+        { ...fresh, runId: turn.runId },
+        { ...fresh, sessionID: turn.sessionID },
+      ]) assert.ok(yield* Effect.isFailure(assertOrdinaryNativeTurn(sql, identity)));
+      yield* assertOrdinaryNativeTurn(sql, { ...fresh, sessionID: turn.sessionID, providerInstanceId: "other-provider" });
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   ));
