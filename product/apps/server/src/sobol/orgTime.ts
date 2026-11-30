@@ -1833,3 +1833,18 @@ export function orgTransaction(db: DatabaseSync, command: unknown): Reply {
     throw error;
   }
 }
+
+/** An inert publication of an independently verified review. Native d.* identities
+ * already reject generic puts. A recorded verdict can arrive after execution pauses. */
+export function* recordOfficeReviewMarker(graph:Graph,producer:string,reviewer:string,decision:string,eventId:string,evidenceDigest:string,receiptOid:string,verdict:"accepted"|"rejected"){
+  const order=graph.nodes.get(producer),reviewOrder=graph.nodes.get(reviewer),signed=graph.nodes.get(decision);
+  if(order?.kind!=="order" || reviewOrder?.kind!=="order" || producer===reviewer ||
+    !signed?.refs.some(ref=>ref.kind==="evidence"&&ref.oid===receiptOid) ||
+    !/^sha256:[a-f0-9]{64}$/.test(evidenceDigest))fail("invalid independent review marker");
+  const key="d."+digest(["sobol.office.review.v1",order.origin,reviewOrder.origin,eventId,evidenceDigest]).slice(0,38);
+  if(graph.nodes.has(key))fail("review identity already exists");
+  return yield* save(graph,parseEntity({key,kind:"decision",parent:producer,
+    links:[{rel:"native-review",to:decision},{rel:"review-order",to:reviewer}],
+    refs:[{kind:"evidence",oid:receiptOid}],state:verdict,text:canonical({officeV1:{review:{id:eventId,digest:evidenceDigest}}})
+  }),false,true);
+}

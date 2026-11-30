@@ -61,7 +61,7 @@ for (const verdict of ["accepted","rejected"] as const) test("H2 "+verdict+" ver
       const criteriaRef={id:String(criteria.id),digest:"sha256:"+shaBytes(criterion),revision:Number(criteria.at)};
       const subject={producerWorkOrderId:producerId,artifactRef,criteriaRef};
       const call=(op:SobolOperation,args:unknown,mutation=false,readPoint:unknown={mode:"live"})=>Effect.gen(function*(){
-        const raw=yield* officeRequest(sql,caller,op,mutation?{scope,args,requestId:randomUUID(),expected:{branchRevision:yield* at(),policyRevision:1,activationGeneration:0}}:{scope,args,readPoint});
+        const raw=yield* officeRequest(sql,caller,op,mutation?{scope,args,requestId:randomUUID(),expected:{branchRevision:yield* at(),policyRevision:1,activationGeneration:Number((yield* sql<{generation:number}>`SELECT generation FROM sobol_control_branches WHERE branch='main'`)[0]?.generation??0)}}:{scope,args,readPoint});
         return JSON.parse(JSON.stringify(raw));
       });
       const accepted=yield* call("acceptance.request",subject,true);
@@ -106,6 +106,8 @@ for (const verdict of ["accepted","rejected"] as const) test("H2 "+verdict+" ver
       assert.equal((yield* record(wrongRun)).error.code,"EVIDENCE_INVALID");
       const real=yield* attest("signed",witness);
       assert.equal((yield* record({...real,digest:"sha256:"+"0".repeat(64)})).error.code,"EVIDENCE_INVALID");
+      yield* org({op:"pause",branch,expected:yield* at(),request:randomUUID(),root:null,scope:"subtree"});
+      yield* call("organization.get",{});
       const decision=yield* record(real);
       assert.equal(decision.status,"succeeded",JSON.stringify(decision));
       assert.equal((yield* record(real)).error.code,"EVIDENCE_INVALID");
@@ -126,6 +128,9 @@ for (const verdict of ["accepted","rejected"] as const) test("H2 "+verdict+" ver
       }else{
         assert.ok(yield* Effect.isFailure(execute(sql,resolveAcceptedResult(actor,scope,graph,frozen))));
       }
+      yield* org({op:"resume",branch,expected:yield* at(),request:randomUUID(),root:null,scope:"subtree"});
+      const markerKey=parseInstanceId(decision.resultRef.id)!.key;
+      assert.ok(yield* Effect.isFailure(put(markerKey,"decision","producer",{text:"edited"})));
       yield* put("result","artifact","producer",{refs:[{kind:"artifact",oid:blob("amended result")}]});
       assert.equal((yield* call("acceptance.get",args)).data.decision.validForReadPoint,false);
       assert.equal((yield* call("acceptance.get",args,false,{mode:"at",branchId:branch,commitSeq:decision.commitSeq})).data.decision.validForReadPoint,true);

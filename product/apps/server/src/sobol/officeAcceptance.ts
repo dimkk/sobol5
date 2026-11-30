@@ -2,7 +2,7 @@ import {createPublicKey,randomUUID} from "node:crypto";
 import {readFileSync} from "node:fs";
 import {isAbsolute} from "node:path";
 import type {SobolInput,SobolOutput} from "@t3tools/contracts/sobol-office";
-import {acceptedBinding, authorOfficeDraft, canonical, historicalOrgGraph, instanceId, parseInstanceId, orgProgram, type Graph, type OrgRow} from "./orgTime.ts";
+import {acceptedBinding, authorOfficeDraft, canonical, historicalOrgGraph, instanceId, parseInstanceId, recordOfficeReviewMarker, type Graph, type OrgRow} from "./orgTime.ts";
 import {authorize,contains,fail,hash,keyOf,OfficeFault,rows,type Actor,type Program,type Scope} from "./officeAuthority.ts";
 import {fact,reviewCommandId,shaBytes,canonical as reviewCanonical,type ReviewFact} from "./reviewProof.ts";
 import {isRecord} from "./intent.ts";
@@ -65,8 +65,9 @@ function* source(g:Graph,s:Scope,args:ReviewRequest,fresh:boolean) {
 /** The independent verifier signs this witness inside the existing verdict's evidence object. */
 export type OfficeReviewerWitness={workOrderId:string;generation:number;runId:string;attemptId:string;threadId:string;nativeSessionId:string};
 function owner(g:Graph,e:Entity):Entity|undefined{
-  const assigned=e.links.find(l=>!l.external&&l.rel==="assigned");
-  if(assigned)return g.nodes.get(assigned.to);
+  const assigned=e.links.filter(l=>l.rel==="assigned");
+  if(assigned.length>1||assigned[0]?.external)return fail("EVIDENCE_INVALID","Native work order assignment is ambiguous.");
+  if(assigned[0])return g.nodes.get(assigned[0].to);
   let p=e.parent;
   while(p){const entry=g.nodes.get(p);if(!entry)return;if(entry.kind==="matryoshka")return entry;p=entry.parent;}
 }
@@ -158,7 +159,8 @@ function* reviewed(g:Graph,s:Scope,reviewer:Entity,request:OrgRow,eventId:string
 
 export function* requestAcceptance(g:Graph,scope:Scope,args:Args<"acceptance.request">):Program<Change> {
   const input=yield* source(g,scope,args,true);
-  const parent=input.order.parent;
+  const organizations=[...g.nodes.values()].filter(e=>e.kind==='organization'&&e.parent===null);
+  const parent=input.order.parent ?? (organizations.length===1?organizations[0]!.key:null);
   if(scope.extent==="self"||!parent||!seen(g,scope,parent))return fail("SCOPE_MISMATCH","Independent review needs an authorized sibling work order.");
   const saved=yield* authorOfficeDraft(g,{key:randomUUID(),kind:"order",parent,links:[],refs:[],text:JSON.stringify({officeV1:{
     title:"Review "+(String(meta(input.order).title??input.order.key)).slice(0,145),description:"Verify the pinned result against its criteria.",priority:"normal",criteriaRef:args.criteriaRef
@@ -181,12 +183,9 @@ export function* recordAcceptance(actor:Actor,g:Graph,scope:Scope,args:Args<"acc
   requireVerifier(active.record.spki);
   if(args.signedEvidenceRef.digest!=="sha256:"+active.proof.proof || (active.proof.decision==="accepted"?"accepted":"rejected")!==args.verdict)
     return fail("EVIDENCE_INVALID","The signed verdict or evidence digest differs.");
-  const markerKey=randomUUID();
-  const result=yield* orgProgram({op:"put",branch:g.branch,expected:g.at,request:"office.review."+randomUUID(),
-    entity:{key:markerKey,kind:"decision",parent:order.key,links:[{rel:"native-review",to:active.decision.key},{rel:"review-order",to:reviewer.key}],
-      refs:[{kind:"evidence",oid:active.cmd.receiptOid}],state:args.verdict,text:JSON.stringify({officeV1:{review:args.signedEvidenceRef}})}});
+  const result=yield* recordOfficeReviewMarker(g,order.key,reviewer.key,active.decision.key,args.signedEvidenceRef.id,args.signedEvidenceRef.digest,active.cmd.receiptOid,args.verdict);
   yield* rows("INSERT INTO sobol_office_review_records VALUES(?,?,?,?,?,?)",String(result.id),String(result.digest),reviewer.origin!,args.signedEvidenceRef.id,active.decision.origin!,active.reviewerIdentityRef);
-  return {scope,rev:Number(result.at),kind:"acceptance",id:String(result.id),key:markerKey,digest:"sha256:"+result.digest,event:"acceptance.recorded",phase:null};
+  return {scope,rev:Number(result.at),kind:"acceptance",id:String(result.id),key:result.key,digest:"sha256:"+result.digest,event:"acceptance.recorded",phase:null};
 }
 
 function* readDecision(g:Graph,s:Scope,marker:Entity) {
