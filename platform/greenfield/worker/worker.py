@@ -96,17 +96,39 @@ def checked_container(ref, order, gen):
         raise Blocked("recorded container ID required")
     name, labels = binding(order, gen)
     info = inspect("container", ref)
-    host = info["HostConfig"]
-    mounts = {m["Destination"]: m.get("Name") for m in info["Mounts"] if m["Type"] == "volume"}
-    if (info["Id"] != ref or info["Name"].lstrip("/") != name or
-        not labels_match(info["Config"].get("Labels") or {}, labels) or
-        info["Image"].removeprefix("sha256:") != locked_image()[1][7:] or
-        host["ReadonlyRootfs"] is not True or host["Privileged"] is not False or
-        host["NetworkMode"] != "none" or host["PidMode"] == "host" or host["IpcMode"] == "host" or
-        mounts != {"/workspace": name + "-work", "/state": name + "-state"} or
-        any(m["Type"] == "bind" for m in info["Mounts"])):
-        raise Blocked("container identity, mounts or confinement mismatch")
+    validate_profile(info, ref, name, labels, locked_image()[1])
     return info
+
+
+def validate_profile(info, ref, name, labels, image):
+    host = info["HostConfig"]
+    config = info["Config"]
+    expected = {
+        "ReadonlyRootfs": True, "Privileged": False, "NetworkMode": "none",
+        "PidMode": "private", "IpcMode": "private", "UsernsMode": "private",
+    }
+    for field, wanted in expected.items():
+        if host.get(field) != wanted:
+            raise Blocked(f"container {field}: expected {wanted!r}, observed {host.get(field)!r}")
+    if (info["Id"] != ref or info["Name"].lstrip("/") != name or
+        not labels_match(config.get("Labels") or {}, labels) or
+        info["Image"].removeprefix("sha256:") != image[7:]):
+        raise Blocked("container identity or image mismatch")
+    if (config["User"] != "1000:1000" or config["WorkingDir"] != "/workspace" or
+        info["EffectiveCaps"] not in (None, []) or info["BoundingCaps"] not in (None, []) or
+        set(host["SecurityOpt"]) != {"no-new-privileges"} or host["Devices"]):
+        raise Blocked("container user, privileges, devices or security options mismatch")
+    expected_volumes = {"/workspace": name + "-work", "/state": name + "-state"}
+    mounts = info["Mounts"]
+    if (len(mounts) != len(expected_volumes) or
+        any(m["Type"] != "volume" or not m["RW"] or m["Driver"] != "local" or
+            m.get("SubPath") for m in mounts) or
+        {m["Destination"]: m["Name"] for m in mounts} != expected_volumes):
+        raise Blocked("container volume topology mismatch")
+    tmpfs = host["Tmpfs"]
+    if (set(tmpfs) != {"/tmp"} or
+        not {"nosuid", "nodev", "noexec"} <= set(tmpfs["/tmp"].split(","))):
+        raise Blocked("container tmpfs topology or mount options mismatch")
 
 
 def start(order, gen, image):
@@ -176,7 +198,7 @@ def main():
             raise Blocked("downloaded image configuration mismatch")
         print(image)
     elif args.action == "doctor":
-        print(json.dumps({"rootless": True, "manifest": uri, "imageId": image}))
+        print(json.dumps({"rootless": True, "lockedManifest": uri, "lockedImageId": image}))
     elif args.action == "start":
         print(start(args.order, args.generation, args.image))
     else:
