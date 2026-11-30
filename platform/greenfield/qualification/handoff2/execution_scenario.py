@@ -71,6 +71,37 @@ def observe_settlement(database, order, activation, until, approval=None):
     raise TimeoutError("native attempt did not reach matching terminal run, attempt and Sobol budget settlement")
 
 
+
+def native_failure_diagnostic(database, order, activation, witness, checkpoint):
+    """Retain a bounded deterministic diagnostic without copying provider payloads."""
+    with contextlib.closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        rows = db.execute("""SELECT j.thread,j.run,j.attempt,r.status AS run_status,t.status AS attempt_status
+            FROM sobol_control_native_orders j
+            LEFT JOIN orchestration_v2_projection_runs r ON r.run_id=j.run AND r.thread_id=j.thread
+            LEFT JOIN orchestration_v2_projection_run_attempts t ON t.attempt_id=j.attempt AND t.run_id=j.run
+            WHERE j.order_id=? AND j.activation=?""", (order, activation)).fetchall()
+        if len(rows) != 1:
+            return {"phase":"installed-native-failure-diagnostic","checkpoint":checkpoint,
+                    "bindingRows":len(rows),"physicalRequests":len(witness.received),
+                    "acceptedRequests":len(witness.request_digests)}
+        row = dict(rows[0])
+        item = db.execute("""SELECT payload_json FROM orchestration_v2_projection_turn_items
+            WHERE thread_id=? AND run_id=? AND type='error' AND status='failed'
+            ORDER BY updated_at DESC, ordinal DESC LIMIT 1""", (row["thread"], row["run"])).fetchone()
+    payload = json.loads(item[0]) if item else {}
+    failure = payload.get("failure") if isinstance(payload.get("failure"), dict) else {}
+    message = failure.get("message") if isinstance(failure.get("message"), str) else None
+    return {"phase":"installed-native-failure-diagnostic","checkpoint":checkpoint,
+            "threadId":row["thread"],"runId":row["run"],"attemptId":row["attempt"],
+            "runStatus":row["run_status"],"attemptStatus":row["attempt_status"],
+            "physicalRequests":len(witness.received),"acceptedRequests":len(witness.request_digests),
+            "acceptedProviderIds":sorted({event["providerId"] for event in witness.received if "acceptedOrdinal" in event}),
+            "failureClass":failure.get("class"),"failureCode":failure.get("code"),
+            "failureMessage":message[:800] if message else None,
+            "failureSha256":hashlib.sha256(canonical(failure)).hexdigest() if failure else None,
+            "failureKeys":sorted(failure)}
+
 def fixed_pages(read, operation, scope, cut, arguments, collection):
     pages, items, cursors = [], [], set()
     cursor = None
@@ -571,7 +602,11 @@ def _exercise(args, origin, bootstrap, session_id, mcp, specs, database, standar
         raise AssertionError("activation advanced a different work order or failed to reach dispatch")
     if fresh is not None:
         from repair_scenario import activation_binding
-        binding=activation_binding(database,order,ack["operationId"],stop)
+        try:
+            binding=activation_binding(database,order,ack["operationId"],stop)
+        except AssertionError:
+            args.verified.append(native_failure_diagnostic(database,order,ack["operationId"],witness,"S10-binding"))
+            raise
         args.verified.append({"phase":"E2E-01.S10","receipt":receipt,"binding":binding,"variant":surface.variant})
         if fresh.get("throughS10"):
             from repair_scenario import root_budget
@@ -584,7 +619,11 @@ def _exercise(args, origin, bootstrap, session_id, mcp, specs, database, standar
     def approval(row):
         if script and not approved:
             approve_bounded_command(args,origin,bootstrap,row,"mkdir -p results && cp app.mjs results/app.mjs",approved)
-    settled = observe_settlement(database, order, ack["operationId"], stop, approval)
+    try:
+        settled = observe_settlement(database, order, ack["operationId"], stop, approval)
+    except AssertionError:
+        args.verified.append(native_failure_diagnostic(database,order,ack["operationId"],witness,"settlement"))
+        raise
     observed_wire = wire.verify(fixture, request_count=3)
     usage = [sum(event["settledUsage"][part] for event in observed_wire) for part in (0, 1)]
     plan = match_office(read, child_scope, order, plan_wire, database=database, physical=observed_wire)
