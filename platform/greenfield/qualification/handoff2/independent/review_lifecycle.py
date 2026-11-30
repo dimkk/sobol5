@@ -1,5 +1,6 @@
 """Independently inspect pinned installed observations and sign only the corresponding LIFE criteria."""
 import argparse
+import copy
 import hashlib
 import json
 from pathlib import Path
@@ -14,6 +15,9 @@ from assess import H2_PROFILE, canonical, key_identity, object_record, read_pinn
 from attest import sign
 
 MANDATE=("LIFE-02","LIFE-03","LIFE-04")
+# The previous shipped runtime and generation were verified by its independent
+# receiving host (Linux job 141859279680), before this candidate existed.
+PRIOR_GENERATION="d6ec77392b8ee73dac5e2097610039dac73188ad17ee07f97f20274a1c2bd837"
 PRIOR_TAR="70da0e38f5058ab86d3ac3c45d2d27c4e0ba851b5d5d088519538a80a23aa7e8"
 
 
@@ -32,7 +36,7 @@ def checks(criterion, observations, anchor, closure):
     item=result["observation"]
     if criterion=="LIFE-02":
         old=item["oldLedger"]; new=item["newLedger"]; bad=item["rejectedLedger"]
-        values={"older shipping bytes":item["oldRuntimeTarSha256"]==PRIOR_TAR and is_sha(item["oldGeneration"]),
+        values={"older shipping bytes":item["oldRuntimeTarSha256"]==PRIOR_TAR and item["oldGeneration"]==PRIOR_GENERATION!=anchor,
                 "strict migration extension":len(new)>len(old)>0 and new[:len(old)]==old,
                 "one formerly acknowledged event":len(item["originalEvents"])==1 and
                        item["originalEvents"][0][-1]==item["acknowledgedVersion"] and is_sha(item["acknowledgedVersion"]),
@@ -51,7 +55,7 @@ def checks(criterion, observations, anchor, closure):
         values={"installed Node patcher matches reviewed source":item["installedNodePatcherSha256"]==sha(patcher.read_bytes()),
                 "installed operator programs": all(item["installedToolSha256"].get(k)==files["tools/"+k][0]
                       for k in ("runtime_switch.py","runtime_upgrade_drill.py")),
-                "physical A/B/A":b["generation"]==anchor and a["generation"]==again["generation"]!=anchor and
+                "physical A/B/A":b["generation"]==anchor and is_sha(a["generation"]) and a["generation"]==again["generation"]!=anchor and
                       a["nodeSha256"]==again["nodeSha256"]!=b["nodeSha256"] and b["nodeSha256"]==files["bin/node"][0] and
                       [s["nodeVersion"] for s in steps]==["v26.13.0","v26.13.1","v26.13.0"],
                 "three monotonic selected epochs":[s["epoch"] for s in steps]==[1,2,3],
@@ -61,6 +65,26 @@ def checks(criterion, observations, anchor, closure):
                 "artifact and decisions retained":re.fullmatch(r"[0-9a-f]{40}",trial["gitArtifact"]) is not None
                    and trial["artifactSha256"]==hashlib.sha256(b"offline engineering artifact at generation B\n").hexdigest()
                    and trial["restoredRevisions"]==[1,2] and len(set(trial["restoredVersions"]))==2 and all(is_sha(x) for x in trial["restoredVersions"])}
+        if criterion=="LIFE-03":
+            upgrade=observations["upgrade"]
+            if upgrade["status"] in ("incomplete","failed"):
+                require(isinstance(upgrade.get("diagnostic"),str) and upgrade["diagnostic"],"missing upgrade diagnostic")
+                if upgrade["status"]=="failed":
+                    values["preexisting artifact and decision survived upgrade"]=False
+                    return values,"fail"
+                return {},"not_run"
+            require(upgrade["status"]=="observed","unexpected upgrade execution state")
+            artifact=upgrade["observation"]
+            body=b"retained decision artifact, committed before switching from A to B\n"
+            oid=hashlib.sha1(b"blob "+str(len(body)).encode()+b"\0"+body).hexdigest()
+            values.update({"previous artifact passed through selected A/B epochs":
+                               artifact["fromGeneration"]==a["generation"] and artifact["toGeneration"]==anchor and artifact["epoch"]==2,
+                           "one preserved pre-upgrade decision": artifact["sameDatabaseInode"] is True and
+                               artifact["acknowledgedDigest"]==artifact["eventDigest"] and is_sha(artifact["eventDigest"]) and
+                               artifact["oldProjectionSha256"]==artifact["newProjectionSha256"] and is_sha(artifact["oldProjectionSha256"]),
+                           "pre-upgrade bytes and native Git reference remain readable on B":
+                               artifact["objectId"]==artifact["referenceAfterUpgrade"]==oid and artifact["blobBeforeUpgrade"]==
+                               artifact["blobAfterUpgrade"]==artifact["expectedContentSha256"]==hashlib.sha256(body).hexdigest()})
         if criterion=="LIFE-04":
             late_result=observations["rollback"]
             if late_result["status"] in ("incomplete","failed"):
@@ -82,6 +106,31 @@ def checks(criterion, observations, anchor, closure):
     return values,"pass" if all(values.values()) else "fail"
 
 
+def reject_altered_outputs(criterion, observations, anchor, closure):
+    # Apply controls only to raw real executions that passed independent review.
+    # Each mutation edits one recorded fact and must invalidate its own criterion.
+    mutations={
+        "LIFE-02":[("migration",("oldGeneration",),anchor),
+                   ("migration",("rejection","exit"),0),
+                   ("migration",("afterProjectionSha256",),"altered")],
+        "LIFE-03":[("transitions",("steps",1,"nodeSha256"),"altered"),
+                   ("transitions",("failedSchemaTrial","artifactSha256"),"altered"),
+                   ("upgrade",("blobAfterUpgrade",),"altered")],
+        "LIFE-04":[("rollback",("currentEpoch",),2),
+                   ("rollback",("afterRejectedStartEventCount",),2)],
+    }
+    rejected=[]
+    for group,path,replacement in mutations[criterion]:
+        changed=copy.deepcopy(observations)
+        item=changed[group]["observation"]
+        for component in path[:-1]:
+            item=item[component]
+        require(item[path[-1]]!=replacement,"inert reviewer control")
+        item[path[-1]]=replacement
+        require(checks(criterion,changed,anchor,closure)[1]=="fail","reviewer accepted altered installed evidence")
+        rejected.append(".".join(map(str,(group,*path))))
+    return rejected
+
 def review(args):
     dossier=args.frozen/"dossier"
     manifest=object_record(dossier/"manifest.json",args.manifest)
@@ -98,7 +147,7 @@ def review(args):
             and execution["subject"]==args.subject and execution["generation"]==runtime["generation"]
             and execution["candidateTarSha256"]==runtime["tarSha256"] and
             execution["runnerSha256"]==sha((HERE/"installed_lifecycle.py").read_bytes()) and
-            set(execution["results"])=={"migration","transitions","rollback"},"observation does not describe this frozen execution")
+            set(execution["results"])=={"migration","transitions","upgrade","rollback"},"observation does not describe this frozen execution")
     out=args.output;out.mkdir()
     witness=out/"observed.json";witness.write_bytes(raw)
     evidence={witness.name:args.observation_sha}; receipts={}; outcomes={}
@@ -113,10 +162,12 @@ def review(args):
             signer:{"publicKey":public.read_text(),"criteria":list(MANDATE)}}}))
         for criterion in MANDATE:
             verdict,outcome=checks(criterion,execution["results"],runtime["generation"],closure)
+            controls=reject_altered_outputs(criterion,execution["results"],runtime["generation"],closure) if outcome=="pass" else []
             index=out/(criterion+".index.json")
             index.write_bytes(canonical({"format":"sobol.h2-execution.v1","subject":args.subject,"criterion":criterion,
                 "source":scope["source"],"runtimeSha256":runtime["tarSha256"],"workerSha256":worker["archiveSha256"],
                 "installed":True,"seed":"fixed historical release and deterministic decision fixture","checks":verdict,
+                "independentlyRejectedChanges":controls,
                 "counts":{"executed":int(outcome!="not_run"),"assertions":len(verdict),"failed":sum(not v for v in verdict.values()),
                           "skipped":int(outcome=="not_run")},"observations":[evidence[witness.name]]}))
             evidence[index.name]=sha(index.read_bytes())
