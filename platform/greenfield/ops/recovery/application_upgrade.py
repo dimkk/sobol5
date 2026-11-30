@@ -92,8 +92,15 @@ def services(gen, state, provider, *, selection=None, access=None):
                 "T3 process is not executing the selected generation")
         oc_log = stack.enter_context(tempfile.TemporaryFile())
         password = secrets.token_hex(32)
+        probe_env=env
+        if selection and not (gen/"bin/opencode-fixture").exists():
+            # This historical release shipped only its guarded offline profile.
+            # Use its documented no-provider health configuration for the
+            # standalone version probe. The actual T3 service owns its own env.
+            sandbox=Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="prior-opencode-health-")))
+            _,_,probe_env=config(gen,sandbox,provider,engineering=True)
         oc = subprocess.Popen([provider,"serve","--hostname=127.0.0.1",f"--port={ocport}"],
-               cwd=project, env={**env,"OPENCODE_PASSWORD":password}, stdout=oc_log, stderr=oc_log, start_new_session=True)
+               cwd=project, env={**probe_env,"OPENCODE_PASSWORD":password}, stdout=oc_log, stderr=oc_log, start_new_session=True)
         stack.callback(stop, oc)
         basic = base64.b64encode(("opencode:"+password).encode()).decode()
         info = read_when_ready(oc, urllib.request.Request(f"http://127.0.0.1:{ocport}/api/info",
