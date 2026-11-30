@@ -1,3 +1,4 @@
+import {retainedAdvisorDefinition} from "./officeAdvisorDefinition.ts";
 import {bootstrapPermit} from "./officeBootstrapPermit.ts";
 import {requestAcceptance,recordAcceptance} from "./officeAcceptance.ts";
 import {checkAdvisorOperation} from "./officeAdvisorGrant.ts";
@@ -46,12 +47,13 @@ function* branchFor(s:Scope):Program<OrgRow>{
 }
 function* bootstrap(creator:string,intent:Intent):Program<Change>{
   const args=intent.args as SobolInput<"organization.create">["args"];
+  const refs=retainedAdvisorDefinition(args.advisorDefinitionRef);
   const org=randomUUID(),branch=randomUUID(),advisor=randomUUID(),base="control."+randomUUID();
   yield* orgProgram({op:"init",branch});
   yield* rows("INSERT INTO sobol_control_branches(branch,org,name,creator,advisor) VALUES(?,?,?,?,?)",branch,org,args.name,creator,advisor);
   const put=(expected:number,key:string,entity:unknown)=>orgProgram({op:"put",branch,expected,request:base+"."+key,entity});
   yield* put(0,"org",{key:org,kind:"organization",parent:null,text:JSON.stringify({officeV1:{title:args.name}})});
-  yield* put(1,"advisor",{key:advisor,kind:"matryoshka",parent:org,
+  yield* put(1,"advisor",{key:advisor,kind:"matryoshka",parent:org,refs,
     text:JSON.stringify({officeV1:{title:"Advisor",role:"advisor",definitionRef:args.advisorDefinitionRef}})});
   const pause=yield* orgProgram({op:"pause",branch,expected:2,request:base+".pause",root:null,scope:"subtree"});
   return {scope:{organizationId:org,branchId:branch,rootId:null,extent:"subtree"},rev:Number(pause.at),
