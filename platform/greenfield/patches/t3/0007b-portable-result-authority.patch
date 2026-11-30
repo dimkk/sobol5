@@ -1,0 +1,775 @@
+diff --git a/apps/server/src/sobol/orgHttp.ts b/apps/server/src/sobol/orgHttp.ts
+index 06072819031f7ea458e23892434b357878f65ff8..bc81906a13dc6d85af944d0f9bb6d303926c8745 100644
+--- a/apps/server/src/sobol/orgHttp.ts
++++ b/apps/server/src/sobol/orgHttp.ts
+@@ -1,3 +1,4 @@
++import { submitReattestation } from "./reviewReattest.ts";
+ import * as ByteSize from "effect/ByteSize";
+ import * as Effect from "effect/Effect";
+ import * as SqlClient from "effect/sql/SqlClient";
+@@ -55,7 +56,9 @@ export const layer = HttpRouter.add(
+         ByteSize.bytes(limit),
+       ),
+       Effect.flatMap((body) =>
+-        isRecord(body) && body.op === "review.submit"
++        isRecord(body) && body.op === "review.reattest"
++          ? submitReattestation(sql, body)
++          : isRecord(body) && body.op === "review.submit"
+           ? submitReview(sql, body)
+           : Effect.tryPromise(() => checkRestoreObjects(body)).pipe(
+           Effect.andThen(organizationCommand(sql, body)),
+diff --git a/apps/server/src/sobol/orgTime.ts b/apps/server/src/sobol/orgTime.ts
+index f3ed168691808d3d837d31814780c4602df6fc71..594b77c69232713be8e4db5a53f0b7f506ffb2e9 100644
+--- a/apps/server/src/sobol/orgTime.ts
++++ b/apps/server/src/sobol/orgTime.ts
+@@ -24,6 +24,7 @@ type Graph = {
+   namespace: string;
+   at: number;
+   nodes: Map<string, Entity>;
++  imported: { checkpoint: string; decisions: Set<string> } | null;
+   fences: Map<string, { root: string | null; scope: Scope }>;
+ };
+ type Snapshot = {
+@@ -389,6 +390,7 @@ function* graph(branch: string, at?: number): Program<Graph> {
+   const visited = new Set<string>();
+   let name = branch,
+     revision = at;
++  let imported: Graph["imported"] = null;
+   let nodes = new Map<string, Entity>(),
+     fences: Graph["fences"] = new Map();
+   while (true) {
+@@ -418,6 +420,12 @@ function* graph(branch: string, at?: number): Program<Graph> {
+       if (!row) fail("missing imported snapshot");
+       const s = parsedSnapshot(JSON.parse(String(row.body)));
+       if (s.digest !== b.imported) fail("import digest drift");
++      imported = {
++        checkpoint: s.digest,
++        decisions: new Set(
++          s.entities.filter((e) => e.kind === "acceptance").map(digest),
++        ),
++      };
+       nodes = new Map(s.entities.map((e) => [e.key, inherited(e)]));
+     }
+     if (!base) break;
+@@ -428,7 +436,14 @@ function* graph(branch: string, at?: number): Program<Graph> {
+     if (layer.base) {
+       const p = layer.base,
+         s = viewSnapshot(
+-          { branch: p.branch, namespace: p.namespace, at: p.at, nodes, fences },
++          {
++            branch: p.branch,
++            namespace: p.namespace,
++            at: p.at,
++            nodes,
++            fences,
++            imported,
++          },
+           p,
+         );
+       if (digest(s) !== layer.baseDigest) fail("fork base integrity failure");
+@@ -465,12 +480,22 @@ function* graph(branch: string, at?: number): Program<Graph> {
+     namespace: layers[layers.length - 1]!.namespace,
+     at: layers[layers.length - 1]!.at,
+     nodes,
++    imported,
+     fences,
+   };
+ }
+ // Snapshot verification needs the immutable version before rendering instance links.
+ export { graph as historicalOrgGraph };
+ 
++// The same imported version can appear in multiple independent restores and forks.
++// The content seal authenticates bytes. A destination receipt authorizes one branch.
++export function portableDecisionScope(
++  g: Graph,
++  version: string,
++): string | null {
++  return g.imported?.decisions.has(version) ? g.imported.checkpoint : null;
++}
++
+ function render(g: Graph, root: string | null, scope: Scope) {
+   const n = select(g.nodes, root, scope);
+   return {
+@@ -974,6 +999,20 @@ function* mutate(
+     if (!seal || seal.body !== decision.text)
+       fail("unattested decision on this installation");
+     const proof = obj(JSON.parse(decision.text));
++    const imported = portableDecisionScope(source, digest(decision));
++    if (proof.mode === "verified" && imported !== null) {
++      const [local] = yield* sql(
++        `SELECT 1 FROM sobol_org_receipts WHERE request GLOB 'sobol.reattest:*'
++         AND json_extract(reply,'$.format')='sobol.portable-review-reattest.v1'
++         AND json_extract(reply,'$.namespace')=? AND json_extract(reply,'$.checkpoint')=?
++         AND json_extract(reply,'$.digest')=? LIMIT 1`,
++        source.namespace,
++        imported,
++        digest(decision),
++      );
++      if (!local)
++        fail("verified result requires reattestation for this branch");
++    }
+     const criteriaLink = decision.links.find(
+       (l) => l.rel === "criteria" && !l.external,
+     );
+@@ -1117,6 +1156,8 @@ function* commandsProgram(
+     }
+     return render(g, rootOf(c.root), scopeOf(c.scope));
+   }
++  if (typeof c.request === "string" && c.request.startsWith("sobol.reattest:"))
++    fail("reserved portable review receipt");
+   const request = token(c.request, 160),
+     commandDigest =
+       verifiedReceipt === undefined
+diff --git a/apps/server/src/sobol/review.test.ts b/apps/server/src/sobol/review.test.ts
+index 34b86dd1f9a34994f9bacaa5fc8a13bdc81ce04c..d34b268c045b1b3ad3d34ece5ac21c8d154ce34c 100644
+--- a/apps/server/src/sobol/review.test.ts
++++ b/apps/server/src/sobol/review.test.ts
+@@ -1,3 +1,4 @@
++import { portableReviewChecks, shipReview } from "./reviewReattestChecks.ts";
+ import { checkPartialReviewRestores } from "./reviewRestoreChecks.ts";
+ import assert from "node:assert/strict";
+ import { execFile, execFileSync } from "node:child_process";
+@@ -264,6 +265,10 @@ test("signed repair survives a new plan context; verified version can be accepte
+             }),
+           ),
+         );
++        // This direct-fixture import bypasses live generic asset admission. Keep the
++        // separate child input while testing GC on the four *signed result* objects.
++        const childInput=putBlob("different child brief");
++        execFileSync("git",["--git-dir",git,"update-ref","refs/fixture/child-input",childInput]);
+         execFileSync("git", ["--git-dir", git, "gc", "--prune=now"]);
+         for (const oid of [
+           beforeOid,
+@@ -274,6 +279,12 @@ test("signed repair survives a new plan context; verified version can be accepte
+           accept.cmd.receiptOid,
+         ])
+           execFileSync("git", ["--git-dir", git, "cat-file", "-e", oid]);
++        const checkpoint=yield* org({op:"checkpoint",branch:"base",request:"portable-signed-proof"});
++        const snap=yield* org({op:"export",checkpoint:checkpoint.checkpoint});
++        const exportDir=process.env.SOBOL_REVIEW_EXPORT_DIR, portableTool=process.env.SOBOL_REVIEW_PORTABLE_TOOL;
++        if(exportDir && portableTool)shipReview(exportDir,portableTool,git,trust,snap,accept.cmd);
++        yield* Effect.promise(()=>portableReviewChecks(dir,git,trust,snap,accept.cmd,
++          new Set([shaBytes(keys.publicKey.export({type:"spki",format:"der"}))])));
+         const x = yield* org({
+           op: "transfer",
+           branch: "out",
+diff --git a/apps/server/src/sobol/reviewReattest.ts b/apps/server/src/sobol/reviewReattest.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..1b9cabc6adc702d7899ff99bbdfc4878a759af28
+--- /dev/null
++++ b/apps/server/src/sobol/reviewReattest.ts
+@@ -0,0 +1,301 @@
++// Destination verifier for portable signed results. A local receipt on an isolated
++// branch restores only result-transfer authority; no execution or funds are granted.
++import { createPublicKey } from "node:crypto";
++import { readFileSync } from "node:fs";
++import type { DatabaseSync } from "node:sqlite";
++import * as Effect from "effect/Effect";
++import type * as SqlClient from "effect/sql/SqlClient";
++import { isRecord } from "./intent.ts";
++import { canonicalPlan } from "./planFormat.ts";
++import {
++  canonical as graphCanonical,
++  historicalOrgGraph,
++  instanceId,
++  portableDecisionScope,
++  runOrg,
++  type OrgQuery,
++  type OrgRow,
++} from "./orgTime.ts";
++import { execute } from "./orgRuntime.ts";
++import { pinReview, prepareReview } from "./reviewGit.ts";
++import {
++  canonical as signedCanonical,
++  fact,
++  shaBytes,
++  type ReviewFact,
++} from "./reviewProof.ts";
++
++const prefix = "sobol.reattest:";
++const kind = "sobol.portable-review-reattest.v1";
++const hash = /^[a-f0-9]{64}$/;
++function check<T>(x: T): asserts x {
++  if (!x) throw new Error("invalid_portable_review_authority");
++}
++const uid = (v: unknown) => shaBytes(graphCanonical(v));
++type Program<T> = Generator<OrgQuery, T, OrgRow[]>;
++async function prepare(raw: unknown, dir?: string, trust?: string) {
++  check(
++    isRecord(raw) &&
++      raw.op === "review.reattest" &&
++      typeof raw.checkpoint === "string" &&
++      hash.test(raw.checkpoint),
++  );
++  const { op: _op, checkpoint, ...rest } = raw;
++  const verified = await prepareReview(
++    { ...rest, op: "review.submit" },
++    dir,
++    trust,
++  );
++  const { cmd, proof } = fact(verified);
++  check(proof.decision === "accepted" && dir);
++  await pinReview(dir, cmd, proof.proof);
++  return { checkpoint, record: verified };
++}
++type Envelope = { checkpoint: string; record: ReviewFact };
++
++function* subject(
++  envelope: Envelope,
++): Program<{ version: string; text: string; reply: Record<string, unknown> }> {
++  const { cmd, proof } = fact(envelope.record);
++  check(hash.test(envelope.checkpoint) && proof.decision === "accepted");
++  const graph = yield* historicalOrgGraph(cmd.branch, cmd.expected);
++  check(graph.imported?.checkpoint === envelope.checkpoint);
++  const [base] = yield {
++    sql: "SELECT body FROM sobol_org_imports WHERE digest=?",
++    params: [envelope.checkpoint],
++  };
++  check(typeof base?.body === "string");
++  const snapshot: unknown = JSON.parse(base.body);
++  check(
++    isRecord(snapshot) &&
++      snapshot.format === "sobol.org.snapshot.v1" &&
++      snapshot.nativeCoverage === "observed" &&
++      snapshot.digest === envelope.checkpoint &&
++      typeof snapshot.sourceId === "string" &&
++      Array.isArray(snapshot.entities),
++  );
++  const { digest: _digest, ...raw } = snapshot;
++  check(uid(raw) === envelope.checkpoint);
++  const decision = graph.nodes.get(cmd.key),
++    order = graph.nodes.get(cmd.order),
++    item = graph.nodes.get(cmd.result),
++    criterion = graph.nodes.get(cmd.criteria);
++  check(
++    decision?.kind === "acceptance" &&
++      decision.state === "verified-accepted" &&
++      decision.text &&
++      item?.kind === "artifact" &&
++      criterion?.kind === "criteria" &&
++      order?.kind === "order" &&
++      proof.workOrderId === instanceId(snapshot.sourceId, cmd.order),
++  );
++  const exported = new Map(
++    snapshot.entities.map((e) => {
++      check(isRecord(e) && typeof e.key === "string");
++      return [e.key, e] as const;
++    }),
++  );
++  const original = exported.get(cmd.key);
++  check(
++    original &&
++      original.origin === instanceId(snapshot.sourceId, cmd.key) &&
++      uid(original) === uid(decision),
++  );
++  for (const [e, ref, oid] of [
++    [order, "input", cmd.inputOid],
++    [item, "artifact", cmd.artifactOid],
++    [criterion, "criteria", cmd.criteriaOid],
++  ] as const) {
++    const src = exported.get(e.key);
++    check(src && uid(src) === uid(e));
++    const refs = e.refs.filter((x) => x.kind === ref);
++    check(refs.length === 1 && refs[0]?.oid === oid);
++    let owner: typeof e | undefined = e;
++    while (owner && owner.kind !== "order")
++      owner = owner.parent === null ? undefined : graph.nodes.get(owner.parent);
++    check(owner?.key === cmd.order);
++  }
++  const planKey =
++    "n." +
++    uid([
++      snapshot.sourceId,
++      cmd.order,
++      "native-plan",
++      [cmd.generation, cmd.expectedPlanRevision],
++    ]).slice(0, 38);
++  const plan = exported.get(planKey);
++  check(
++    plan &&
++      plan.kind === "plan" &&
++      plan.parent === cmd.order &&
++      plan.origin === instanceId(snapshot.sourceId, planKey) &&
++      plan.state === "committed" &&
++      typeof plan.text === "string",
++  );
++  const descriptor: unknown = JSON.parse(plan.text);
++  check(
++    isRecord(descriptor) &&
++      descriptor.revision === cmd.expectedPlanRevision &&
++      descriptor.sha256 === proof.plan &&
++      shaBytes(canonicalPlan(descriptor.plan)) === proof.plan,
++  );
++  const evidence = { kind: "evidence", oid: cmd.receiptOid };
++  const binding = {
++    format: "sobol.org.acceptance.v1",
++    mode: "verified",
++    result: item.origin,
++    artifactVersion: uid(item),
++    artifactRefs: item.refs,
++    criteria: criterion.origin,
++    criteriaVersion: uid(criterion),
++    criteriaRefs: criterion.refs,
++    evidence,
++    verifiedReceipt: proof.proof,
++  };
++  check(
++    decision.text === graphCanonical(binding) &&
++      graphCanonical(decision.refs) === graphCanonical([evidence]) &&
++      decision.parent === item.parent &&
++      graphCanonical(decision.links) ===
++        graphCanonical([
++          { rel: "result", to: item.key },
++          { rel: "criteria", to: criterion.key },
++        ]),
++  );
++  const version = uid(decision);
++  const reply = {
++    format: kind,
++    branch: cmd.branch,
++    namespace: graph.namespace,
++    at: cmd.expected,
++    key: cmd.key,
++    digest: version,
++    checkpoint: envelope.checkpoint,
++    principal: proof.principal,
++    proof: proof.proof,
++    result: "verified",
++  };
++  return { version, text: decision.text, reply };
++}
++function* attest(envelope: Envelope): Program<Record<string, unknown>> {
++  const { cmd } = fact(envelope.record);
++  const request = prefix + shaBytes(cmd.request);
++  const stamp = uid(envelope);
++  const [prior] = yield {
++    sql: "SELECT digest,reply FROM sobol_org_receipts WHERE request=?",
++    params: [request],
++  };
++  const s = yield* subject(envelope);
++  const payload = signedCanonical({ ...s.reply, envelope });
++  if (prior) {
++    check(prior.digest === stamp && prior.reply === payload);
++    return s.reply;
++  }
++  const current = yield* historicalOrgGraph(cmd.branch);
++  check(current.at === cmd.expected);
++  const [known] = yield {
++    sql: "SELECT body FROM sobol_org_approvals WHERE digest=?",
++    params: [s.version],
++  };
++  if (known) check(known.body === s.text);
++  else
++    yield {
++      sql: "INSERT INTO sobol_org_approvals(digest,body) VALUES (?,?)",
++      params: [s.version, s.text],
++    };
++  yield {
++    sql: "INSERT INTO sobol_org_receipts(request,digest,reply) VALUES(?,?,?)",
++    params: [request, stamp, payload],
++  };
++  return s.reply;
++}
++export function submitReattestation(
++  sql: SqlClient.SqlClient,
++  raw: unknown,
++  dir = process.env.SOBOL_ORG_GIT_DIR,
++  trust = process.env.SOBOL_VERIFIER_PUBLIC_KEY,
++) {
++  return Effect.tryPromise(() => prepare(raw, dir, trust)).pipe(
++    Effect.flatMap((e) => sql.withTransaction(execute(sql, attest(e)))),
++  );
++}
++
++export function verifyPortableReviews(
++  db: DatabaseSync,
++  seals: Set<string>,
++  trusted?: ReadonlySet<string>,
++) {
++  if (
++    !db
++      .prepare("SELECT name FROM sqlite_schema WHERE name='sobol_org_receipts'")
++      .get()
++  )
++    return;
++  const rows = db
++    .prepare(
++      "SELECT request,digest,reply FROM sobol_org_receipts WHERE request GLOB 'sobol.reattest:*'",
++    )
++    .all();
++  const grants = new Set<string>();
++  if (rows.length && !trusted) {
++    const path = process.env.SOBOL_VERIFIER_PUBLIC_KEY;
++    check(path);
++    trusted = new Set([
++      shaBytes(
++        createPublicKey(readFileSync(path)).export({
++          type: "spki",
++          format: "der",
++        }),
++      ),
++    ]);
++  }
++  for (const row of rows) {
++    const stored: unknown = JSON.parse(String(row.reply));
++    check(
++      isRecord(stored) &&
++        isRecord(stored.envelope) &&
++        typeof stored.envelope.checkpoint === "string",
++    );
++    const envelope = stored.envelope as Envelope;
++    const { cmd, proof } = fact(envelope.record);
++    check(
++      trusted?.has(proof.principal.slice("verifier:".length)) &&
++        row.digest === uid(envelope) &&
++        row.request === prefix + shaBytes(cmd.request),
++    );
++    const s = runOrg(db, null, subject(envelope)) as {
++      version: string;
++      text: string;
++      reply: Record<string, unknown>;
++    };
++    check(row.reply === signedCanonical({ ...s.reply, envelope }));
++    const seal = db
++      .prepare("SELECT body FROM sobol_org_approvals WHERE digest=?")
++      .get(s.version);
++    check(seal?.body === s.text);
++    grants.add(uid([s.reply.namespace, envelope.checkpoint, s.version]));
++    seals.add(s.version);
++  }
++  const transfers = db
++    .prepare(
++      "SELECT reply FROM sobol_org_receipts WHERE json_extract(reply,'$.decisionMode')='verified' AND json_type(reply,'$.from') IS NOT NULL",
++    )
++    .all();
++  for (const r of transfers) {
++    const result: unknown = JSON.parse(String(r.reply));
++    check(
++      isRecord(result) &&
++        typeof result.from === "string" &&
++        Number.isSafeInteger(result.sourceAt) &&
++        typeof result.decisionDigest === "string",
++    );
++    const g = runOrg(
++      db,
++      null,
++      historicalOrgGraph(result.from, Number(result.sourceAt)),
++    );
++    const imported = portableDecisionScope(g, result.decisionDigest);
++    if (imported !== null)
++      check(grants.has(uid([g.namespace, imported, result.decisionDigest])));
++  }
++}
+diff --git a/apps/server/src/sobol/reviewReattestChecks.ts b/apps/server/src/sobol/reviewReattestChecks.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..d86335e2ce7183184805b97daa63943f4e22d24c
+--- /dev/null
++++ b/apps/server/src/sobol/reviewReattestChecks.ts
+@@ -0,0 +1,290 @@
++import assert from "node:assert/strict";
++import { execFileSync } from "node:child_process";
++import { generateKeyPairSync } from "node:crypto";
++import {
++  writeFileSync,
++  readFileSync,
++  mkdirSync,
++  mkdtempSync,
++  rmSync,
++} from "node:fs";
++import { createPublicKey } from "node:crypto";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import * as Effect from "effect/Effect";
++import * as NodeSqlite from "@t3tools/shared/nodeSqliteClient";
++import { setup } from "./admissionTestFixture.ts";
++import { orgSchema } from "./orgSchema.ts";
++import { organizationCommand } from "./orgRuntime.ts";
++import { submitReattestation } from "./reviewReattest.ts";
++import { verifyFile } from "./verifyHistory.ts";
++import { canonical, command, shaBytes } from "./reviewProof.ts";
++import { DatabaseSync } from "node:sqlite";
++
++export async function portableReviewChecks(
++  dir: string,
++  sourceGit: string,
++  key: string,
++  snapshot: Record<string, unknown>,
++  selected: unknown,
++  trusted: Set<string>,
++) {
++  const c = command(selected);
++  const destination = join(dir, "receiver.sqlite"),
++    git = join(dir, "receiver.git");
++  execFileSync("git", ["init", "--bare", "-q", git]);
++  const branch = "receiver";
++  const transfer = {
++    op: "transfer",
++    branch: "publication",
++    request: "publish-portable",
++    expected: 0,
++    from: branch,
++    sourceAt: 0,
++    key: c.result,
++    decision: c.key,
++  };
++  const req = {
++    ...c,
++    op: "review.reattest",
++    request: "reattest",
++    branch,
++    expected: 0,
++    checkpoint: snapshot.digest,
++  };
++  const wrongKey = join(dir, "wrong.pem");
++  writeFileSync(
++    wrongKey,
++    generateKeyPairSync("ed25519").publicKey.export({
++      type: "spki",
++      format: "pem",
++    }),
++  );
++  await Effect.runPromise(
++    Effect.gen(function* () {
++      const sql = yield* setup;
++      for (const ddl of orgSchema) yield* sql.unsafe(ddl);
++      const org = (x: unknown) => organizationCommand(sql, x);
++      yield* org({ op: "init", branch: "publication" });
++      yield* org({
++        op: "restore",
++        branch,
++        request: "restore-source",
++        snapshot,
++      });
++      const transport = (raw: unknown, authority = key) =>
++        submitReattestation(sql, raw, git, authority);
++      assert.ok(yield* Effect.isFailure(org(transfer)));
++      assert.ok(yield* Effect.isFailure(transport(req))); // Receiver's store initially has no objects.
++      const ids = new Set<string>();
++      for (const e of snapshot.entities as { refs: { oid: string }[] }[])
++        for (const r of e.refs) ids.add(r.oid);
++      for (const oid of ids) {
++        const blob = execFileSync("git", [
++          "--git-dir",
++          sourceGit,
++          "cat-file",
++          "blob",
++          oid,
++        ]);
++        assert.equal(
++          execFileSync(
++            "git",
++            ["--git-dir", git, "hash-object", "-w", "--stdin"],
++            { input: blob },
++          )
++            .toString()
++            .trim(),
++          oid,
++        );
++      }
++      assert.ok(yield* Effect.isFailure(transport(req, wrongKey)));
++      assert.ok(yield* Effect.isFailure(transport({ ...req, generation: 2 })));
++      assert.ok(
++        yield* Effect.isFailure(
++          transport({ ...req, expectedPlanRevision: 99 }),
++        ),
++      );
++      assert.ok(
++        yield* Effect.isFailure(
++          transport({ ...req, checkpoint: "a".repeat(64) }),
++        ),
++      );
++      const ack = yield* transport(req);
++      assert.equal(ack.result, "verified");
++      assert.deepEqual(yield* transport(req), ack);
++      yield* org({
++        op: "restore",
++        branch: "sibling",
++        request: "restore-sibling",
++        snapshot,
++      });
++      const point = yield* org({
++        op: "checkpoint",
++        branch,
++        request: "fork-point",
++        expected: 0,
++      });
++      yield* org({
++        op: "fork",
++        branch: "child",
++        request: "fork-child",
++        checkpoint: point.checkpoint,
++      });
++      for (const independent of ["sibling", "child"]) {
++        const target = independent + "-publication";
++        yield* org({ op: "init", branch: target });
++        const move = {
++          ...transfer,
++          from: independent,
++          branch: target,
++          request: "publish-" + independent,
++        };
++        assert.ok(
++          yield* Effect.isFailure(org(move)),
++          "another branch's receipt must not authorize transfer",
++        );
++        const local = yield* transport({
++          ...req,
++          branch: independent,
++          request: "attest-" + independent,
++        });
++        assert.notEqual(local.namespace, ack.namespace);
++        assert.equal((yield* org(move)).decisionMode, "verified");
++      }
++      const accepted = yield* org(transfer);
++      assert.equal(accepted.decisionMode, "verified");
++      assert.equal((yield* org({ op: "view", branch })).at, 0);
++      assert.equal(
++        (yield* sql`SELECT COUNT(*) AS n FROM sobol_bindings`)[0]?.n,
++        0,
++      );
++      assert.equal(
++        (yield* sql`SELECT COUNT(*) AS n FROM sobol_model_attempts`)[0]?.n,
++        0,
++      );
++    }).pipe(
++      Effect.scoped,
++      Effect.provide(NodeSqlite.layer({ filename: destination })),
++    ),
++  );
++  verifyFile(destination, trusted);
++  assert.throws(() => verifyFile(destination, new Set()));
++  const original = new DatabaseSync(destination),
++    partial = join(dir, "receiver-partial.sqlite");
++  try {
++    original.prepare("VACUUM INTO ?").run(partial);
++  } finally {
++    original.close();
++  }
++  const missingGrant = join(dir, "receiver-missing-grant.sqlite");
++  const complete = new DatabaseSync(destination);
++  try {
++    complete.prepare("VACUUM INTO ?").run(missingGrant);
++  } finally {
++    complete.close();
++  }
++  const withoutGrant = new DatabaseSync(missingGrant);
++  try {
++    withoutGrant.exec("DROP TRIGGER sobol_org_receipts_immutable_delete");
++    assert.equal(
++      withoutGrant
++        .prepare(
++          "DELETE FROM sobol_org_receipts WHERE request GLOB 'sobol.reattest:*' AND json_extract(reply,'$.branch')=?",
++        )
++        .run(branch).changes,
++      1,
++    );
++  } finally {
++    withoutGrant.close();
++  }
++  assert.throws(
++    () => verifyFile(missingGrant, trusted),
++    /portable_review_authority/,
++  );
++  const broken = new DatabaseSync(partial);
++  try {
++    broken.exec("DROP TRIGGER sobol_org_approvals_immutable_delete");
++    broken.exec("DELETE FROM sobol_org_approvals");
++  } finally {
++    broken.close();
++  }
++  assert.throws(
++    () => verifyFile(partial, trusted),
++    /portable_review_authority/,
++  );
++  return shaBytes(canonical(req));
++}
++
++// CI producer writes only public verifier material, the native command and the
++// portable bundle. A fresh runner can reconstruct every dependency from that bundle.
++export function shipReview(
++  out: string,
++  tool: string,
++  git: string,
++  key: string,
++  snapshot: Record<string, unknown>,
++  raw: unknown,
++) {
++  mkdirSync(out, { mode: 0o700 });
++  const temp = mkdtempSync(join(tmpdir(), "sobol-export-review-"));
++  try {
++    const checkpoint = join(temp, "source.json");
++    writeFileSync(checkpoint, JSON.stringify(snapshot));
++    const receipt = JSON.parse(
++      execFileSync(
++        "python3",
++        [tool, "pack", checkpoint, git, join(out, "bundle.json")],
++        { encoding: "utf8" },
++      ),
++    );
++    writeFileSync(join(out, "public.pem"), readFileSync(key));
++    writeFileSync(
++      join(out, "control.json"),
++      canonical({ command: command(raw), bundle: receipt.bundleSha256 }),
++    );
++  } finally {
++    rmSync(temp, { recursive: true, force: true });
++  }
++}
++
++export async function receiveReview(
++  source: string,
++  tool: string,
++  workspace: string,
++) {
++  const key = join(source, "public.pem"),
++    input = JSON.parse(readFileSync(join(source, "control.json"), "utf8"));
++  const git = join(workspace, "transport.git");
++  execFileSync("git", ["init", "--bare", "-q", git]);
++  const point = join(workspace, "snapshot.json");
++  execFileSync("python3", [
++    tool,
++    "unpack",
++    join(source, "bundle.json"),
++    input.bundle,
++    git,
++    point,
++  ]);
++  const snapshot = JSON.parse(readFileSync(point, "utf8"));
++  const verifier = shaBytes(
++    createPublicKey(readFileSync(key)).export({ type: "spki", format: "der" }),
++  );
++  await portableReviewChecks(
++    workspace,
++    git,
++    key,
++    snapshot,
++    input.command,
++    new Set([verifier]),
++  );
++  return {
++    scope: "sobol.verified-result.cross-host.v1",
++    status: "pass",
++    checkpoint: snapshot.digest,
++    verifier,
++    authenticatedDecision: "verified",
++    localModelReservations: 0,
++    receivedLiveBindings: 0,
++  };
++}
+diff --git a/apps/server/src/sobol/verifyHistory.ts b/apps/server/src/sobol/verifyHistory.ts
+index 3653d6e61906e440b42b39e1f34b1b7021ef9765..213ddb076ad76551e817108140e9d8434b71250a 100644
+--- a/apps/server/src/sobol/verifyHistory.ts
++++ b/apps/server/src/sobol/verifyHistory.ts
+@@ -1,3 +1,4 @@
++import { verifyPortableReviews } from "./reviewReattest.ts";
+ import { verifyReviewGraph, verifyVerifiedSealSet } from "./reviewClosure.ts";
+ import { canonical as canonicalReview, fact as reviewFact, reviewCommandId, shaBytes } from "./reviewProof.ts";
+ import { createPublicKey } from "node:crypto";
+@@ -163,6 +164,7 @@ export function verifyFile(filename: string, trustedVerifierFingerprints?: Reado
+       }
+       ids.add(id);
+     }
++    verifyPortableReviews(db, verifiedSeals, trusted);
+     verifyVerifiedSealSet(db, verifiedSeals);
+     const reviews = db.prepare("SELECT command_id FROM orchestration_command_receipts WHERE command_type='sobol.review.submit'").all();
+     if (reviews.length!==ids.size || reviews.some(r=>!ids.has(String(r.command_id)))) throw new Error("orphan_review_receipt");

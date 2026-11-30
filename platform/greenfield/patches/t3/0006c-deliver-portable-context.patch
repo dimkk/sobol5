@@ -1,0 +1,22 @@
+diff --git a/apps/server/src/orchestration-v2/ProviderTurnStartService.ts b/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
+index b7abdda307db51099c0b62fbfac0227020bfdba8..6fd8e01ad657566a1e20c455e59a2a09bfe7200f 100644
+--- a/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
++++ b/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
+@@ -2247,7 +2247,9 @@ export const layer: Layer.Layer<
+         budget,
+       } = handoffContext;
+       const retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
++      const sobolIntent = yield* Effect.try(() => readProviderIntent(run.providerInstanceId));
+       const carriesPendingContext =
++        sobolIntent.workOrderId.startsWith("s5.") ||
+         effectiveHandoffs.length > 0 ||
+         retryHandoff.handoffs.length > 0 ||
+         retryHandoff.attachments.length > 0 ||
+@@ -2408,7 +2410,6 @@ export const layer: Layer.Layer<
+           payload: runningRootNode,
+         },
+       ];
+-      const sobolIntent = yield* Effect.try(() => readProviderIntent(run.providerInstanceId));
+       const runningWrite = yield* eventSink.writeIfRunCurrent({
+         sobolBinding: {
+           intent: sobolIntent,

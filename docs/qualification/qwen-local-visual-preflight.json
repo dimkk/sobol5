@@ -1,0 +1,43 @@
+{
+  "schema": "sobol.local-model.visual-tool-preflight/v1",
+  "engine": "ggml-org/llama.cpp@bf062c60187c94a50aa292ed79fda3e1f0e03ab1",
+  "hfRevision": "52d6c8ffea26cc873ac5ad116f8631268d7eb503",
+  "model": "qwen3-vl-2b-instruct-q4km",
+  "rawLocalRequests": 2,
+  "providerCharge": 0,
+  "rows": [
+    {
+      "inputPngSha256": "44b854699f140d94f59eae3a41b01fea517c6105ceb1b9519d3c0106ccb03f12",
+      "expected": "blue",
+      "selectedTool": "record_color",
+      "returned": "blue",
+      "elapsedSeconds": 4.54,
+      "usage": {
+        "completion_tokens": 20,
+        "prompt_tokens": 227,
+        "total_tokens": 247,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        }
+      },
+      "passed": true
+    },
+    {
+      "inputPngSha256": "8c30bbac50dbcae15feb8e186dc17e926523ca394cf21a17510fb940d2844ef5",
+      "expected": "red",
+      "selectedTool": "record_color",
+      "returned": "red",
+      "elapsedSeconds": 3.12,
+      "usage": {
+        "completion_tokens": 20,
+        "prompt_tokens": 227,
+        "total_tokens": 247,
+        "prompt_tokens_details": {
+          "cached_tokens": 156
+        }
+      },
+      "passed": true
+    }
+  ],
+  "result": "pass"
+}

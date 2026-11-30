@@ -54,6 +54,12 @@ class LocalModel(ThreadingHTTPServer):
     def __init__(self, build=False, browser_url=None, record_plan=False):
         super().__init__(("127.0.0.1", 0), Handler)
         self.bodies = []
+        self.model_name = "inert"
+        self.required_context = None
+        self.forbidden_context = None
+        self.ready_barrier = None
+        self.first_request = None
+        self.build_command = BUILD_CMD
         self.browser_url = browser_url
         self.image = None
         self.last_error = None
@@ -99,9 +105,25 @@ class LocalModel(ThreadingHTTPServer):
         self.plan_seen = True
 
     def reply(self, body):
-        if body.get("model") != "inert" or body.get("stream") is not True:
+        if body.get("model") != self.model_name or body.get("stream") is not True:
             raise ValueError("unexpected model or wire protocol")
+        if self.ready_barrier is not None and self.first_request is None:
+            import time
+            opened = time.monotonic_ns()
+            try:
+                self.ready_barrier.wait(timeout=8)
+            except threading.BrokenBarrierError:
+                raise ValueError("second physical branch request did not enter before provider deadline") from None
+            self.first_request = [opened,time.monotonic_ns()]
+        if self.forbidden_context and self.forbidden_context in json.dumps(body.get("messages", [])):
+            raise ValueError("historical message leaked into a new provider request")
+        if self.required_context and (self.required_context not in json.dumps(body.get("messages", [])) or
+                                      "sobol.portable-context.v1" not in json.dumps(body.get("messages", []))):
+            raise ValueError("fresh model request lacks the portable checkpoint context")
         messages = body["messages"]
+        if getattr(self,"resume_ready",False) and any(m.get("role")=="user" and "SOBOL_CONTINUE_EXISTING" in str(m.get("content")) for m in messages):
+            self.resume_observed=True
+            return {"content":"SOBOL_NATIVE_OK SOBOL_RESUME_COMPLETE"}, "stop"
         if self.record_plan:
             step = self.plan_step(body, PLAN)
             if step is not None:
@@ -122,7 +144,7 @@ class LocalModel(ThreadingHTTPServer):
         allowed = [m for m in messages if m.get("role") == "tool" and m.get("tool_call_id") == BUILD_ID]
         tool = "shell"
         if self.build and not allowed:
-            call_id, params = BUILD_ID, {"command": BUILD_CMD}
+            call_id, params = BUILD_ID, {"command": self.build_command}
         else:
             if self.build:
                 if "SOBOL_BUILD_OK" not in json.dumps(allowed[-1].get("content")):
@@ -173,7 +195,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
-        base = {"id": "chatcmpl-sobol", "object": "chat.completion.chunk", "created": 1, "model": "inert"}
+        base = {"id": "chatcmpl-sobol", "object": "chat.completion.chunk", "created": 1, "model": self.server.model_name}
         for change, reason in (({"role": "assistant"}, None), (delta, None), ({}, finish)):
             choice = {"index": 0, "delta": change, "finish_reason": reason}
             self.wfile.write(("data: " + json.dumps({**base, "choices": [choice]}) + "\n\n").encode())

@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Assess a pinned local release dossier. This read-only command performs no activation."""
 import argparse
+import contextlib
 import base64
 import hashlib
 import json
+import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -26,10 +29,23 @@ def require(condition, message):
         raise ValueError(message)
 
 
+@contextlib.contextmanager
+def regular(path):
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        require(stat.S_ISREG(os.fstat(stream.fileno()).st_mode), "expected a regular release file")
+        yield stream
+
+
+def bounded(path, ceiling):
+    with regular(path) as stream:
+        body = stream.read(ceiling + 1)
+    require(len(body) <= ceiling, "oversized release input")
+    return body
+
+
 def read_pinned(path, expected, ceiling=4 << 20):
     require(isinstance(expected,str) and HASH.fullmatch(expected), "expected a SHA-256 anchor")
-    require(path.is_file() and not path.is_symlink() and path.stat().st_size <= ceiling, "missing or oversized dossier object")
-    raw = path.read_bytes()
+    raw = bounded(path, ceiling)
     require(sha(raw) == expected, "dossier digest mismatch")
     return raw
 
@@ -45,8 +61,8 @@ def object_record(path, expected):
 
 
 def key_identity(key):
-    raw = subprocess.run(["openssl","pkey","-pubin","-in",str(key),"-pubout","-outform","DER"],
-                         check=True,capture_output=True).stdout
+    raw = subprocess.run(["openssl","pkey","-pubin","-pubout","-outform","DER"],
+                         input=bounded(key, 16 << 10), check=True, capture_output=True, timeout=10).stdout
     require(raw.startswith(bytes.fromhex("302a300506032b6570032100")) and len(raw)==44,"expected an Ed25519 verifier")
     return hashlib.sha256(raw).hexdigest()
 
@@ -110,7 +126,7 @@ def verify_object(dossier,digest):
     path=dossier/"objects"/digest
     require(not path.is_symlink() and path.is_file(),"missing release evidence")
     h=hashlib.sha256()
-    with path.open("rb") as stream:
+    with regular(path) as stream:
         for block in iter(lambda:stream.read(1<<20), b""):
             h.update(block)
     require(h.hexdigest()==digest,"changed release evidence")
@@ -128,5 +144,5 @@ if __name__ == "__main__":
         result=assess(args.dossier,args.manifest_sha256,args.trust,args.trust_sha256,args.expect_profile)
         print(json.dumps(result,sort_keys=True))
         sys.exit(0 if result["decision"]=="qualified_for_scope" else 1)
-    except (ValueError,TypeError,KeyError,OSError,subprocess.CalledProcessError) as e:
+    except (ValueError,TypeError,KeyError,OSError,subprocess.SubprocessError) as e:
         p.exit(2,f"Release assessment stopped: {e}\n")

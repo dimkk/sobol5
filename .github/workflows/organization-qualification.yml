@@ -1,0 +1,105 @@
+name: Organization checkpoint qualification
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'platform/greenfield/candidate.lock.json'
+      - 'platform/greenfield/patches/t3/**'
+      - 'platform/greenfield/ops/organization/**'
+      - 'platform/greenfield/qualification/organization/**'
+      - 'platform/greenfield/ops/migrate/**'
+      - '.github/workflows/organization-qualification.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'platform/greenfield/candidate.lock.json'
+      - 'platform/greenfield/patches/t3/**'
+      - 'platform/greenfield/ops/organization/**'
+      - 'platform/greenfield/qualification/organization/**'
+      - 'platform/greenfield/ops/migrate/**'
+      - '.github/workflows/organization-qualification.yml'
+permissions:
+  contents: read
+jobs:
+  produce:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    outputs:
+      manifest_sha: ${{ steps.scenarios.outputs.manifest_sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
+        with:
+          node-version: '26.13.1'
+          package-manager-cache: false
+      - name: Prepare source from the pinned T3 and OpenCode commits
+        run: python3 platform/greenfield/ops/candidate.py prepare "$RUNNER_TEMP/source"
+      - name: Exercise the native organization transaction regressions
+        run: node --test "$RUNNER_TEMP/source/t3/apps/server/src/sobol/orgTime.test.ts"
+      - name: Exercise accepted home, model data contour and context after restore
+        run: SOBOL_TEST_T3="$RUNNER_TEMP/source/t3" python3 -m unittest discover -s platform/greenfield/ops/home -v
+      - name: Exercise portable asset format and quarantine checks
+        run: python3 -m unittest discover -s platform/greenfield/ops/organization -v
+      - name: Exercise the historical graph, scopes, crash recovery, transfer and storage cost
+        id: scenarios
+        run: |
+          python3 platform/greenfield/qualification/organization/qualify.py produce \
+            --t3 "$RUNNER_TEMP/source/t3" --run-dir "$RUNNER_TEMP/producer" --transfer "$RUNNER_TEMP/transfer"
+      - name: Exercise synthetic source adoption and restart against the same T3 build
+        run: |
+          python3 platform/greenfield/ops/migrate/qualify_native.py "$RUNNER_TEMP/source/t3/apps/server/src/sobol/orgCli.ts" \
+            > "$RUNNER_TEMP/producer/e1-native-rehearsal.json"
+          python3 platform/greenfield/ops/migrate/legacy/qualify.py "$RUNNER_TEMP/source/t3/apps/server/src/sobol/orgCli.ts" > "$RUNNER_TEMP/producer/e1-legacy-codec.json"
+          python3 platform/greenfield/ops/migrate/qualify_cutover.py "$RUNNER_TEMP/source/t3/apps/server/src/sobol/orgCli.ts" \
+            > "$RUNNER_TEMP/producer/e2-cutover-rehearsal.json"
+      - name: Upload only immutable transport inputs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: organization-checkpoint-transport
+          path: ${{ runner.temp }}/transfer
+          if-no-files-found: error
+      - name: Retain producer evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: organization-producer-receipt
+          path: |
+            ${{ runner.temp }}/producer/receipt.json
+            ${{ runner.temp }}/producer/e1-native-rehearsal.json
+            ${{ runner.temp }}/producer/e1-legacy-codec.json
+            ${{ runner.temp }}/producer/e2-cutover-rehearsal.json
+          if-no-files-found: error
+  restore:
+    needs: produce
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
+        with:
+          node-version: '26.13.1'
+          package-manager-cache: false
+      - run: python3 platform/greenfield/ops/candidate.py prepare "$RUNNER_TEMP/source"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: organization-checkpoint-transport
+          path: ${{ runner.temp }}/transfer
+      - name: Verify transported bytes, restore on a different machine and continue
+        env:
+          EXPECTED_MANIFEST: ${{ needs.produce.outputs.manifest_sha }}
+        run: |
+          chmod -R a-w "$RUNNER_TEMP/transfer"
+          python3 platform/greenfield/qualification/organization/qualify.py restore \
+            --t3 "$RUNNER_TEMP/source/t3" --run-dir "$RUNNER_TEMP/restore" --transfer "$RUNNER_TEMP/transfer" \
+            --manifest-sha "$EXPECTED_MANIFEST"
+      - name: Retain independent restore evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: organization-restore-receipt
+          path: ${{ runner.temp }}/restore/receipt.json
+          if-no-files-found: error

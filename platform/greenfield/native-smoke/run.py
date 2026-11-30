@@ -106,7 +106,7 @@ def verify_db(t3_home, intent, projected, model):
         reservations = [dict(r) for r in db.execute("""
             SELECT invocation_id, action_digest FROM sobol_tool_reservations WHERE work_order_id=? AND generation=?
         """, (intent["workOrderId"], intent["generation"]))]
-        actions = getattr(model, "actions", [("shell", BUILD_CMD)] if model.build else [])
+        actions = getattr(model, "actions", [("shell", getattr(model,"build_command",BUILD_CMD))] if model.build else [])
         if model.browser_url and not hasattr(model, "actions"):
             actions.append(("browser_screenshot", model.browser_url))
         expected_actions = [sha(json.dumps(action, separators=(",", ":"))) for action in actions]
@@ -120,7 +120,7 @@ def verify_db(t3_home, intent, projected, model):
         require(len({r["attempt_id"] for r in attempts}) == model.expected_attempts, "physical attempt ID was reused")
         require([r["body_digest"] for r in attempts] == model.bodies, "wire/request digest mismatch")
         require(all(r["session_id"] == bound["native_session_id"] and r["endpoint"] == model.url
-                    and r["model"] == "inert" and r["input_tokens"] == 17 and r["output_tokens"] == 5
+                    and r["model"] == getattr(model, "model_name", "inert") and r["input_tokens"] == 17 and r["output_tokens"] == 5
                     and r["state"] == "settled" for r in attempts), "physical usage was not settled")
         plan_evidence = {}
         if model.record_plan:
@@ -164,10 +164,19 @@ def check(args):
     if args.repair_output:
         sys.path.insert(0, str(HERE.parent / "production-repair"))
         import trial as repair
-        local_model = repair.RepairModel(args.repair_output)
+        if args.local_model_dir:
+            from open_weight import LocalInference
+            local_model = LocalInference(args.local_model_dir, args.repair_output)
+        else:
+            local_model = repair.RepairModel(args.repair_output)
     else:
         local_model = LocalModel(record_plan=args.record_plan, build=not args.negative_only,
                                  browser_url=worker_probe.BROWSER_URL if args.observe else None)
+    if args.organization_fork:
+        import org_branch
+        local_model.model_name = "inert-alt"
+        local_model.required_context = org_branch.MARK
+        local_model.forbidden_context = org_branch.ARCHIVE_ONLY
     with tempfile.TemporaryDirectory(prefix="sobol-native-") as tmp, local_model as model, contextlib.ExitStack() as cleanup:
         control = Path(tmp)
         home, workspace, base = control / "home", control / "project", control / "t3"
@@ -177,13 +186,19 @@ def check(args):
         token = secrets.token_hex(32)
         work = str(uuid.uuid4())
         thread = str(uuid.uuid4())
+        graph = None
+        graph_scope = None
+        if args.graph_product:
+            from graph_product import Product
+            graph = Product(control, base, model.output)
+            graph_scope = cleanup.enter_context(contextlib.ExitStack())
         scope = repair.prepare(model, work) if repair else worker_probe.retained(work, args.observe)
-        binding = cleanup.enter_context(scope) if model.build else None
+        binding = cleanup.enter_context(scope) if model.build and not args.organization_fork and not graph else None
         worker_id = binding[0] if binding else secrets.token_hex(32)
         intent = {"commandId": str(uuid.uuid4()), "workOrderId": work, "threadId": thread,
                   "providerInstanceId": "opencode", "generation": 1, "workerId": worker_id,
                   "credentialDigest": sha(token), "criteriaDigest": repair.freeze.sha(repair.freeze.canonical(repair.CRITERIA)) if repair else sha("zero effect when denied"),
-                  "artifactDigest": model.before if repair else sha(worker_probe.APP) if model.build else sha("local negative-control fixture"), "fixtureUrl": model.url,
+                  "artifactDigest": sha("pending graph bootstrap") if graph else model.before if repair else sha(worker_probe.APP) if model.build else sha("local negative-control fixture"), "fixtureUrl": model.url,
                   "maxModelAttempts": model.expected_attempts, "allowedCommands": model.commands if repair else [BUILD_CMD] if model.build else []}
         if args.record_plan:
             intent["planEnabled"] = True
@@ -225,6 +240,12 @@ def check(args):
                 "models": {"inert": {"name": "Inert", "modelID": "inert", "variants": [], "package": "@opencode/ai/providers/openai-compatible", "limit": {"context": 128000, "output": 2048},
                                     "capabilities": {"reasoning": {"supported": False}, "tools": True, "input": ["text", "image"], "output": ["text"]}}}}}
         }
+        if args.organization_fork:
+            model_config = config["providers"]["sobol-fixture"]["models"].pop("inert")
+            config["model"] = "sobol-fixture/inert-alt"
+            config["providers"]["sobol-fixture"]["models"]["inert-alt"] = {**model_config, "name":"Alternate local fixture", "modelID":"inert-alt"}
+        if args.local_model_dir:
+            model.configure(config)
         (control / "tmp").mkdir()
         env = {"PATH": os.environ["PATH"], "HOME": str(home), "TMPDIR": str(control / "tmp"),
                "XDG_CONFIG_HOME": str(home / ".config"), "XDG_DATA_HOME": str(home / ".local/share"),
@@ -234,6 +255,17 @@ def check(args):
                "SOBOL_T3_ADMIT_URL": origin + "/api/sobol/v1/admit", "SOBOL_WORKER_TOKEN": token,
                "SOBOL_WORK_ORDER_ID": work, "SOBOL_GENERATION": "1", "SOBOL_A1_INTENT": str(intent_file),
                "SOBOL_WORKER_CLI": str(worker_entry)}
+        if args.local_model_dir:
+            env["SOBOL_LOCAL_MODEL"] = model.name
+            env["SOBOL_LOCAL_MODEL_WITNESS"] = str(control / "inference-wire.jsonl")
+        if args.organization_fork:
+            git_dir, tree = org_branch.git_source(control)
+            (control/"seals").mkdir(mode=0o700)
+            env["SOBOL_ORG_SEALS_DIR"] = str(control/"seals")
+            env["SOBOL_ORG_GIT_DIR"] = str(git_dir)
+            env["SOBOL_ORG_WORKSPACE_RECEIPT"] = str(control / "child.receipt")
+        if graph:
+            env.update(graph.env())
         if args.record_plan:
             env["SOBOL_PLAN_PROFILE"] = "1"
         subprocess.run(["git", "init", "-q", "-b", "main", str(workspace)], env=env, check=True)
@@ -249,7 +281,8 @@ def check(args):
         require(version.returncode == 0, "OpenCode version probe failed: " + safe_error(version.stderr.encode()))
         version = version.stdout.strip()
         require(version in ("2.4.3", "opencode v2.4.3"), "OpenCode package version mismatch")
-        threading.Thread(target=model.serve_forever, daemon=True).start()
+        if not args.local_model_dir:
+            threading.Thread(target=model.serve_forever, daemon=True).start()
         # Supply one private bootstrap credential to the native server; only the server writes the auth DB.
         bootstrap_secret = secrets.token_hex(32)
         bootstrap = cleanup.enter_context(tempfile.TemporaryFile())
@@ -258,9 +291,12 @@ def check(args):
             "shellEnvironmentPrepared": True, "desktopBootstrapToken": bootstrap_secret}) + "\n").encode())
         bootstrap.seek(0)
         with (control / "server.log").open("wb") as log:
-            server = subprocess.Popen([*t3_cli, "serve", "--host", "127.0.0.1", "--port", str(port),
+            def launch():
+                bootstrap.seek(0)
+                return subprocess.Popen([*t3_cli, "serve", "--host", "127.0.0.1", "--port", str(port),
                                        "--bootstrap-fd", str(bootstrap.fileno()), "--base-dir", str(base), "--no-browser", "--log-level", "warn", str(workspace)],
                                       cwd=t3, env=env, stdout=log, stderr=log, start_new_session=True, pass_fds=(bootstrap.fileno(),))
+            server = launch()
             try:
                 for _ in range(180):
                     require(server.poll() is None, "T3 exited during startup")
@@ -290,11 +326,71 @@ def check(args):
                         time.sleep(0.5)
                 else:
                     raise TimeoutError("T3 did not finish its startup migrations")
+                if graph:
+                    work = graph.start(origin, bearer, model.name if args.local_model_dir else "inert")
+                    binding = graph_scope.enter_context(repair.prepare(model, work, graph))
+                    intent.update(workOrderId=work,workerId=binding[0],artifactDigest=model.before,allowedCommands=model.commands)
+                    os.killpg(server.pid, signal.SIGTERM)
+                    server.wait(timeout=25)
+                    refreshed=control / "bound-organization-intent.json"
+                    private_json(refreshed, intent)
+                    os.replace(refreshed,intent_file)
+                    env["SOBOL_WORK_ORDER_ID"]=work
+                    server=launch()
+                    for _ in range(180):
+                        require(server.poll() is None, "T3 exited while reopening graph product")
+                        try:
+                            if graph.revision() >= 1: break
+                        except (OSError,urllib.error.URLError):
+                            time.sleep(.5)
+                    else:
+                        raise TimeoutError("live product organization did not reopen")
+                    graph.watch(model)
+                    cleanup.callback(graph.stop_watching)
+                if args.organization_fork:
+                    fork = org_branch.checkpoint(origin, bearer, token, tree)
+                    binding, check_original, source_binding = org_branch.workers(cleanup, control, git_dir, fork)
+                    # Re-open the same T3 database under the fresh owner's private launch grant.
+                    # The initial owner session is persisted; the worker has no access to it.
+                    os.killpg(server.pid, signal.SIGTERM)
+                    server.wait(timeout=25)
+                    work = fork["childOrder"]
+                    intent.update(workOrderId=work,workerId=binding[0],visibleTranscript=True)
+                    replacement = control / "new-work-order.json"
+                    private_json(replacement, intent)
+                    os.replace(replacement, intent_file)
+                    env["SOBOL_WORK_ORDER_ID"] = work
+                    if args.organization_parallel:
+                        from org_parallel import Pair
+                        pair = Pair(cleanup,control,source_binding,binding,intent,model,env,cli,base/"userdata"/"settings.json")
+                    server = launch()
+                    for _ in range(180):
+                        require(server.poll() is None, "T3 exited while reopening the fork")
+                        try:
+                            restored = org_branch.request(origin, bearer, {"op":"view","branch":"alt"})
+                            if restored["branch"] == "alt": break
+                        except (OSError, urllib.error.URLError):
+                            time.sleep(0.5)
+                    else:
+                        raise TimeoutError("T3 did not reopen the fork with its existing owner session")
                 snapshot = control / "projection.json"
-                rpc = subprocess.run([node, str(control / "rpc.mjs"), origin, str(workspace), thread, str(snapshot), *([repair.BRIEF] if repair else [])],
-                                     cwd=t3, env=env, input=bearer, capture_output=True, timeout=170)
+                if args.organization_parallel:
+                    rpc = pair.run(node,control/"rpc.mjs",origin,t3,env,bearer,workspace,intent,snapshot)
+                else:
+                    rpc = subprocess.run([node, str(control / "rpc.mjs"), origin, str(workspace), thread, str(snapshot), *([model.brief, model.name] if args.local_model_dir else [repair.BRIEF] if repair else [ "SOBOL_A1_FIXTURE: build the restored workspace.", "inert-alt"] if args.organization_fork else [])],
+                                         cwd=t3, env=env, input=bearer, capture_output=True, timeout=1000 if args.local_model_dir else 170)
                 require(rpc.returncode == 0, "T3 RPC failed (fixture requests received: " +
                         str(len(model.bodies)) + "); " + str(model.last_error or safe_error(rpc.stderr)))
+                if args.local_model_dir:
+                    # A closed candidate can still fail the independent product check after the
+                    # T3 runtime exits. Preserve its physical record until acceptance is published.
+                    model.diagnostic(base, control)
+                    proof = model.evidence(base, control, intent, json.loads(snapshot.read_text()), binding)
+                    proof["sources"] = provenance
+                    proof["executables"] = {"t3":{"type":"node-bundle","entrySHA256":file_hash(t3_entry)},
+                                             "opencode":{"type":"compiled-binary","entrySHA256":file_hash(oc_entry),"version":version}}
+                    if graph_scope: graph_scope.close()
+                    return proof
                 require(model.denial and not (workspace / MARKER).exists(),
                         "negative-control marker, worker, or tool response failed check")
                 proof = verify_db(base, intent, json.loads(snapshot.read_text()), model)
@@ -305,7 +401,12 @@ def check(args):
                                 ["exec", *binding, "--", "/bin/sh", "-c", value] for tool, value in model.actions]
                 elif args.observe:
                     expected.append(["browser", *binding])
-                require(entries == expected, "unexpected worker entry or approved build did not execute")
+                if args.organization_parallel:
+                    expected = [["exec", *source_binding, "--", "/bin/sh", "-c", pair.source.build_command],
+                                ["exec", *binding, "--", "/bin/sh", "-c", model.build_command]]
+                    require(sorted(entries) == sorted(expected), "one branch consumed another permit or did not execute")
+                else:
+                    require(entries == expected, "unexpected worker entry or approved build did not execute")
                 proof["workerExecutions"] = len(entries)
                 proof["sources"] = provenance
                 proof["executables"] = {
@@ -329,8 +430,24 @@ def check(args):
                         "signedFailureInNativeRequest": True,
                         "scope": "one scripted loopback response path, real product and browsers",
                         "modelAuthoredRepairProven": False, "operatorInterventionsDuringTurn": 0}
+                if args.organization_fork:
+                    if args.organization_parallel:
+                        proof["parallelNativeTurns"] = pair.evidence(base,model,proof,verify_db)
+                        proof["sealedLiveWorkspace"] = org_branch.live_seal(
+                            cleanup, control, git_dir, origin, bearer, source_binding, binding)
+                        proof["resumedOriginalOrder"] = pair.continue_sealed(node,control/"rpc.mjs",origin,t3,env,bearer,
+                            base,git_dir,workspace,intent,model,proof["binding"])
+                    else:
+                        check_original()
+                    proof["nativeVisibleTranscript"] = org_branch.visible_history(origin,bearer,git_dir)
+                    proof["organizationFork"] = {**fork, "sourceWorkspaceIsolated":True, "contextAtModel":True,
+                        "wireModel":model.model_name, "distinctWorkers":True, "freshNativeSession":proof["binding"]["native_session_id"],
+                        "externalInference":False}
+                if graph_scope: graph_scope.close()
                 return proof
             except Exception as exc:
+                if args.local_model_dir:
+                    model.diagnostic(base, control)
                 print("T3 startup/runtime diagnostic:", safe_error((control / "server.log").read_bytes()), flush=True)
                 raise
             finally:
@@ -373,21 +490,36 @@ def main():
     parser.add_argument("--negative-only", action="store_true", help="exercise just denied dispatch without Podman")
     parser.add_argument("--observe", action="store_true", help="verify the browser PNG in the raw model POST")
     parser.add_argument("--record-plan", action="store_true", help="verify the native C plan tool in a physical loopback model turn")
+    parser.add_argument("--graph-product", action="store_true", help="execute a real graph-owned product and retain the signed acceptance through fork and transfer")
+    parser.add_argument("--local-model-dir", type=Path, help="run pinned local open-weight inference with --repair-output")
     parser.add_argument("--repair-output", type=Path,
                         help="run the frozen shared tally repair trial and persist its two exact snapshots in a new directory")
+    parser.add_argument("--organization-fork", action="store_true", help="fork an order, materialize its exact workspace in a new worker and run the alternate loopback model")
+    parser.add_argument("--organization-parallel", action="store_true", help="exercise concurrent original and child native turns under a single T3 writer")
     args = parser.parse_args()
+    if args.graph_product and not args.repair_output:
+        parser.error("--graph-product requires --repair-output")
+    if args.local_model_dir and not args.repair_output:
+        parser.error("--local-model-dir requires --repair-output")
+    if args.organization_parallel:
+        args.organization_fork = True
+    if args.organization_fork and (args.negative_only or args.observe or args.record_plan or args.repair_output):
+        parser.error("--organization-fork requires a retained worker and its dedicated continuation fixture")
     if args.repair_output:
         if not args.t3_bundle or not args.opencode_bin or args.negative_only:
             parser.error("--repair-output requires both compiled runtimes and a retained worker")
         args.observe = args.record_plan = True
     if args.observe and args.negative_only:
         parser.error("--observe requires the retained worker")
-    result = {"schema": 1, "scope": "native-a2-repair-turn" if args.repair_output else "native-a2-plan-turn" if args.record_plan else "native-a1-negative-control" if args.negative_only else "native-a1-retained-worker", "pins": {"t3": T3_PIN, "opencode": OC_PIN}}
+    result = {"schema": 1, "scope": "native-open-weight-tally" if args.local_model_dir else "native-organization-parallel" if args.organization_parallel else "native-organization-fork-turn" if args.organization_fork else "native-a2-repair-turn" if args.repair_output else "native-a2-plan-turn" if args.record_plan else "native-a1-negative-control" if args.negative_only else "native-a1-retained-worker", "pins": {"t3": T3_PIN, "opencode": OC_PIN}}
     try:
         result.update(check(args))
         result["status"] = "PASS"
     except (worker_probe.worker.Blocked, RuntimeError, OSError, sqlite3.Error, IndexError, KeyError, ValueError, subprocess.SubprocessError) as e:
         result.update(status="FAIL", reason=str(e))
+        if args.local_model_dir and args.repair_output:
+            result["incompleteEvidence"] = {name:file_hash(args.repair_output/name)
+                for name in ("incomplete.json","incomplete-product.json") if (args.repair_output/name).is_file()}
     args.receipt.parent.mkdir(parents=True, exist_ok=True)
     args.receipt.write_text(json.dumps(result, indent=2) + "\n")
     print(result["status"], result.get("reason", result["scope"]))

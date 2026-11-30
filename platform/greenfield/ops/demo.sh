@@ -5,7 +5,10 @@ umask 077
 
 usage() {
   cat <<'EOF'
-Usage: bash platform/greenfield/ops/demo.sh [NEW_OUTPUT_DIRECTORY]
+Usage: bash platform/greenfield/ops/demo.sh [--build-only] [NEW_OUTPUT_DIRECTORY]
+
+--build-only prepares pinned source, installs its dependencies and compiles the two
+entry points for a separate qualification. The default runs the complete fixture.
 
 Requires a non-root Linux x86-64 host with glibc, local rootless Podman, Git,
 Python 3.10+, npm and standard Linux build utilities. Preparation downloads
@@ -19,6 +22,8 @@ EOF
 
 fail() { printf 'A1 demo: %s\n' "$*" >&2; exit 1; }
 if (( $# == 1 )) && [[ "$1" == "--help" || "$1" == "-h" ]]; then usage; exit 0; fi
+mode=full
+if [[ ${1:-} == --build-only ]]; then mode=build; shift; fi
 if (( $# > 1 )); then usage >&2; exit 2; fi
 [[ $(uname -sm) == 'Linux x86_64' ]] || fail "use a Linux x86-64 host"
 getconf GNU_LIBC_VERSION >/dev/null || fail "the locked toolchain requires glibc"
@@ -79,20 +84,36 @@ PY
 t3="$source_dir/t3"
 oc="$source_dir/opencode"
 run_stage install-t3 in_dir "$t3" pnpm --filter 't3...' install --frozen-lockfile --reporter=append-only
-run_stage test-binding in_dir "$t3" node --test apps/server/src/sobol/admission.test.ts apps/server/src/sobol/semanticHistory.test.ts apps/server/src/sobol/plan.test.ts
-run_stage history-pruning in_dir "$t3" pnpm --filter t3 exec vp test run --config ../../vite.config.ts src/orchestration-v2/ProjectionMaintenance.test.ts -t 'retains Sobol history'
-run_stage test-model-admission in_dir "$t3" pnpm --filter t3 exec vp test run --config ../../vite.config.ts src/sobol/modelAdmission.test.ts
 run_stage install-opencode in_dir "$oc" bun install --frozen-lockfile
-run_stage test-plan bash "$package/production-plugin/test-plan.sh" "$t3" "$oc"
-run_stage negative-control python3 "$package/native-smoke/run.py" --negative-only \
-  --t3 "$t3" --opencode "$oc" --receipt "$output/negative-a1.json"
+if [[ $mode == full ]]; then
+  run_stage test-binding in_dir "$t3" node --test apps/server/src/sobol/admission.test.ts apps/server/src/sobol/semanticHistory.test.ts apps/server/src/sobol/plan.test.ts apps/server/src/sobol/orgRuntime.test.ts apps/server/src/sobol/orgRestoreObjects.test.ts apps/server/src/sobol/providerGrant.test.ts apps/server/src/sobol/delegation.test.ts apps/server/src/sobol/visibleTranscript.test.ts
+  run_stage history-pruning in_dir "$t3" pnpm --filter t3 exec vp test run --config ../../vite.config.ts src/orchestration-v2/ProjectionMaintenance.test.ts -t 'retains Sobol history'
+  run_stage test-model-admission in_dir "$t3" pnpm --filter t3 exec vp test run --config ../../vite.config.ts src/sobol/modelAdmission.test.ts
+  run_stage test-signed-review in_dir "$t3" env SOBOL_TEST_REVIEW_OPENCODE="$oc" node --test apps/server/src/sobol/review.test.ts
+  run_stage local-model-upgrade node "$package/qualification/local-model/verify-upgrade.mjs" "$t3"
+  run_stage test-plan bash "$package/production-plugin/test-plan.sh" "$t3" "$oc"
+  run_stage negative-control python3 "$package/native-smoke/run.py" --negative-only \
+    --t3 "$t3" --opencode "$oc" --receipt "$output/negative-a1.json"
+fi
 run_stage build-t3 in_dir "$t3" pnpm --filter t3 run build:bundle
 run_stage build-opencode in_dir "$oc/packages/cli" env OPENCODE_CHANNEL=sobol OPENCODE_VERSION=2.4.3 \
   bun run script/build.ts --single --skip-install --skip-web-ui
+if [[ $mode == build ]]; then
+  printf 'Pinned runtime compiled in %s. Qualification is a separate step.\n' "$output"
+  exit 0
+fi
 run_stage compiled-plan python3 "$package/native-smoke/run.py" --negative-only --record-plan --t3 "$t3" --opencode "$oc" \
   --t3-bundle --opencode-bin "$oc/packages/cli/dist/cli-linux-x64/bin/opencode" --receipt "$output/native-a2-plan.json"
 run_stage native-observation python3 "$package/native-smoke/run.py" --t3 "$t3" --opencode "$oc" \
   --t3-bundle --opencode-bin "$oc/packages/cli/dist/cli-linux-x64/bin/opencode" \
   --observe --receipt "$output/native-a1.json"
 run_stage inventory bash "$ops/build-inventory.sh" "$source_dir" "$output/build-inventory"
+failed=0
+run_stage organization-fork python3 "$package/native-smoke/run.py" --t3 "$t3" --opencode "$oc" \
+  --t3-bundle --opencode-bin "$oc/packages/cli/dist/cli-linux-x64/bin/opencode" \
+  --organization-fork --receipt "$output/native-organization.json" || failed=1
+run_stage independent-branches python3 "$package/native-smoke/run.py" --t3 "$t3" --opencode "$oc" \
+  --t3-bundle --opencode-bin "$oc/packages/cli/dist/cli-linux-x64/bin/opencode" \
+  --organization-parallel --receipt "$output/native-org-parallel.json" || failed=1
+(( failed == 0 )) || fail "organization qualification failed; individual receipts are retained"
 printf '\nA1 demo passed. Native receipts, logs and build inventory: %s\n' "$output"

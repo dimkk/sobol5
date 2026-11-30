@@ -9,8 +9,13 @@
 - [История поручения и replay](platform/greenfield/t3-domain/semantic-history.md)
 - [Запись плана в T3](platform/greenfield/t3-domain/canonical-plan.md) и [инструмент OpenCode](platform/greenfield/production-plugin/record-plan.md)
 - [Приёмка замороженных байтов](platform/greenfield/acceptance/README.md) · [Инвентаризация Git](platform/greenfield/ops/migrate/README.md)
+- [История организации, поддеревьев и поручений](platform/greenfield/t3-domain/organization-time.md) · [Перенос снимка](platform/greenfield/ops/organization/README.md)
+- [Команды владельца для рабочего T3](platform/greenfield/ops/organization/README.md#команды-работающей-организации) · [Видимая история диалога](platform/greenfield/t3-domain/visible-history.md)
+- [Дом и знания матрёшки](platform/greenfield/ops/home/README.md) · [Делегирование и бюджеты](platform/greenfield/qualification/delegation/README.md)
+- [Офлайн-восстановление](platform/greenfield/ops/recovery/README.md) · [Проверка локальной модели](platform/greenfield/qualification/local-model/README.md)
 - [Учёт физических запросов модели](platform/greenfield/model-attempt/README.md)
 - [Изоляция рабочего процесса и проверка браузером](platform/greenfield/worker/README.md)
+- [Предметный пилот](platform/greenfield/acceptance/audit-pilot/README.md) · [Решение о готовности выпуска](platform/greenfield/ops/release/README.md)
 - [Подготовка эксперимента с Bolt и OpenCode](platform/greenfield/experiments/pr104/README.md)
 
 ## Воспроизвести первый инкремент
@@ -32,4 +37,4 @@ python3 platform/greenfield/ops/candidate.py verify ../sobol-candidate
 
 ## Статус
 
-В репозитории реализованы сквозной профиль WP-A1, удерживаемая история, запись плана в T3, независимая проверка замороженных файлов и инвентаризация Git. Производственный релиз, перенос действующей организации и платное сравнение моделей требуют выполнения следующих этапов и отдельной приёмки.
+Подтверждённые испытания включают нативный производственный профиль с браузером, исправление продукта по подписанному отказу, независимое восстановление SQLite и перенос организационного снимка. Отдельно учитываются интеграционные кандидаты, результаты реальных моделей и готовность конкретной установки к переключению. Актуальные версии, ограничения и квитанции приведены в [журнале](WORKLOG.md).

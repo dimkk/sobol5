@@ -1,0 +1,35 @@
+{
+  "schema": "sobol.a2.signed-review-independent-check.v1",
+  "verdict": "PASS_NATIVE_FIXTURE",
+  "packageCommit": "fe4216325b63fccfd00747c7987fab0cfff131c7",
+  "sourceTrees": {
+    "t3": "4a8d79a4905142e1bfe7ad04af82acc548d8a60c",
+    "oc": "edd21e79923b7c2f9a75dd53d6438fb09ed20cb0"
+  },
+  "patchSha256": {
+    "0007-signed-work-review.patch": "8f944f7498e65152ae74810f19cb54ad27c733b1c37f3713e0a23d021853d0d5",
+    "0007-retained-review-capsule.patch": "5ef10d276e8094540c862b055988d5b19f529a96f21497759e40c3b058920a92"
+  },
+  "syntheticReviewerSentinelSha256": "5ef58efc16540283604190a85265b69557b43bdf6666af356879bfc3c92dac51",
+  "observations": {
+    "originalNativeSuite": "PASS",
+    "separateReviewerSuite": "PASS",
+    "completedManualSessionCompaction": true,
+    "markerAbsentFromCompactedOpenCodeHistory": true,
+    "markerInNativePostCompactionModelRequestUserData": true,
+    "deniedUntrustedEd25519Signer": true,
+    "deniedTrustedSignatureForWrongOrder": true,
+    "durableEventCountAfterFailedWrites": 1,
+    "durableEventCountAfterRepairAndAcceptedRevision": 2,
+    "idempotentLostAckConfirmed": true,
+    "transferDecisionMode": "verified",
+    "trustedKeyRequiredForReplayVerification": true,
+    "nestedWorkOrderConfusionRejected": true,
+    "retainedReviewObjectsSurvivedGitGcPruneNow": true
+  },
+  "limits": [
+    "Uses the same transactional submit function as the owner-authenticated ingress; that HTTP ingress is not itself the entry point used in this check.",
+    "The test contacts the actual local T3 /admit endpoint. It examines the request composed by OpenCode after real manual compaction, without sending that request to paid inference.",
+    "No live owner, production cutover, independent remote model quality or business approval implied."
+  ]
+}

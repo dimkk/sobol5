@@ -1,0 +1,74 @@
+diff --git a/apps/server/src/sobol/orgTime.test.ts b/apps/server/src/sobol/orgTime.test.ts
+index 3b264ea39e105dd323d8abd8236c36aae719fad4..aa53c00c9b0f7bd40782bed0fc902403533bf305 100644
+--- a/apps/server/src/sobol/orgTime.test.ts
++++ b/apps/server/src/sobol/orgTime.test.ts
+@@ -312,3 +312,35 @@ test("publication requires a sealed, exact artifact + criteria decision and neve
+   );
+   db.close();
+ });
++
++test("longest legal order fits the worker profile and namesakes are separate origins", () => {
++  const { db, cmd, sid } = fixture(),
++    key = "x".repeat(40);
++  cmd("put", {
++    branch: "base",
++    expected: 0,
++    request: "max-a",
++    entity: { key, kind: "order" },
++  });
++  cmd("init", { branch: "namesake" });
++  cmd("put", {
++    branch: "namesake",
++    expected: 0,
++    request: "max-b",
++    entity: { key, kind: "order" },
++  });
++  const id = sid("base", key);
++  assert.equal(id.length, 80);
++  assert.deepEqual(runOrg(db, null, orgAdmissionProgram(id)), {
++    tracked: true,
++    allowed: true,
++    branch: "base",
++    key,
++  });
++  const diff = cmd("compare", { branch: "base", other: "namesake" });
++  assert.deepEqual(diff.added, [key]);
++  assert.deepEqual(diff.removed, [key]);
++  assert.deepEqual(diff.changed, []);
++  assert.equal(runOrg(db, null, orgAdmissionProgram(id + ".")).allowed, false);
++  db.close();
++});
+diff --git a/apps/server/src/sobol/orgTime.ts b/apps/server/src/sobol/orgTime.ts
+index c2a51f5e9b83ca05b5b4b5faca442aad51e3c851..2e1451c9480fb21ed02c62433218a6fdae815008 100644
+--- a/apps/server/src/sobol/orgTime.ts
++++ b/apps/server/src/sobol/orgTime.ts
+@@ -191,7 +191,7 @@ function namespaceId(v: unknown): string {
+ export function instanceId(branch: string, key: string): string {
+   return (
+     "s5." +
+-    Buffer.from(namespaceId(branch)).toString("base64url") +
++    Buffer.from(namespaceId(branch), "hex").toString("base64url") +
+     "." +
+     Buffer.from(token(key)).toString("base64url")
+   );
+@@ -1097,7 +1097,10 @@ function* commandsProgram(
+           b = other.nodes.get(key);
+         if (!a) added.push(key);
+         else if (!b) removed.push(key);
+-        else if (canonical(a) !== canonical(b)) changed.push(key);
++        else if (a.origin !== b.origin) {
++          added.push(key);
++          removed.push(key);
++        } else if (canonical(a) !== canonical(b)) changed.push(key);
+       }
+       return {
+         branch,
+@@ -1158,7 +1161,7 @@ function* resolveInstance(
+ ): Program<{ branch: string; key: string } | null> {
+   const parts = id.split(".");
+   if (parts.length !== 3) return null;
+-  const ns = Buffer.from(parts[1]!, "base64url").toString(),
++  const ns = Buffer.from(parts[1]!, "base64url").toString("hex"),
+     key = Buffer.from(parts[2]!, "base64url").toString();
+   if (
+     !/^[a-f0-9]{32}$/.test(ns) ||

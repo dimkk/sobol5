@@ -1,0 +1,184 @@
+diff --git a/apps/server/src/persistence/Migrations.ts b/apps/server/src/persistence/Migrations.ts
+index 248bc8807b44b6510249d287032558f2a17a9083..483a17b33b90f1566ff5166257b909c2bbf6d71f 100644
+--- a/apps/server/src/persistence/Migrations.ts
++++ b/apps/server/src/persistence/Migrations.ts
+@@ -137,6 +137,7 @@ import Migration0123 from "./Migrations/123_SobolSemanticHistory.ts";
+ import Migration0124 from "./Migrations/124_SobolPlan.ts";
+ import Migration0125 from "./Migrations/125_SobolOrgTime.ts";
+ import Migration0127 from "./Migrations/127_SobolReview.ts";
++import Migration0129 from "./Migrations/129_SobolLocalModel.ts";
+ import Migration0128 from "./Migrations/128_SobolDelegation.ts";
+ 
+ const migrationEntries = [
+@@ -268,6 +269,7 @@ const migrationEntries = [
+   [125, "SobolOrgTime", Migration0125],
+   [127, "SobolReview", Migration0127],
+   [128, "SobolDelegation", Migration0128],
++  [129, "SobolLocalModel", Migration0129],
+ ] as const;
+ 
+ export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
+diff --git a/apps/server/src/persistence/Migrations/129_SobolLocalModel.ts b/apps/server/src/persistence/Migrations/129_SobolLocalModel.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..193b92eee7ad5a658e3be00385e69ac456493037
+--- /dev/null
++++ b/apps/server/src/persistence/Migrations/129_SobolLocalModel.ts
+@@ -0,0 +1,35 @@
++import * as Effect from "effect/Effect";
++import * as SqlClient from "effect/sql/SqlClient";
++
++export default Effect.gen(function* () {
++  const sql = yield* SqlClient.SqlClient;
++  // Preserve ledger rows and the existing retained-event triggers. Copying old rows
++  // before reattaching the triggers avoids appending duplicate physical attempts.
++  const triggers = yield* sql<{ sql: string }>`SELECT sql FROM sqlite_schema
++    WHERE type='trigger' AND tbl_name='sobol_model_attempts' ORDER BY name`;
++  yield* sql`
++    CREATE TABLE sobol_model_attempts_next (
++      attempt_id TEXT NOT NULL PRIMARY KEY,
++      work_order_id TEXT NOT NULL,
++      generation INTEGER NOT NULL CHECK (generation > 0),
++      session_id TEXT NOT NULL,
++      logical_id TEXT NOT NULL,
++      request_kind TEXT NOT NULL,
++      endpoint TEXT NOT NULL,
++      model TEXT NOT NULL,
++      body_digest TEXT NOT NULL,
++      pricing_profile TEXT NOT NULL CHECK ((model = 'qwen3-vl-2b-instruct-q4km' AND pricing_profile = 'local-open-weight-v1') OR (model IN ('inert','inert-alt') AND pricing_profile = 'local-inert-v1')),
++      state TEXT NOT NULL CHECK (state IN ('unknown', 'settled')),
++      input_tokens INTEGER,
++      output_tokens INTEGER,
++      CHECK ((state = 'unknown' AND input_tokens IS NULL AND output_tokens IS NULL)
++          OR (state = 'settled' AND input_tokens >= 0 AND output_tokens >= 0
++              AND input_tokens IS NOT NULL AND output_tokens IS NOT NULL))
++    )
++  `;
++  yield* sql`INSERT INTO sobol_model_attempts_next SELECT * FROM sobol_model_attempts`;
++  yield* sql`DROP TABLE sobol_model_attempts`;
++  yield* sql`ALTER TABLE sobol_model_attempts_next RENAME TO sobol_model_attempts`;
++  for (const trigger of triggers) yield* sql.unsafe(trigger.sql);
++  yield* sql`CREATE INDEX sobol_attempts_by_funding_order ON sobol_model_attempts(work_order_id)`;
++});
+diff --git a/apps/server/src/sobol/fixturePolicyV1.ts b/apps/server/src/sobol/fixturePolicyV1.ts
+index b74ae72d079934b5a243132b04e3867aef0729b9..246855d0cf592dc0788dbb119237aef362a8dab8 100644
+--- a/apps/server/src/sobol/fixturePolicyV1.ts
++++ b/apps/server/src/sobol/fixturePolicyV1.ts
+@@ -11,5 +11,7 @@ export const validFixtureUrl = (url: unknown, approved: string): url is string =
+   url === approved &&
+   /^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}\/v1\/chat\/completions$/.test(url);
+ export const fixtureModel = "inert";
+-export const supportedFixtureModel = (value: unknown): value is "inert" | "inert-alt" =>
+-  value === fixtureModel || value === "inert-alt";
++export const localModel = "qwen3-vl-2b-instruct-q4km";
++export const pricingProfile = (model: string) => model === localModel ? "local-open-weight-v1" : "local-inert-v1";
++export const supportedFixtureModel = (value: unknown): value is "inert" | "inert-alt" | typeof localModel =>
++  value === fixtureModel || value === "inert-alt" || value === localModel;
+diff --git a/apps/server/src/sobol/modelAdmission.ts b/apps/server/src/sobol/modelAdmission.ts
+index ddd3488b72ec65fc0114d03ae396deed5cf7cc04..30a1f424a218464f1432a5a06a87d64afc84607f 100644
+--- a/apps/server/src/sobol/modelAdmission.ts
++++ b/apps/server/src/sobol/modelAdmission.ts
+@@ -8,6 +8,7 @@ import {
+   validUsage,
+   validFixtureUrl,
+   fixtureModel,
++  pricingProfile,
+   supportedFixtureModel,
+ } from "./fixturePolicyV1.ts";
+ const denied = { allowed: false } as const;
+@@ -72,7 +73,7 @@ export const handleModelAdmission = (
+         (attempt_id, work_order_id, generation, session_id, logical_id, request_kind,
+          endpoint, model, body_digest, pricing_profile, state)
+       SELECT ${attemptID}, ${binding.workOrderId}, ${binding.generation}, ${sessionID}, ${logicalID},
+-             ${requestKind}, ${url}, ${model}, ${bodyDigest}, 'local-inert-v1', 'unknown'
++             ${requestKind}, ${url}, ${model}, ${bodyDigest}, ${pricingProfile(model)}, 'unknown'
+       WHERE (SELECT COUNT(*) FROM sobol_model_attempts WHERE work_order_id = ${binding.workOrderId})
+               < ${binding.maxModelAttempts}
+       ON CONFLICT(attempt_id) DO NOTHING RETURNING attempt_id
+diff --git a/apps/server/src/sobol/orgRuntime.ts b/apps/server/src/sobol/orgRuntime.ts
+index d4c047543fea110807ca08798285add8282290d7..2a3b98df239697788702bbd93e2a74bd9277544f 100644
+--- a/apps/server/src/sobol/orgRuntime.ts
++++ b/apps/server/src/sobol/orgRuntime.ts
+@@ -15,7 +15,7 @@ import {
+   delegationProgram,
+   recognizedDelegation,
+ } from "./delegation.ts";
+-import { fixtureModel, supportedFixtureModel } from "./fixturePolicyV1.ts";
++import { fixtureModel, localModel, supportedFixtureModel } from "./fixturePolicyV1.ts";
+ 
+ // All reads and writes use the connection already owned by the native T3 transaction.
+ export function execute<A>(
+@@ -91,14 +91,19 @@ export function activeModel(
+   },
+ ) {
+   return Effect.gen(function* () {
+-    if (!order.startsWith("s5.")) return fixtureModel;
++    const optedIn = process.env.SOBOL_LOCAL_MODEL === localModel;
++    if (!order.startsWith("s5.")) {
++      if (optedIn && nativeSelection === "sobol-local/" + localModel) return localModel;
++      return fixtureModel;
++    }
+     const gate = yield* execute(sql, orgAdmissionProgram(order));
+     const model = gate.model ?? fixtureModel;
+     if (
+       !gate.tracked ||
+       !gate.allowed ||
+       !supportedFixtureModel(model) ||
+-      nativeSelection !== "sobol-fixture/" + model
++      (model === localModel && !optedIn) ||
++      nativeSelection !== (model === localModel ? "sobol-local/" : "sobol-fixture/") + model
+     )
+       return yield* Effect.fail("organization_execution_fenced");
+     if (
+diff --git a/apps/server/src/sobol/semanticHistory.ts b/apps/server/src/sobol/semanticHistory.ts
+index e026692b5d5c13e961c7cda573ac81ca643e2921..3eba0b5e64bb1834e633d002097b6fdd5c9c7577 100644
+--- a/apps/server/src/sobol/semanticHistory.ts
++++ b/apps/server/src/sobol/semanticHistory.ts
+@@ -8,6 +8,7 @@ import {
+   validUsage,
+   validFixtureUrl,
+   supportedFixtureModel,
++  pricingProfile,
+ } from "./fixturePolicyV1.ts";
+ import * as Schema from "effect/Schema";
+ 
+@@ -48,7 +49,7 @@ const attemptFields = {
+   endpoint: Schema.String,
+   model: Schema.String,
+   body_digest: Schema.String,
+-  pricing_profile: Schema.Literal("local-inert-v1"),
++  pricing_profile: Schema.Literals(["local-inert-v1", "local-open-weight-v1"]),
+   state: Schema.Literals(["unknown", "settled"]),
+   input_tokens: Schema.NullOr(Schema.Number),
+   output_tokens: Schema.NullOr(Schema.Number),
+@@ -261,6 +262,7 @@ export function replay(rows: Iterable<SemanticRow>, org: string, expectedHead: n
+         !validAttemptId(attempt.logical_id) ||
+         !validDigest(attempt.body_digest) ||
+         !validRequestKind(attempt.request_kind) ||
++        attempt.pricing_profile !== pricingProfile(attempt.model) ||
+         !validFixtureUrl(attempt.endpoint, subject.binding.fixture_url) ||
+         (!supportedFixtureModel(attempt.model) || (attempt.model === "inert-alt" && !attempt.work_order_id.startsWith("s5."))) ||
+         attempt.work_order_id !== row.correlation_id ||
+diff --git a/packages/provider-opencode/src/server/v2/OpenCode2Server.ts b/packages/provider-opencode/src/server/v2/OpenCode2Server.ts
+index 2eb292f74bd55baeaf41e9de6e1d13c81ca46d15..3c2a3a8cb15680202dfc5a229b933a82e89c3f8c 100644
+--- a/packages/provider-opencode/src/server/v2/OpenCode2Server.ts
++++ b/packages/provider-opencode/src/server/v2/OpenCode2Server.ts
+@@ -80,6 +80,10 @@ export const serverEnvironment = (
+     child.HOME = grant.runtimeHome;
+     for (const [name, part] of [["XDG_CONFIG_HOME","config"],["XDG_DATA_HOME","data"],["XDG_CACHE_HOME","cache"],["XDG_STATE_HOME","state"]])
+       child[name!] = join(grant.runtimeHome, part!);
++    if (process.env.SOBOL_LOCAL_MODEL === "qwen3-vl-2b-instruct-q4km") {
++      child.SOBOL_LOCAL_MODEL = process.env.SOBOL_LOCAL_MODEL;
++      if (process.env.SOBOL_LOCAL_MODEL_WITNESS) child.SOBOL_LOCAL_MODEL_WITNESS = process.env.SOBOL_LOCAL_MODEL_WITNESS;
++    }
+     child.SOBOL_T3_ADMIT_URL = process.env.SOBOL_T3_ADMIT_URL;
+     child.SOBOL_WORKER_CLI = process.env.SOBOL_WORKER_CLI;
+     child.SOBOL_WORKER_TOKEN = grant.token;
+@@ -89,7 +93,7 @@ export const serverEnvironment = (
+     if (grant.intent.planEnabled === true) child.SOBOL_PLAN_PROFILE = "1";
+     return child;
+   }
+-  for (const key of ["SOBOL_T3_ADMIT_URL", "SOBOL_WORKER_TOKEN", "SOBOL_WORK_ORDER_ID", "SOBOL_GENERATION",
++  for (const key of ["SOBOL_LOCAL_MODEL", "SOBOL_LOCAL_MODEL_WITNESS", "SOBOL_T3_ADMIT_URL", "SOBOL_WORKER_TOKEN", "SOBOL_WORK_ORDER_ID", "SOBOL_GENERATION",
+     "SOBOL_WORKER_CLI", "OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT"]) {
+     if (process.env[key] !== undefined) child[key] = process.env[key];
+   }

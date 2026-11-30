@@ -70,7 +70,7 @@ def decision(e):
     return "repair"
 
 
-def grade(store, digest, work_order, key):
+def grade(store, digest, work_order, key, plan=PLAN_DIGEST):
     source = snapshot_source(store, digest)
     with worker_probe.isolated("verify-" + uuid.uuid4().hex) as binding, ExitStack() as stack:
         stage(binding, source, "app.mjs")
@@ -99,17 +99,17 @@ def grade(store, digest, work_order, key):
                     "viewportChanged": initial["sha256"] != final["sha256"]}
     body = {"format": "sobol.tally-verdict.v1", "binding": {
         "workOrderId": work_order, "generation": 1, "artifact": digest, "input": freeze.sha(BRIEF.encode()),
-        "criteria": freeze.sha(freeze.canonical(CRITERIA)), "plan": PLAN_DIGEST},
+        "criteria": freeze.sha(freeze.canonical(CRITERIA)), "plan": plan},
         "evidence": observations, "decision": decision(observations)}
     return {"body": body, "signature": base64.b64encode(verify.openssl(freeze.canonical(body), key)).decode()}
 
 
-def verify_receipt(receipt, key, order, digest):
+def verify_receipt(receipt, key, order, digest, plan=PLAN_DIGEST):
     body = receipt["body"]
     verify.openssl(freeze.canonical(body), key, base64.b64decode(receipt["signature"], validate=True))
     if (body.get("format") != "sobol.tally-verdict.v1" or body["binding"] !=
         {"workOrderId": order, "generation": 1, "artifact": digest, "input": freeze.sha(BRIEF.encode()),
-         "criteria": freeze.sha(freeze.canonical(CRITERIA)), "plan": PLAN_DIGEST}
+         "criteria": freeze.sha(freeze.canonical(CRITERIA)), "plan": plan}
         or decision(body["evidence"]) != body["decision"]):
         raise ValueError("stale or inconsistent tally receipt")
     return body["decision"]
@@ -140,24 +140,45 @@ def check_native(manifest, native, before, after, lock):
         raise ValueError("bundle differs from the separate compiled-native receipt or checked-out source lock")
 
 
-def replay(bundle, output, native_path):
+def replay(bundle, output, native_path, require_graph=False, expect_open_weight=False):
     import tempfile
     manifest = json.loads((bundle / "manifest.json").read_bytes())
     before, after = [json.loads((bundle / (name + ".json")).read_bytes())["body"] for name in ("before", "after")]
-    check_native(manifest, json.loads(native_path.read_bytes()), before, after,
-                 freeze.sha((PACKAGE / "candidate.lock.json").read_bytes()))
+    native = json.loads(native_path.read_bytes())
+    real = native.get("scope") == "native-open-weight-tally"
+    if expect_open_weight and not real:
+        raise ValueError("the required native open-weight execution receipt is missing")
+    if real:
+        from open_weight import check_native as check_real
+        check_real(manifest, native, before, after, freeze.sha((PACKAGE / "candidate.lock.json").read_bytes()))
+    else:
+        check_native(manifest, native, before, after, freeze.sha((PACKAGE / "candidate.lock.json").read_bytes()))
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
+    graph = None
+    if require_graph and not native.get("repair",{}).get("organizationReceiptDigest"):
+        raise ValueError("required native organization receipt missing")
+    if native.get("repair",{}).get("organizationReceiptDigest"):
+        from graph_product import verify_public
+        graph = verify_public(bundle, native)
     with tempfile.TemporaryDirectory() as private:
         secret, public = keys(Path(private))
         for name, expected in (("before", "repair"), ("after", "accepted")):
             digest = manifest[name]
             old = json.loads((bundle / (name + ".json")).read_bytes())
-            if verify_receipt(old, bundle / "producer-grader-public.pem", manifest["workOrderId"], digest) != expected:
+            plan = native["plan"]["digest"] if real and name == "after" else PLAN_DIGEST
+            if verify_receipt(old, bundle / "producer-grader-public.pem", manifest["workOrderId"], digest, plan) != expected:
                 raise ValueError("previous verdict mismatches the frozen tuple")
-            receipt = grade(bundle / "store", digest, manifest["workOrderId"], secret)
-            if verify_receipt(receipt, public, manifest["workOrderId"], digest) != expected or receipt["body"] != old["body"]:
+            receipt = grade(bundle / "store", digest, manifest["workOrderId"], secret, plan)
+            if verify_receipt(receipt, public, manifest["workOrderId"], digest, plan) != expected or receipt["body"] != old["body"]:
                 raise ValueError("independent replay disagrees with the frozen observations")
             freeze.publish_once(output / (name + ".json"), freeze.canonical(receipt))
+        if graph:
+            envelope = {"format":"sobol.independent.graph-product.v1","checkpoint":graph["checkpoint"],
+                        "nativeReceipt":freeze.sha(native_path.read_bytes()),"organizationReceipt":native["repair"]["organizationReceiptDigest"],
+                        "artifact":graph["artifact"],"frozenArtifact":graph["frozenArtifact"],
+                        "planDigest":graph["planDigest"],"decisionMode":graph["transfer"]["decisionMode"]}
+            signed = {"body":envelope,"signature":base64.b64encode(verify.openssl(freeze.canonical(envelope),secret)).decode()}
+            freeze.publish_once(output / "organization.json",freeze.canonical(signed))
         freeze.publish_once(output / "independent-public.pem", public.read_bytes())
 
 
@@ -166,5 +187,14 @@ if __name__ == "__main__":
     parser.add_argument("bundle", type=Path)
     parser.add_argument("new_output", type=Path)
     parser.add_argument("native_receipt", type=Path, help="receipt from the separate native job output")
+    parser.add_argument("--inspect-incomplete", action="store_true", help="regrade frozen bytes of a failed real run; emits a diagnostic verdict only")
+    parser.add_argument("--expect-open-weight", action="store_true", help="accept only pinned real CPU-model physical evidence")
+    parser.add_argument("--require-graph", action="store_true", help="require the graph-owned product, fork and verified transfer evidence")
     args = parser.parse_args()
-    replay(args.bundle, args.new_output, args.native_receipt)
+    if args.inspect_incomplete:
+        if not args.expect_open_weight or args.require_graph:
+            parser.error("--inspect-incomplete requires --expect-open-weight and a failed product run")
+        from open_weight import inspect_incomplete
+        inspect_incomplete(args.bundle, args.new_output, args.native_receipt)
+    else:
+        replay(args.bundle, args.new_output, args.native_receipt, args.require_graph, args.expect_open_weight)
