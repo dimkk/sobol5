@@ -84,6 +84,7 @@ PY
 t3="$source_dir/t3"
 oc="$source_dir/opencode"
 run_stage install-t3 in_dir "$t3" pnpm --filter 't3...' --filter '@t3tools/web...' install --frozen-lockfile --reporter=append-only
+run_stage build-native-opencode python3 "$ops/build-native-opencode.py" "$source_dir" "$package/candidate.lock.json" "$output/native-opencode.json"
 run_stage install-opencode in_dir "$oc" bun install --frozen-lockfile
 if [[ $mode == full ]]; then
   run_stage test-binding in_dir "$t3" node --test apps/server/src/sobol/admission.test.ts apps/server/src/sobol/semanticHistory.test.ts apps/server/src/sobol/plan.test.ts apps/server/src/sobol/orgRuntime.test.ts apps/server/src/sobol/orgRestoreObjects.test.ts apps/server/src/sobol/providerGrant.test.ts apps/server/src/sobol/delegation.test.ts apps/server/src/sobol/visibleTranscript.test.ts apps/server/src/sobol/scopedLineEdit.test.ts

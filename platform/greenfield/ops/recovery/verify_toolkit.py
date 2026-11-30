@@ -23,7 +23,7 @@ def verify(root, anchor):
     exact = {"runtime_generation.py", "runtime_health.py", "component_stage.py", "recovery.py"}
     contents = {p.name for p in (root / "tools").iterdir()}
     extended = exact | {"runtime_switch.py", "runtime_upgrade_drill.py"}
-    if contents not in (exact, extended):
+    if contents not in (exact, extended, extended | {"native_inference.py"}):
         raise ValueError("unexpected operator toolkit contents")
     for name in sorted(contents):
         data = read(root / "tools" / name)

@@ -76,6 +76,14 @@ CLOSURE_FILES = {
 }
 
 
+def closure_files(files):
+    paths = dict(CLOSURE_FILES)
+    product = "components/opencode-native/cli-linux-x64/bin/opencode"
+    if product in files:
+        paths["openCodeExecutable"] = product
+    return paths
+
+
 def verify_subject_inputs(dossier, inputs):
     require(isinstance(inputs,dict) and set(inputs)==SUBJECT_FIELDS,"incomplete release subject")
     for digest in set(inputs.values()):
@@ -87,7 +95,7 @@ def verify_subject_inputs(dossier, inputs):
     node=files.get("bin/node")
     require(isinstance(node,list) and len(node)==2 and isinstance(node[0],str) and HASH.fullmatch(node[0]) and
             node[1] is True,"missing executable Node in generation")
-    for name,entry in CLOSURE_FILES.items():
+    for name,entry in closure_files(files).items():
         slot=files.get(entry)
         require(isinstance(slot,list) and len(slot)==2 and slot[0]==inputs[name],"release subject differs from installed generation")
 

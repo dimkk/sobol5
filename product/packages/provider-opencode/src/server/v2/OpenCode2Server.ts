@@ -55,18 +55,31 @@ export const serverEnvironment = (
   environment: NodeJS.ProcessEnv,
   password: Redacted.Redacted,
   instanceId?: string,
+  configuredEnvNames: readonly string[] = [],
 ): NodeJS.ProcessEnv => {
   // Only the control process receives the scoped worker credential.
   const child: NodeJS.ProcessEnv = {
     OPENCODE_PASSWORD: Redacted.value(password),
-    OPENCODE_DISABLE_MODELS_FETCH: "1",
-    OPENCODE_DISABLE_AUTOUPDATE: "1",
-    OPENCODE_DISABLE_FFF: "1",
+
   };
   for (const key of ["PATH", "HOME", "LANG", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
     "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR"]) {
     if (environment[key] !== undefined) child[key] = environment[key];
   }
+  const engineering = process.env.SOBOL_ORG_GRANTS_DIR !== undefined || process.env.SOBOL_A1_INTENT !== undefined ||
+    process.env.SOBOL_T3_ADMIT_URL !== undefined || process.env.SOBOL_WORKER_TOKEN !== undefined;
+  if (!engineering) {
+    // These are explicitly configured native instance variables, including secrets
+    // resolved for this instance by T3. Ambient control-process variables stay private.
+    for (const key of configuredEnvNames) {
+      if (!key.startsWith("SOBOL_") && key !== "OPENCODE_PASSWORD" && key !== "OPENCODE_SERVER_PASSWORD"
+          && environment[key] !== undefined) child[key] = environment[key];
+    }
+    return child;
+  }
+  child.OPENCODE_DISABLE_MODELS_FETCH = "1";
+  child.OPENCODE_DISABLE_AUTOUPDATE = "1";
+  child.OPENCODE_DISABLE_FFF = "1";
   if (process.env.SOBOL_ORG_GRANTS_DIR !== undefined) {
     if (!instanceId) throw new Error("missing native provider instance");
     const grant = providerGrant(instanceId)!;
@@ -172,6 +185,7 @@ export const verifyServer = (client: OpenCodeClient, environment?: NodeJS.Proces
 
 export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
   readonly instanceId?: string;
+  readonly configuredEnvNames?: readonly string[];
   readonly binaryPath: string;
   readonly serverUrl: string;
   readonly serverPassword: string;
@@ -226,7 +240,7 @@ export const make = Effect.fn("OpenCode2Server.make")(function* (input: {
   const owner = yield* OpenCodeServerOwner.make({
     binaryPath: input.binaryPath,
     directory: input.directory,
-    environmentForSpawn: () => serverEnvironment(input.environment, password, input.instanceId),
+    environmentForSpawn: () => serverEnvironment(input.environment, password, input.instanceId, input.configuredEnvNames),
     verify: (url) => connectTo(url, password, false).pipe(Effect.flatMap(remember)),
   });
   return OpenCode2Server.of({

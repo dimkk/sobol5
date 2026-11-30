@@ -8,7 +8,7 @@ import sys
 import tempfile
 
 from assemble import assemble
-from assess import CLOSURE_FILES, REGISTRY, assess, canonical, key_identity, require, sha
+from assess import closure_files, REGISTRY, assess, canonical, key_identity, require, sha
 from select_routine import NODES, POLICY, PROFILE, select_routine, switch
 
 HERE = Path(__file__).resolve().parent
@@ -66,7 +66,7 @@ def prepare_fixture(directory, target, old_anchor, target_anchor, rehearsal):
     source = target / "components/evidence"
     files = {"config":source/"worker-image.lock.json","modelAndPermissions":source/"native-a1.json",
              "sourceCheckpoint":evidence,"migrationScope":scope,"reducer":reducer, "runtimeClosure":target/"runtime.json"}
-    files.update({name:target/component for name,component in CLOSURE_FILES.items()})
+    files.update({name:target/component for name,component in closure_files(installed["closure"]["files"]).items()})
     spec = {"format":"sobol.release-inputs/v1","profile":PROFILE,"inputs":{k:str(v) for k,v in files.items()},
             "producerPublicKeys":[str(producer)], "receipts":[], "evidence":[str(evidence)]}
     desc = directory / "inputs.json"

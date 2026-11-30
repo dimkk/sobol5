@@ -15,7 +15,7 @@
         "sha256": "4fba318d44b84cc6af5c6e70b65560ac0d72486fe033fe2efc835566d641a876"
       },
       "patches": [],
-      "patchedTree": "bcb29c0a20179e6881cff8e69d4aeb2fa60fdd40",
+      "patchedTree": "ad6bfbea6a12b43d0370e00aee7cbdee776ae830",
       "workspacePath": "product"
     },
     "opencode": {
@@ -91,7 +91,11 @@
           "sha256": "acc0944262d1ea0226d1795bc67ffbbb6e283b11ccc4097b85f7de59ef72622a"
         }
       ],
-      "patchedTree": "a99de48c14b5b3ce1a00efc7c84c2b5162fce3c3"
+      "patchedTree": "a99de48c14b5b3ce1a00efc7c84c2b5162fce3c3",
+      "productProfile": {
+        "kind": "upstream-native",
+        "tree": "0106f6a56ceeb8774a06bf78d33b85a0592cfedd"
+      }
     }
   }
 }

@@ -13,7 +13,7 @@ import tempfile
 import urllib.parse
 import urllib.request
 
-from component_stage import OC, T3
+from component_stage import OC, NATIVE_OC, T3
 from recovery import canonical, digest
 from runtime_generation import check
 from runtime_health import config, port, read_when_ready, stop, t3_args
@@ -36,12 +36,16 @@ def identify(root, anchor):
     subject = json.loads((bundle / "subject.json").read_bytes())
     t3_outputs = {k:v for k,v in subject["qualifiedOutputs"].items() if k.startswith("t3/apps/server/dist/")}
     require(T3 in t3_outputs and t3_outputs[T3] == digest(bundle / T3), "unverified T3 loader")
-    require((root / "bin/opencode").resolve() == (bundle / OC).resolve(), "wrong OpenCode entry")
+    native = NATIVE_OC in subject["qualifiedOutputs"]
+    executable = NATIVE_OC if native else OC
+    tree = (json.loads((evidence / "native-opencode.json").read_bytes())["upstreamTree"] if native
+            else receipt["sources"]["opencode"]["patchedTree"])
+    require((root / "bin/opencode").resolve() == (bundle / executable).resolve(), "wrong OpenCode entry")
     return {"generation":anchor, "componentAnchor":verified["componentAnchor"],
             "candidateLockSha256":digest(evidence / "candidate.lock.json"),
             "t3":{"tree":receipt["sources"]["t3"]["patchedTree"], "loaderSha256":t3_outputs[T3],
                   "distSha256":hashlib.sha256(canonical(t3_outputs)).hexdigest(), "distFiles":len(t3_outputs)},
-            "opencode":{"tree":receipt["sources"]["opencode"]["patchedTree"], "executableSha256":digest(bundle / OC)}}
+            "opencode":{"tree":tree, "executableSha256":digest(bundle / executable)}}
 
 
 def org_id(namespace, key):
@@ -87,7 +91,7 @@ def services(gen, state, provider):
         info = read_when_ready(oc, urllib.request.Request(f"http://127.0.0.1:{ocport}/api/info",
                                headers={"Authorization":"Basic "+basic}), oc_log)
         oc_exe = Path(f"/proc/{info['pid']}/exe").resolve(strict=True)
-        require(oc_exe.samefile(gen / "components" / OC) and os.getpgid(info["pid"]) == oc.pid,
+        require(oc_exe.samefile(gen / "bin/opencode") and os.getpgid(info["pid"]) == oc.pid,
                 "OpenCode server is not running the selected executable")
         def organization(payload):
             req = urllib.request.Request(origin+"/api/sobol/v1/organization",data=canonical(payload),

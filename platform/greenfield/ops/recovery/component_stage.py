@@ -19,12 +19,16 @@ SCHEMA = "sobol.qualified-linux-components/v1"
 PACKAGE = Path(__file__).resolve().parents[2]
 T3 = "t3/apps/server/dist/bin.mjs"
 OC = "opencode/packages/cli/dist/cli-linux-x64/bin/opencode"
+NATIVE_OC = "opencode-native/cli-linux-x64/bin/opencode"
+NATIVE_RECEIPT = "native-opencode.json"
 EVIDENCE = {"candidate.lock.json", "worker-image.lock.json", "build-output.sha256", "build-inputs.cdx.json",
             "source-receipt.json", "native-a1.json"}
 
 
 def source_evidence(demo, package):
-    return {"candidate.lock.json": package / "candidate.lock.json", "worker-image.lock.json": package / "worker/image.lock.json",
+    lock = json.loads((package / "candidate.lock.json").read_bytes())
+    extra = {NATIVE_RECEIPT: demo / NATIVE_RECEIPT} if "productProfile" in lock["sources"]["opencode"] else {}
+    return {**extra, "candidate.lock.json": package / "candidate.lock.json", "worker-image.lock.json": package / "worker/image.lock.json",
             "native-a1.json": demo / "native-a1.json",
             **{key: demo / "build-inventory" / key for key in ("build-output.sha256", "build-inputs.cdx.json", "source-receipt.json")}}
 
@@ -37,7 +41,7 @@ def outputs(evidence):
         expected, raw = match.groups()
         path = PurePosixPath(raw)
         require(str(path) == raw and ".." not in path.parts and raw not in files and
-                (raw == OC or raw.startswith("t3/apps/server/dist/")), "unexpected or duplicate build output path")
+                (raw in (OC, NATIVE_OC) or raw.startswith("t3/apps/server/dist/")), "unexpected or duplicate build output path")
         files[raw] = expected
     require({T3, OC} <= files.keys(), "missing compiled entry points")
     return files
@@ -67,6 +71,19 @@ def read_evidence(evidence):
             oc["type"] == "compiled-binary" and oc["entrySHA256"] == files[OC],
             "qualified executables disagree with build inventory")
     require(oc["version"] in ("opencode v2.4.3", "2.4.3"), "unexpected qualified OpenCode version")
+    product = lock["sources"]["opencode"].get("productProfile")
+    if product is None:
+        require(NATIVE_OC not in files and NATIVE_RECEIPT not in evidence, "unexpected native OpenCode profile")
+    else:
+        require(product.get("kind") == "upstream-native" and re.fullmatch(r"[a-f0-9]{40}", product.get("tree", "")),
+                "invalid native OpenCode product profile")
+        native = load(NATIVE_RECEIPT)
+        require(native["format"] == "sobol.native-opencode-inference.v1" and native["status"] == "PASS" and
+                native["upstreamCommit"] == lock["sources"]["opencode"]["commit"] and native["upstreamTree"] == product["tree"] and
+                native["dependencyLockSha256"] == lock["sources"]["opencode"]["dependencyLock"]["sha256"] and
+                native["executableSha256"] == files[NATIVE_OC] and native["physicalRequests"] == 1 and native["replyObserved"] is True and
+                native["selection"] == "release-witness-provider/release-witness-model" and re.fullmatch(r"[a-f0-9]{64}",native["requestSha256"]),
+                "native product inference evidence disagrees with the qualified input")
     sbom = load("build-inputs.cdx.json")
     require(sbom["bomFormat"] == "CycloneDX" and bool(sbom["components"]), "invalid build-input SBOM")
     worker = load("worker-image.lock.json")["linux"]["x86_64"]
@@ -96,16 +113,18 @@ def check(destination, expected, probe=True):
     require(platform.system() == "Linux" and platform.machine() == "x86_64", "unsupported component host")
     record = json.loads(regular_below(destination, "subject.json").read_bytes())
     require(subject(record) == expected and record["schema"] == SCHEMA, "subject digest mismatch")
-    evidence = {key: regular_below(destination, "evidence/" + key) for key in EVIDENCE}
+    lock = json.loads(regular_below(destination, "evidence/candidate.lock.json").read_bytes())
+    names = EVIDENCE | ({NATIVE_RECEIPT} if "productProfile" in lock["sources"]["opencode"] else set())
+    evidence = {key: regular_below(destination, "evidence/" + key) for key in names}
     require(read_evidence(evidence) == record, "subject evidence disagrees")
-    required = {"subject.json"} | {"evidence/" + key for key in EVIDENCE}
+    required = {"subject.json"} | {"evidence/" + key for key in names}
     for raw, checksum in record["qualifiedOutputs"].items():
         path = regular_below(destination, raw)
         required.add(raw)
         require(digest(path) == checksum, "staged executable or dependency changed")
         st = path.stat()
         require(st.st_nlink == 1 and st.st_uid == os.getuid() and
-                stat.S_IMODE(st.st_mode) == (0o500 if raw == OC else 0o400), "invalid staged component permissions")
+                stat.S_IMODE(st.st_mode) == (0o500 if raw in (OC, NATIVE_OC) else 0o400), "invalid staged component permissions")
     parents = {str(p) for raw in required for p in PurePosixPath(raw).parents}
     for dirpath, dirs, names in os.walk(destination, followlinks=False):
         directory = Path(dirpath)
@@ -119,18 +138,19 @@ def check(destination, expected, probe=True):
             require(p.relative_to(destination).as_posix() in required, "extra staged file")
             require(p.stat().st_uid == os.getuid() and p.stat().st_nlink == 1 and p.stat().st_mode & 0o222 == 0,
                     "staged file is writable or shared")
-    with (destination / OC).open("rb") as exe:
-        hdr = exe.read(20)
-    require(len(hdr) == 20 and hdr[:6] == b"\x7fELF\x02\x01" and hdr[18:20] == b"\x3e\x00",
-            "expected Linux x86-64 ELF")
-    if probe:
-        # Launch only after the external content anchor and every byte have been checked.
-        with tempfile.TemporaryDirectory() as home:
-            env = {"PATH": os.defpath, "HOME": home, "XDG_CONFIG_HOME": home, "LANG": "C", "CI": "1"}
-            run = subprocess.run([str((destination / OC).absolute()), "--version"], capture_output=True, text=True,
-                                 env=env, cwd=home, timeout=20)
-            require(run.returncode == 0 and run.stdout.strip() == record["openCodeVersion"],
-                    "running OpenCode version differs from the qualified version")
+    for executable in (OC, NATIVE_OC) if NATIVE_OC in record["qualifiedOutputs"] else (OC,):
+        with (destination / executable).open("rb") as exe:
+            hdr = exe.read(20)
+        require(len(hdr) == 20 and hdr[:6] == b"\x7fELF\x02\x01" and hdr[18:20] == b"\x3e\x00",
+                "expected Linux x86-64 ELF")
+        if probe:
+            # Launch only after the external content anchor and every byte have been checked.
+            with tempfile.TemporaryDirectory() as home:
+                env = {"PATH": os.defpath, "HOME": home, "XDG_CONFIG_HOME": home, "LANG": "C", "CI": "1"}
+                run = subprocess.run([str((destination / executable).absolute()), "--version"], capture_output=True, text=True,
+                                     env=env, cwd=home, timeout=20)
+                require(run.returncode == 0 and run.stdout.strip() == record["openCodeVersion"],
+                        "running OpenCode version differs from the qualified version")
     return {"anchor": expected, "files": len(record["qualifiedOutputs"]), "platform": record["platform"],
             "status": "components-verified", "productionActivated": False}
 
@@ -157,7 +177,7 @@ def stage(demo, package, destination, expected):
                 current.mkdir(exist_ok=True, mode=0o700)
             shutil.copyfile(src, target)
             require(digest(target) == checksum, "compiled bytes differ from inventory")
-            target.chmod(0o500 if raw == OC else 0o400)
+            target.chmod(0o500 if raw in (OC, NATIVE_OC) else 0o400)
         subject_file = root / "subject.json"
         subject_file.write_bytes(canonical(record))
         subject_file.chmod(0o400)
