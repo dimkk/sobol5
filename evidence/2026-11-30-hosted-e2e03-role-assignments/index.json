@@ -4,22 +4,39 @@
   "workflowRun": 46479095110,
   "attempt": 1,
   "scope": "Numeric hosted receiver/donor assignments and measured kernel boot SHA256 only. No installed product or E2E scenario executed in this control workflow.",
-  "actualRoles": 3,
+  "actualRoles": 6,
   "completePairs": [
-    "api"
+    "api",
+    "mcp",
+    "office"
   ],
   "requiredRoles": 6,
   "productVerdict": "HOLD",
   "cases": {
     "official-actions-metadata": {
       "evidence": "official-actions-metadata.json.gz",
-      "sha256": "bfa3c171ce8a985744e87916cc60b4e7abdafde00d8b6f204f58d2608450cf88",
-      "rawSha256": "90461c23fa57242531675cf975e4e57e9b18d14016c5eab6c211033946bd1e83"
+      "sha256": "de389104ee3896ad00cf325145955308726c323837ea6d5d09d243f17e494422",
+      "rawSha256": "5abd6181c04e102d815df2e3d3ed2206bcdb42a3cf678c3e27115f3b3641a5d9"
     },
     "runner-assignment-receiver-api-1": {
       "evidence": "runner-assignment-receiver-api-1.json.gz",
       "sha256": "f07e1e2a6003e20fd29daba0abe1ec0618caeb2c2334ca0339612e7ead6e3a5e",
       "rawSha256": "019f2de3c0dce26ce5aec58a105c5adb2584d177df17b502dcd0d6387ba844cc"
+    },
+    "runner-assignment-donor-mcp-1": {
+      "evidence": "runner-assignment-donor-mcp-1.json.gz",
+      "sha256": "76bd9a1e18bb5473956acd143a1aa9aa15c205ba17cbe57b544c97617b303eaf",
+      "rawSha256": "c12b13da7f74cb0e6797c5d6c243ce3ab3bcfe3186f84a7d4614b68bda381e99"
+    },
+    "runner-assignment-donor-office-1": {
+      "evidence": "runner-assignment-donor-office-1.json.gz",
+      "sha256": "d88026a1f2877950b2915b03d380db606d91639c13cbc36eabb0ec8c95f35907",
+      "rawSha256": "020f8a4fbefe9fdca9e02131b162ac940e47d4eefd3409d92cc52795854e1cde"
+    },
+    "runner-assignment-receiver-office-1": {
+      "evidence": "runner-assignment-receiver-office-1.json.gz",
+      "sha256": "4757a47cf6665743ca312b446c863b6b7b1d512ad980d082e45149fe3701a907",
+      "rawSha256": "0688d31f0bace3a5ca84742161e77b5d229c523db78db19d6ea14ba08aa51db1"
     },
     "runner-assignment-receiver-mcp-1": {
       "evidence": "runner-assignment-receiver-mcp-1.json.gz",
@@ -33,8 +50,8 @@
     },
     "native-assignment-regrade": {
       "evidence": "native-assignment-regrade.json.gz",
-      "sha256": "2dfb3072899fa72bff65c5a02410e459bd9e902eaa3d8724ae61da234b57b464",
-      "rawSha256": "c725d68306882178e04ff236daecde91dc5fb4c44fcdf2ca94c43618c9eb36a4"
+      "sha256": "f1724f7fe14260b6045dfea6db0a54890bb5a273df3156b5421c2407035422ee",
+      "rawSha256": "9b4e6331913962b440d08471a0ac61cb2e363d05bb05a5a061d3ccf095fc2df0"
     }
   }
 }
