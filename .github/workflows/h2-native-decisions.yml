@@ -21,6 +21,7 @@ jobs:
             product/apps/server/src/sobol
             product/packages/contracts
             product/packages/shared
+            platform/greenfield/qualification/handoff2/contracts/fixtures
       - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
         with:
           node-version: '26.13.1'

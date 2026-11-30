@@ -456,6 +456,14 @@ test("every frozen Office and native MCP operation reaches its registered handle
   assert.equal(golden.size,36);
   const db=install();
   try{
+    // Migrations 144/150 attach the immutable signed-review triggers to the
+    // native T3 event table created by migration 001 on an installed instance.
+    db.exec(`CREATE TABLE orchestration_events(
+      sequence INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL UNIQUE, aggregate_kind TEXT NOT NULL,
+      stream_id TEXT NOT NULL, stream_version INTEGER NOT NULL, event_type TEXT NOT NULL, occurred_at TEXT NOT NULL,
+      command_id TEXT, causation_event_id TEXT, correlation_id TEXT, actor_kind TEXT NOT NULL,
+      payload_json TEXT NOT NULL, metadata_json TEXT NOT NULL, application_event_version INTEGER NOT NULL DEFAULT 1,
+      UNIQUE(aggregate_kind,stream_id,stream_version))`);
     for(const statement of [...officeActivationSchema,...officeAcceptanceSchema])db.exec(statement);
     const c=call(db,owner,"organization.create",create()),scope=c.resultRef.scope;
     const order=call(db,owner,"workOrder.create",draft(scope,c.branchRevision)).resultRef.id;
