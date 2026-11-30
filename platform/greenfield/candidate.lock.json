@@ -30,9 +30,13 @@
         {
           "path": "patches/t3/0004-sobol-canonical-plan.patch",
           "sha256": "521f7280d40987cfaa042868d61b18020d945f1bb6ad1b3738a9023350d5f625"
+        },
+        {
+          "path": "patches/t3/0005-sobol-organizational-time.patch",
+          "sha256": "cdd105b4fec6f46fba1fbe08bd9ea59888395cfaffc1ce022f36fb75aa09e97b"
         }
       ],
-      "patchedTree": "4e794ad9819513fa47e03a23da1565c97268144b"
+      "patchedTree": "bda906abf60fe8a6c4526182e24718380b417ca7"
     },
     "opencode": {
       "url": "https://github.com/anomalyco/opencode.git",
