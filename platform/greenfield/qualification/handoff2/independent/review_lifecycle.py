@@ -4,7 +4,6 @@ import hashlib
 import json
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -24,8 +23,10 @@ def is_sha(value):
 
 def checks(criterion, observations, anchor, closure):
     result=observations["migration" if criterion=="LIFE-02" else "transitions"]
-    if result["status"]=="incomplete":
-        require(isinstance(result.get("diagnostic"),str) and result["diagnostic"],"missing incomplete-run diagnostic")
+    if result["status"] in ("incomplete","failed"):
+        require(isinstance(result.get("diagnostic"),str) and result["diagnostic"],"missing execution diagnostic")
+        if result["status"]=="failed":
+            return {"installed behavior satisfied the exercised assertions":False}, "fail"
         return {}, "not_run"
     require(result["status"]=="observed","unexpected lifecycle execution state")
     item=result["observation"]
@@ -46,8 +47,10 @@ def checks(criterion, observations, anchor, closure):
         require(len(steps)==3,"wrong number of installed-generation transitions")
         a,b,again=steps; trial=item["failedSchemaTrial"]
         files=closure["closure"]["files"]
-        values={"installed operator programs": all(item["installedToolSha256"].get(k)==files["tools/"+k][0]
-                      for k in ("node_patch.py","runtime_switch.py","runtime_upgrade_drill.py")),
+        patcher=HERE.parents[2]/"ops/recovery/node_patch.py"
+        values={"installed Node patcher matches reviewed source":item["installedNodePatcherSha256"]==sha(patcher.read_bytes()),
+                "installed operator programs": all(item["installedToolSha256"].get(k)==files["tools/"+k][0]
+                      for k in ("runtime_switch.py","runtime_upgrade_drill.py")),
                 "physical A/B/A":b["generation"]==anchor and a["generation"]==again["generation"]!=anchor and
                       a["nodeSha256"]==again["nodeSha256"]!=b["nodeSha256"] and b["nodeSha256"]==files["bin/node"][0] and
                       [s["nodeVersion"] for s in steps]==["v26.13.0","v26.13.1","v26.13.0"],
@@ -59,7 +62,15 @@ def checks(criterion, observations, anchor, closure):
                    and trial["artifactSha256"]==hashlib.sha256(b"offline engineering artifact at generation B\n").hexdigest()
                    and trial["restoredRevisions"]==[1,2] and len(set(trial["restoredVersions"]))==2 and all(is_sha(x) for x in trial["restoredVersions"])}
         if criterion=="LIFE-04":
-            late=item["lateWriter"]
+            late_result=observations["rollback"]
+            if late_result["status"] in ("incomplete","failed"):
+                require(isinstance(late_result.get("diagnostic"),str) and late_result["diagnostic"],"missing rollback diagnostic")
+                if late_result["status"]=="failed":
+                    values["retired writer remained fenced after rollback"]=False
+                    return values,"fail"
+                return {}, "not_run"
+            require(late_result["status"]=="observed","unexpected rollback execution state")
+            late=late_result["observation"]
             values.update({"compatible rollback restored previous runtime":a["generation"]==late["currentAnchor"]!=late["attemptedAnchor"]==anchor,
                            "unactivated damaged trial":trial["activated"] is False and
                                trial["recoveredDatabaseSha256"]!=trial["rejectedDatabaseSha256"] and is_sha(trial["retainedManifestSha256"]),
@@ -87,7 +98,7 @@ def review(args):
             and execution["subject"]==args.subject and execution["generation"]==runtime["generation"]
             and execution["candidateTarSha256"]==runtime["tarSha256"] and
             execution["runnerSha256"]==sha((HERE/"installed_lifecycle.py").read_bytes()) and
-            set(execution["results"])=={"migration","transitions"},"observation does not describe this frozen execution")
+            set(execution["results"])=={"migration","transitions","rollback"},"observation does not describe this frozen execution")
     out=args.output;out.mkdir()
     witness=out/"observed.json";witness.write_bytes(raw)
     evidence={witness.name:args.observation_sha}; receipts={}; outcomes={}
