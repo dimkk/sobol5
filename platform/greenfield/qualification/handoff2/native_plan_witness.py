@@ -94,7 +94,8 @@ def match_office(read, scope, order, witness, *, database, physical):
         rows=db.execute("""SELECT v.thread,v.context,v.call_id,v.order_id,v.revision,v.digest,v.graph_key,
             e.rev AS graph_revision,e.value AS graph_value,b.body AS graph_body,j.order_key,j.native_session,
             j.attempt AS turn_attempt,j.run AS run_id,
-            source.attempt AS preceding_attempt,following.attempt AS following_attempt,t.context AS following_context
+            source.attempt AS preceding_attempt,following.attempt AS following_attempt,
+            source.rowid AS preceding_position,following.rowid AS following_position,t.context AS following_context
             FROM sobol_control_plan_versions v JOIN sobol_control_native_orders j ON j.thread=v.thread
             JOIN sobol_control_activations a ON a.id=j.activation
             JOIN sobol_control_native_plan_posts s ON s.thread=v.thread AND s.context=v.context
@@ -105,6 +106,12 @@ def match_office(read, scope, order, witness, *, database, physical):
             JOIN sobol_org_events e ON e.branch=a.branch AND e.kind='put' AND e.subject=v.graph_key
             JOIN sobol_org_versions b ON b.digest=e.value
             WHERE source.kind='primary' AND source.body_digest=? AND following.body_digest=?
+               AND source.session_id=j.native_session AND following.session_id=j.native_session
+               AND source.work_order_id=v.order_id AND following.work_order_id=v.order_id
+               AND source.rowid<following.rowid AND NOT EXISTS(
+                 SELECT 1 FROM sobol_control_native_physical other
+                 WHERE other.turn_attempt=j.attempt AND other.session_id=j.native_session AND other.kind='primary'
+                     AND other.rowid>source.rowid AND other.rowid<following.rowid)
                AND v.order_id=? AND v.call_id=? AND v.revision=? AND snap.revision=v.revision AND snap.digest=v.digest""",
             (posts[prior["ordinal"]], posts[entry["ordinal"]], order,entry["planAck"]["callId"], witness["revision"])).fetchall()
     if len(rows)!=1 or rows[0]["digest"]!=witness["planRef"].removeprefix("sha256:"):
