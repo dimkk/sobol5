@@ -20,6 +20,10 @@ class PhysicalRequestWitness:
 
     def receive(self, handler):
         def reply(request, ordinal):
+            route_trace = next((entry for entry in reversed(getattr(self.provider, "routing", []))
+                                if entry.get("ordinal") == ordinal), None)
+            if route_trace is not None:
+                route_trace["physicalWitnessEntered"] = True
             # The HTTP receiver hashes the exact raw bytes and assigns this index
             # before invoking the script. Do not reserialize the parsed request.
             digest = self.provider.request_digests[ordinal - 1]
@@ -43,6 +47,8 @@ class PhysicalRequestWitness:
                         """, (self.work_order, digest)).fetchall()
             observation = {"phase":"installed-wire-reservation","ordinal":ordinal,"bodySha256":digest,
                            "committedReserves":[dict(row) for row in rows]}
+            if route_trace is not None:
+                route_trace["committedReserveRows"] = len(rows)
             if getattr(self.provider, "profiles", None):
                 pins = [event for event in self.provider.received if event.get("sha256")==digest
                         and event.get("acceptedOrdinal")==ordinal]
@@ -50,6 +56,8 @@ class PhysicalRequestWitness:
                     raise AssertionError("a physical request must resolve to one observed local destination")
                 observation["wireEndpoint"]={key:pins[0][key] for key in ("sha256","port","providerId","ordinal","acceptedOrdinal")}
             self.observations.append(observation)
+            if route_trace is not None:
+                route_trace["reservationObservationAppended"] = True
             return handler(request, ordinal)
         return reply
 
