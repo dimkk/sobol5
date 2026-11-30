@@ -46,7 +46,7 @@ test("a fixed cut forks into a paused unfunded branch, and a lost acknowledgemen
 
     const late = call("workOrder.create",{scope,expected,requestId:randomUUID(),args:{title:"Added later",
       description:"Check for historical leakage",criteria:{kind:"draft",draft:{items:[{
-        id:"frozen",description:"Absent in the fork",verification:"independent_check",required:true}]}},
+        id:"frozen",description:"Absent in the fork",verification:{kind:"test",instruction:"Read the child branch and verify that this order is absent"},required:true}]}},
       assigneeId:null,priority:"normal",parentWorkOrderId:null}});
     assert.equal(late.status,"succeeded");
     const fork = {scope,expected:{...expected,branchRevision:late.branchRevision},requestId:randomUUID(),

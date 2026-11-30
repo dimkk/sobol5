@@ -160,6 +160,8 @@
   border-radius: 0.5rem;
 }
 .so-scene canvas {
+  touch-action:none;
+  cursor:grab;
   width: 100%;
   height: 100%;
   display: block;

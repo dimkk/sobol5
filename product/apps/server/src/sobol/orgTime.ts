@@ -997,6 +997,12 @@ export function* writeOfficeDefinition(g:Graph, entity:Entity) {
     fail("unsupported office definition");
   return yield* save(g,parseEntity(entity),false,true);
 }
+export function* recordOfficeBudget(g:Graph,key:string,parent:string|null,body:string) {
+  const known=g.nodes.get(key);
+  if(!parent || (known && (known.kind!=="budget"||known.parent!==parent||known.state!=="funded"))
+    || !body.startsWith('{"officeBudget":'))fail("invalid scoped budget");
+  return yield* save(g,{key,kind:"budget",parent,state:"funded",text:body,links:[],refs:[]},false,true);
+}
 function* snapshotFor(checkpoint: string): Program<Snapshot> {
   const p = yield* point(checkpoint);
   const g = yield* graph(p.branch, p.at),

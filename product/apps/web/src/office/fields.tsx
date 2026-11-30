@@ -25,11 +25,17 @@ export function argsSchema(op: SobolOperation) {
     tool = sobolTools.find((t) => t.name === name);
   if (!tool) throw Error("Операция отсутствует в каталоге");
   const schema = tool.inputSchema as unknown as Schema & { $defs?: Defs };
-  return { schema: schema.properties!.args!, defs: schema.$defs ?? {}, paged: !!schema.properties?.page };
+  return {
+    schema: schema.properties!.args!,
+    defs: schema.$defs ?? {},
+    paged: !!schema.properties?.page,
+  };
 }
 const resolve = (s: Schema, defs: Defs): Schema => (s.$ref ? defs[s.$ref.split("/").pop()!]! : s);
 const variants = (s: Schema) =>
-  [s.oneOf,s.anyOf].find(group => group?.every(v => v.type || v.$ref || v.const !== undefined || v.enum)) ?? [];
+  [s.oneOf, s.anyOf].find((group) =>
+    group?.every((v) => v.type || v.$ref || v.const !== undefined || v.enum),
+  ) ?? [];
 export function initial(schema: Schema, defs: Defs): Value {
   const s = resolve(schema, defs);
   if (s.const !== undefined) return s.const;
@@ -86,6 +92,19 @@ const labels: Record<string, string> = {
   organizationId: "Организация",
   commitSeq: "Номер фиксации",
   mode: "Режим",
+  strategyRef: "Версия инструкции или навыка",
+  sourceBudgetId: "Бюджет источника",
+  sourceBudgetRevision: "Ревизия бюджета",
+  amount: "Выделить",
+  money: "Деньги",
+  tokens: "Токены",
+  wallTimeMs: "Время, мс",
+  currency: "Валюта",
+  minorUnits: "Сумма в минимальных единицах",
+  bounds: "Пределы делегирования",
+  evidenceRef: "Подтверждение",
+  criteriaRef: "Версия критериев",
+  artifactRef: "Версия результата",
 };
 const pretty = (s: string) => labels[s] ?? s;
 function matches(s: Schema, v: Value, defs: Defs): boolean {
@@ -93,7 +112,9 @@ function matches(s: Schema, v: Value, defs: Defs): boolean {
   if (r.const !== undefined) return Object.is(v, r.const);
   if (r.enum) return r.enum.includes(v);
   if (r.type === "null") return v === null;
-  if (r.type === "object" && v !== null && typeof v === "object" && !Array.isArray(v)) {
+  if (r.type === "array") return Array.isArray(v);
+  if (r.type === "object") {
+    if (v === null || typeof v !== "object" || Array.isArray(v)) return false;
     return (r.required ?? []).every(
       (k) =>
         Object.hasOwn(v, k) &&

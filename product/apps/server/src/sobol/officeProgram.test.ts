@@ -8,6 +8,8 @@ import {test} from "node:test";
 import type {SobolOperation} from "@t3tools/contracts/sobol-office";
 import {orgSchema} from "./orgSchema.ts";
 import {nativeHistorySchema} from "./officeNativeHistory.ts";
+import {officeBudgetSchema} from "./officeBudgetSchema.ts";
+import {chargeOfficeAttempt,openOfficeBudget} from "./officeBudget.ts";
 import {officeSchema} from "./officeSchema.ts";
 import {officeProgram} from "./officeProgram.ts";
 import {type OfficeCaller} from "./officeAuthority.ts";
@@ -21,7 +23,7 @@ const create=(name="Research")=>({requestId:randomUUID(),expected:{policyRevisio
 function install(path=":memory:"){
   const db=new DatabaseSync(path);
   db.exec("PRAGMA foreign_keys=ON");
-  for(const statement of [...orgSchema,...officeSchema,...nativeHistorySchema])db.exec(statement);
+  for(const statement of [...orgSchema,...officeSchema,...nativeHistorySchema,...officeBudgetSchema])db.exec(statement);
   db.exec(`CREATE TABLE auth_sessions(session_id TEXT PRIMARY KEY,subject TEXT,scopes TEXT,expires_at TEXT,revoked_at TEXT);
     INSERT INTO auth_sessions VALUES ('owner','desktop-bootstrap','["access:write"]','2100-01-01',NULL),
       ('paired','paired-client','["access:write"]','2100-01-01',NULL)`);
@@ -120,6 +122,41 @@ test("a native CLI transaction becomes a coherent fixed publication on the next 
     const checkpoint=call(db,owner,"organization.get",live(scope));
     assert.equal(checkpoint.readPoint.branchRevision,4);assert.ok(checkpoint.readPoint.commitSeq>after.readPoint.commitSeq);
     assert.equal(call(db,owner,"organization.get",live(scope)).readPoint.commitSeq,checkpoint.readPoint.commitSeq);
+  }finally{db.close();}
+});
+
+test("owner opening, delegated balances, unknown reservations and lossless settlement",()=>{
+  const db=install();
+  try{
+    const created=call(db,owner,"organization.create",create()),scope=created.resultRef.scope;
+    const order=call(db,owner,"workOrder.create",draft(scope,3));
+    const opening={op:"control.fund",scope,requestId:randomUUID(),expected:{policyRevision:1,activationGeneration:0,branchRevision:5},
+      authorizationRef:{id:"approved-test-envelope",digest:"sha256:"+"f".repeat(64)},
+      amount:{money:{currency:"XTS",minorUnits:100},tokens:100,wallTimeMs:null},tariff:{inputTokenMinorUnits:1,outputTokenMinorUnits:4}};
+    const native=<T>(program:Parameters<typeof runOrg<T>>[2]):T=>{
+      db.exec("BEGIN IMMEDIATE");
+      try{const result=runOrg<T>(db,null,program);db.exec("COMMIT");return result;}
+      catch(e){db.exec("ROLLBACK");throw e;}
+    };
+    const fund=JSON.parse(JSON.stringify(native(openOfficeBudget("owner",opening))));
+    assert.equal(fund.budgetRevision,1);
+    assert.deepEqual(native(openOfficeBudget("owner",opening)),fund);
+    const target={...scope,rootId:order.resultRef.id};
+    const allocate=call(db,owner,"budget.allocate",{requestId:randomUUID(),scope,
+      expected:{policyRevision:1,activationGeneration:0,branchRevision:fund.branchRevision},
+      args:{sourceScope:scope,sourceBudgetId:fund.budgetId,sourceBudgetRevision:1,targetScope:target,
+        targetExpected:{policyRevision:1,activationGeneration:0,branchRevision:fund.branchRevision},
+        amount:{money:{currency:"XTS",minorUnits:50},tokens:40,wallTimeMs:null}}});
+    assert.equal(allocate.status,"succeeded");
+    native(chargeOfficeAttempt(order.resultRef.id,"first","reserve"));
+    const hold=call(db,owner,"resources.get",live(target)).data.total;
+    assert.equal(hold.reserved.minorUnits,50);assert.equal(hold.spent.minorUnits,0);
+    assert.throws(()=>native(chargeOfficeAttempt(order.resultRef.id,"second","reserve")),/exhausted/);
+    native(chargeOfficeAttempt(order.resultRef.id,"first","settle",17,5));
+    native(chargeOfficeAttempt(order.resultRef.id,"first","settle",17,5));
+    const settled=call(db,owner,"resources.get",live(target)).data.total;
+    assert.equal(settled.spent.minorUnits,37);assert.equal(settled.tokens,22);assert.equal(settled.reserved.minorUnits,0);
+    assert.equal(call(db,owner,"resources.get",live(scope)).data.groups.reduce((sum:number,v:{limit:{money:{minorUnits:number}}})=>sum+v.limit.money.minorUnits,0),100);
   }finally{db.close();}
 });
 

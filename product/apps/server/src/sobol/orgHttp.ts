@@ -1,5 +1,6 @@
 import {ownerCutover} from "./officeHostAuthority.ts";
 import {OfficeFault} from "./officeAuthority.ts";
+import {openOfficeBudget} from "./officeBudget.ts";
 import { submitReattestation } from "./reviewReattest.ts";
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
@@ -62,6 +63,8 @@ export const layer = HttpRouter.add(
       Effect.flatMap((body) =>
         isRecord(body) && typeof body.op==="string" && ["cutover.target","cutover.status","cutover.retire","cutover.activate"].includes(body.op)
           ? sql.withTransaction(execute(sql,ownerCutover(sessionId,body)))
+          : isRecord(body) && body.op==="control.fund"
+          ? sql.withTransaction(execute(sql,openOfficeBudget(sessionId,body)))
           : isRecord(body) && (body.op === "control.grant" || body.op === "control.revoke")
           ? sql.withTransaction(execute(sql,provisionProgram(sessionId,body)))
           : isRecord(body) && body.op === "review.reattest"

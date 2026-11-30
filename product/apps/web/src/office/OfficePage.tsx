@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   sobolOperation,
@@ -117,12 +118,14 @@ function Entrance({
 }
 type EventRow = Extract<SobolOutput<"events.read">, { data: unknown }>["data"]["events"][number];
 function Detail({
+  environmentId,
   entity,
   scope,
   seq,
   call,
   ops,
 }: {
+  environmentId: EnvironmentId;
   entity: Entity;
   scope: Scope;
   seq: number;
@@ -130,7 +133,7 @@ function Detail({
   ops: readonly string[];
 }) {
   const [result, show] = useState<{
-    detail: unknown;
+    detail: Extract<SobolOutput<"entity.get">,{data:unknown}>["data"]|null;
     events: readonly EventRow[];
     error: string;
   } | null>(null);
@@ -177,6 +180,8 @@ function Detail({
         <dd>{entity.nativeSessionId ?? "Нет привязки"}</dd>
       </dl>
       {result?.error && <p role="alert">{result.error}</p>}
+      {result?.detail?.links.filter(l=>l.kind==="t3_session").map(l=><Link key={l.ref} to="/$environmentId/$threadId"
+        params={{environmentId,threadId:l.ref}}>{l.label}</Link>)}
       {result?.detail != null && (
         <details>
           <summary>Поручение, ресурсы и доказательства</summary>
@@ -307,7 +312,25 @@ function Board({
   const view = lost ? "table" : (location.view ?? "space");
   const all = snapshot?.data.entities ?? [],
     byId = new Map(all.map((e) => [e.id, e]));
-  const selected = location.selected ? byId.get(location.selected) : undefined;
+  const visibleSelection = location.selected ? byId.get(location.selected) : undefined;
+  const selectedId=location.selected;
+  const canReadEntity=available.includes("entity.get");
+  const selectionKey = JSON.stringify([coordinate,seq,selectedId,page?.capabilities.serverEpoch,page?.capabilities.bindingEpoch,page?.capabilities.grantEpoch]);
+  const [lookup,setLookup] = useState<{key:string,entity?:Entity,error?:string}|null>(null);
+  useEffect(()=>{
+    let active=true;
+    if(!visibleSelection && selectedId && seq!==undefined && canReadEntity){
+      const readPoint={mode:"at" as const,branchId:branch,commitSeq:seq};
+      void call("entity.get",{scope,readPoint,args:{entityId:selectedId}}).then(out=>{
+        const res=checked(out);
+        if(res.data.entity.id!==selectedId || res.readPoint.branchId!==branch || res.readPoint.commitSeq!==seq) throw Error("Сущность относится к другому срезу");
+        if(active) setLookup({key:selectionKey,entity:res.data.entity});
+      }).catch((failure:unknown)=>{if(active) setLookup({key:selectionKey,error:String(failure)});});
+    }
+    return ()=>{active=false;};
+  },[call,scope,branch,seq,selectedId,visibleSelection,canReadEntity,selectionKey]);
+  const selection = lookup?.key===selectionKey ? lookup : null;
+  const selected = visibleSelection ?? selection?.entity;
   const level = organizationLevel(all, scope.rootId),
     people = visibleMembers(all, scope.rootId, snapshot?.data.advisorId ?? null);
   const list = people.filter((e) =>
@@ -488,6 +511,7 @@ function Board({
                     <button onClick={() => setLimit((n) => n + 200)}>Показать ещё</button>
                   )}
                 </div>
+                {selection?.error && <p role="alert">{selection.error}</p>}
                 {selected && (
                   <div>
                     {selected.kind === "matryoshka" && (
@@ -504,6 +528,7 @@ function Board({
                       </button>
                     )}
                     <Detail
+                      environmentId={environmentId}
                       key={[selected.id, seq, page.capabilities.grantEpoch].join("/")}
                       call={call}
                       entity={selected}
@@ -628,6 +653,7 @@ function Board({
                 ))}
               </ol>
               <Fork
+                nativeFork={page.capabilities.nativeFork==="available"}
                 call={call}
                 scope={scope}
                 snapshot={snapshot}
@@ -673,6 +699,7 @@ function Board({
                 </tbody>
               </table>
               <Fork
+                nativeFork={page.capabilities.nativeFork==="available"}
                 call={call}
                 scope={scope}
                 snapshot={snapshot}

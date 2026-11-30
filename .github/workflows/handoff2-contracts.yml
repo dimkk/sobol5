@@ -1,0 +1,26 @@
+name: Handoff 2 Office and MCP contract vectors
+on:
+  pull_request:
+    paths:
+      - 'product/packages/contracts/**'
+      - 'platform/greenfield/qualification/handoff2/contracts/**'
+      - '.github/workflows/handoff2-contracts.yml'
+  push:
+    branches: ['work/h2-frozen-office-contracts','work/h2-product-integration']
+    paths:
+      - 'product/packages/contracts/**'
+      - 'platform/greenfield/qualification/handoff2/contracts/**'
+      - '.github/workflows/handoff2-contracts.yml'
+permissions:
+  contents: read
+jobs:
+  contract-vectors:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26.13.1
+      - working-directory: product/packages/contracts
+        run: node scripts/generate-sobol-types.mjs --check && node --test test/sobol-office/registry.node.mjs
