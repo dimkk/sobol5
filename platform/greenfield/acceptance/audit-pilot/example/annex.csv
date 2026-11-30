@@ -1,3 +1,0 @@
-subject,period,placement,ordered,declared,confirmed,source_sha256,order_locator,claim_locator,confirmed_locator
-Exhibit North,2026-11,P1,3,3,3,697dcd3380d86444ccb3932283361b9c1f4e766f3df518bb736046aa69088216,evidence.xhtml#o1,evidence.xhtml#c1,evidence.xhtml#s1
-Exhibit North,2026-11,P2,2,2,1,697dcd3380d86444ccb3932283361b9c1f4e766f3df518bb736046aa69088216,evidence.xhtml#o2,evidence.xhtml#c2,evidence.xhtml#s2

@@ -1,1 +1,0 @@
-{"checkedOwnerAbsent": true, "inheritedOldGrantForNewOrder": "refused", "legitimateDutyDelivered": true, "modelCalls": 0, "recomputedSiblingDutyPayload": "hold", "restoredLegitimateGrant": "ready", "schema": "sobol.detached-home-independent.v1", "scope": "order-only receiver after source SQLite and Git removal; native launch boundary", "siblingExcluded": true, "verdict": "pass"}

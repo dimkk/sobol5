@@ -1,0 +1,29 @@
+{
+  "generation": "9eb3ce1cdbed4725cbde268484427e62b0e320f823360169cb0d08aa4eda95b5",
+  "option": "default",
+  "registration": [
+    {
+      "name": "soboltest",
+      "status": {
+        "status": "pending"
+      }
+    }
+  ],
+  "physicalRequestSha256": [
+    "b9c07eeda517a4b1caabc49fec05336cc16cf689e77a936dca2ea125efa3001f"
+  ],
+  "offeredNames": [
+    "edit",
+    "glob",
+    "grep",
+    "question",
+    "read",
+    "shell",
+    "skill",
+    "subagent",
+    "webfetch",
+    "websearch",
+    "write",
+    "execute"
+  ]
+}
