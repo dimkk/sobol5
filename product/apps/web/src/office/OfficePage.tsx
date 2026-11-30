@@ -227,9 +227,9 @@ function Board({
       organizationId: organization,
       branchId: branch,
       rootId: location.root ?? null,
-      extent: "subtree",
+      extent: location.root && location.extent === "self" ? "self" : "subtree",
     }),
-    [organization, branch, location.root],
+    [organization, branch, location.root, location.extent],
   );
   const coordinate = JSON.stringify([scope, location.cut ?? "live"]);
   const [shown, setShown] = useState<{ coordinate: string; page: Page } | null>(null);
@@ -408,7 +408,25 @@ function Board({
                 >
                   Организация
                 </button>
-                {location.root && <span> / {byId.get(location.root)?.title ?? location.root}</span>}
+                {location.root && (
+                  <>
+                    <span> / {byId.get(location.root)?.title ?? location.root}</span>
+                    <label>
+                      Охват области
+                      <select
+                        aria-label="Охват области"
+                        value={scope.extent}
+                        onChange={(event) => {
+                          const { extent, ...rest } = location;
+                          open(organization, event.target.value === "self" ? { ...rest, extent: "self" } : rest);
+                        }}
+                      >
+                        <option value="subtree">С подчинёнными сущностями</option>
+                        <option value="self">Только выбранная сущность</option>
+                      </select>
+                    </label>
+                  </>
+                )}
                 {selected && <span> / {selected.title}</span>}
               </nav>
               <details>
@@ -733,6 +751,7 @@ function Board({
                   <label>
                     Операция
                     <select
+                      aria-label="Операция"
                       value={operation}
                       onChange={(e) => choose(e.target.value as SobolOperation)}
                     >

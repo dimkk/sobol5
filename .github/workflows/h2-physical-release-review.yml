@@ -1,0 +1,177 @@
+name: Independent installed H2 physical inference review
+on:
+  workflow_call:
+    inputs:
+      source: {type: string, required: true}
+      subject: {type: string, required: true}
+      manifest: {type: string, required: true}
+      frozen_artifact: {type: string, default: h2-release-subject}
+      runtime_artifact: {type: string, default: engineering-runtime-linux-x64}
+      transport_artifact: {type: string, default: installed-native-physical}
+      office_artifact: {type: string, default: installed-office-mcp-verdict}
+    outputs:
+      pause_sha256: {value: '${{ jobs.observe.outputs.witness }}'}
+      pause_artifact: {value: '${{ jobs.observe.outputs.artifact }}'}
+      review_sha256: {value: '${{ jobs.sign.outputs.review }}'}
+      trust_sha256: {value: '${{ jobs.sign.outputs.trust }}'}
+      review_artifact: {value: '${{ jobs.sign.outputs.artifact }}'}
+permissions:
+  contents: read
+jobs:
+  observe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      artifact: ${{ steps.collect.outputs.artifact }}
+      witness: ${{ steps.collect.outputs.witness }}
+      builder: ${{ steps.collect.outputs.builder }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.source }}
+          persist-credentials: false
+          sparse-checkout: platform/greenfield
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ inputs.frozen_artifact }}
+          path: ${{ runner.temp }}/subject
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ inputs.runtime_artifact }}
+          path: ${{ runner.temp }}/runtime
+      - name: Install into a second offline home and hold an actual native continuation across pause
+        env:
+          SOURCE: ${{ inputs.source }}
+          SUBJECT: ${{ inputs.subject }}
+          MANIFEST: ${{ inputs.manifest }}
+        run: |
+          set -euo pipefail
+          [[ $(git rev-parse HEAD) == "$SOURCE" ]]
+          mkdir "$RUNNER_TEMP/frozen" "$RUNNER_TEMP/physical"
+          python3 -m tarfile --filter data -e "$RUNNER_TEMP/subject/h2-release-subject.tar" "$RUNNER_TEMP/frozen"
+          dossier="$RUNNER_TEMP/frozen/dossier"
+          cd "$dossier"
+          [[ $(sha256sum manifest.json | cut -d' ' -f1) == "$MANIFEST" ]]
+          [[ $(jq -er .subject manifest.json) == "$SUBJECT" && $(sha256sum subject.json | cut -d' ' -f1) == "$SUBJECT" ]]
+          delivery=$(jq -er .inputs.runtimeDelivery subject.json)
+          [[ "$delivery" =~ ^[a-f0-9]{64}$ && $(sha256sum "objects/$delivery" | cut -d' ' -f1) == "$delivery" ]]
+          runtime=$(jq -er .tarSha256 "objects/$delivery")
+          extractor=$(jq -er .extractorSha256 "objects/$delivery")
+          kit="$RUNNER_TEMP/runtime"
+          [[ $(sha256sum "$kit/delivery.json" | cut -d' ' -f1) == "$delivery" ]]
+          [[ $(sha256sum "$kit/extract_kit.py" | cut -d' ' -f1) == "$extractor" ]]
+          package="$GITHUB_WORKSPACE/platform/greenfield"
+          cmp "$kit/extract_kit.py" "$package/ops/recovery/offline_bundle.py"
+          area=$(mktemp -d /tmp/s5-physical-XXXXXXXX)
+          who="s5-phys-${area##*-}"; who=${who,,}
+          sudo useradd --no-create-home --home-dir "$area/home" --user-group "$who"
+          collect() {
+            for name in pause.json builder.json; do
+              if sudo test -f "$area/home/$name" && ! sudo test -L "$area/home/$name"; then
+                sudo cat "$area/home/$name" > "$RUNNER_TEMP/physical/$name"
+              fi
+            done
+            sudo userdel "$who"
+            sudo rm -rf -- "$area"
+          }
+          trap collect EXIT
+          install -d -m 755 "$area/verifier/independent" "$area/verifier/fixtures" "$area/driver"
+          install -m 444 "$package/qualification/handoff2/"*.py "$package/qualification/handoff2/"*.mjs "$area/verifier/"
+          install -m 444 "$package/qualification/handoff2/independent/installed_pause_race.py" "$area/verifier/independent/"
+          install -m 444 "$package/qualification/handoff2/fixtures/organization.fixture.v1.json" "$area/verifier/fixtures/"
+          install -m 444 "$package/qualification/owner-ui/"{package.json,package-lock.json} "$area/driver/"
+          npm ci --prefix "$area/driver" --ignore-scripts --no-fund --no-audit
+          mv -- "$kit/sobol-engineering-linux-x64.tar.gz" "$area/runtime.tar.gz"
+          chmod 444 "$area/runtime.tar.gz"
+          install -m 444 "$kit/extract_kit.py" "$area/extract.py"
+          install -m 444 "$kit/delivery.json" "$area/delivery.json"
+          sudo install -d -m 700 -o "$who" -g "$who" "$area/home"
+          chmod 711 "$area"
+          chrome=$(command -v google-chrome)
+          sudo unshare --mount --net -- bash -euc '
+            mount --make-rprivate /
+            ip link set lo up
+            mount -t tmpfs -o size=1m tmpfs /home/runner
+            cd "$1/home"
+            exec setpriv --reuid="$2" --regid="$2" --init-groups env -i HOME="$1/home" PATH=/usr/bin:/bin /bin/bash -euc '\''
+              python3 -I "$1/extract.py" extract "$1/runtime.tar.gz" "$2" "$HOME/kit" > "$HOME/extraction.json"
+              cp "$HOME/kit/generation/components/evidence/native-opencode.json" "$HOME/builder.json"
+              python3 -B "$1/verifier/independent/installed_pause_race.py" --source "$3" --kit "$HOME/kit" \
+                --delivery "$1/delivery.json" --archive "$1/runtime.tar.gz" --playwright-root "$1/driver" \
+                --chromium "$4" --output "$HOME/pause.json"
+            '\'' _ "$1" "$3" "$4" "$5"
+          ' _ "$area" "$who" "$runtime" "$SOURCE" "$chrome"
+      - id: collect
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/physical"
+          echo "artifact=h2-physical-race-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          echo "witness=$(sha256sum pause.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "builder=$(sha256sum builder.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: h2-physical-race-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/physical/
+          if-no-files-found: warn
+          retention-days: 30
+  sign:
+    needs: observe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      review: ${{ steps.sign.outputs.review }}
+      trust: ${{ steps.sign.outputs.trust }}
+      artifact: ${{ steps.sign.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.source }}
+          persist-credentials: false
+          sparse-checkout: |
+            platform/greenfield
+            product/apps/server/src/sobol
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ inputs.frozen_artifact }}
+          path: ${{ runner.temp }}/subject
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ inputs.transport_artifact }}
+          path: ${{ runner.temp }}/transport
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ inputs.office_artifact }}
+          path: ${{ runner.temp }}/office
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: h2-physical-race-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/physical
+      - name: Calibrate response decoding and digest rejection against the live loopback receiver
+        run: python3 -B platform/greenfield/qualification/handoff2/independent/test_physical_observations.py
+      - id: sign
+        env:
+          SOURCE: ${{ inputs.source }}
+          SUBJECT: ${{ inputs.subject }}
+          MANIFEST: ${{ inputs.manifest }}
+          WITNESS: ${{ needs.observe.outputs.witness }}
+          BUILDER: ${{ needs.observe.outputs.builder }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          [[ $(sha256sum physical/pause.json | cut -d' ' -f1) == "$WITNESS" ]]
+          [[ $(sha256sum physical/builder.json | cut -d' ' -f1) == "$BUILDER" ]]
+          mkdir frozen
+          python3 -m tarfile --filter data -e subject/h2-release-subject.tar frozen
+          python3 -B "$GITHUB_WORKSPACE/platform/greenfield/qualification/handoff2/independent/review_physical.py" \
+            --source "$SOURCE" --manifest "$MANIFEST" --subject "$SUBJECT" --frozen frozen --output reviewed \
+            --office office/installed-office-mcp.json --transport transport/installed-native-physical.json \
+            --pause physical/pause.json --builder physical/builder.json > anchors.json
+          jq -er '"review=" + .reviewSha256, "trust=" + .trustSha256' anchors.json >> "$GITHUB_OUTPUT"
+          echo "artifact=h2-physical-receipts-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ steps.sign.outputs.artifact }}
+          path: ${{ runner.temp }}/reviewed/
+          if-no-files-found: error
+          retention-days: 30

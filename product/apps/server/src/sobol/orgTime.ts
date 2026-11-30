@@ -1098,6 +1098,15 @@ function* approve(
   yield* unique("approvals", saved.digest, canonical(binding));
   return { ...saved, decisionMode: mode };
 }
+export function* recordManagedPlan(g:Graph,order:string,generation:number,revision:number,sha256:string,plan:unknown) {
+  const producer=g.nodes.get(order);
+  if(!producer?.origin || producer.kind!=="order")fail("invalid managed plan producer");
+  const key="n."+digest([g.branch,order,"native-plan",[generation,revision]]).slice(0,38);
+  if(g.nodes.has(key))fail("immutable managed plan revision");
+  return yield* save(g,{key,kind:"plan",parent:order,links:[],refs:[],state:"committed",
+    text:canonical({generation,revision,orderOrigin:producer.origin,sha256,plan})});
+}
+
 /** Trusted stock T3 admission already verified all four pinned Git objects against the issued tuple. */
 export function* recordManagedReviewDecision(g:Graph,cmd:{order:string;result:string;criteria:string;key:string;criteriaOid:string;inputOid:string;receiptOid:string},
   verdict:string,receiptDigest:string){
@@ -1849,6 +1858,7 @@ export function* recordOrgDelegationFact(
   branch: string,
   expected: number,
   entity: unknown,
+  prepareRootFunding = false,
 ): Program<Reply> {
   const g = yield* graph(token(branch)),
     e = parseEntity(entity);
@@ -1862,7 +1872,11 @@ export function* recordOrgDelegationFact(
     !["enrolled", "closed"].includes(e.state ?? "")
   )
     fail("invalid delegation fact");
-  return yield* save(g, e, false, e.state === "closed");
+  // An explicitly funded root escrow may be provisioned before the first
+  // native activation. Publishing its retained envelope does not lift any fence.
+  if (prepareRootFunding && (e.state !== "enrolled" || e.links.length !== 0))
+    fail("invalid root funding fact");
+  return yield* save(g, e, false, e.state === "closed" || prepareRootFunding);
 }
 export function* orgProgram(input: unknown): Program<Reply> {
   return yield* commandsProgram(input);

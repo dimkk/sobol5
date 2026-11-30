@@ -1,0 +1,164 @@
+"""Native MCP branch isolation, model authorization and conserved funding on an installed receiver."""
+import hashlib
+import json
+import threading
+from uuid import uuid4
+
+from native_mcp import Mcp
+from mcp_receiver_evidence import canonical, captured, db_rows, denied, native_call, require, snapshot
+from office_mcp_scenario import change_grant, owner_command
+
+
+def qualify(evidence, owner, client, session_id, origin, token, source, book, db, witness, restart, fixtures, standard_turn):
+    def name(op):
+        return book[op]["mcpName"]
+
+    def call(record, op, payload):
+        return native_call(record, client, name(op), payload)
+
+    def chart(record, target):
+        head = owner(record, "organization.get", snapshot(target))["readPoint"]
+        branch = next(r for r in owner(record, "branches.list", snapshot(target))["data"]["items"] if r["id"] == target["branchId"])
+        return {"branchRevision": head["branchRevision"], "policyRevision": branch["policyRevision"],
+                "activationGeneration": branch["activationGeneration"]}
+
+    def command(record, target, args):
+        return {"scope": target, "args": args, "requestId": str(uuid4()), "expected": chart(record, target)}
+
+    def grant(record, target, ops, extra=()):
+        perms = sorted(set(extra) | {book[op]["neededPermission"] for op in ops})
+        policy = chart(record, target)["policyRevision"]
+        return captured(record, "native.owner-http.grant", {"scope": target, "permissions": perms},
+                        lambda: change_grant(origin, token, client.http, session_id, target, policy, "control.grant", perms))
+
+    def amount(units):
+        return {"money": {"currency": "XTS", "minorUnits": units}, "tokens": units, "wallTimeMs": None}
+
+    model = "t3." + hashlib.sha256(canonical(["opencode", witness.selection])).hexdigest()
+    child = None
+    with evidence.attempt("MC-10") as record:
+        grant(record, source, ["organization.get", "branches.list", "checkpoint.create", "branch.fork", "branch.configure",
+                              "scope.resume", "resources.get", "budget.allocate"], ["sobol:model:select:" + model])
+        available = call(record, "capabilities.get", snapshot(source))["data"]
+        require(model in available["allowedModelIds"] and "scope.resume" in available["availableOperations"],
+                "source did not have positive control and model rights")
+        source_cut = call(record, "organization.get", snapshot(source))["readPoint"]
+        at = {"mode": "at", "branchId": source["branchId"], "commitSeq": source_cut["commitSeq"]}
+        cp = call(record, "checkpoint.create", command(record, source, {
+            "fromReadPoint": at, "continuation": "portable", "closureRequired": True, "label": "Receiver fixed branch"}))
+        require(cp["status"] == "succeeded" and cp["resultRef"]["kind"] == "checkpoint", "native checkpoint did not commit")
+        ref = {k: cp["resultRef"][k] for k in ("id", "digest")}
+        fork = call(record, "branch.fork", command(record, source, {
+            "checkpointRef": ref, "name": "Independent receiver branch", "continuation": "portable", "initialState": "paused"}))
+        require(fork["status"] == "succeeded", "fixed source fork did not commit")
+        child = fork["resultRef"]["scope"]
+        require(child["organizationId"] == source["organizationId"] and child["branchId"] != source["branchId"],
+                "fork did not get a separate native branch")
+        branch = next(r for r in owner(record, "branches.list", snapshot(child))["data"]["items"] if r["id"] == child["branchId"])
+        require(branch["executionState"] == "paused" and branch["sourceCheckpoint"] == ref and
+                branch["sourceReadPoint"]["commitSeq"] == at["commitSeq"], "fork does not retain its paused fixed source")
+        require(owner(record, "resources.get", snapshot(child))["data"]["groups"] == [], "fork inherited spendable resources")
+        require(not db_rows(record, db, "SELECT root,permission FROM sobol_control_grants WHERE branch=?", (child["branchId"],)),
+                "fresh fork inherited an authority row")
+        denied(record, client, name("organization.get"), snapshot(child), "FORBIDDEN")
+        denied(record, client, name("scope.resume"), command(record, child, {"reason": "Check source-only control"}), "FORBIDDEN")
+        config = {"targetBranchId": child["branchId"], "modelId": model}
+        denied(record, client, name("branch.configure"), command(record, child, config), "FORBIDDEN")
+        grant(record, child, ["capabilities.get", "branch.configure"])
+        limited = call(record, "capabilities.get", snapshot(child))["data"]
+        require(limited["allowedModelIds"] == [] and "branch.configure" in limited["availableOperations"] and
+                "scope.resume" not in limited["availableOperations"], "child configuration grant inherited model or activation")
+        denied(record, client, name("branch.configure"), command(record, child, config), "MODEL_NOT_ALLOWED")
+        grant(record, child, ["branch.configure"], ["sobol:model:select:" + model])
+        configured = call(record, "branch.configure", command(record, child, config))
+        require(configured["status"] == "succeeded" and configured["resultRef"]["scope"] == child, "explicit child model grant did not work")
+        rejected = command(record, source, {"targetBranchId": source["branchId"], "modelId": model})
+        denied(record, client, name("branch.configure"), rejected, "BRANCH_ALREADY_ACTIVATED")
+        require(owner(record, "resources.get", snapshot(child))["data"]["groups"] == [], "configuration minted funds")
+
+    if child is None:
+        return
+    with evidence.attempt("MC-09") as record:
+        grant(record, source, ["budget.adjust"])
+        grant(record, child, ["resources.get", "budget.allocate", "budget.adjust", "scope.resume", "workOrder.create"])
+        opening = {"op": "control.fund", "requestId": str(uuid4()), "scope": source, "expected": chart(record, source),
+                   "authorizationRef": {"id": "independent-mcp-" + str(uuid4()), "digest": "sha256:" + hashlib.sha256(b"MC-09").hexdigest()},
+                   "amount": amount(1000), "tariff": {"inputTokenMinorUnits": 1, "outputTokenMinorUnits": 1}}
+        fund = captured(record, "native.owner-http.fund", opening, lambda: owner_command(origin, token, client.http, opening))
+        split = {"sourceScope": source, "targetScope": child, "sourceBudgetId": fund["budgetId"],
+                 "sourceBudgetRevision": fund["budgetRevision"], "targetExpected": chart(record, child), "amount": amount(300)}
+        first = command(record, source, split)
+        moved = call(record, "budget.allocate", first)
+        require(moved["status"] == "succeeded" and call(record, "budget.allocate", first) == moved,
+                "allocation retry changed the committed transfer")
+        denied(record, client, name("budget.allocate"), {**first, "requestId": str(uuid4())}, "STALE_REVISION")
+
+        def balances():
+            groups = [call(record, "resources.get", snapshot(s))["data"]["groups"] for s in (source, child)]
+            require(all(len(x) == 1 for x in groups), "allocation created duplicate accounts")
+            require([g[0]["limit"] for g in groups] == [amount(700), amount(300)], "source/target funds were not conserved")
+            return [g[0] for g in groups]
+
+        balances()
+        target_stale = command(record, source, {**split, "sourceBudgetRevision": fund["budgetRevision"] + 1})
+        denied(record, client, name("budget.allocate"), target_stale, "STALE_REVISION")
+        funds_stale = command(record, source, {**split, "targetExpected": chart(record, child)})
+        denied(record, client, name("budget.allocate"), funds_stale, "STALE_REVISION")
+        balances()
+        control = captured(record, "native.t3-registered-project-control", {"model": witness.selection}, standard_turn)
+        require(control.get("nativeProject") and control.get("physicalRequests") == 1,
+                "the installed workspace did not register its native project with a real ordinary turn")
+        draft = command(record, child, {
+            **fixtures["workOrder.create"]["args"], "title": "Observe reserved funds",
+            "description": witness.prompt, "assigneeId": None, "parentWorkOrderId": None})
+        created = call(record, "workOrder.create", draft)
+        require(created["status"] == "succeeded", "real reservation lacks an admitted work order")
+        order = created["resultRef"]["id"]
+        arrived, release = threading.Event(), threading.Event()
+        observed = []
+
+        def hold(_request, ordinal):
+            observed.append(ordinal)
+            arrived.set()
+            if not release.wait(90):
+                raise TimeoutError("receiver did not close the outstanding local model exchange")
+            return witness.response
+
+        def assert_held():
+            groups = balances()
+            require(groups[0]["metrics"]["reserved"]["minorUnits"] == 0 and
+                    groups[1]["metrics"]["reserved"]["minorUnits"] == 300 and
+                    groups[1]["metrics"]["spent"]["minorUnits"] == 0,
+                    "physical reservation was not held on its own account")
+            charges = db_rows(record, db, "SELECT attempt,hold,settlement FROM sobol_control_charges "
+                              "WHERE branch=? ORDER BY attempt", (child["branchId"],))
+            require(len(charges) == 1 and charges[0][2] is None and json.loads(charges[0][1]) == amount(300),
+                    "expected exactly one unsettled, fully reserved native charge")
+            adjust = command(record, source, {
+                "sourceScope": source, "sourceBudgetId": fund["budgetId"], "sourceBudgetRevision": fund["budgetRevision"] + 1,
+                "targetScope": child, "targetBudgetId": moved["resultRef"]["id"], "targetBudgetRevision": 2,
+                "targetExpected": chart(record, child), "newLimit": amount(299)})
+            denied(record, client, name("budget.adjust"), adjust, "INSUFFICIENT_BUDGET")
+            return charges
+
+        witness.routes[order] = hold
+        try:
+            activated = call(record, "scope.resume", command(record, child, {
+                "reason": "Measure a funded loopback model request while its response remains outstanding"}))
+            require(activated["status"] in ("accepted", "running", "succeeded") and arrived.wait(60),
+                    "funded child did not physically contact the loopback witness")
+            require(len(observed) == 1, "unexpected model requests before the process cut")
+            record("loopback.model-request-pending", physicalRequestOrdinal=observed[0], sha256=witness.request_digests[observed[0]-1])
+            held = assert_held()
+            restart()
+            record("native.runtime-restarted-before-model-response", producerResponseReleased=release.is_set())
+            client = Mcp(origin, client.token)
+            captured(record, "mcp.reinitialize-after-restart", {"sameIssuedClient": True}, client.initialize)
+            recovered = assert_held()
+            record("loopback.model-requests-after-recovery", workOrderId=order, ordinals=list(observed),
+                   requestSha256=[witness.request_digests[n - 1] for n in observed], producerResponseReleased=release.is_set())
+            require(recovered == held and len(observed) == 1 and not release.is_set(),
+                    "process recovery released or duplicated an unknown physical obligation")
+        finally:
+            release.set()
+            witness.routes.pop(order, None)

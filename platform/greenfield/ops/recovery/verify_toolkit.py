@@ -36,6 +36,17 @@ def verify(root, anchor):
         if hashlib.sha256(data).hexdigest() != files["tools/" + name][0]:
             raise ValueError("operator toolkit digest mismatch")
 
+    worker = root / "worker"
+    declared_worker = {path.removeprefix("worker/") for path in files if path.startswith("worker/")}
+    if declared_worker or worker.exists() or worker.is_symlink():
+        expected = {"worker.py", "image.lock.json", "worker_capture.py"}
+        if (worker.is_symlink() or not worker.is_dir() or declared_worker != expected
+                or {p.name for p in worker.iterdir()} != expected):
+            raise ValueError("worker operators differ from the frozen generation inventory")
+        for name in sorted(expected):
+            if hashlib.sha256(read(worker / name)).hexdigest() != files["worker/" + name][0]:
+                raise ValueError("worker operator digest mismatch")
+
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)

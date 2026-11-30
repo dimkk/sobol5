@@ -38,8 +38,12 @@ def identify(root, anchor):
     require(T3 in t3_outputs and t3_outputs[T3] == digest(bundle / T3), "unverified T3 loader")
     native = NATIVE_OC in subject["qualifiedOutputs"]
     executable = NATIVE_OC if native else OC
-    tree = (json.loads((evidence / "native-opencode.json").read_bytes())["upstreamTree"] if native
-            else receipt["sources"]["opencode"]["patchedTree"])
+    if native:
+        record = json.loads((evidence / "native-opencode.json").read_bytes())
+        profile = json.loads((evidence / "candidate.lock.json").read_bytes())["sources"]["opencode"]["productProfile"]
+        tree = record["productTree"] if profile["kind"] == "upstream-native-physical-admission" else record["upstreamTree"]
+    else:
+        tree = receipt["sources"]["opencode"]["patchedTree"]
     require((root / "bin/opencode").resolve() == (bundle / executable).resolve(), "wrong OpenCode entry")
     return {"generation":anchor, "componentAnchor":verified["componentAnchor"],
             "candidateLockSha256":digest(evidence / "candidate.lock.json"),

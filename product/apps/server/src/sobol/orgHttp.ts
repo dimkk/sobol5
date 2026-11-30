@@ -1,3 +1,4 @@
+import {provisionBootstrap} from "./officeBootstrapPermit.ts";
 import { stageOfficeInput } from "./officeStageInput.ts";
 import * as Context from "effect/Context";
 import {ProviderRegistry} from "../provider/ProviderRegistry.ts";
@@ -14,6 +15,7 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import { AuthAccessWriteScope } from "@t3tools/contracts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import { importInstallationAssets } from "./officeInstallationAssets.ts";
 import { isRecord } from "./intent.ts";
 import { execute, organizationCommand } from "./orgRuntime.ts";
 import { provisionProgram } from "./officeProvision.ts";
@@ -66,12 +68,16 @@ export const layer = HttpRouter.add(
         ByteSize.bytes(limit),
       ),
       Effect.flatMap((body) =>
-        isRecord(body) && body.op==="control.stageInput"
+        isRecord(body) && body.op==="control.importAssets"
+          ? importInstallationAssets(sql,sessionId,body)
+          : isRecord(body) && body.op==="control.stageInput"
           ? stageOfficeInput(sql,sessionId,body)
           : isRecord(body) && typeof body.op==="string" && ["cutover.target","cutover.status","cutover.retire","cutover.activate","control.effectEvidence"].includes(body.op)
           ? sql.withTransaction(execute(sql,ownerCutover(sessionId,body)))
           : isRecord(body) && body.op==="control.delegationProfile"
           ? sql.withTransaction(execute(sql,provisionDelegation(sessionId,body)))
+          : isRecord(body) && (body.op==="control.approveBootstrap" || body.op==="control.revokeBootstrap")
+          ? sql.withTransaction(execute(sql,provisionBootstrap(sessionId,body)))
           : isRecord(body) && body.op==="control.fund"
           ? sql.withTransaction(execute(sql,openOfficeBudget(sessionId,body)))
           : isRecord(body) && (body.op === "control.grant" || body.op === "control.revoke")

@@ -1,0 +1,241 @@
+"""Material observations of a fresh, installed E2E-01 world."""
+import base64
+from contextlib import closing, ExitStack
+import hashlib
+import json
+from pathlib import Path
+import socket
+import sqlite3
+import subprocess
+import urllib.parse
+import urllib.request
+
+from handoff_host import canonical
+
+
+def sha(value):
+    return hashlib.sha256(canonical(value)).hexdigest()
+
+
+def retain_bytes(args,raw,extension,oid):
+    sha256=hashlib.sha256(raw).hexdigest()
+    allowed={"png","mjs","py","json"}
+    if extension not in allowed: raise ValueError("unknown public repair evidence type")
+    if oid:
+        kind="sha1" if len(oid)==40 else "sha256"
+        check=hashlib.new(kind,b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()
+        if check!=oid: raise AssertionError("public evidence does not match its exact Git blob")
+    folder=args.output.with_name("repair-artifacts")
+    folder.mkdir(exist_ok=True)
+    name=sha256+"."+extension
+    target=folder/name
+    try:
+        with target.open("xb") as dst: dst.write(raw)
+    except FileExistsError:
+        if target.is_symlink() or not target.is_file(): raise ValueError("unsafe public repair evidence path")
+    if target.read_bytes()!=raw: raise AssertionError("independent repair evidence readback differs")
+    return {"path":"repair-artifacts/"+name,"sha256":sha256,"gitOid":oid,"size":len(raw)}
+
+
+def initial(args, installation):
+    receipt = Path(installation["originalReceiptPath"])
+    if receipt.is_absolute() or receipt.name != str(receipt):
+        raise ValueError("unexpected installation receipt path")
+    receipt = args.output.with_name(receipt.name)
+    original=receipt.read_bytes()
+    primary=json.loads(original)
+    expected={k:v for k,v in installation.items() if k not in {"originalReceiptPath","originalReceiptSha256"}}
+    if primary!=expected or primary.get("format")!="sobol.h2.clean-install.v1":
+        raise AssertionError("signed lifecycle input differs from its clean-install bytes")
+    fields = ("installationSha256", "bootSha256", "runtimeSha256", "generationSha256")
+    counts = installation["initialCounts"]
+    if (installation["databaseAbsentBeforeInstall"] is not True or set(counts) !=
+            {"branches","grants","commits","nativeOrders","activations","charges","modelAttempts","providerRequests"}
+            or any(type(v) is not int or v!=0 for v in counts.values())
+            or any(len(bytes.fromhex(installation[k]))!=32 for k in fields)
+            or hashlib.sha256(original).hexdigest()!=installation["originalReceiptSha256"]):
+        raise AssertionError("installed clean-world receipt did not describe an unused native installation")
+    args.verified.append({"phase":"E2E-01.S01", **installation})
+
+
+def authenticate(args, origin, bootstrap, owner, http, mcp, session_id, specs, database):
+    """Obtain a genuine grant on the selected channel while the organization table is empty."""
+    with closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db:
+        row=db.execute("SELECT policy FROM sobol_control_authority WHERE singleton=1").fetchone()
+        if not row or db.execute("SELECT count(*) FROM sobol_control_branches").fetchone()[0]:
+            raise AssertionError("pre-organization authentication requires an empty native graph")
+        policy=row[0]
+    presented="session:"+sha(session_id)
+    if args.scenario_variant=="office":
+        script=Path(__file__).with_name("repair_auth.mjs")
+        run=subprocess.run([args.kit/"generation/bin/node",script,args.playwright_root,args.chromium],
+            input=json.dumps({"origin":origin,"bootstrap":bootstrap}),text=True,capture_output=True,timeout=55)
+        if run.returncode:
+            raise AssertionError("fresh browser did not complete the native owner login and show organization creation")
+        grant=json.loads(run.stdout)
+        if grant["path"]!="/office" or grant["screen"]!="Создать организацию":
+            raise AssertionError("Office owner was not at the pre-organization portal")
+    elif args.scenario_variant=="api":
+        req=urllib.request.Request(origin+"/api/auth/session",headers={"authorization":"Bearer "+owner.value})
+        with http.open(req,timeout=20) as response:
+            result=json.load(response)
+        if result.get("authenticated") is not True:
+            raise AssertionError("administrative API session was not authenticated")
+        grant={k:result.get(k) for k in ("sessionId","scopes","permissions","sessionMethod")}
+    elif args.scenario_variant=="mcp":
+        if not mcp.protocol:
+            mcp.initialize()
+        catalog=mcp.catalog()
+        if not all(row["mcpName"] in catalog for row in specs):
+            raise AssertionError("new MCP client could not enumerate the canonical tool catalog")
+        with closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db:
+            client=db.execute("SELECT subject,scopes FROM auth_sessions WHERE session_id=? AND revoked_at IS NULL AND julianday(expires_at)>julianday('now')",(session_id,)).fetchone()
+        if not client or client[0]!="mcp-client":
+            raise AssertionError("MCP credential is not a live native client")
+        grant={"actorRef":presented,"scopes":json.loads(client[1]),"protocol":mcp.protocol,
+               "catalogSha256":sha(sorted(catalog)),"tools":len(catalog)}
+    else:
+        raise ValueError("unknown fresh owner channel")
+    if args.scenario_variant!="mcp":
+        if "access:write" not in (grant.get("scopes") or []) or not grant.get("sessionId"):
+            raise AssertionError("missing actual writable installation-owner session")
+        grant["actorRef"]="installation-owner"
+        grant["transportSessionSha256"]=sha(grant.pop("sessionId"))
+    return policy,grant
+
+
+def start_and_import(args, origin, owner, http, database, provider_start, files):
+    from office_mcp_scenario import owner_command
+    profiles=provider_start()
+    if len(profiles)!=2 or len({p["port"] for p in profiles})!=2 or len({p["instanceId"] for p in profiles})!=2:
+        raise AssertionError("two independent fixture routes on distinct ports and instances are required")
+    for p in profiles:
+        url=urllib.parse.urlsplit(p["baseUrl"])
+        if (url.scheme!="http" or url.hostname!="127.0.0.1" or url.port!=p["port"] or url.username or url.password
+                or not all(isinstance(p.get(k),str) and p[k] for k in ("providerId","model","instanceId","selection"))):
+            raise ValueError("invalid deterministic provider descriptor")
+        with socket.create_connection((url.hostname,url.port),timeout=4) as peer:
+            if peer.getpeername()[1]!=p["port"]: raise AssertionError("provider listener port differs")
+    args.verified.append({"phase":"E2E-01.S03","profiles":profiles,"fixtureScriptVersion":"1"})
+    command={"op":"control.importAssets","files":[{"path":name,"contentBase64":base64.b64encode(body).decode(),
+        "executable":False} for name,body in files.items()]}
+    def counts():
+        with closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db:
+            return {k:db.execute("SELECT count(*) FROM "+k).fetchone()[0]
+                    for k in ("sobol_org_branches","sobol_org_events","sobol_control_branches","sobol_control_commits")}
+    before=counts()
+    receipt=owner_command(origin,owner,http,command)
+    after=counts()
+    if any(before.values()) or after!=before or receipt["schemaVersion"]!="sobol.installation.assets.v1" or len(receipt["inputs"])!=len(files):
+        raise AssertionError("pre-organization content import changed the native graph or lost an asset")
+    store=database.parents[2]/"artifacts.git"
+    def git(*argv):
+        return subprocess.check_output(["git","--git-dir",store,*argv])
+    tree=receipt["tree"]
+    if git("rev-parse","refs/sobol/assets/"+tree).decode().strip()!=tree or owner_command(origin,owner,http,command)!=receipt:
+        raise AssertionError("installation import did not retain an idempotent content-addressed tree")
+    public_assets={}
+    for item in receipt["inputs"]:
+        body=files[item["path"]]
+        if (git("cat-file","blob",item["oid"])!=body or git("show",tree+":"+item["path"])!=body
+                or item["digest"]!="sha256:"+hashlib.sha256(body).hexdigest() or item["size"]!=len(body)):
+            raise AssertionError("imported asset reference did not read back the actual frozen bytes")
+        public_assets[item["path"]]=retain_bytes(args,body,Path(item["path"]).suffix[1:],item["oid"])
+    receipt={**receipt,"retained":public_assets}
+    args.verified.append({"phase":"E2E-01.S04","assets":receipt,"graphBefore":before,"graphAfter":after})
+    return profiles,receipt
+
+
+def exercise_fresh(args,origin,bootstrap,session_id,mcp,specs,database,standard,witness,*,installation,providers):
+    from execution_scenario import exercise
+    from repair_worker_witness import forbidden_marker
+    initial(args,installation)
+    if not args.rendezvous:
+        raise ValueError("separate external independent reviewers are required")
+    with ExitStack() as stack:
+        fresh={"providers":providers,"arm":lambda:stack.enter_context(forbidden_marker(args.output))}
+        result=exercise(args,origin,bootstrap,session_id,mcp,specs,database,standard,witness,None,fresh=fresh)
+    world=next(v for v in args.verified if v.get("schema")=="sobol.h2.scenario-variant-world.v1" and v.get("scenarioId")=="E2E-01")
+    terminal=next(v for v in args.verified if v.get("phase")=="E2E-01.S20")
+    observation={"organization":terminal,"surfaceReceipts":fresh["surface"].observations,
+        "awards":result["signedRepair"],"physical":[v for v in args.verified if v.get("phase") in (
+            "installed-native-wallet-summary","E2E-01.S11","E2E-01.S16")],
+        "worker":next(v["worker"] for v in args.verified if v.get("phase")=="E2E-01.S16"),
+        "assets":fresh["assets"],"aliases":fresh["aliases"],"providers":fresh["profiles"],
+        "effectiveOwnerGrant":fresh["grant"],"escrow":result["keeperDelegation"]}
+    # Read every accepted model reservation in this fresh installation, including
+    # keepers and both reviewers. Each authority must resolve to a supplied inert route.
+    with closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db:
+        db.row_factory=sqlite3.Row
+        attempts=[dict(v) for v in db.execute("""SELECT p.attempt,p.turn_attempt,p.work_order_id,p.session_id,p.generation,
+            p.model,p.endpoint,p.kind,p.body_digest,w.account,w.hold,w.settlement FROM sobol_control_native_physical p
+            JOIN sobol_control_charges w ON w.attempt=p.attempt ORDER BY p.rowid""")]
+    def origin_tuple(url):
+        addr=urllib.parse.urlsplit(url)
+        return addr.scheme,addr.hostname,addr.port
+    routes={(p["selection"],origin_tuple(p["baseUrl"])) for p in fresh["profiles"]}
+    if not attempts or any((r["model"],origin_tuple(r["endpoint"])) not in routes or not r["settlement"] for r in attempts):
+        raise AssertionError("the installation contains an unsettled or unaccounted model route")
+    observation["physicalRoutes"]=attempts
+    observation["paidProviderCharge"]={"currency":"XTS","minorUnits":0,"basis":"every recorded physical model POST matched an independently registered loopback fixture"}
+    args.verified.append({"phase":"repair-world-comparison-input","sha256":sha(observation),"observation":observation})
+    return {"schema":"sobol.h2.repair-world.v1","scenarioId":"E2E-01","variant":args.scenario_variant,"worldSha256":sha(world),
+        "terminal":{"step":"S20","data":terminal,"sha256":sha(terminal)},
+        "comparison":{"step":"S21","observation":observation,"sha256":sha(observation)}}
+
+
+def terminal_channels(args,origin,secret,scope,cut,selected,surface,mcp,name,database):
+    from rendezvous import owner_rpc
+    def fetch(query):
+        pages=[];cursor=None;seen=set()
+        while True:
+            request={"scope":scope,"readPoint":cut,"args":{"includeInactive":True},"page":{"limit":200}}
+            if cursor:
+                request["page"]["cursor"]=cursor
+            result=query(request)
+            pages.append({"request":request,"response":result})
+            if not result["page"]["hasMore"]: return pages
+            cursor=result["page"]["nextCursor"]
+            if not cursor or cursor in seen: raise AssertionError("fixed native cursor did not advance")
+            seen.add(cursor)
+    api=fetch(lambda p:owner_rpc(args,origin,secret,"Query","organization.get",p))
+    protocol=fetch(lambda p:mcp.call(name("organization.get"),p))
+    run=subprocess.run([args.kit/"generation/bin/node",Path(__file__).with_name("repair_fixed_office.mjs"),args.playwright_root,args.chromium],
+        input=json.dumps({"origin":origin,"bootstrap":secret,"scope":scope,"cut":cut}),
+        text=True,capture_output=True,timeout=60)
+    if run.returncode: raise AssertionError("Office failed to render and exhaust the frozen acceptance cut")
+    office=json.loads(run.stdout)
+    def cohort(pages):
+        first=pages[0]["response"];entities=[]
+        for row in pages:
+            response=row["response"]
+            if response["readPoint"]!=selected["readPoint"] or response["coverage"]!=first["coverage"] or response["data"]["summary"]!=first["data"]["summary"]:
+                raise AssertionError("historical origin, coverage or aggregate changed within pagination")
+            entities.extend(response["data"]["entities"])
+        if len({e["id"] for e in entities})!=len(entities): raise AssertionError("duplicate historical entity")
+        return {**first["data"],"entities":entities,"coverage":first["coverage"]}
+    fixed=cohort(api)
+    if cohort(protocol)!=fixed or cohort(office["pages"])!=fixed or selected["data"]!=api[0]["response"]["data"]:
+        raise AssertionError("one physical channel returned a different frozen projection")
+    with closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db:
+        branch=db.execute("SELECT namespace,base,imported FROM sobol_org_branches WHERE branch=?",(scope["branchId"],)).fetchone()
+        if not branch or branch[1:]!=(None,None):raise AssertionError("fresh source branch has an unexpected origin")
+        revision=selected["readPoint"]["branchRevision"]
+        events=db.execute("""SELECT e.rev,e.kind,e.subject,e.value,v.body FROM sobol_org_events e LEFT JOIN sobol_org_versions v
+            ON e.kind='put' AND v.digest=e.value WHERE e.branch=? AND e.rev<=? ORDER BY e.rev""",(scope["branchId"],revision)).fetchall()
+    by_key={}
+    for ordinal,(rev,kind,subject,digest,body) in enumerate(events,1):
+        if rev!=ordinal: raise AssertionError("native historical revision gap")
+        if kind=="put":
+            entity=json.loads(body)
+            if entity["key"]!=subject or hashlib.sha256(body.encode()).hexdigest()!=digest:
+                raise AssertionError("native entity body differs from committed digest")
+            by_key[subject]=entity
+    b64=lambda b:base64.urlsafe_b64encode(b).decode().rstrip("=")
+    def native_id(k):
+        return "s5."+b64(bytes.fromhex(branch[0]))+"."+b64(k.encode()) if k is not None else None
+    native={native_id(k):[v["origin"],v["kind"],native_id(v["parent"])] for k,v in by_key.items()}
+    if len(events)!=revision or {e["id"]:[e["originId"],e["kind"],e["parentId"]] for e in fixed["entities"]}!=native:
+        raise AssertionError("three physical views differ from the original SQLite entity, origin or parent")
+    record=next(x for x in reversed(args.verified) if x.get("phase")=="E2E-01.S20")
+    record.update({"organization":fixed,"apiPages":api,"mcpPages":protocol,"office":office,"nativeEntities":native})
