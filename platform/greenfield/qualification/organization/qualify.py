@@ -2,6 +2,7 @@
 """Independent black-box checks against the native organization's JSON command entry point."""
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import platform
@@ -19,6 +20,7 @@ CRITERIA = HERE / "criteria.json"
 SOURCE = "original"
 CHILD = "strategy-b"
 SUB = "custody-fork"
+MAX_ORDER_KEY = "edge-" + "x" * 35
 WORKSPACE_ENTRY = b"console.log(JSON.stringify({computed: 6 * 7}));\n"
 
 
@@ -142,6 +144,7 @@ def seed(company, refs):
     rows = [entity("org", "organization"), entity("adviser", "matryoshka", "org", model="inert"),
             entity("north", "matryoshka", "adviser"), entity("south", "matryoshka", "adviser"),
             entity("south-worker", "matryoshka", "south"), entity("south-order", "order", "south-worker"),
+            entity(MAX_ORDER_KEY, "order", "south-worker"),
             entity("north-worker", "matryoshka", "north"), entity("north-order", "order", "north-worker",
                 links=[{"rel": "depends", "to": "south-order"}]),
             entity("criteria", "criteria", "north-order", text="Keep the measured criterion", refs=ref("criteria")),
@@ -183,7 +186,14 @@ def test_graph(c, refs, receipts):
             require(b["parentId"] == child[a["parent"]]["id"], "parent not remapped")
         for link in b["links"]:
             require(link["id"] == child[link["to"]]["id"], "internal dependency not remapped")
-    receipts["01"] = {"origins": len(child), "distinctIds": len({x["id"] for x in old.values()} |
+    spec = importlib.util.spec_from_file_location("sobol_worker", HERE.parents[1] / "worker/worker.py")
+    worker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(worker)
+    longest = child[MAX_ORDER_KEY]["id"]
+    _, labels = worker.binding(longest, "1")
+    require(labels[worker.ORDER_LABEL] == longest and c.admission(longest)["allowed"],
+            "maximal valid lineage key cannot enter a worker")
+    receipts["01"] = {"maximumOrderKeyBytes":len(MAX_ORDER_KEY), "workerInstanceIdBytes":len(longest), "origins": len(child), "distinctIds": len({x["id"] for x in old.values()} |
                                                                  {x["id"] for x in child.values()})}
 
     scoped = c.checkpoint(SOURCE, "north")
@@ -468,7 +478,7 @@ def runner_fingerprint():
 
 
 def code_hashes(t3):
-    sources = [HERE / "qualify.py", PORTABLE] + [t3 / "apps/server/src/sobol" / f for f in
+    sources = [HERE / "qualify.py", PORTABLE, HERE.parents[1] / "worker/worker.py"] + [t3 / "apps/server/src/sobol" / f for f in
                                                 ("orgTime.ts", "orgSchema.ts", "orgCli.ts")]
     return {p.name: digest(p.read_bytes()) for p in sources}
 

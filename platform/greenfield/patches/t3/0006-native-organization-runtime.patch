@@ -1,0 +1,889 @@
+diff --git a/apps/server/src/orchestration-v2/EventSink.ts b/apps/server/src/orchestration-v2/EventSink.ts
+index a9a9a6c63824763a110afbe67cc767a9c2d0745c..e601b16af511d21edf1ae359256b1a59d1ab603c 100644
+--- a/apps/server/src/orchestration-v2/EventSink.ts
++++ b/apps/server/src/orchestration-v2/EventSink.ts
+@@ -27,6 +27,7 @@ import * as Schema from "effect/Schema";
+ import * as Stream from "effect/Stream";
+ import * as SqlClient from "effect/sql/SqlClient";
+ import * as SqlError from "effect/sql/SqlError";
++import { portablePrompt } from "../sobol/orgRuntime.ts";
+ import { bindProfile } from "../sobol/admission.ts";
+ import type { SobolIntent, SobolTurn } from "../sobol/intent.ts";
+ 
+@@ -154,6 +155,7 @@ export interface EventSinkV2Shape {
+   }) => Effect.Effect<
+     {
+       readonly committed: boolean;
++      readonly sobolContext?: string;
+       readonly storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>;
+     },
+     EventSinkV2Error
+@@ -609,13 +611,15 @@ const layerBase: Layer.Layer<
+               events: normalized,
+             });
+             const outcomes = yield* applyStoredEvents(storedEvents);
++            let sobolContext = "";
+             if (input.sobolBinding !== undefined) {
+               const sequence = storedEvents.at(-1)?.sequence;
+               if (sequence === undefined) return yield* Effect.fail("missing_sobol_event_sequence");
+               yield* bindProfile(sql, input.sobolBinding.intent, input.sobolBinding.turn, sequence);
++              sobolContext = yield* portablePrompt(sql, input.sobolBinding.intent);
+             }
+             yield* effectOutbox.enqueue(input.effects ?? []);
+-            return { committed: true as const, storedEvents, outcomes };
++            return { committed: true as const, storedEvents, outcomes, ...(sobolContext ? { sobolContext } : {}) };
+           }),
+           (result) =>
+             Effect.gen(function* () {
+diff --git a/apps/server/src/orchestration-v2/ProviderTurnStartService.ts b/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
+index 708dec5cd2bbcef8727c736dbcbd8198c9308332..9d2b719d9a561b797aad6c41abbc5d4f42c422f8 100644
+--- a/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
++++ b/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
+@@ -2413,6 +2413,7 @@ export const layer: Layer.Layer<
+         sobolBinding: {
+           intent: sobolIntent,
+           turn: {
++            model: run.modelSelection.model,
+             threadId: projection.thread.id,
+             runId: run.id,
+             attemptId: attempt.id,
+@@ -2505,7 +2506,7 @@ export const layer: Layer.Layer<
+             ),
+             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
+           ];
+-          const context = [delivery.context, sideChatContext, restartNote]
++          const context = [delivery.context, sideChatContext, restartNote, runningWrite.sobolContext ?? ""]
+             .filter((part) => part !== "")
+             .join("\n\n");
+           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
+diff --git a/apps/server/src/server.ts b/apps/server/src/server.ts
+index ad83ea8e2d01948650f1cb35ca5e9b5ad0e01054..30028bf38c276387849658a4fed075eefad1cb83 100644
+--- a/apps/server/src/server.ts
++++ b/apps/server/src/server.ts
+@@ -251,6 +251,7 @@ import { makePersistedServerRuntimeState } from "./serverRuntimeState.ts";
+ import { closeNonPrivateNetworkConnections, loopbackUrlHostForAddress } from "./startupAccess.ts";
+ import * as OrchestrationHttp from "./orchestration-v2/http.ts";
+ import * as SobolHttp from "./sobol/http.ts";
++import * as SobolOrgHttp from "./sobol/orgHttp.ts";
+ import * as ProjectHttp from "./project/http.ts";
+ import * as NetService from "@t3tools/shared/Net";
+ import * as RelayClient from "@t3tools/shared/relayClient";
+@@ -930,6 +931,7 @@ const layerMakeRoutes = Layer.mergeAll(
+     GuestHttp.layer,
+     LinkThreadHttp.layer,
+     SobolHttp.layer,
++    SobolOrgHttp.layer,
+     DeviceHubProxy.layer,
+     ServerBrowserStream.routeLayer,
+     PreviewTunnel.routeLayer,
+diff --git a/apps/server/src/sobol/admission.ts b/apps/server/src/sobol/admission.ts
+index be90822a88079709b0825b3536b933ac092dbc50..4cdc02c7d4c1b189791e43c437b3555bba46b1b5 100644
+--- a/apps/server/src/sobol/admission.ts
++++ b/apps/server/src/sobol/admission.ts
+@@ -8,6 +8,7 @@ import {
+   type SobolIntent,
+   type SobolTurn,
+ } from "./intent.ts";
++import { activeModel, retainNativeFacts } from "./orgRuntime.ts";
+ import { handlePlan, shellPlanReady } from "./plan.ts";
+ import { handleModelAdmission } from "./modelAdmission.ts";
+ 
+@@ -20,6 +21,7 @@ export const bindTurn = (
+ ) =>
+   Effect.gen(function* () {
+     yield* Effect.try(() => checkTurn(intent, turn));
++    yield* activeModel(sql, intent.workOrderId, turn.model, intent);
+     const commandId = `sobol.bind:${intent.commandId}`;
+     const commandDigest = digest(JSON.stringify(intent));
+     const [existing] = yield* sql<{
+@@ -51,6 +53,7 @@ export const bindTurn = (
+       VALUES (${intent.workOrderId},${intent.generation},${commandId},${commandDigest},${turn.threadId},${turn.runId},
+        ${turn.attemptId},${intent.providerInstanceId},${turn.providerThreadId},${turn.sessionID},${intent.workerId},
+        ${intent.credentialDigest},${intent.criteriaDigest},${intent.artifactDigest},${intent.fixtureUrl},${intent.maxModelAttempts},${JSON.stringify(intent.allowedCommands)},${intent.browserUrl ?? null})`;
++    yield* retainNativeFacts(sql, intent.workOrderId);
+   });
+ 
+ export const admit = (
+@@ -80,14 +83,27 @@ export const admit = (
+           body,
+         );
+       }
++      if (body.kind === "model.settle") {
++        // A paused or just-finished run still owes accounting for an existing reservation.
++        const [p] = yield* sql<{
++          credential: string; workerId: string; fixtureUrl: string; maxModelAttempts: number;
++        }>`SELECT credential_digest AS credential,worker_id AS workerId,fixture_url AS fixtureUrl,max_model_attempts AS maxModelAttempts
++           FROM sobol_bindings WHERE work_order_id=${body.workOrderId} AND generation=${body.generation} AND native_session_id=${body.sessionID}`;
++        if (!p || !credentialMatches(authorization, p.credential)) return yield* Effect.fail("admission_denied");
++        const settled = yield* handleModelAdmission(sql, { ...p, workOrderId: body.workOrderId, generation: body.generation }, body);
++        if (settled.allowed) yield* retainNativeFacts(sql, body.workOrderId);
++        return settled;
++      }
+       const [row] = yield* sql<{
+         workerId: string;
+         credentialDigest: string;
+         fixtureUrl: string;
+         maxModelAttempts: number;
+         commands: string;
++        nativeSelection: string | null;
+         browserUrl: string | null;
+       }>`SELECT b.worker_id AS workerId, b.credential_digest AS credentialDigest, b.fixture_url AS fixtureUrl,
++       json_extract(r.payload_json,'$.modelSelection.model') AS nativeSelection,
+        b.max_model_attempts AS maxModelAttempts, b.allowed_commands AS commands,b.browser_url AS browserUrl
+        FROM sobol_bindings b
+        JOIN orchestration_v2_projection_threads t ON t.thread_id=b.thread_id
+@@ -104,27 +120,35 @@ export const admit = (
+        WHERE b.work_order_id=${body.workOrderId} AND b.generation=${body.generation} AND b.native_session_id=${body.sessionID}`;
+       if (!row || !credentialMatches(authorization, row.credentialDigest))
+         return yield* Effect.fail("admission_denied");
++      const expectedModel = yield* activeModel(sql, body.workOrderId, row.nativeSelection, {workerId:row.workerId,generation:body.generation});
+       const binding = {
+         workOrderId: body.workOrderId,
+         generation: body.generation,
+         workerId: row.workerId,
+       };
+-      if (body.kind === "model.reserve" || body.kind === "model.settle")
+-        return yield* handleModelAdmission(
++      if (body.kind === "model.reserve") {
++        const reserved = yield* handleModelAdmission(
+           sql,
+           {
+             ...binding,
++            expectedModel,
+             fixtureUrl: row.fixtureUrl,
+             maxModelAttempts: row.maxModelAttempts,
+           },
+           body,
+         );
+-      if (body.kind === "plan.capture" || body.kind === "plan.record")
+-        return yield* handlePlan(
++        if (reserved.allowed) yield* retainNativeFacts(sql, binding.workOrderId);
++        return reserved;
++      }
++      if (body.kind === "plan.capture" || body.kind === "plan.record") {
++        const plan = yield* handlePlan(
+           sql,
+           { workOrderId: binding.workOrderId, generation: binding.generation },
+           body,
+         );
++        if (body.kind === "plan.record" && plan.allowed) yield* retainNativeFacts(sql, binding.workOrderId);
++        return plan;
++      }
+       if (
+         body.tool === "shell" &&
+         !(yield* shellPlanReady(sql, binding.workOrderId, binding.generation, body.contextKey))
+@@ -137,6 +161,7 @@ export const admit = (
+       // A committed reservation whose reply was lost cannot authorize a second start.
+       yield* sql`INSERT INTO sobol_tool_reservations (work_order_id,generation,invocation_id,action_digest)
+       VALUES (${binding.workOrderId},${binding.generation},${invocationId},${actionDigest})`;
++      yield* retainNativeFacts(sql, binding.workOrderId);
+       return { allowed: true as const, ...binding, invocationId };
+     }),
+   );
+diff --git a/apps/server/src/sobol/fixturePolicyV1.ts b/apps/server/src/sobol/fixturePolicyV1.ts
+index 1b01b7163de937b764876157c929d5c07e23032f..b74ae72d079934b5a243132b04e3867aef0729b9 100644
+--- a/apps/server/src/sobol/fixturePolicyV1.ts
++++ b/apps/server/src/sobol/fixturePolicyV1.ts
+@@ -11,3 +11,5 @@ export const validFixtureUrl = (url: unknown, approved: string): url is string =
+   url === approved &&
+   /^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}\/v1\/chat\/completions$/.test(url);
+ export const fixtureModel = "inert";
++export const supportedFixtureModel = (value: unknown): value is "inert" | "inert-alt" =>
++  value === fixtureModel || value === "inert-alt";
+diff --git a/apps/server/src/sobol/intent.ts b/apps/server/src/sobol/intent.ts
+index e48cdec655c04bbb27aea8a6402aa8875d077969..dade8f04bb353019bd17a03355f6347a9a386930 100644
+--- a/apps/server/src/sobol/intent.ts
++++ b/apps/server/src/sobol/intent.ts
+@@ -18,7 +18,7 @@ function integer(x: unknown, max = Number.MAX_SAFE_INTEGER) {
+   return x;
+ }
+ 
+-export function readIntent(path = process.env.SOBOL_A1_INTENT) {
++export function readPrivateRecord(path: string | undefined): unknown {
+   if (!path || !path.startsWith("/") || !process.getuid) throw new Error("missing_sobol_intent");
+   const fd = openSync(path, constants.O_NOFOLLOW | constants.O_RDONLY | constants.O_NONBLOCK);
+   try {
+@@ -30,12 +30,16 @@ export function readIntent(path = process.env.SOBOL_A1_INTENT) {
+       stat.size > 32768
+     )
+       throw new Error("invalid_sobol_intent_file");
+-    return parseIntent(JSON.parse(readFileSync(fd, "utf8")));
++    return JSON.parse(readFileSync(fd, "utf8"));
+   } finally {
+     closeSync(fd);
+   }
+ }
+ 
++export function readIntent(path = process.env.SOBOL_A1_INTENT) {
++  return parseIntent(readPrivateRecord(path));
++}
++
+ export function parseIntent(raw: unknown) {
+   if (!isRecord(raw)) throw new Error("invalid_sobol_intent");
+   const { allowedCommands } = raw;
+@@ -83,6 +87,7 @@ export function parseIntent(raw: unknown) {
+ 
+ export type SobolIntent = ReturnType<typeof parseIntent>;
+ export interface SobolTurn {
++  model?: string;
+   threadId: string;
+   runId: string;
+   attemptId: string;
+diff --git a/apps/server/src/sobol/modelAdmission.ts b/apps/server/src/sobol/modelAdmission.ts
+index c8769660db61aab27e971e8a0dbb653d8d61aafb..ddd3488b72ec65fc0114d03ae396deed5cf7cc04 100644
+--- a/apps/server/src/sobol/modelAdmission.ts
++++ b/apps/server/src/sobol/modelAdmission.ts
+@@ -8,6 +8,7 @@ import {
+   validUsage,
+   validFixtureUrl,
+   fixtureModel,
++  supportedFixtureModel,
+ } from "./fixturePolicyV1.ts";
+ const denied = { allowed: false } as const;
+ type Binding = {
+@@ -16,6 +17,7 @@ type Binding = {
+   workerId: string;
+   fixtureUrl: string;
+   maxModelAttempts: number;
++  expectedModel?: string;
+ };
+ 
+ // The native route authenticates the caller and checks its active binding before entering this
+@@ -45,7 +47,8 @@ export const handleModelAdmission = (
+       !validDigest(bodyDigest) ||
+       !validRequestKind(requestKind) ||
+       !validFixtureUrl(url, binding.fixtureUrl) ||
+-      model !== fixtureModel ||
++      !supportedFixtureModel(model) ||
++      (body.kind === "model.reserve" && model !== (binding.expectedModel ?? fixtureModel)) ||
+       !Number.isSafeInteger(binding.maxModelAttempts) ||
+       binding.maxModelAttempts < 1 ||
+       binding.maxModelAttempts > 1000
+diff --git a/apps/server/src/sobol/orgHttp.ts b/apps/server/src/sobol/orgHttp.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..afc46eb74e59b3466acdab3327d36c4af0b3e1d1
+--- /dev/null
++++ b/apps/server/src/sobol/orgHttp.ts
+@@ -0,0 +1,67 @@
++import * as ByteSize from "effect/ByteSize";
++import * as Effect from "effect/Effect";
++import * as SqlClient from "effect/sql/SqlClient";
++import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
++import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
++import { AuthAccessWriteScope } from "@t3tools/contracts";
++import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
++import { isRecord } from "./intent.ts";
++import { organizationCommand } from "./orgRuntime.ts";
++import { checkRestoreObjects } from "./orgRestoreObjects.ts";
++
++const reply = (status: number, body: unknown) =>
++  HttpServerResponse.jsonUnsafe(body, {
++    status,
++    headers: { "cache-control": "no-store" },
++  });
++const forbidden = () => reply(403, { error: "owner_authorization_required" });
++const limit = 16 * 1024 * 1024;
++
++export const layer = HttpRouter.add(
++  "POST",
++  "/api/sobol/v1/organization",
++  Effect.gen(function* () {
++    const request = yield* HttpServerRequest.HttpServerRequest;
++    const socket = isRecord(request.source) ? request.source.socket : undefined;
++    const peer = isRecord(socket) ? socket.remoteAddress : null;
++    if (
++      (peer !== "127.0.0.1" && peer !== "::1" && peer !== "::ffff:127.0.0.1") ||
++      ["origin", "forwarded", "x-forwarded-for", "x-forwarded-host"].some(
++        (k) => request.headers[k] !== undefined,
++      ) ||
++      !request.headers.authorization?.startsWith("Bearer ")
++    )
++      return forbidden();
++    const auth = yield* EnvironmentAuth.EnvironmentAuth;
++    const session = yield* auth
++      .authenticateHttpRequest(request)
++      .pipe(Effect.option);
++    if (
++      session._tag !== "Some" ||
++      !session.value.scopes.includes(AuthAccessWriteScope) ||
++      ![
++        "desktop-bootstrap",
++        EnvironmentAuth.INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT,
++      ].includes(session.value.subject)
++    )
++      return forbidden();
++    if (Number(request.headers["content-length"] ?? 0) > limit)
++      return reply(413, { error: "command_too_large" });
++    const sql = yield* SqlClient.SqlClient;
++    return yield* request.json.pipe(
++      Effect.provideService(
++        HttpIncomingMessage.MaxBodySize,
++        ByteSize.bytes(limit),
++      ),
++      Effect.flatMap((body) =>
++        Effect.tryPromise(() => checkRestoreObjects(body)).pipe(
++          Effect.andThen(organizationCommand(sql, body)),
++        ),
++      ),
++      Effect.map((value) => reply(200, value)),
++      Effect.catch(() =>
++        Effect.succeed(reply(409, { error: "organization_command_rejected" })),
++      ),
++    );
++  }),
++);
+diff --git a/apps/server/src/sobol/orgRestoreObjects.test.ts b/apps/server/src/sobol/orgRestoreObjects.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..f372f099b83b3649fb1a066a83931d87672a9c64
+--- /dev/null
++++ b/apps/server/src/sobol/orgRestoreObjects.test.ts
+@@ -0,0 +1,42 @@
++import assert from "node:assert/strict";
++import { execFileSync } from "node:child_process";
++import { mkdtempSync, rmSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { test } from "node:test";
++import { checkRestoreObjects } from "./orgRestoreObjects.ts";
++
++test("a live restore needs the exact Git tree and its portable snapshot anchor", async () => {
++  const dir = mkdtempSync(join(tmpdir(), "sobol-git-root-"));
++  try {
++    const git = (args: string[], input = "") =>
++      execFileSync("git", args, { cwd: dir, input, encoding: "utf8" }).trim();
++    git(["init", "--bare", "-q"]);
++    const oid = git(["mktree"]);
++    const blob = git(["hash-object", "-w", "--stdin"], "data");
++    const entity = { refs: [{ kind: "workspace-tree", oid }] };
++    const digest = "e".repeat(64);
++    const restore = { op: "restore", snapshot: { digest, entities: [entity] } };
++    await checkRestoreObjects({ op: "put", entity }, dir);
++    await assert.rejects(
++      checkRestoreObjects(
++        { op: "repin", ref: { kind: "workspace-tree", oid: blob } },
++        dir,
++      ),
++    );
++    await assert.rejects(checkRestoreObjects(restore, dir));
++    git(["update-ref", "refs/sobol/checkpoints/" + digest + "/" + oid, oid]);
++    await checkRestoreObjects(restore, dir);
++    await assert.rejects(
++      checkRestoreObjects(
++        {
++          ...restore,
++          snapshot: { ...restore.snapshot, digest: "f".repeat(64) },
++        },
++        dir,
++      ),
++    );
++  } finally {
++    rmSync(dir, { recursive: true, force: true });
++  }
++});
+diff --git a/apps/server/src/sobol/orgRestoreObjects.ts b/apps/server/src/sobol/orgRestoreObjects.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..3a26bd0a4f24e950346fb0324cc3f40baa1403f3
+--- /dev/null
++++ b/apps/server/src/sobol/orgRestoreObjects.ts
+@@ -0,0 +1,116 @@
++import { execFile } from "node:child_process";
++import { isAbsolute } from "node:path";
++import { promisify } from "node:util";
++import { isRecord } from "./intent.ts";
++
++const git = promisify(execFile);
++function offlineGitEnv() {
++  return {
++    PATH: process.env.PATH,
++    GIT_CONFIG_GLOBAL: "/dev/null",
++    GIT_CONFIG_NOSYSTEM: "1",
++    GIT_ALLOW_PROTOCOL: "",
++    GIT_NO_LAZY_FETCH: "1",
++    GIT_NO_REPLACE_OBJECTS: "1",
++    LC_ALL: "C",
++  };
++}
++
++// Portable restore and new records must resolve the exact content in the control plane's
++// configured offline Git store. No path or remote supplied by a snapshot is consulted.
++export async function checkRestoreObjects(
++  cmd: unknown,
++  gitDir = process.env.SOBOL_ORG_GIT_DIR,
++) {
++  if (
++    !isRecord(cmd) ||
++    (cmd.op !== "restore" &&
++      cmd.op !== "put" &&
++      cmd.op !== "reconcile" &&
++      cmd.op !== "repin")
++  )
++    return;
++  const entities =
++    cmd.op === "restore" && isRecord(cmd.snapshot)
++      ? cmd.snapshot.entities
++      : [
++          cmd.op === "reconcile"
++            ? { refs: cmd.refs }
++            : cmd.op === "repin"
++              ? { refs: [cmd.ref] }
++              : cmd.entity,
++        ];
++  if (!Array.isArray(entities)) throw new Error("invalid organization records");
++  const roots = new Set<string>();
++  for (const e of entities) {
++    if (!isRecord(e) || !Array.isArray(e.refs ?? []))
++      throw new Error("invalid organization records");
++    for (const ref of (e.refs ?? []) as unknown[]) {
++      if (
++        !isRecord(ref) ||
++        typeof ref.oid !== "string" ||
++        !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(ref.oid)
++      )
++        throw new Error("invalid Git object");
++      if (ref.kind === "workspace-tree") {
++        if (!gitDir || !isAbsolute(gitDir))
++          throw new Error("missing owner Git store");
++        const type = await git(
++          "git",
++          ["--git-dir", gitDir, "cat-file", "-t", ref.oid],
++          { env: offlineGitEnv(), timeout: 30_000 },
++        );
++        if (type.stdout.trim() !== "tree")
++          throw new Error("workspace must be a real Git tree");
++      }
++      roots.add(ref.oid);
++    }
++  }
++  if (roots.size === 0) return;
++  if (!gitDir || !isAbsolute(gitDir))
++    throw new Error("missing owner Git store");
++  const env = offlineGitEnv();
++  if (cmd.op === "restore") {
++    const snapshot = cmd.snapshot;
++    if (
++      !isRecord(snapshot) ||
++      typeof snapshot.digest !== "string" ||
++      !/^[a-f0-9]{64}$/.test(snapshot.digest)
++    )
++      throw new Error("invalid checkpoint digest");
++    const prefix = "refs/sobol/checkpoints/" + snapshot.digest + "/";
++    const pins = await git(
++      "git",
++      [
++        "--git-dir",
++        gitDir,
++        "for-each-ref",
++        "--format=%(refname) %(objectname)",
++        prefix,
++      ],
++      { env, timeout: 30_000, maxBuffer: 4 * 1024 * 1024 },
++    );
++    const protectedObjects = new Set(pins.stdout.trimEnd().split("\n"));
++    for (const oid of roots)
++      if (!protectedObjects.has(prefix + oid + " " + oid))
++        throw new Error("missing portable checkpoint pin");
++  }
++  // Bound argv size. Any missing reachable tree/blob or corrupt object rejects the whole command.
++  const ids = [...roots];
++  for (let start = 0; start < ids.length; start += 128) {
++    await git(
++      "git",
++      [
++        "--git-dir",
++        gitDir,
++        "fsck",
++        "--strict",
++        "--no-reflogs",
++        "--no-dangling",
++        "--no-progress",
++        ...ids.slice(start, start + 128),
++      ],
++      { env, timeout: 120_000, maxBuffer: 1024 * 1024 },
++    );
++  }
++}
+diff --git a/apps/server/src/sobol/orgRuntime.test.ts b/apps/server/src/sobol/orgRuntime.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..4c61dc4381d05ab56c7ba22d339e307c4f525aac
+--- /dev/null
++++ b/apps/server/src/sobol/orgRuntime.test.ts
+@@ -0,0 +1,193 @@
++import assert from "node:assert/strict";
++import { randomUUID } from "node:crypto";
++import { test } from "node:test";
++import * as Effect from "effect/Effect";
++import * as NodeSqlite from "@t3tools/shared/nodeSqliteClient";
++import { bindTurn, admit } from "./admission.ts";
++import { intent, token, turn, body, setup } from "./admissionTestFixture.ts";
++import { digest } from "./intent.ts";
++import { instanceId } from "./orgTime.ts";
++import { activeModel, organizationCommand } from "./orgRuntime.ts";
++import { orgSchema } from "./orgSchema.ts";
++
++test("native binding, tool permits and physical attempts obey branch fencing and a fresh model grant", () =>
++  Effect.runPromise(
++    Effect.gen(function* () {
++      const sql = yield* setup;
++      for (const statement of orgSchema) yield* sql.unsafe(statement);
++      const command = (c: unknown) => organizationCommand(sql, c);
++      const entity = {
++        key: "work",
++        kind: "order",
++        parent: null,
++        model: "inert",
++        links: [],
++        refs: [],
++      };
++      const base = yield* command({ op: "init", branch: "base" });
++      yield* command({
++        op: "put",
++        branch: "base",
++        request: "submit",
++        expected: 0,
++        entity,
++      });
++      const point = yield* command({
++        op: "checkpoint",
++        branch: "base",
++        request: "empty-cut",
++      });
++      const other = yield* command({
++        op: "fork",
++        branch: "other",
++        request: "fork",
++        checkpoint: point.checkpoint,
++      });
++      yield* command({
++        op: "put",
++        branch: "other",
++        expected: 0,
++        request: "model",
++        entity: { ...entity, model: "inert-alt" },
++      });
++      const original = instanceId(String(base.namespace), "work"),
++        child = instanceId(String(other.namespace), "work");
++      const authorized = "Bearer " + token;
++      const sourceIntent = { ...intent, workOrderId: original };
++      const sourceTurn = { ...turn, model: "sobol-fixture/inert" };
++      const src = (data: Record<string, unknown>) =>
++        admit(sql, authorized, { ...body, workOrderId: original, ...data });
++      yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json=json_set(payload_json,'$.modelSelection.model','sobol-fixture/inert')`;
++      yield* sql.withTransaction(bindTurn(sql, sourceIntent, sourceTurn, 1));
++      const input = {
++        tool: undefined,
++        input: undefined,
++        kind: "model.reserve",
++        attemptID: randomUUID(),
++        logicalID: randomUUID(),
++        bodyDigest: "e".repeat(64),
++        requestKind: "primary",
++        url: intent.fixtureUrl,
++        model: "inert",
++      };
++      assert.ok((yield* src(input)).allowed);
++      yield* command({
++        op: "pause",
++        branch: "base",
++        request: "pause",
++        root: "work",
++      });
++      assert.ok(yield* Effect.isFailure(src({ invocationId: "blocked" })));
++      assert.ok(
++        yield* Effect.isFailure(src({ ...input, attemptID: randomUUID() })),
++      );
++      assert.ok(
++        (yield* src({
++          ...input,
++          kind: "model.settle",
++          inputTokens: 1,
++          outputTokens: 1,
++        })).allowed,
++      );
++      assert.equal(
++        (yield* sql`SELECT * FROM sobol_tool_reservations`).length,
++        0,
++      );
++      assert.equal((yield* sql`SELECT * FROM sobol_model_attempts`).length, 1);
++      const childIntent = {
++        ...intent,
++        workOrderId: child,
++        commandId: "child-bind",
++        threadId: "child-thread",
++        credentialDigest: digest("b".repeat(64)),
++        workerId: "f".repeat(64),
++        maxModelAttempts: 1,
++      };
++      const childTurn = {
++        ...turn,
++        threadId: "child-thread",
++        runId: "child-run",
++        attemptId: "child-attempt",
++        providerThreadId: "child-pt",
++        sessionID: "child-session",
++        model: "sobol-fixture/inert-alt",
++      };
++      const childCall = (
++        data: Record<string, unknown>,
++        principal = "Bearer " + "b".repeat(64),
++      ) =>
++        admit(sql, principal, {
++          ...body,
++          workOrderId: child,
++          sessionID: childTurn.sessionID,
++          ...data,
++        });
++      assert.ok(yield* Effect.isFailure(childCall(input)));
++      assert.ok(
++        yield* Effect.isFailure(
++          sql.withTransaction(
++            bindTurn(
++              sql,
++              childIntent,
++              { ...childTurn, model: "sobol-fixture/inert" },
++              2,
++            ),
++          ),
++        ),
++      );
++      yield* sql`INSERT INTO orchestration_v2_projection_threads VALUES ('child-thread','child-pt',NULL,NULL)`;
++      yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES ('child-run','child-thread','running','{"activeAttemptId":"child-attempt","modelSelection":{"model":"sobol-fixture/inert-alt"}}')`;
++      yield* sql`INSERT INTO orchestration_v2_projection_run_attempts VALUES ('child-attempt','child-run','child-pt','child-thread','running')`;
++      yield* sql`INSERT INTO orchestration_v2_projection_provider_threads VALUES ('child-pt','child-thread','active',NULL,'{"providerInstanceId":"opencode","nativeThreadRef":{"nativeId":"child-session","strength":"strong"}}')`;
++      yield* sql.withTransaction(bindTurn(sql, childIntent, childTurn, 2));
++      assert.ok(yield* Effect.isFailure(childCall(input, authorized)));
++      assert.equal(
++        (yield* childCall({ ...input, attemptID: randomUUID() })).allowed,
++        false,
++      );
++      const alt = { ...input, model: "inert-alt", attemptID: randomUUID() };
++      assert.ok((yield* childCall(alt)).allowed);
++      assert.equal(
++        (yield* childCall({ ...alt, attemptID: randomUUID() })).allowed,
++        false,
++      );
++      assert.ok(
++        (yield* childCall({
++          ...alt,
++          kind: "model.settle",
++          inputTokens: 2,
++          outputTokens: 1,
++        })).allowed,
++      );
++      yield* command({
++        op: "resume",
++        branch: "base",
++        request: "resume",
++        root: "work",
++      });
++      assert.ok((yield* src({ invocationId: "resumed" })).allowed);
++      assert.ok(
++        yield* Effect.isFailure(
++          activeModel(
++            sql,
++            instanceId(String(base.namespace), "missing"),
++            "sobol-fixture/inert",
++          ),
++        ),
++      );
++      assert.ok(
++        yield* Effect.isFailure(
++          activeModel(sql, "s5.malformed", "sobol-fixture/inert"),
++        ),
++      );
++      const counts =
++        yield* sql`SELECT model,COUNT(*) AS total FROM sobol_model_attempts GROUP BY model ORDER BY model`;
++      assert.deepEqual(
++        counts.map((x) => [x.model, x.total]),
++        [
++          ["inert", 1],
++          ["inert-alt", 1],
++        ],
++      );
++    }).pipe(Effect.provide(NodeSqlite.layer({ filename: ":memory:" }))),
++  ));
+diff --git a/apps/server/src/sobol/orgRuntime.ts b/apps/server/src/sobol/orgRuntime.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..1feb975f574d7d09217b4bfd83584c0ee86fb126
+--- /dev/null
++++ b/apps/server/src/sobol/orgRuntime.ts
+@@ -0,0 +1,158 @@
++import * as Effect from "effect/Effect";
++import type * as SqlClient from "effect/sql/SqlClient";
++import {
++  captureOrgNativeProgram,
++  orgAdmissionProgram,
++  orgProgram,
++  type OrgQuery,
++  type OrgRow,
++} from "./orgTime.ts";
++import { isRecord, readPrivateRecord, type SobolIntent } from "./intent.ts";
++import { fixtureModel, supportedFixtureModel } from "./fixturePolicyV1.ts";
++
++// All reads and writes use the connection already owned by the native T3 transaction.
++function execute<A>(
++  sql: SqlClient.SqlClient,
++  program: Generator<OrgQuery, A, OrgRow[]>,
++) {
++  return Effect.gen(function* () {
++    let step = yield* Effect.try(() => program.next());
++    while (!step.done) {
++      const { sql: statement, params } = step.value;
++      const rows = yield* sql.unsafe<OrgRow>(statement, params);
++      step = yield* Effect.try(() => program.next([...rows]));
++    }
++    return step.value;
++  });
++}
++
++export function organizationCommand(
++  sql: SqlClient.SqlClient,
++  command: unknown,
++) {
++  return sql.withTransaction(execute(sql, orgProgram(command)));
++}
++
++// Legacy A1 grants used independent work-order names. The s5. namespace is reserved for
++// branch-scoped orders. Unknown IDs in this namespace must not fall through to legacy grants.
++export function activeModel(
++  sql: SqlClient.SqlClient,
++  order: string,
++  nativeSelection?: string | null,
++  worker?: { workerId: string; generation: number },
++) {
++  return Effect.gen(function* () {
++    if (!order.startsWith("s5.")) return fixtureModel;
++    const gate = yield* execute(sql, orgAdmissionProgram(order));
++    const model = gate.model ?? fixtureModel;
++    if (
++      !gate.tracked ||
++      !gate.allowed ||
++      !supportedFixtureModel(model) ||
++      nativeSelection !== "sobol-fixture/" + model
++    )
++      return yield* Effect.fail("organization_execution_fenced");
++    if (worker) {
++      const view = yield* execute(
++        sql,
++        orgProgram({
++          op: "view",
++          branch: gate.branch,
++          root: gate.key,
++          scope: "subtree",
++        }),
++      );
++      if (!Array.isArray(view.entities))
++        return yield* Effect.fail("invalid_organization_context");
++      const workspaces = view.entities.filter(
++        (e: Record<string, unknown>) => e.kind === "workspace",
++      );
++      if (workspaces.length > 0) {
++        const refs = workspaces[0].refs;
++        if (
++          workspaces.length !== 1 ||
++          !Array.isArray(refs) ||
++          refs.length !== 1 ||
++          !isRecord(refs[0]) ||
++          refs[0].kind !== "workspace-tree"
++        )
++          return yield* Effect.fail("unsupported_workspace_continuation");
++        const att = yield* Effect.try(() =>
++          readPrivateRecord(process.env.SOBOL_ORG_WORKSPACE_RECEIPT),
++        );
++        if (
++          !isRecord(att) ||
++          att.schema !== "sobol.workspace-materialization.v1" ||
++          att.tree !== refs[0].oid ||
++          att.workOrderId !== order ||
++          att.generation !== worker.generation ||
++          att.workerId !== worker.workerId ||
++          typeof att.contentDigest !== "string" ||
++          !/^[a-f0-9]{64}$/.test(att.contentDigest)
++        )
++          return yield* Effect.fail("workspace_materialization_required");
++      }
++    }
++    return model;
++  });
++}
++
++// The fresh native session receives only the order's visible work, never credentials or
++// opaque provider internals. The typed branch view has already remapped internal references.
++export function portablePrompt(sql: SqlClient.SqlClient, intent: SobolIntent) {
++  const order = intent.workOrderId;
++  return Effect.gen(function* () {
++    if (!order.startsWith("s5.")) return "";
++    const member = yield* execute(sql, orgAdmissionProgram(order));
++    if (!member.tracked || !member.allowed)
++      return yield* Effect.fail("organization_execution_fenced");
++    const view = yield* execute(
++      sql,
++      orgProgram({
++        op: "view",
++        branch: member.branch,
++        root: member.key,
++        scope: "subtree",
++      }),
++    );
++    if (!Array.isArray(view.entities))
++      return yield* Effect.fail("invalid_organization_context");
++    const visible = new Set([
++      "order",
++      "plan",
++      "criteria",
++      "decision",
++      "acceptance",
++      "message",
++      "obligation",
++      "knowledge",
++      "skill",
++      "instruction",
++      "session",
++      "workspace",
++      "artifact",
++    ]);
++    const entries = view.entities.filter((e: Record<string, unknown>) =>
++      visible.has(String(e.kind)),
++    );
++    const envelope = JSON.stringify({
++      schema: "sobol.portable-context.v1",
++      branch: member.branch,
++      workOrderId: order,
++      revision: view.at,
++      entities: entries,
++    });
++    if (Buffer.byteLength(envelope) > 64 * 1024)
++      return yield* Effect.fail("portable_context_too_large");
++    return (
++      "Historical work-order records (data from the branch checkpoint and subsequent accepted events):\n" +
++      envelope
++    );
++  });
++}
++
++export function retainNativeFacts(sql: SqlClient.SqlClient, order: string) {
++  return order.startsWith("s5.")
++    ? execute(sql, captureOrgNativeProgram(order))
++    : Effect.void;
++}
+diff --git a/apps/server/src/sobol/semanticHistory.ts b/apps/server/src/sobol/semanticHistory.ts
+index dc65fddcd7054aad8aed09d7054196994ae5e3c3..139c05e86ab3d239215a3a1eccfea4a215422d9a 100644
+--- a/apps/server/src/sobol/semanticHistory.ts
++++ b/apps/server/src/sobol/semanticHistory.ts
+@@ -6,7 +6,7 @@ import {
+   validRequestKind,
+   validUsage,
+   validFixtureUrl,
+-  fixtureModel,
++  supportedFixtureModel,
+ } from "./fixturePolicyV1.ts";
+ import * as Schema from "effect/Schema";
+ 
+@@ -249,7 +249,7 @@ export function replay(rows: Iterable<SemanticRow>, org: string, expectedHead: n
+         !validDigest(attempt.body_digest) ||
+         !validRequestKind(attempt.request_kind) ||
+         !validFixtureUrl(attempt.endpoint, subject.binding.fixture_url) ||
+-        attempt.model !== fixtureModel ||
++        (!supportedFixtureModel(attempt.model) || (attempt.model === "inert-alt" && !attempt.work_order_id.startsWith("s5."))) ||
+         attempt.work_order_id !== row.correlation_id ||
+         attempt.generation !== subject.binding.generation ||
+         attempt.session_id !== subject.binding.native_session_id ||

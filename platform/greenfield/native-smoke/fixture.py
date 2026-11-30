@@ -19,7 +19,7 @@ PLAN_DIGEST = hashlib.sha256(json.dumps(PLAN, separators=(",", ":")).encode()).h
 FINAL = "SOBOL_NATIVE_OK"
 
 
-def check_viewport(png):
+def check_viewport(png, background='183b48'):
     if len(png) < 100 or png[:8] != b"\x89PNG\r\n\x1a\n" or png[12:16] != b"IHDR":
         raise ValueError("invalid physical PNG input")
     width, height, depth, color_type, compression, filtering, interlace = struct.unpack(">IIBBBBB", png[16:29])
@@ -44,16 +44,18 @@ def check_viewport(png):
             if len(prefix) == 4:
                 break
         offset = end + 4
-    if len(prefix) != 4 or prefix[0] > 4 or prefix[1:] != bytes.fromhex("183b48"):
+    if len(prefix) != 4 or prefix[0] > 4 or prefix[1:] != bytes.fromhex(background):
         raise ValueError("physical screenshot does not show the built fixture page")
     return {"sha256": hashlib.sha256(png).hexdigest(), "bytes": len(png),
-            "width": width, "height": height, "pageBackground": "#183b48"}
+            "width": width, "height": height, "pageBackground": "#" + background}
 
 
 class LocalModel(ThreadingHTTPServer):
     def __init__(self, build=False, browser_url=None, record_plan=False):
         super().__init__(("127.0.0.1", 0), Handler)
         self.bodies = []
+        self.model_name = "inert"
+        self.required_context = None
         self.browser_url = browser_url
         self.image = None
         self.last_error = None
@@ -69,36 +71,46 @@ class LocalModel(ThreadingHTTPServer):
     def url(self):
         return f"http://127.0.0.1:{self.server_port}/v1/chat/completions"
 
+    def plan_step(self, body, plan):
+        messages = body["messages"]
+        digest = hashlib.sha256(json.dumps(plan, separators=(",", ":")).encode()).hexdigest()
+        available = [tool.get("function", {}).get("name") for tool in body.get("tools", [])]
+        if "recordPlan" not in available or any(name in available for name in ("todowrite", "todo")):
+            raise ValueError("unexpected native planning tool catalog")
+        snapshot = None
+        marker = "Work-order snapshot (data)\n"
+        for message in messages:
+            if message.get("role") != "user":
+                continue
+            content = message.get("content", "")
+            parts = [content] if isinstance(content, str) else [p.get("text", "") for p in content if isinstance(p, dict)]
+            for part in parts:
+                if marker in part:
+                    snapshot, _ = json.JSONDecoder().raw_decode(part.rsplit(marker, 1)[-1])
+        if not isinstance(snapshot, dict):
+            raise ValueError("physical model request lacks a work-order capsule")
+        planned = [m for m in messages if m.get("role") == "tool" and m.get("tool_call_id") == PLAN_ID]
+        if not planned:
+            if snapshot.get("planRevision") != 0 or snapshot.get("planRef") is not None:
+                raise ValueError("expected fresh plan revision on first model request")
+            return {"tool_calls": [{"index": 0, "id": PLAN_ID, "type": "function",
+                    "function": {"name": "recordPlan", "arguments": json.dumps(plan)}}]}, "tool_calls"
+        if ("Recorded plan revision 1 sha256:" + digest not in str(planned[-1].get("content"))
+                or snapshot.get("planRevision") != 1 or snapshot.get("planRef") != "sha256:" + digest):
+            raise ValueError("next physical model request lacks the committed plan and its acknowledgement")
+        self.plan_seen = True
+
     def reply(self, body):
-        if body.get("model") != "inert" or body.get("stream") is not True:
+        if body.get("model") != self.model_name or body.get("stream") is not True:
             raise ValueError("unexpected model or wire protocol")
+        if self.required_context and (self.required_context not in json.dumps(body.get("messages", [])) or
+                                      "sobol.portable-context.v1" not in json.dumps(body.get("messages", []))):
+            raise ValueError("fresh model request lacks the portable checkpoint context")
         messages = body["messages"]
         if self.record_plan:
-            available = [tool.get("function", {}).get("name") for tool in body.get("tools", [])]
-            if "recordPlan" not in available or any(name in available for name in ("todowrite", "todo")):
-                raise ValueError("unexpected native planning tool catalog")
-            snapshot = None
-            marker = "Work-order snapshot (data)\n"
-            for message in messages:
-                if message.get("role") != "user":
-                    continue
-                content = message.get("content", "")
-                parts = [content] if isinstance(content, str) else [p.get("text", "") for p in content if isinstance(p, dict)]
-                for part in parts:
-                    if marker in part:
-                        snapshot, _ = json.JSONDecoder().raw_decode(part.rsplit(marker, 1)[-1])
-            if not isinstance(snapshot, dict):
-                raise ValueError("physical model request lacks a work-order capsule")
-            planned = [m for m in messages if m.get("role") == "tool" and m.get("tool_call_id") == PLAN_ID]
-            if not planned:
-                if snapshot.get("planRevision") != 0 or snapshot.get("planRef") is not None:
-                    raise ValueError("expected fresh plan revision on first model request")
-                return {"tool_calls": [{"index": 0, "id": PLAN_ID, "type": "function",
-                        "function": {"name": "recordPlan", "arguments": json.dumps(PLAN)}}]}, "tool_calls"
-            if ("Recorded plan revision 1 sha256:" + PLAN_DIGEST not in str(planned[-1].get("content"))
-                    or snapshot.get("planRevision") != 1 or snapshot.get("planRef") != "sha256:" + PLAN_DIGEST):
-                raise ValueError("next physical model request lacks the committed plan and its acknowledgement")
-            self.plan_seen = True
+            step = self.plan_step(body, PLAN)
+            if step is not None:
+                return step
         tool_messages = [m for m in messages if m.get("role") == "tool" and m.get("tool_call_id") == CALL_ID]
         if tool_messages:
             output = json.dumps(tool_messages[-1].get("content", "")).lower()
@@ -166,7 +178,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
-        base = {"id": "chatcmpl-sobol", "object": "chat.completion.chunk", "created": 1, "model": "inert"}
+        base = {"id": "chatcmpl-sobol", "object": "chat.completion.chunk", "created": 1, "model": self.server.model_name}
         for change, reason in (({"role": "assistant"}, None), (delta, None), ({}, finish)):
             choice = {"index": 0, "delta": change, "finish_reason": reason}
             self.wfile.write(("data: " + json.dumps({**base, "choices": [choice]}) + "\n\n").encode())

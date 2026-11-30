@@ -42,11 +42,25 @@ def cli(*args, stdin=None, timeout=70):
 
 
 @contextlib.contextmanager
-def retained(order, browser=False):
+def isolated(order):
     image = cli("prepare", timeout=500)
     worker_id = cli("start", order, "1", image)
     binding = (worker_id, order, "1")
     try:
+        yield binding
+    finally:
+        cli("retire", *binding)
+        name, labels = worker.binding(order, "1")
+        for suffix in ("-work", "-state"):
+            volume = name + suffix
+            if not worker.labels_match(worker.inspect("volume", volume).get("Labels") or {}, labels):
+                raise ValueError("worker fixture volume ownership changed")
+            worker.engine("volume", "rm", volume)
+
+
+@contextlib.contextmanager
+def retained(order, browser=False):
+    with isolated(order) as binding:
         # Copy only fixture sources. No host directory is mounted into the work volume.
         for name, data in (("source.mjs", APP), ("build.mjs", BUILD)):
             cli("exec", *binding, "--", "sh", "-c", 'cat > "$1"', "stage", name, stdin=data)
@@ -69,14 +83,6 @@ def retained(order, browser=False):
                     app.wait()
         else:
             yield binding
-    finally:
-        cli("retire", *binding)
-        name, labels = worker.binding(order, "1")
-        for suffix in ("-work", "-state"):
-            volume = name + suffix
-            if not worker.labels_match(worker.inspect("volume", volume).get("Labels") or {}, labels):
-                raise ValueError("worker fixture volume ownership changed")
-            worker.engine("volume", "rm", volume)
 
 
 def entry(control, audit):

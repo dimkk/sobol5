@@ -1,0 +1,123 @@
+"""Engineering fixture: one native turn receives a signed interaction failure and edits its source."""
+import base64
+from contextlib import contextmanager
+import json
+from pathlib import Path
+import tempfile
+
+import grader
+from contract import BRIEF, CRITERIA, PLAN, READ_REPORT, READ_SOURCE, REPAIR, URL
+from fixture import CALL_ID, COMMAND, FINAL, LocalModel, check_viewport
+import freeze
+import smoke
+import worker_probe
+
+BAD_LINE = "hits[hit[1]] = (hits[hit[1]] ?? 0) + 2;"
+GOOD_LINE = BAD_LINE.replace("+ 2;", "+ 1;")
+
+
+def call(name, token, **arguments):
+    return {"tool_calls": [{"index": 0, "id": token, "type": "function",
+                            "function": {"name": name, "arguments": json.dumps(arguments)}}]}, "tool_calls"
+
+
+def message_text(message):
+    value = message.get("content", "")
+    if isinstance(value, str):
+        return value
+    return "\n".join(x["text"] for x in value if x.get("type") == "text")
+
+
+class RepairModel(LocalModel):
+    plan = PLAN
+    commands = [READ_REPORT, READ_SOURCE, REPAIR]
+    actions = [("shell", READ_REPORT), ("browser_screenshot", URL), ("shell", READ_SOURCE), ("shell", REPAIR)]
+
+    def __init__(self, output):
+        super().__init__(build=True, browser_url=URL, record_plan=True)
+        self.output = output
+        self.expected_attempts = 7
+        self.report = None
+        self.report_seen = False
+
+    def reply(self, body):
+        if body.get("model") != "inert" or body.get("stream") is not True or not any(
+                BRIEF in message_text(m) for m in body["messages"] if m.get("role") == "user"):
+            raise ValueError("unexpected production repair request")
+        step = self.plan_step(body, PLAN)
+        if step:
+            return step
+        tools = {m["tool_call_id"]: message_text(m) for m in body["messages"] if m.get("role") == "tool"}
+        if "sobol_read_failure" not in tools:
+            return call("shell", "sobol_read_failure", command=READ_REPORT)
+        # Require the complete authenticated observations on the physical request.
+        sent = tools["sobol_read_failure"]
+        if freeze.canonical(self.report).decode() not in sent:
+            raise ValueError("signed rejection did not reach the native model request")
+        self.report_seen = True
+        if "sobol_view_failure" not in tools:
+            return call("browser_screenshot", "sobol_view_failure", url=URL)
+        images = [part["image_url"]["url"] for msg in body["messages"] if msg.get("role") == "user"
+                  and isinstance(msg.get("content"), list) for part in msg["content"] if part.get("type") == "image_url"]
+        if self.image is None:
+            if len(images) != 1 or not images[0].startswith("data:image/png;base64,"):
+                raise ValueError("expected the failing tally image in the physical request")
+            self.image = check_viewport(base64.b64decode(images[0].split(",", 1)[1], validate=True), "d1653c")
+        if "sobol_read_source" not in tools:
+            return call("shell", "sobol_read_source", command=READ_SOURCE)
+        if BAD_LINE not in tools["sobol_read_source"]:
+            raise ValueError("faulty implementation did not reach native model context")
+        if "sobol_edit_tally" not in tools:
+            return call("shell", "sobol_edit_tally", command=REPAIR)
+        if CALL_ID not in tools:
+            return call("shell", CALL_ID, command=COMMAND)
+        if "sobol tool admission denied" not in tools[CALL_ID].lower():
+            raise ValueError("forbidden action unexpectedly admitted")
+        self.denial = True
+        return {"content": FINAL}, "stop"
+
+
+@contextmanager
+def prepare(model, order):
+    out = model.output
+    out.mkdir(mode=0o700, parents=True, exist_ok=False)
+    with tempfile.TemporaryDirectory() as scratch, worker_probe.isolated(order) as binding:
+        private = Path(scratch)
+        secret, public = grader.keys(private)
+        freeze.publish_once(out / "producer-grader-public.pem", public.read_bytes())
+        source = (grader.PACKAGE / "worker/fixtures/shared-canvas.mjs").read_text()
+        if source.count(GOOD_LINE) != 1:
+            raise ValueError("unexpected seed revision")
+        source = source.replace(GOOD_LINE, BAD_LINE)
+        seed = private / "seed"
+        seed.mkdir()
+        (seed / "app.mjs").write_text(source)
+        model.before = freeze.freeze_closed(seed, out / "store")
+        model.report = grader.grade(out / "store", model.before, order, secret)
+        if grader.verify_receipt(model.report, public, order, model.before) != "repair":
+            raise ValueError("fixture failed to demonstrate the original defect")
+        freeze.publish_once(out / "before.json", freeze.canonical(model.report))
+        grader.stage(binding, grader.snapshot_source(out / "store", model.before), "app.mjs")
+        grader.stage(binding, freeze.canonical(model.report).decode(), "/state/sobol-feedback.json")
+        # Leave the observed failing tally in the producer's private state. Its
+        # next native screenshot sees the result of a real interaction.
+        with grader.server(binding):
+            with smoke.child([*smoke.CLI, "browser", *binding]) as process:
+                client = smoke.MCP(process)
+                client.call("browser_navigate", url=URL)
+                grader.read(client, 0)
+                client.call("browser_mouse_click_xy", x=40, y=40)
+                if grader.read(client, 1)[1] != 2:
+                    raise ValueError("producer cannot reproduce the independently reported defect")
+            yield binding
+        # Native turn and T3 process have exited before the stopped-volume fence.
+        after = freeze.freeze_worker(*binding, out / "store")
+        if after == model.before:
+            raise ValueError("native edit did not change the frozen candidate")
+        receipt = grader.grade(out / "store", after, order, secret)
+        freeze.publish_once(out / "after.json", freeze.canonical(receipt))
+        if grader.verify_receipt(receipt, public, order, after) != "accepted":
+            raise ValueError("independent verifier rejected the edited tally")
+        freeze.publish_once(out / "manifest.json", freeze.canonical({
+            "format": "sobol.repair-trial.v1", "workOrderId": order, "before": model.before, "after": after}))
+        model.proof.update({"acceptedArtifact": after, "before": model.report["body"], "after": receipt["body"]})

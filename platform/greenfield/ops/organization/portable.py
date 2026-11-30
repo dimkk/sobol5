@@ -325,7 +325,16 @@ def unpack(bundle, expected, repository, destination):
     return {"bundleSha256": expected, "checkpointDigest": snapshot["digest"], "objectCount": len(objects)}
 
 
-def native(args, command):
+def read_token(fd):
+    require(fd is not None, "missing T3 bearer descriptor")
+    with os.fdopen(os.dup(fd), "rb") as source:
+        data = source.read(8193)
+    token = data.rstrip(b"\r\n")
+    require(len(data) <= 8192 and token and all(33 <= b <= 126 for b in token), "invalid T3 bearer token")
+    return token
+
+
+def native(args, command, *, bearer=None):
     if args.server is not None:
         require(args.token_fd is not None and args.database is None,
                 "live T3 requires --token-fd and no database path")
@@ -334,9 +343,7 @@ def native(args, command):
                 ipaddress.ip_address(origin.hostname).is_loopback and origin.username is None and
                 origin.password is None and origin.path in ("", "/") and not origin.query and not origin.fragment,
                 "T3 origin must use a numeric loopback address")
-        with os.fdopen(os.dup(args.token_fd), "rb") as source:
-            token = source.read(8193).rstrip(b"\r\n")
-        require(0 < len(token) <= 8192 and all(33 <= b <= 126 for b in token), "invalid T3 bearer token")
+        token = read_token(args.token_fd) if bearer is None else bearer
         protocol = http.client.HTTPSConnection if origin.scheme == "https" else http.client.HTTPConnection
         # http.client connects directly to the selected server. It neither reads
         # proxy environment variables nor follows redirects carrying Authorization.

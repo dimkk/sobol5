@@ -34,9 +34,17 @@
         {
           "path": "patches/t3/0005-sobol-organizational-time.patch",
           "sha256": "cdd105b4fec6f46fba1fbe08bd9ea59888395cfaffc1ce022f36fb75aa09e97b"
+        },
+        {
+          "path": "patches/t3/0005a-compact-org-instance.patch",
+          "sha256": "724c049e554cc996ea423a69db2866afa22a58b587c6f1ec67afedf8e536773d"
+        },
+        {
+          "path": "patches/t3/0006-native-organization-runtime.patch",
+          "sha256": "916f2e7e14535f58910bdf9adf2d022e0a75a05eb66dd0eeee05d0b4c2aa1ef4"
         }
       ],
-      "patchedTree": "bda906abf60fe8a6c4526182e24718380b417ca7"
+      "patchedTree": "7b9b07eecb6e5dee5717820adea76ac35f5188ee"
     },
     "opencode": {
       "url": "https://github.com/anomalyco/opencode.git",
@@ -69,9 +77,13 @@
         {
           "path": "patches/opencode/0004-record-plan.patch",
           "sha256": "ea0d8a63d32e97eb2abb038807af7f27aa3794a12a93514e1c97cd5f77179df3"
+        },
+        {
+          "path": "patches/opencode/0005-branch-model-selection.patch",
+          "sha256": "753d6d488486e554d9d64989f6005954c248176a64d8bce40f7091b655e46b7c"
         }
       ],
-      "patchedTree": "3c1470992563809d8f7b074c78e5b628b984cb15"
+      "patchedTree": "28c726075a36af0ff8562dc2bab921ef2eeb81dc"
     }
   }
 }
