@@ -1,0 +1,336 @@
+diff --git a/packages/ai/src/route/client.ts b/packages/ai/src/route/client.ts
+index e4966fb..a845775 100644
+--- a/packages/ai/src/route/client.ts
++++ b/packages/ai/src/route/client.ts
+@@ -144,6 +144,9 @@ export interface Interface {
+ }
+ 
+ export interface StreamOptions {
++  readonly physical?: {
++    readonly settle: (usage?: { readonly inputTokens?: number; readonly outputTokens?: number }) => Promise<void>
++  }
+   readonly http?: HttpMiddleware
+   readonly webSocket?: WebSocketChannelExecutor
+ }
+@@ -174,7 +177,7 @@ export interface CompactionOperations {
+   readonly trigger?: TriggerCompactOperation
+ }
+ 
+-export interface EndpointCompactOptions extends Pick<StreamOptions, "http"> {
++export interface EndpointCompactOptions extends Pick<StreamOptions, "http" | "physical"> {
+   readonly mechanism?: "endpoint"
+   readonly webSocket?: never
+ }
+@@ -315,9 +318,10 @@ const incompleteStreamError = (route: string) =>
+     }),
+   })
+ 
+-const requireTerminalEvent = (route: string) => (events: Stream.Stream<LLMEvent, AIError>) =>
++const requireTerminalEvent = (route: string, physical?: StreamOptions["physical"]) => (events: Stream.Stream<LLMEvent, AIError>) =>
+   Stream.suspend(() => {
+     let terminal = false
++    let usage: { readonly inputTokens?: number; readonly outputTokens?: number } | undefined
+     return events.pipe(
+       Stream.mapEffect((event) => {
+         // Raw events carry provider frames that may trail the terminal event.
+@@ -325,7 +329,11 @@ const requireTerminalEvent = (route: string) => (events: Stream.Stream<LLMEvent,
+           return Effect.fail(
+             ProviderShared.eventError(route, `Provider emitted ${event.type} after the terminal event`),
+           )
+-        if (LLMEvent.is.finish(event)) terminal = true
++        if (LLMEvent.is.stepFinish(event) && event.usage) usage = event.usage
++        if (LLMEvent.is.finish(event)) {
++          terminal = true
++          if (physical) return Effect.promise(() => physical.settle(event.usage ?? usage)).pipe(Effect.as(event))
++        }
+         return Effect.succeed(event)
+       }),
+       Stream.onEnd(Effect.suspend(() => (terminal ? Effect.void : Effect.fail(incompleteStreamError(route))))),
+@@ -471,7 +479,7 @@ function makeFromTransport<Body, Prepared, Frame, Event, State>(
+                   : parsed
+               }).pipe(
+                 Stream.catchCause((cause) => Stream.fail(streamError(route, `Failed to read ${route} stream`, cause))),
+-                requireTerminalEvent(route),
++                requireTerminalEvent(route, options?.physical),
+                 Stream.mapError(
+                   (error) =>
+                     new AIError({
+@@ -583,6 +591,8 @@ const compile = Effect.fn("LLM.compile")(function* (request: LLMRequest, options
+       "Local file references must be read with Media.file(path) before sending",
+     )
+   const resolved = prepareRequest(request)
++  if (options?.physical && (resolved.fetch || resolved.http?.tls || resolved.model.route.transport.id !== "http-json"))
++    return yield* ProviderShared.invalidRequest("Managed native model transport does not support this custom sender")
+   const route = resolved.model.route
+ 
+   const body = yield* route.body.from(resolved)
+@@ -675,10 +685,13 @@ export const layer: Layer.Layer<Service, never, RequestExecutor.Service> = Layer
+     ): Effect.Effect<CompactionResponse, AIError>
+     function compact(request: LLMRequest, options?: EndpointCompactOptions | TriggerCompactOptions) {
+       return Effect.suspend((): Effect.Effect<CompactionResponse | CompactionCheckpointResponse, AIError> => {
++        const resolved = prepareRequest(request)
++        if (options?.physical && (resolved.fetch || resolved.http?.tls || resolved.model.route.transport.id !== "http-json"))
++          return ProviderShared.invalidRequest("Managed native compaction transport does not support this custom sender")
+         if (options?.mechanism === "trigger" && canCompact(request, options))
+-          return request.model.route.compact.trigger(prepareRequest(request), executor, options)
++          return request.model.route.compact.trigger(resolved, executor, options)
+         if ((options?.mechanism === undefined || options.mechanism === "endpoint") && canCompact(request))
+-          return request.model.route.compact.endpoint(prepareRequest(request), executor, options)
++          return request.model.route.compact.endpoint(resolved, executor, options)
+         return unsupportedCompaction(request.model, options?.mechanism)
+       })
+     }
+diff --git a/packages/cli/src/server-process.ts b/packages/cli/src/server-process.ts
+index 131b23f..9d495b9 100644
+--- a/packages/cli/src/server-process.ts
++++ b/packages/cli/src/server-process.ts
+@@ -1,4 +1,5 @@
+ export * as ServerProcess from "./server-process"
++import { ready as readyNativeAdmission } from "@opencode/core/session/native-physical"
+ 
+ import { NodeServices } from "@effect/platform-node"
+ import { Service } from "@opencode/client/effect/service"
+@@ -31,6 +32,7 @@ export type Options = {
+ 
+ // The process effect lives until server shutdown; tracing it would parent every request to one process-lifetime trace.
+ export const run = Effect.fnUntraced(function* (options: Options) {
++  readyNativeAdmission()
+   return yield* processEffect(options).pipe(
+     Effect.provide(
+       LayerNode.compile(LayerNode.group([Global.node, AppProcess.node]), {
+diff --git a/packages/core/src/session/compaction.ts b/packages/core/src/session/compaction.ts
+index eac9415..e6c94f2 100644
+--- a/packages/core/src/session/compaction.ts
++++ b/packages/core/src/session/compaction.ts
+@@ -618,13 +618,16 @@ export const layer = Layer.effect(
+             const history = yield* SessionHistory.load(db, context.session.id, "local").pipe(Effect.orDie)
+             const retained = recentUserMessages(history, context.model, keep)
+             const response = yield* llm.compact(request, { ...prepared.options, mechanism: "trigger" })
++            if (prepared.options.physical) yield* Effect.promise(() => prepared.options.physical!.settle(response.usage))
+             return yield* toResult([...retained, Message.assistant(response.checkpoint)], response.usage)
+           })
+         }
+         if (ai.canCompact(request)) {
+           return llm
+-            .compact(request, { mechanism: "endpoint", http: prepared.options.http })
+-            .pipe(Effect.flatMap((response) => toResult(response.replacement, response.usage)))
++            .compact(request, { ...prepared.options, mechanism: "endpoint" })
++            .pipe(Effect.tap((response) => prepared.options.physical
++              ? Effect.promise(() => prepared.options.physical!.settle(response.usage)) : Effect.void),
++              Effect.flatMap((response) => toResult(response.replacement, response.usage)))
+         }
+         return unsupported(`Native compaction is not supported for ${request.model.provider}/${request.model.route.id}`)
+       }
+diff --git a/packages/core/src/session/model-request.ts b/packages/core/src/session/model-request.ts
+index 1258fc5..e54c57e 100644
+--- a/packages/core/src/session/model-request.ts
++++ b/packages/core/src/session/model-request.ts
+@@ -39,6 +39,8 @@ import { Permission } from "../permission.js"
+ import { PluginHooks } from "../plugin/hooks.js"
+ import { QuestionTool } from "../tool/plugin/question.js"
+ import { Tool } from "../tool.js"
++import * as Physical from "./native-physical.js"
++import { SessionStore } from "./store.js"
+ import { SessionAffinity } from "./affinity.js"
+ import { SessionModelTransport } from "./model-transport.js"
+ import { SessionRunnerModel } from "./runner/model.js"
+@@ -314,8 +316,28 @@ export const layer = Layer.effect(
+         }),
+       )
+       const entries = Object.entries(shaped.options)
+-      const generation = Object.fromEntries(entries.filter(([k]) => GENERATION_KEYS.has(k))) as GenerationOptionsFields
++      let generation = Object.fromEntries(entries.filter(([k]) => GENERATION_KEYS.has(k))) as GenerationOptionsFields
+       const providerOptions = Object.fromEntries(entries.filter(([k]) => !GENERATION_KEYS.has(k)))
++      let managed: ReturnType<typeof Physical.physical> | undefined
++      if (Physical.configured()) {
++        let root = session
++        const seen = new Set<string>()
++        const store = yield* Effect.serviceOption(SessionStore.Service)
++        while (root.parentID) {
++          if (seen.has(root.id) || store._tag === "None") throw new Error("Unresolved native session lineage")
++          seen.add(root.id)
++          const parent = yield* store.value.get(root.parentID)
++          if (!parent) throw new Error("Missing native session parent")
++          root = parent
++        }
++        const grant = Physical.marker(root.id)
++        if (grant.mode === "managed") {
++          const maxTokens = Math.min(generation.maxTokens ?? model.limit.output, model.limit.output)
++          managed = Physical.physical(grant, session.id, model.ref.providerID + "/" + model.ref.id, kind,
++                                      model.limit.input ?? model.limit.context, maxTokens)
++          generation = { ...generation, maxTokens }
++        }
++      }
+       const affinity = SessionAffinity.get(session)
+       const base = ai.request({
+         model: model.model,
+@@ -400,8 +422,10 @@ export const layer = Layer.effect(
+         : undefined
+       // HTTP hooks wrap every HTTP request, including the WebSocket fallback path. The route decides
+       // which transport actually carries the request, so both hook families are always offered.
++      // Upstream's channel transport uses its native HTTP fallback when no channel is supplied.
++      // Only the final serialized HTTP call can spend a managed grant.
+       const webSocket =
+-        input.webSocket === "session" && model.transport === "websocket"
++        !managed && input.webSocket === "session" && model.transport === "websocket"
+           ? transport.bind(
+               session.id,
+               {
+@@ -426,10 +450,22 @@ export const layer = Layer.effect(
+             )
+           : undefined
+ 
++      let guardedHttp = http
++      if (managed) {
++        const gate = managed
++        const send: Parameters<NonNullable<StreamOptions["http"]>>[1] = (wire) =>
++          Effect.gen(function* () {
++            const finalRequest = yield* HttpClientRequest.toWeb(wire)
++            const response = yield* Effect.promise(() => gate.send(finalRequest))
++            return HttpClientResponse.fromWeb(wire, response)
++          })
++        guardedHttp = http ? (wire) => http(wire, send) : send
++      }
+       return {
+         event: shaped,
+         request,
+-        options: { ...(http ? { http } : {}), ...(webSocket ? { webSocket } : {}) },
++        options: { ...(guardedHttp ? { http: guardedHttp } : {}), ...(webSocket ? { webSocket } : {}),
++                   ...(managed ? { physical: managed } : {}) },
+         retry: (event: Parameters<Prepared["retry"]>[0]) =>
+           hooks.trigger("session", "retry", event).pipe(Effect.asVoid),
+         // Permission.assert and the question tool throw declines as defects so tools cannot
+@@ -470,5 +506,5 @@ export const layer = Layer.effect(
+ export const node = makeLocationNode({
+   service: Service,
+   layer,
+-  deps: [PluginHooks.node, SessionModelTransport.node, App.node],
++  deps: [PluginHooks.node, SessionModelTransport.node, App.node, SessionStore.node],
+ })
+diff --git a/packages/core/src/session/native-physical.ts b/packages/core/src/session/native-physical.ts
+new file mode 100644
+index 0000000..0fd4832
+--- /dev/null
++++ b/packages/core/src/session/native-physical.ts
+@@ -0,0 +1,121 @@
++import { createHash, createPublicKey, randomUUID, verify } from "node:crypto"
++import { closeSync, constants, fstatSync, openSync, readFileSync, writeFileSync } from "node:fs"
++import { isAbsolute, join } from "node:path"
++
++const directory = process.env.SOBOL_NATIVE_ADMISSION_DIR
++const publicKey = process.env.SOBOL_NATIVE_ADMISSION_PUBLIC_KEY
++const protocol = "sobol.native-physical.v1"
++const fetchNative = globalThis.fetch.bind(globalThis)
++const refused = new Set<string>()
++export const configured = () => directory !== undefined
++const digest = (value: string | Uint8Array) => createHash("sha256").update(value).digest("hex")
++const stop = (message: string): never => { throw new Error("Native model admission: " + message) }
++
++type Managed = {
++  protocol: string; mode: "managed"; rootSession: string; turnAttempt: string; workOrderId: string
++  generation: number; model: string; endpoint: string; bearer: string; maxWallMs?: number
++}
++type Marker = Managed | { protocol: string; mode: "ordinary"; rootSession: string }
++
++function key() {
++  if (!directory || !isAbsolute(directory) || !publicKey) return stop("invalid process authority")
++  const key = createPublicKey({key: Buffer.from(publicKey, "base64"), type:"spki", format:"der"})
++  if (key.asymmetricKeyType !== "ed25519") return stop("unexpected signing key")
++  return key
++}
++
++export function ready() {
++  if (!configured()) return
++  key()
++  writeFileSync(join(directory!, "ready.json"), JSON.stringify({protocol}), {flag:"wx", mode:0o600})
++}
++
++export function marker(rootSession: string): Marker {
++  const signingKey = key()
++  const fd = openSync(join(directory!, "session-" + digest(rootSession) + ".json"), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
++  let envelope: {body: string; signature: string}
++  try {
++    const stat=fstatSync(fd)
++    if (!stat.isFile() || stat.size>8192) return stop("invalid session marker")
++    envelope=JSON.parse(readFileSync(fd,"utf8"))
++  } finally { closeSync(fd) }
++  if (typeof envelope.body !== "string" || typeof envelope.signature !== "string" ||
++      !verify(null, Buffer.from(envelope.body), signingKey, Buffer.from(envelope.signature,"base64"))) return stop("unverified session authority")
++  const value = JSON.parse(envelope.body)
++  if (value.protocol!==protocol || value.rootSession!==rootSession) return stop("session binding differs")
++  if (value.mode==="ordinary") return value
++  if (value.mode!=="managed" || ![value.turnAttempt,value.workOrderId,value.model].every(v=>typeof v==="string" && v.length>0) ||
++      !Number.isSafeInteger(value.generation) || value.generation<0 || !/^[a-f0-9]{64}$/.test(value.bearer)) return stop("incomplete managed scope")
++  const endpoint=new URL(value.endpoint)
++  if (endpoint.protocol!=="http:" || endpoint.hostname!=="127.0.0.1" || !endpoint.port ||
++      endpoint.pathname!=="/api/sobol/v1/admit" || endpoint.search || endpoint.hash || endpoint.username || endpoint.password) return stop("invalid admission endpoint")
++  return value
++}
++
++export type Usage = {readonly inputTokens?: number; readonly outputTokens?: number}
++type Attempt = {
++  rootSession: string; sessionID: string; model: string; turnAttempt: string; attemptID: string; logicalID: string
++  bodyDigest: string; endpoint: string; requestKind: string; maxInputTokens: number; maxOutputTokens: number; maxWallMs: number
++}
++const positive = (n: number) => Number.isSafeInteger(n) && n > 0
++
++async function acknowledge(scope: Managed, attempt: Attempt, kind: "reserve"|"settle", usage?: Usage) {
++  const response=await fetchNative(scope.endpoint,{method:"POST", redirect:"error", signal:AbortSignal.timeout(5000),
++    headers:{Authorization:"Bearer "+scope.bearer,"Content-Type":"application/json"},
++    body:JSON.stringify({...attempt,kind:"office.model."+kind,...usage})})
++  if (response.status!==200) { await response.body?.cancel(); return stop(kind+" was refused") }
++  const ack=await response.json()
++  const expected={allowed:true,attemptID:attempt.attemptID,logicalID:attempt.logicalID,bodyDigest:attempt.bodyDigest,
++                  turnAttempt:scope.turnAttempt,workOrderId:scope.workOrderId,generation:scope.generation}
++  if (!ack || typeof ack!=="object" || Object.keys(ack).length!==Object.keys(expected).length ||
++      Object.entries(expected).some(([k,v])=>ack[k]!==v)) return stop(kind+" acknowledgement differs")
++}
++
++export function physical(scope: Managed, sessionID:string, model:string, requestKind:string, input:number, output:number) {
++  if (model!==scope.model || !positive(input) || !positive(output)) return stop("unbounded or different model")
++  // The process deadline covers body consumption. An ambiguous result retains its durable reservation.
++  const wall=Math.min(scope.maxWallMs ?? 600000,600000)
++  if (!positive(wall)) return stop("invalid physical deadline")
++  const logicalIDs=new Map<string,string>()
++  let current: Attempt | undefined
++  let sending=false
++  return {
++    async send(request:Request): Promise<Response> {
++      if (refused.has(scope.turnAttempt) || sending || current) return stop("turn awaiting reconciliation")
++      const url=new URL(request.url)
++      if (request.method!=="POST" || url.username || url.password ||
++          !(url.protocol==="https:" || url.protocol==="http:" && ["127.0.0.1","[::1]"].includes(url.hostname))) return stop("unsupported managed model transport")
++      sending=true
++      try {
++        const wire=new Uint8Array(await request.arrayBuffer())
++        if (!wire.byteLength) return stop("empty physical request")
++        const bodyDigest=digest(wire)
++        const logicalID=logicalIDs.get(bodyDigest) ?? randomUUID()
++        logicalIDs.set(bodyDigest,logicalID)
++        const attempt={rootSession:scope.rootSession,sessionID,model,turnAttempt:scope.turnAttempt,attemptID:randomUUID(),
++              logicalID,bodyDigest,endpoint:url.origin+url.pathname,requestKind,maxInputTokens:input,maxOutputTokens:output,maxWallMs:wall}
++        await acknowledge(scope,attempt,"reserve")
++        // Fetch the identical serialized bytes. Redirects never create an unreserved second POST.
++        const response=await fetchNative(request.url,{method:"POST",headers:request.headers,body:wire,redirect:"error",
++          signal:AbortSignal.any([request.signal,AbortSignal.timeout(wall)])})
++        if (response.ok) current=attempt
++        return response
++      } finally { sending=false }
++    },
++    async settle(usage?: Usage) {
++      const attempt=current
++      if (!attempt || !usage || !Number.isSafeInteger(usage.inputTokens) || !Number.isSafeInteger(usage.outputTokens) ||
++          usage.inputTokens!<0 || usage.outputTokens!<0 || usage.inputTokens!>input || usage.outputTokens!>output) {
++        refused.add(scope.turnAttempt)
++        return stop("unobserved or unbounded usage")
++      }
++      const measured={inputTokens:usage.inputTokens,outputTokens:usage.outputTokens}
++      // Lost settlement acknowledgement retries the same attempt. It never repeats the provider request.
++      try {
++        try { await acknowledge(scope,attempt,"settle",measured) }
++        catch { await acknowledge(scope,attempt,"settle",measured) }
++      } catch (error) { refused.add(scope.turnAttempt); throw error }
++      current=undefined
++    },
++  }
++}
