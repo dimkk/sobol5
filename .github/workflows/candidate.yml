@@ -1,6 +1,8 @@
 name: Linux candidate
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -49,7 +51,7 @@ jobs:
       - name: Native tool and permission tests
         run: |
           cd "$RUNNER_TEMP/source/opencode/packages/core"
-          bun test test/sobol-guard.test.ts test/sobol-model-attempt.test.ts
+          bun test test/sobol-guard.test.ts test/sobol-model-attempt.test.ts test/sobol-plan.test.ts
           bun check -b --no-script --threads=2 -p tsconfig.tests.json
   native:
     runs-on: ubuntu-24.04
@@ -69,5 +71,6 @@ jobs:
           path: |
             ${{ runner.temp }}/sobol-a1/source/source-receipt.json
             ${{ runner.temp }}/sobol-a1/native-a1.json
+            ${{ runner.temp }}/sobol-a1/native-a2-plan.json
             ${{ runner.temp }}/sobol-a1/negative-a1.json
             ${{ runner.temp }}/sobol-a1/build-inventory/

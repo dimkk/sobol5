@@ -22,7 +22,7 @@ import urllib.parse
 import urllib.request
 import urllib.error
 
-from fixture import BUILD_CMD, COMMAND, MARKER, LocalModel
+from fixture import BUILD_CMD, COMMAND, MARKER, PLAN, PLAN_DIGEST, LocalModel
 import worker_probe
 
 HERE = Path(__file__).resolve().parent
@@ -120,7 +120,23 @@ def verify_db(t3_home, intent, projected, model):
         require(all(r["session_id"] == bound["native_session_id"] and r["endpoint"] == model.url
                     and r["model"] == "inert" and r["input_tokens"] == 17 and r["output_tokens"] == 5
                     and r["state"] == "settled" for r in attempts), "physical usage was not settled")
-        return {"binding": bound, "attempts": attempts, "deniedCommand": COMMAND,
+        plan_evidence = {}
+        if model.record_plan:
+            plans = db.execute("""
+                SELECT v.revision,v.expected_revision,v.digest,b.body,e.event_type,r.command_type
+                FROM sobol_plan_versions v JOIN sobol_plan_blobs b ON b.digest=v.digest
+                JOIN orchestration_command_receipts r ON r.command_id=v.native_command_id
+                JOIN orchestration_events e ON e.sequence=r.result_sequence AND e.command_id=r.command_id
+                WHERE v.work_order_id=? AND v.generation=?
+            """, (intent["workOrderId"],intent["generation"])).fetchall()
+            require(model.plan_seen and len(plans) == 1, "missing or duplicated canonical plan")
+            row = dict(plans[0])
+            require(row["revision"] == 1 and row["expected_revision"] == 0 and row["digest"] == PLAN_DIGEST
+                    and json.loads(row["body"]) == PLAN and row["event_type"] == "sobol.plan.committed"
+                    and row["command_type"] == "sobol.plan.record", "native plan receipt, event or digest mismatch")
+            plan_evidence["plan"] = {"expectedRevision": 0, "revision": 1, "digest": row["digest"],
+                                    "receiptAndEvent": True, "ackAndCapsuleAtModel": True}
+        return {**plan_evidence, "binding": bound, "attempts": attempts, "deniedCommand": COMMAND,
                 "reservations": reservations, "fixtureReturnedToolDenial": True,
                 "workspaceMarkerCreated": False}
 
@@ -142,7 +158,7 @@ def check(args):
     for binpath, version in ((node, "v26.13.1"), (bun, "1.4.4")):
         require(subprocess.check_output([binpath, "--version"], text=True).strip() == version,
                 "toolchain version mismatch: " + version)
-    with tempfile.TemporaryDirectory(prefix="sobol-native-") as tmp, LocalModel(build=not args.negative_only, browser_url=worker_probe.BROWSER_URL if args.observe else None) as model, contextlib.ExitStack() as cleanup:
+    with tempfile.TemporaryDirectory(prefix="sobol-native-") as tmp, LocalModel(record_plan=args.record_plan, build=not args.negative_only, browser_url=worker_probe.BROWSER_URL if args.observe else None) as model, contextlib.ExitStack() as cleanup:
         control = Path(tmp)
         home, workspace, base = control / "home", control / "project", control / "t3"
         home.mkdir()
@@ -158,6 +174,8 @@ def check(args):
                   "credentialDigest": sha(token), "criteriaDigest": sha("zero effect when denied"),
                   "artifactDigest": sha(worker_probe.APP) if model.build else sha("local negative-control fixture"), "fixtureUrl": model.url,
                   "maxModelAttempts": model.expected_attempts, "allowedCommands": [BUILD_CMD] if model.build else []}
+        if args.record_plan:
+            intent["planEnabled"] = True
         if args.observe:
             intent["browserUrl"] = worker_probe.BROWSER_URL
         intent_file = control / "work-order.json"
@@ -187,7 +205,7 @@ def check(args):
             "model": "sobol-fixture/inert", "automations": False, "update": "disable", "share": "disabled",
             "snapshots": False, "agents": {"title": {"disabled": True}, "summary": {"disabled": True}},
             "permissions": [{"action": action, "resource": "*", "effect": "allow"}
-                            for action in (["shell", "browser_screenshot"] if args.observe else ["shell"])],
+                            for action in (["shell", "browser_screenshot"] if args.observe else ["shell"]) + (["recordPlan"] if args.record_plan else [])],
             "policies": [{"action": "provider.use", "resource": "*", "effect": "deny"},
                          {"action": "provider.use", "resource": "sobol-fixture", "effect": "allow"}],
             "providers": {"sobol-fixture": {"name": "Local inert fixture",
@@ -205,6 +223,8 @@ def check(args):
                "SOBOL_T3_ADMIT_URL": origin + "/api/sobol/v1/admit", "SOBOL_WORKER_TOKEN": token,
                "SOBOL_WORK_ORDER_ID": work, "SOBOL_GENERATION": "1", "SOBOL_A1_INTENT": str(intent_file),
                "SOBOL_WORKER_CLI": str(worker_entry)}
+        if args.record_plan:
+            env["SOBOL_PLAN_PROFILE"] = "1"
         subprocess.run(["git", "init", "-q", "-b", "main", str(workspace)], env=env, check=True)
         subprocess.run(["git", "-C", str(workspace), "-c", "user.name=Smoke", "-c", "user.email=smoke@localhost",
                         "commit", "-q", "--allow-empty", "-m", "Isolated fixture"], env=env, check=True)
@@ -331,10 +351,11 @@ def main():
     parser.add_argument("--opencode-bin", type=Path, help="execute the supplied compiled OpenCode binary")
     parser.add_argument("--negative-only", action="store_true", help="exercise just denied dispatch without Podman")
     parser.add_argument("--observe", action="store_true", help="verify the browser PNG in the raw model POST")
+    parser.add_argument("--record-plan", action="store_true", help="verify the native C plan tool in a physical loopback model turn")
     args = parser.parse_args()
     if args.observe and args.negative_only:
         parser.error("--observe requires the retained worker")
-    result = {"schema": 1, "scope": "native-a1-negative-control" if args.negative_only else "native-a1-retained-worker", "pins": {"t3": T3_PIN, "opencode": OC_PIN}}
+    result = {"schema": 1, "scope": "native-a2-plan-turn" if args.record_plan else "native-a1-negative-control" if args.negative_only else "native-a1-retained-worker", "pins": {"t3": T3_PIN, "opencode": OC_PIN}}
     try:
         result.update(check(args))
         result["status"] = "PASS"

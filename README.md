@@ -2,9 +2,13 @@
 
 Соболь выполняет рабочее поручение в T3 Code и OpenCode V2. T3 хранит поручение, границы полномочий и решения о приёмке. OpenCode ведёт сессию модели. Код продукта собирается в отдельном rootless-контейнере.
 
+- [Программа реализации и состояния пакетов](docs/programme.md) · [WORKLOG](WORKLOG.md)
 - [Архитектура, матрёшки и этапы реализации](docs/architecture.md)
 - [Зафиксированные исходники и очередь патчей](platform/greenfield/candidate.lock.json)
 - [Контракт поручения и привязки к сессии](platform/greenfield/t3-domain/README.md)
+- [История поручения и replay](platform/greenfield/t3-domain/semantic-history.md)
+- [Запись плана в T3](platform/greenfield/t3-domain/canonical-plan.md) и [инструмент OpenCode](platform/greenfield/production-plugin/record-plan.md)
+- [Приёмка замороженных байтов](platform/greenfield/acceptance/README.md) · [Инвентаризация Git](platform/greenfield/ops/migrate/README.md)
 - [Учёт физических запросов модели](platform/greenfield/model-attempt/README.md)
 - [Изоляция рабочего процесса и проверка браузером](platform/greenfield/worker/README.md)
 - [Подготовка эксперимента с Bolt и OpenCode](platform/greenfield/experiments/pr104/README.md)
@@ -28,4 +32,4 @@ python3 platform/greenfield/ops/candidate.py verify ../sobol-candidate
 
 ## Статус
 
-Репозиторий содержит инженерный кандидат WP-A1 и подготовку квалификационного эксперимента. Производственный релиз, перенос действующей организации и платное сравнение моделей требуют выполнения следующих этапов и отдельной приёмки.
+В репозитории реализованы сквозной профиль WP-A1, удерживаемая история, запись плана в T3, независимая проверка замороженных файлов и инвентаризация Git. Производственный релиз, перенос действующей организации и платное сравнение моделей требуют выполнения следующих этапов и отдельной приёмки.

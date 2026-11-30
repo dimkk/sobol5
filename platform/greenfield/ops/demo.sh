@@ -79,14 +79,18 @@ PY
 t3="$source_dir/t3"
 oc="$source_dir/opencode"
 run_stage install-t3 in_dir "$t3" pnpm --filter 't3...' install --frozen-lockfile --reporter=append-only
-run_stage test-binding in_dir "$t3" node --test apps/server/src/sobol/admission.test.ts
+run_stage test-binding in_dir "$t3" node --test apps/server/src/sobol/admission.test.ts apps/server/src/sobol/semanticHistory.test.ts apps/server/src/sobol/plan.test.ts
+run_stage history-pruning in_dir "$t3" pnpm --filter t3 exec vp test run --config ../../vite.config.ts src/orchestration-v2/ProjectionMaintenance.test.ts -t 'retains Sobol history'
 run_stage test-model-admission in_dir "$t3" pnpm --filter t3 exec vp test run --config ../../vite.config.ts src/sobol/modelAdmission.test.ts
 run_stage install-opencode in_dir "$oc" bun install --frozen-lockfile
+run_stage test-plan bash "$package/production-plugin/test-plan.sh" "$t3" "$oc"
 run_stage negative-control python3 "$package/native-smoke/run.py" --negative-only \
   --t3 "$t3" --opencode "$oc" --receipt "$output/negative-a1.json"
 run_stage build-t3 in_dir "$t3" pnpm --filter t3 run build:bundle
 run_stage build-opencode in_dir "$oc/packages/cli" env OPENCODE_CHANNEL=sobol OPENCODE_VERSION=2.4.3 \
   bun run script/build.ts --single --skip-install --skip-web-ui
+run_stage compiled-plan python3 "$package/native-smoke/run.py" --negative-only --record-plan --t3 "$t3" --opencode "$oc" \
+  --t3-bundle --opencode-bin "$oc/packages/cli/dist/cli-linux-x64/bin/opencode" --receipt "$output/native-a2-plan.json"
 run_stage native-observation python3 "$package/native-smoke/run.py" --t3 "$t3" --opencode "$oc" \
   --t3-bundle --opencode-bin "$oc/packages/cli/dist/cli-linux-x64/bin/opencode" \
   --observe --receipt "$output/native-a1.json"
