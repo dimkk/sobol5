@@ -494,7 +494,7 @@ function* graph(branch: string, at?: number): Program<Graph> {
   };
 }
 // Snapshot verification needs the immutable version before rendering instance links.
-export { graph as historicalOrgGraph };
+export { graph as historicalOrgGraph, select as nativeScopeEntities };
 
 // The same imported version can appear in multiple independent restores and forks.
 // The content seal authenticates bytes. A destination receipt authorizes one branch.

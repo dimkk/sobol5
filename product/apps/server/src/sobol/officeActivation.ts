@@ -2,7 +2,7 @@ import { observeNativeOrder } from "./officeOrderHistory.ts";
 import { assertOfficeHostCanRun } from "./officeHostAuthority.ts";
 import { randomUUID } from "node:crypto";
 import { sobolOperation } from "@t3tools/contracts/sobol-office";
-import { historicalOrgGraph, instanceId, officeConfiguration, officeEntityModel, orgAdmissionProgram, orgProgram, nativeWorkState, type Graph, type OrgRow } from "./orgTime.ts";
+import { historicalOrgGraph, instanceId, officeConfiguration, officeEntityModel, orgAdmissionProgram, orgProgram, nativeScopeEntities, nativeWorkState, type Graph, type OrgRow } from "./orgTime.ts";
 import { authorize, contains, fail, hash, identify, keyOf, rows, type Actor, type OfficeCaller, type Program, type Scope } from "./officeAuthority.ts";
 import { nativeSelectionId } from "./nativeModelSelection.ts";
 import { permittedModelIds, type ModelCatalog } from "./officeModels.ts";
@@ -11,7 +11,7 @@ import { officeBudgetReady } from "./officeBudget.ts";
 type Entity=NonNullable<ReturnType<Graph["nodes"]["get"]>>;
 export type RepairEvidence={marker:string;report:string;assets:{name:string;oid:string;mediaType:string}[]};
 export type ReviewerContext={producerWorkOrderId:string;artifact:{id:string;digest:string;oid:string;name:string};
-  criteria:{id:string;revision:number;digest:string;body:string};input:{path:string;oid:string;digest:string};plan:{revision:number;steps:unknown[];digest:string}};
+  criteria:{id:string;revision:number;digest:string;body:string};input:{path:string;oid:string;digest:string};plan:{revision:number;steps:readonly unknown[];digest:string}};
 export type ActivationEvidence={review?:(g:Graph,order:string)=>Program<ReviewerContext|null>;repair?:(g:Graph,order:string,previousThread:string)=>Program<RepairEvidence|null>;plan?:(g:Graph,order:Entity)=>{planVersion:number|null;planRef:unknown;steps:readonly unknown[]}};
 export type ActivationContext = ActivationEvidence & { catalog: ModelCatalog; workspaceRoot?: string | undefined; caller: OfficeCaller };
 export const activationScope = (a: OrgRow, g: Graph): Scope => ({
@@ -40,26 +40,40 @@ export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{request
   const access = yield* permittedModelIds(actor,branch,scope,g,context.catalog);
   const pref = project.default_model_selection_json ? JSON.parse(String(project.default_model_selection_json)) : null;
   const defaultId = pref && typeof pref.instanceId === "string" && typeof pref.model === "string" ? nativeSelectionId(pref) : undefined;
-  yield* rows(`INSERT INTO sobol_control_activations(id,branch,org,root,extent,request,caller,principal,policy,generation,revision,status)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,'preparing')`, operationId,g.branch,scope.organizationId,root,scope.extent,intent.requestId,
-    JSON.stringify(context.caller),actor.principal,policy,Number(branch.generation),g.at);
   const strategy = officeConfiguration(g)?.strategy;
-  let queued=0;
+  const covered=new Set<string>();
+  for(const [fenceId,fence] of g.fences){
+    if(fenceId===hash({root,scope:scope.extent}))continue;
+    for(const key of nativeScopeEntities(g.nodes,fence.root,fence.scope).keys())covered.add(key);
+  }
+  let queued=0,parked=false,unsettled=false;
   for (const e of orders) {
     const physical = instanceId(g.namespace,e.key);
     // Forks/independent resumes receive new T3 identities. A live or completed
     // launch for this exact work order cannot be issued again by another request.
-    const [prior] = yield* rows(`SELECT j.thread,j.settled,j.sealed_tree FROM sobol_control_native_orders j JOIN sobol_control_activations a ON a.id=j.activation
+    const [prior] = yield* rows(`SELECT j.thread,j.settled,j.sealed_tree,j.attempt,a.status AS activation_status,a.reason FROM sobol_control_native_orders j JOIN sobol_control_activations a ON a.id=j.activation
       WHERE j.order_id=? AND (a.status NOT IN ('failed','cancelled') OR j.attempt IS NOT NULL) ORDER BY a.rowid DESC LIMIT 1`,physical);
     // A restored/forked machine has no authority to re-issue its parent's
     // attempts. Its portable graph positively identifies still-unissued work.
     if(!prior && !eligibleUnboundOrder(g,e))continue;
+    if(covered.has(e.key)){
+      if(!prior)parked=true;
+      continue;
+    }
     let repair:RepairEvidence|null=null;
     if(prior?.settled && prior?.sealed_tree){
       repair=context.repair?yield* context.repair(g,e.key,String(prior.thread)):null;
       if(!repair)continue;
       if((yield* rows("SELECT 1 FROM sobol_control_native_orders WHERE order_id=? AND repair_marker=?",physical,repair.marker)).length)continue;
-    } else if (prior) fail("EXTERNAL_EFFECT_UNRESOLVED","This work order already has native execution evidence.");
+    }else if(prior){
+      // A drained cancelled order keeps its old physical receipt and hold.
+      // Another independently funded order in the same scope may proceed.
+      if(scope.extent==="subtree" && prior.activation_status==="cancelled" && prior.reason==="PAUSED" && prior.attempt && prior.sealed_tree){
+        unsettled=true;
+        continue;
+      }
+      fail("EXTERNAL_EFFECT_UNRESOLVED","This work order already has native execution evidence.");
+    }
     const modelId = officeEntityModel(g,e.key) ?? defaultId;
     const selection = modelId ? context.catalog.get(modelId) : undefined;
     if (!modelId || !selection || !access.includes(modelId)) fail("MODEL_NOT_ALLOWED","The scope requires an authorized available T3 model.");
@@ -92,11 +106,24 @@ export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{request
       resultDelivery:"Write deliverable files beneath results/ in this private workspace. Each regular file there can be independently reviewed.",
       criteria:{...fields.criteriaRef,id:instanceId(g.namespace,criterion.key),draft:JSON.parse(criterion.text!).officeV1.draft},
       ...(strategy?{strategy}:{})});
+    if(queued===0){
+      yield* rows(`INSERT INTO sobol_control_activations(id,branch,org,root,extent,request,caller,principal,policy,generation,revision,status)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,'preparing')`, operationId,g.branch,scope.organizationId,root,scope.extent,intent.requestId,
+        JSON.stringify(context.caller),actor.principal,policy,Number(branch.generation),g.at);
+    }
     yield* rows(`INSERT INTO sobol_control_native_orders(thread,activation,order_id,order_key,project,model_id,instance,model,title,prompt,create_id,dispatch_id,message,stop_id,tree_oid,workspace_key,previous_thread,repair_marker,repair_evidence,review_context)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,randomUUID(),operationId,physical,e.key,String(project.project_id),modelId,
       selection.instanceId,selection.model,String(fields.title),prompt,randomUUID(),randomUUID(),randomUUID(),randomUUID(),workspaceTree,workspaces[0]?.key??randomUUID(),repair?String(prior!.thread):null,repair?.marker??null,repair?JSON.stringify(repair):null,review?JSON.stringify(review):null);
     queued++;
   }
+  if(!queued && parked){
+    const released=yield* orgProgram({op:"resume",branch:g.branch,root,scope:scope.extent,expected:g.at,fenceAt:g.at,request:"h2."+operationId});
+    yield* rows("UPDATE sobol_control_branches SET generation=generation+1 WHERE branch=?",g.branch);
+    yield* rows("DELETE FROM sobol_control_pending WHERE branch=?",g.branch);
+    return {scope,rev:Number(released.at),kind:"scope",id:scope.rootId??g.branch,key:root,digest:null,event:"scope.resumed",
+      phase:root!==null && covered.has(root)?"paused" as const:"ready" as const,status:"succeeded" as const};
+  }
+  if(!queued && unsettled)fail("EXTERNAL_EFFECT_UNRESOLVED","The previous physical attempt still has a reservation.");
   if(!queued)fail("INVALID_ARGUMENT","The scope contains no pending native work orders.");
   return {scope,rev:g.at,kind:"scope",id:scope.rootId??g.branch,key:root,digest:null,event:"operation.changed",phase:"preparing" as const,status:"accepted" as const};
 }

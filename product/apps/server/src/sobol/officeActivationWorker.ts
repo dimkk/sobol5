@@ -4,6 +4,7 @@ import { CommandId, MessageId, ProjectId, ProviderInstanceId, RunId, ThreadId } 
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { officeRepairEvidence } from "./officeRepairEvidence.ts";
 import { prepareRepairAttachments } from "./officeRepairAttachments.ts";
@@ -18,6 +19,19 @@ import { OfficeFault, rows, type Program } from "./officeAuthority.ts";
 import { readActivation, releasePreparedActivation, failPendingActivation } from "./officeActivation.ts";
 import { nativeSelectionCatalog } from "./nativeModelSelection.ts";
 import { notifyOfficeCommit } from "./officeSignal.ts";
+
+const storedReview=Schema.fromJsonString(Schema.Struct({
+  producerWorkOrderId:Schema.String,
+  artifact:Schema.Struct({id:Schema.String,digest:Schema.String,oid:Schema.String,name:Schema.String}),
+  criteria:Schema.Struct({id:Schema.String,revision:Schema.Int,digest:Schema.String,body:Schema.String}),
+  input:Schema.Struct({path:Schema.String,oid:Schema.String,digest:Schema.String}),
+  plan:Schema.Struct({revision:Schema.Int,steps:Schema.Array(Schema.Unknown),digest:Schema.String}),
+}));
+const storedPrompt=Schema.fromJsonString(Schema.Struct({reviewBaseTree:Schema.optional(Schema.NullOr(Schema.String))}));
+const storedRepair=Schema.fromJsonString(Schema.Struct({
+  assets:Schema.Array(Schema.Struct({name:Schema.String,oid:Schema.String,mediaType:Schema.String})),
+}));
+const invalidEvidence=()=>new OfficeFault("EVIDENCE_INVALID","The native work-order evidence failed its persisted schema.");
 
 export class OfficeActivationWorker extends Context.Service<OfficeActivationWorker,{
   seal:(thread:string)=>Effect.Effect<void,unknown>;
@@ -38,8 +52,8 @@ export const activationWorkerLayer=Layer.effect(OfficeActivationWorker,Effect.ge
         if(!(yield* lookup(id)))return;
         let tree=j.tree_oid===null?null:String(j.tree_oid);
         if(j.review_context){
-          const review=JSON.parse(String(j.review_context));
-          const prompt=JSON.parse(String(j.prompt));
+          const review=yield* Schema.decodeUnknownEffect(storedReview)(String(j.review_context)).pipe(Effect.mapError(invalidEvidence));
+          const prompt=yield* Schema.decodeUnknownEffect(storedPrompt)(String(j.prompt)).pipe(Effect.mapError(invalidEvidence));
           // The original workspace and reviewed leaf bytes were selected by the
           // Office transaction. Local copies are created only from those Git OIDs.
           tree=yield* officeHostIO("prepare reviewer workspace",()=>prepareReviewerTree(review,prompt.reviewBaseTree??null));
@@ -67,8 +81,9 @@ export const activationWorkerLayer=Layer.effect(OfficeActivationWorker,Effect.ge
       if(!(yield* lookup(id)))return;
       // Command and message IDs were committed with the authorized intent. T3
       // replays its existing receipt if the worker loses its acknowledgement.
-      const attachments=j.repair_evidence?yield* officeHostIO("prepare repair attachments",()=>prepareRepairAttachments(String(j.thread),String(j.message),
-        JSON.parse(String(j.repair_evidence)).assets,config.attachmentsDir)):[];
+      const repair=j.repair_evidence?yield* Schema.decodeUnknownEffect(storedRepair)(String(j.repair_evidence)).pipe(Effect.mapError(invalidEvidence)):null;
+      const attachments=repair?yield* officeHostIO("prepare repair attachments",()=>prepareRepairAttachments(String(j.thread),String(j.message),
+        repair.assets,config.attachmentsDir)):[];
       yield* orchestrator.dispatch({type:"message.dispatch",commandId:CommandId.make(String(j.dispatch_id)),
         threadId:ThreadId.make(String(j.thread)),messageId:MessageId.make(String(j.message)),text:String(j.prompt),
         attachments,dispatchMode:{type:"queue_after_active"},createdBy:"user",creationSource:"server"});
