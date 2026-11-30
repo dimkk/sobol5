@@ -2,7 +2,7 @@ import { observeNativeOrder } from "./officeOrderHistory.ts";
 import { assertOfficeHostCanRun } from "./officeHostAuthority.ts";
 import { randomUUID } from "node:crypto";
 import { sobolOperation } from "@t3tools/contracts/sobol-office";
-import { historicalOrgGraph, instanceId, officeConfiguration, officeEntityModel, orgAdmissionProgram, orgProgram, type Graph, type OrgRow } from "./orgTime.ts";
+import { historicalOrgGraph, instanceId, officeConfiguration, officeEntityModel, pausedOrgMembers, orgAdmissionProgram, orgProgram, type Graph, type OrgRow } from "./orgTime.ts";
 import { authorize, contains, fail, hash, identify, keyOf, rows, type Actor, type OfficeCaller, type Program, type Scope } from "./officeAuthority.ts";
 import { nativeSelectionId } from "./nativeModelSelection.ts";
 import { permittedModelIds, type ModelCatalog } from "./officeModels.ts";
@@ -23,12 +23,16 @@ export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{request
     operationId:string, policy:number, context:ActivationContext) {
   yield* assertOfficeHostCanRun(g.branch);
   const root = keyOf(g, scope.rootId);
-  if (!g.fences.has(hash({root,scope:scope.extent}))) fail("BRANCH_NOT_PAUSED","The selected scope has no current pause.");
+  const releasedFence=hash({root,scope:scope.extent});
+  if (!g.fences.has(releasedFence)) fail("BRANCH_NOT_PAUSED","The selected scope has no current pause.");
   const pending = yield* rows("SELECT root,extent FROM sobol_control_activations WHERE branch=? AND status IN ('preparing','ready')",g.branch);
   if (pending.some(a => contains(g, a.root === null ? null : String(a.root), root) || contains(g, root, a.root === null ? null : String(a.root))))
     fail("GENERATION_CHANGED","An overlapping scope is already preparing.");
   const [branch] = yield* rows("SELECT * FROM sobol_control_branches WHERE branch=?",g.branch);
   if (!branch || !(yield* officeBudgetReady(g,scope))) fail("INSUFFICIENT_BUDGET","The scope requires fresh funding.");
+  const remainingFences=new Map(g.fences);
+  remainingFences.delete(releasedFence);
+  const stillPaused=pausedOrgMembers({...g,fences:remainingFences});
   const orders = [...g.nodes.values()].filter(e => e.kind === "order" &&
     (scope.extent === "subtree" ? contains(g,root,e.key) : root === e.key));
   if (!orders.length) fail("INVALID_ARGUMENT","The scope contains no work orders.");
@@ -43,6 +47,7 @@ export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{request
   const strategy = officeConfiguration(g)?.strategy;
   let queued=0;
   for (const e of orders) {
+    if(stillPaused.has(e.key))continue;
     const physical = instanceId(g.namespace,e.key);
     // Forks/independent resumes receive new T3 identities. A live or completed
     // launch for this exact work order cannot be issued again by another request.

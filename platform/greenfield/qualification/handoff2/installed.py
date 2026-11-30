@@ -19,6 +19,28 @@ import urllib.request
 from native_mcp import Mcp
 
 
+def routed_reply(routes, request, ordinal):
+    # Office tool results often contain other active order IDs. Only the original
+    # T3 user capsule identifies the producer of the current physical request.
+    for message in reversed(request.get("messages", [])):
+        if message.get("role") != "user":
+            continue
+        content = message.get("content")
+        texts = [content] if isinstance(content, str) else [
+            part.get("text", "") for part in content or [] if isinstance(part, dict) and part.get("type") == "text"]
+        for text in texts:
+            for marker in re.finditer(r'\{\s*"plan"\s*:', text):
+                try:
+                    envelope, _ = json.JSONDecoder().raw_decode(text[marker.start():])
+                except ValueError:
+                    continue
+                if not {"workOrderId", "workspaceTree", "criteria", "resultDelivery"} <= envelope.keys():
+                    continue
+                route = routes.get(envelope["workOrderId"])
+                return route(request, ordinal) if route else None
+    return None
+
+
 def digest(path):
     with path.open("rb") as source:
         h = hashlib.sha256()
@@ -28,7 +50,7 @@ def digest(path):
 
 
 @contextlib.contextmanager
-def launch(kit, generation, exercise_provider, *, route_provider=True):
+def launch(kit, generation, exercise_provider, *, route_provider=True, alternate_model=None):
     operators = kit / "platform/greenfield/ops/recovery"
     runtime = kit / "generation"
     subprocess.run([sys.executable, "-I", operators / "verify_toolkit.py", runtime,
@@ -49,12 +71,11 @@ def launch(kit, generation, exercise_provider, *, route_provider=True):
             from native_inference import deterministic_provider
             routes = {}
             def respond(request, ordinal):
-                actual = json.dumps(request.get("messages", []), ensure_ascii=False)
-                matches = [route for order_id, route in routes.items() if order_id in actual]
-                if len(matches) > 1:
-                    raise ValueError("fixture capsule named multiple actively routed work orders")
-                return matches[0](request, ordinal) if matches else None
-            fixture = deterministic_provider("4387", reply_to_request=respond) if route_provider else deterministic_provider("4387")
+                return routed_reply(routes, request, ordinal)
+            fixture_options = {"reply_to_request": respond} if route_provider else {}
+            if alternate_model:
+                fixture_options["alternate_model"] = alternate_model
+            fixture = deterministic_provider("4387", **fixture_options)
             witness = stack.enter_context(fixture)
             witness.routes = routes
             settings_file = home / "userdata/settings.json"
@@ -143,7 +164,8 @@ def run(args):
     if digest(args.archive) != args.runtime_sha256:
         raise ValueError("runtime tar differs from the producing job's digest")
     service = launch(args.kit.resolve(strict=True), args.generation,
-                     bool(args.playwright_root and args.catalog and not args.historical_control and (not args.transport_in or args.rendezvous)))
+                     bool(args.playwright_root and args.catalog and not args.historical_control and (not args.transport_in or args.rendezvous)),
+                     alternate_model="inert-alt" if args.branch_experiment else None)
     with service as (origin, secret, session_id, mcp, database, crash_and_restart, standard_turn, provider_count, witness):
         def attempts():
             with contextlib.closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
@@ -171,6 +193,18 @@ def run(args):
             specs = json.loads(args.catalog.read_bytes())
             specs = specs if isinstance(specs, list) else specs["operations"]
             state = database.parents[2]
+            if args.branch_experiment:
+                from experiment_scenario import exercise_experiment
+                standard = standard_turn()
+                args.verified.append({"phase":"installed-standard-provider",**standard})
+                from rendezvous import use_owner_rpc_channel
+                with use_owner_rpc_channel(args,origin,secret):
+                    observation=exercise_experiment(args,origin,secret,session_id,mcp,database,witness,standard,specs)
+                args.verified.append(observation)
+                if not observation.get("acceptedBranchResults"):
+                    raise AssertionError("complete independent branch-result and transfer witnesses are required")
+                return {"schema":"sobol.h2.installed-experiment.v1","runtimeSha256":args.runtime_sha256,
+                        "generation":args.generation,"verified":args.verified}
             if args.transport_in:
                 if not args.rendezvous and (not args.manifest_sha256 or not args.signer_sha256):
                     raise ValueError("recovery needs independent manifest and signer digest inputs")
@@ -194,34 +228,13 @@ def run(args):
         after = attempts()
         authorized_recovery = observation.get("resumedWork")
         if authorized_recovery:
-            if provider_count() != physical_before + 1:
+            if provider_count() != physical_before + authorized_recovery["physicalRequests"]:
                 raise AssertionError("restore, replay or reconciliation dispatched unauthorized inference")
-            observation["restoredPhysicalInferenceRequests"] = 1
+            observation["restoredPhysicalInferenceRequests"] = authorized_recovery["physicalRequests"]
         elif before != after or physical_before != provider_count():
             raise AssertionError("Control-plane observations issued unexpected inference")
         observation["controlPlaneModelAttempts"] = 0 if not authorized_recovery else observation["checkedIdleModelAttempts"]
         observation["controlPlaneProviderRequests"] = 0
-        if args.transport_out:
-            from handoff_host import create_export
-            source_mcp = Mcp(origin,mcp.token)
-            source_mcp.initialize()
-            names = {row["operation"]: row["mcpName"] for row in specs}
-            def read_source(op,scope,point=None):
-                return source_mcp.call(names[op],{"scope":scope,"args":{},"readPoint":point or {"mode":"live"}})
-            with contextlib.ExitStack() as source_lifetime:
-                export_scope = observation["testedScope"]
-                if args.rendezvous:
-                    from effect_scenario import lost_ack_witness, source_order
-                    external = source_lifetime.enter_context(lost_ack_witness())
-                    export_scope,args.external_effect = source_order(args,origin,secret,session_id,source_mcp,state,specs,
-                                               standard,witness,external,export_scope)
-                    args.verified.append({"phase":"actual-external-effect-with-lost-reply",**args.external_effect})
-                exported = create_export(args,origin,source_mcp,state,export_scope,names.__getitem__,read_source,
-                                         crash_and_restart,secret)
-                if args.rendezvous and external["attest"]()!=args.external_effect["physical"]:
-                    raise AssertionError("another external delivery reached the original witness during recovery")
-                args.verified.append(exported)
-                observation["hostExport"]=exported
         if witness and not args.transport_in:
             from execution_scenario import exercise
             from provider_mcp_scenario import exercise_bound_provider
@@ -232,6 +245,10 @@ def run(args):
                         specs, database, standard, witness, observation["testedScope"]),
                 "agentNativeMcp": lambda: exercise_bound_provider(args, origin, secret, database, witness, observation["testedScope"]),
             }
+            if not args.rendezvous:
+                from resource_scenario import exercise_seeded_resources
+                probes["independentResourceFamilies"] = lambda: exercise_seeded_resources(
+                    args, origin, secret, session_id, active_mcp, observation["testedScope"])[1]
             failed = []
             for phase, probe in probes.items():
                 try:
@@ -247,6 +264,35 @@ def run(args):
                     failed.append(phase)
             if failed:
                 raise AssertionError("installed native scenarios failed: " + ", ".join(failed))
+        if args.transport_out:
+            from handoff_host import create_export
+            source_mcp = Mcp(origin,mcp.token)
+            source_mcp.initialize()
+            names = {row["operation"]: row["mcpName"] for row in specs}
+            def read_source(op,scope,point=None,page=None):
+                query={"scope":scope,"args":{},"readPoint":point or {"mode":"live"}}
+                if page:
+                    query["page"]=page
+                return source_mcp.call(names[op],query)
+            with contextlib.ExitStack() as source_lifetime:
+                export_scope = observation["testedScope"]
+                if args.rendezvous:
+                    from effect_scenario import lost_ack_witness, source_order
+                    external = source_lifetime.enter_context(lost_ack_witness())
+                    export_scope,args.external_effect = source_order(args,origin,secret,session_id,source_mcp,state,specs,
+                                               standard,witness,external,observation["fundedNativeWorkOrder"]["organizationScope"])
+                    signed=observation["fundedNativeWorkOrder"]["signedRepair"]["final"]
+                    args.accepted_source={"artifactRef":signed["artifactRef"],"acceptanceRef":signed["receipt"]["resultRef"],
+                                          "criteriaRef":signed["criteriaRef"],"originProducer":signed["producer"]["workOrderId"],
+                                          "nativeVerifierSha256":signed["verifierSha256"],"proofRef":signed["evidenceRef"],
+                                          "nativeCommand":signed["nativeCommand"],"binding":signed["binding"]}
+                    args.verified.append({"phase":"actual-external-effect-with-lost-reply",**args.external_effect})
+                exported = create_export(args,origin,source_mcp,state,export_scope,names.__getitem__,read_source,
+                                         crash_and_restart,secret)
+                if args.rendezvous and external["attest"]()!=args.external_effect["physical"]:
+                    raise AssertionError("another external delivery reached the original witness during recovery")
+                args.verified.append(exported)
+                observation["hostExport"]=exported
     return {"schema": "sobol.h2.installed-probe.v1", "runtimeSha256": args.runtime_sha256,
             "generation": args.generation, "nativeToolCount": len(catalog), **observation}
 
@@ -262,6 +308,7 @@ def main():
     parser.add_argument("--playwright-root", type=Path)
     parser.add_argument("--catalog", type=Path, help="independent frozen Handoff 2 operation catalog")
     transport = parser.add_mutually_exclusive_group()
+    transport.add_argument("--branch-experiment", action="store_true")
     transport.add_argument("--transport-out", type=Path)
     transport.add_argument("--transport-in", type=Path)
     parser.add_argument("--rendezvous", type=Path, help="public receipt exchange directory for two simultaneously running hosts")

@@ -87,6 +87,30 @@ test("drafts and a missing budget never dispatch; a revoked launch cannot surviv
     assert.equal(f.db.prepare("SELECT COUNT(*) n FROM sobol_control_charges").get()?.n,0);
   }finally{f.db.close();}
 });
+test("parent resume prepares its eligible sibling and preserves the independent child pause",()=>{
+  const f=fixture();
+  try{
+    const funded=f.fund();
+    const nested=f.request("workOrder.create",{...f.resume(funded),args:{
+      title:"Stay paused",description:"Held pending a separate decision",priority:"normal",assigneeId:null,parentWorkOrderId:null,
+      criteria:{kind:"draft",draft:{items:[{id:"verify",description:"Verify",verification:{kind:"test",instruction:"Run."},required:true}]}}}});
+    assert.equal(nested.status,"succeeded");
+    const held=nested.resultRef.id;
+    const paused=f.request("scope.pause",{...f.resume(nested.branchRevision),scope:{...f.scope,rootId:held,extent:"self"}});
+    assert.equal(paused.status,"succeeded");
+    const expected={branchRevision:paused.branchRevision,activationGeneration:1,policyRevision:1};
+    const input={...f.resume(paused.branchRevision),expected};
+    const receipt=f.request("scope.resume",input);
+    assert.equal(receipt.status,"accepted");
+    const queued=f.db.prepare("SELECT order_id FROM sobol_control_native_orders WHERE activation=?").all(receipt.operationId);
+    assert.deepEqual(queued.map(row=>row.order_id),[f.work.resultRef.id]);
+    f.db.prepare("UPDATE sobol_control_native_orders SET prepared=1 WHERE activation=?").run(receipt.operationId);
+    f.tx(releasePreparedActivation(receipt.operationId,catalog));
+    assert.equal(f.tx(orgAdmissionProgram(f.work.resultRef.id)).allowed,true);
+    assert.equal(f.tx(orgAdmissionProgram(held)).reason,"paused");
+    assert.equal(f.db.prepare("SELECT COUNT(*) AS n FROM sobol_control_native_orders WHERE order_id=?").get(held)?.n,0);
+  }finally{f.db.close();}
+});
 test("native identity, grant, physical reservation, receipt and terminal usage share a writer",()=>{
   const f=fixture();
   try{

@@ -161,7 +161,7 @@ def frozen_seed(args):
     return {"app.mjs":good.replace(GOOD,BAD),"reviewer-contract.py":(directory / "tally_contract.py").read_bytes()}
 
 
-def output_artifact(args, database, order, scope, thread, read, expected, *, repair=False):
+def output_artifact(args, database, order, scope, thread, read, expected, *, repair=False, marker=None):
     from tally_grading import grade
     deadline = time.monotonic() + 30
     with contextlib.closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as connection:
@@ -191,7 +191,7 @@ def output_artifact(args, database, order, scope, thread, read, expected, *, rep
     artifact = read("artifact.get",scope,arguments={"artifactRef":ref})["data"]["artifact"]
     if artifact["producerWorkOrderId"] != order or artifact["availability"] != "available":
         raise AssertionError("owner and native public artifact disagree on producer or availability")
-    marker = "fixed" if repair else "defective"
+    marker = marker or ("fixed" if repair else "defective")
     frozen = args.output.with_suffix("."+marker+".tally.mjs")
     with frozen.open("xb") as out:
         out.write(blob)
@@ -318,7 +318,7 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
         reviewed = repair_and_review(args,origin,bootstrap,database,mcp,here,read,witness,scope,order,ids,files,
                                      staged,settled,product,plan,draft,session_id,[*allowed,"sobol:model:select:"+model_id])
         args.verified.append(reviewed)
-    return {"phase": "funded-organizational-native-work-order", "seed": 4387, "signedRepair":reviewed,
+    return {"phase": "funded-organizational-native-work-order", "organizationScope":scope, "seed": 4387, "signedRepair":reviewed,
             "workOrderId": order, "runtimeId": settled["thread"], "runId": settled["run"],
             "attemptId": settled["attempt"], "nativeSessionId": settled["native_session"],
             "providerSessionId": settled["provider_session"], "modelId": model_id,
