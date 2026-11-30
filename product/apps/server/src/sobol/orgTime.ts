@@ -545,6 +545,15 @@ function* continuousScope(
   );
   return event?.kind === "pause" && integer(event.rev) <= since;
 }
+// Apply the same native "self" membership used by admission to a complete Office snapshot.
+export function pausedOrgMembers(g: Graph): Set<string> {
+  const paused=new Set<string>();
+  for(const fence of g.fences.values()){
+    if(fence.root===null)return new Set(g.nodes.keys());
+    for(const key of select(g.nodes,fence.root,fence.scope).keys())paused.add(key);
+  }
+  return paused;
+}
 function fenced(g: Graph, key: string): boolean {
   for (const f of g.fences.values())
     if (f.root === null || select(g.nodes, f.root, f.scope).has(key))
@@ -1089,6 +1098,23 @@ function* approve(
   yield* unique("approvals", saved.digest, canonical(binding));
   return { ...saved, decisionMode: mode };
 }
+/** Trusted stock T3 admission already verified all four pinned Git objects against the issued tuple. */
+export function* recordManagedReviewDecision(g:Graph,cmd:{order:string;result:string;criteria:string;key:string;criteriaOid:string;inputOid:string;receiptOid:string},
+  verdict:string,receiptDigest:string){
+  const item=g.nodes.get(cmd.result),criteria=g.nodes.get(cmd.criteria),key=token(cmd.key);
+  if(g.nodes.has(key)||/^[nmdpwr]\./.test(key)||item?.kind!=="artifact"||!item.refs.some(r=>r.kind==="artifact")||
+    criteria?.kind!=="criteria"||!g.nodes.has(cmd.order)||!["accepted","repair","blocked"].includes(verdict))fail("invalid managed review subject");
+  const attachments=[{kind:"evidence",oid:cmd.receiptOid},{kind:"criteria",oid:cmd.criteriaOid},{kind:"input",oid:cmd.inputOid}];
+  const links=[{rel:"result",to:item.key},{rel:"criteria",to:criteria.key}];
+  if(verdict!=="accepted"){
+    return yield* save(g,parseEntity({key,kind:"decision",parent:cmd.order,links,refs:attachments,state:verdict,text:"sha256:"+sha(receiptDigest)}),false,true);
+  }
+  const binding={format:"sobol.org.acceptance.v1",mode:"verified",result:item.origin,artifactVersion:digest(item),artifactRefs:item.refs,
+    criteria:criteria.origin,criteriaVersion:digest(criteria),criteriaRefs:[attachments[1]],evidence:attachments[0],verifiedReceipt:sha(receiptDigest)};
+  const saved=yield* save(g,parseEntity({key,kind:"acceptance",parent:cmd.order,links,refs:attachments,state:"verified-accepted",text:canonical(binding)}),false,true);
+  yield* unique("approvals",saved.digest,canonical(binding));
+  return saved;
+}
 export type AcceptedOrgBinding = {
   item: Entity;
   decision: Entity;
@@ -1164,22 +1190,36 @@ export function* retainOfficeDecision(
   let witness: Entity | undefined;
   if (subject.kind === "effect" && body.decision === "approved") {
     if (subject.state !== "reconcile") return null;
-    const review = evidence.find(e=>e?.kind === "acceptance" && e.state === "verified-accepted");
-    witness = evidence.find(e=>e?.kind === "artifact" && review?.links.some(l=>!l.external && l.rel === "result" && l.to === e.key));
-    if (!review || !witness?.text) return null;
-    let observed: Record<string,unknown>;
-    try { observed = obj(JSON.parse(witness.text)); } catch { return null; }
-    if (observed.format !== "sobol.external-effect.observation.v1" || observed.effectOrigin !== subject.origin ||
-      observed.effectDigest !== "sha256:"+digest(subject) || !["applied","not_applied"].includes(String(observed.outcome))) return null;
-    // Fail closed if the portable proof was never re-attested on this receiver.
-    try {
-      const verified = yield* acceptedBinding(g,witness.key,review.key);
-      if (verified.proof.mode !== "verified") return null;
-    } catch (error) {
-      if (error instanceof Error && ["unattested decision on this installation","verified result requires reattestation for this branch","stale decision binding","accepted immutable artifact and its decision required"].includes(error.message)) return null;
-      throw error;
+    const external=evidence.find(e=>e?.kind==="knowledge" && e.parent===subject.key && e.state==="verified" && e.key.startsWith("n."));
+    if(external){
+      const request="sobol.effectEvidence:"+digest([g.namespace,subject.origin,"sha256:"+digest(subject)]);
+      const [row]=yield* sql("SELECT reply FROM sobol_org_receipts WHERE request=?",request);
+      if(!row)return null;
+      const registered=obj(JSON.parse(String(row.reply)));
+      if(registered.format!=="sobol.local-effect-evidence.v1" || registered.namespace!==g.namespace ||
+         registered.branch!==g.branch || registered.version!==digest(external))return null;
+      const outcome=obj(obj(registered.verified).body).outcome;
+      if(outcome!=="applied" && outcome!=="not_applied")return null;
+      witness=external;
+      settled=outcome==="applied"?"settled":"cancelled";
+    } else {
+      const review = evidence.find(e=>e?.kind === "acceptance" && e.state === "verified-accepted");
+      witness = evidence.find(e=>e?.kind === "artifact" && review?.links.some(l=>!l.external && l.rel === "result" && l.to === e.key));
+      if (!review || !witness?.text) return null;
+      let observed: Record<string,unknown>;
+      try { observed = obj(JSON.parse(witness.text)); } catch { return null; }
+      if (observed.format !== "sobol.external-effect.observation.v1" || observed.effectOrigin !== subject.origin ||
+        observed.effectDigest !== "sha256:"+digest(subject) || !["applied","not_applied"].includes(String(observed.outcome))) return null;
+      // Fail closed if the portable proof was never re-attested on this receiver.
+      try {
+        const verified = yield* acceptedBinding(g,witness.key,review.key);
+        if (verified.proof.mode !== "verified") return null;
+      } catch (error) {
+        if (error instanceof Error && ["unattested decision on this installation","verified result requires reattestation for this branch","stale decision binding","accepted immutable artifact and its decision required"].includes(error.message)) return null;
+        throw error;
+      }
+      settled = observed.outcome === "applied" ? "settled" : "cancelled";
     }
-    settled = observed.outcome === "applied" ? "settled" : "cancelled";
   }
   const entry = yield* save(g,parseEntity({key,kind:"decision",parent:subjectKey,state:body.decision,
     text:canonical(body),links:evidence.map(e=>({rel:"evidence",to:e.key})),refs:[]}),false,true);
@@ -1263,7 +1303,7 @@ function* retainOrganizationPoint(g: Graph, p: Point): Program<Reply> {
 // Called inside the native attempt writer, or after its terminal workspace was
 // observed twice and pinned by the host. Only this issuer can attach the bytes.
 export const officeFileKey=(order:string,name:string,oid:string,input=false)=>(input?"i.":"r.")+digest([order,name,oid]).slice(0,38);
-export function* recordNativeOrderWorkspace(g:Graph,order:string,workspace:string,tree?:string,files:readonly {name:string;oid:string}[]=[],input=false){
+export function* recordNativeOrderWorkspace(g:Graph,order:string,workspace:string,tree?:string,files:readonly {name:string;oid:string;digest?:string;reviewInput?:boolean}[]=[],input=false){
   if(g.nodes.get(order)?.kind!=="order" || (tree!==undefined&&!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(tree)))fail("invalid native work order workspace");
   const prior=g.nodes.get(workspace);
   if(prior && (prior.kind!=="workspace" || prior.parent!==order))fail("native work order workspace conflict");
@@ -1278,7 +1318,7 @@ export function* recordNativeOrderWorkspace(g:Graph,order:string,workspace:strin
     if((!input&&!file.name.startsWith("results/"))||!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(file.oid))fail("invalid native result file");
     const key=officeFileKey(order,file.name,file.oid,input);
     const artifact:Entity={key,kind:"artifact",parent:order,links:[],refs:[{kind:"artifact",oid:file.oid}],state:input?"input":"produced",
-      text:JSON.stringify({officeV1:{title:Array.from(file.name).slice(0,160).join(""),path:file.name,role:input?"input":"result"}})};
+      text:JSON.stringify({officeV1:{title:Array.from(file.name).slice(0,160).join(""),path:file.name,role:input?"input":"result",...(input?{digest:file.digest??null,reviewInput:!!file.reviewInput}:{})}})};
     const known=current.nodes.get(key);
     if(known){
       if(canonical({...artifact,origin:known.origin})!==canonical(known))fail("conflicting native result artifact");
@@ -1289,6 +1329,33 @@ export function* recordNativeOrderWorkspace(g:Graph,order:string,workspace:strin
   }
   return current.at;
 }
+
+export type NativeExternalEffect = {format:"sobol.native-tool-effect.v1";operationId:string;actionDigest:string;
+  workOrderId:string;threadId:string;runId:string;attemptId:string;generation:number;providerThreadId:string;turnItemId:string;nativeItemId:string|null};
+export function* recordNativeExternalEffect(g:Graph, order:string, observation:NativeExternalEffect) {
+  if (g.nodes.get(order)?.kind!=="order" || instanceId(g.namespace,order)!==observation.workOrderId) fail("external effect has no bound work order");
+  const key="n."+digest(["external",g.namespace,order,observation.attemptId,observation.turnItemId]).slice(0,38);
+  const prior=g.nodes.get(key);
+  // The first observed invocation establishes an unresolved fact. A late
+  // terminal tool result cannot settle a remote effect or reopen a decision.
+  if (prior) {
+    const earlier=prior.text ? obj(JSON.parse(prior.text)) : {};
+    if (prior.kind!=="effect" || prior.parent!==order ||
+        canonical({...earlier,nativeItemId:null})!==canonical({...observation,nativeItemId:null}) ||
+        (earlier.nativeItemId && observation.nativeItemId && earlier.nativeItemId!==observation.nativeItemId))
+      fail("conflicting native external effect");
+    return;
+  }
+  yield* save(g,{key,kind:"effect",parent:order,state:"unknown",text:canonical(observation),refs:[],links:[]},false,true);
+}
+
+export function* retainExternalObservation(g:Graph,effect:string,request:string,verified:object){
+  const key="n."+digest(["external-witness",request]).slice(0,38);
+  if(g.nodes.has(key))fail("external witness already exists");
+  return yield* save(g,{key,kind:"knowledge",parent:effect,state:"verified",refs:[],links:[],
+    text:canonical({format:"sobol.local-effect-evidence.v1",verified})},false,true);
+}
+
 export function* retainHistoricalOfficePoint(g: Graph, root: string | null, scope: Scope) {
   return yield* retainOrganizationPoint(g, {
     branch: g.branch, namespace: g.namespace, at: g.at, root, scope,
@@ -1437,6 +1504,11 @@ function* mutate(
       prior = g.nodes.get(key);
     if (prior?.kind !== "effect" || prior.state !== "reconcile")
       fail("only unresolved inherited effects can be reconciled");
+    // Portable production recovery requires the independently verified, scope-bound
+    // observation consumed by decision.record. A raw object ref cannot establish its outcome.
+    if ((yield* sql("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='sobol_control_restores'")).length &&
+      (yield* sql("SELECT 1 FROM sobol_control_restores WHERE branch=?",branch)).length)
+      fail("portable recovery requires a verified effect decision");
     if (c.state !== "settled" && c.state !== "cancelled")
       fail("invalid reconciliation outcome");
     const e = parseEntity({ ...prior, refs: c.refs, state: c.state });

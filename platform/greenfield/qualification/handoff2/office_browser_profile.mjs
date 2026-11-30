@@ -23,7 +23,7 @@ async function output(dir,name,data){
   await mkdir(dir,{recursive:true});
   await writeFile(join(dir,name),JSON.stringify(data,null,2)+"\n");
 }
-function watchSocket(page){
+export function watchSocket(page){
   const metrics={opened:0,closed:0,officeRequests:0,observeRequests:0,bytes:[],maxFrameBytes:0,bootReplyBytes:0,ready:false,queryMs:[]};
   page.on("websocket",socket=>{
     if(new URL(socket.url()).pathname!=="/ws")return;
@@ -154,7 +154,7 @@ async function rpcCall(raw,op,input,write=false){
   if(write)assert.equal(envelope?.status,"succeeded",op+" requires a successful durable receipt");
   return envelope;
 }
-async function seedOffice(raw,baseScope,count){
+export async function seedOffice(raw,baseScope,count){
   assert(Number.isInteger(count)&&count>=4&&count<=500);
   const point={mode:"live"},query=(op,scope,args={})=>rpcCall(raw,op,{scope,readPoint:point,args});
   const policyRevision=baseScope?(await query("capabilities.get",baseScope)).data.policyRevision:1;
@@ -254,6 +254,9 @@ export async function runOfficeVisualProfile({browser,context,origin,scope=null,
         dpr:devicePixelRatio,deviceMemoryGiB:navigator.deviceMemory??null,hardwareConcurrency:navigator.hardwareConcurrency};
     });
     await capture("L1-desktop");
+    await button("Граф").click();await page.getByRole("list",{name:"Организационные связи"}).waitFor();
+    await capture("L1-graph");await button("Таблица").click();await capture("L1-table");await button("Пространство").click();
+    await space().locator("canvas").waitFor();
     const camera=button("Повернуть вправо");
     await camera.focus();
     const start=await page.evaluate(()=>window.__sobolRendererTiming.inputToPaint.length);
@@ -291,14 +294,15 @@ export async function runOfficeVisualProfile({browser,context,origin,scope=null,
     await sleep(1000);
     const finalDraws=await page.evaluate(()=>window.__sobolRendererTiming.draws);
     checks.reducedMotionIdle=initialDraws===finalDraws;
-    await go(fixture.module);await page.getByRole("heading",{name:"L2 · Модуль",exact:true}).waitFor();await capture("L2-module");
+    await go(fixture.module);await page.getByRole("heading",{name:"L2 · Модуль",exact:true}).waitFor();await space().locator("canvas").waitFor();await capture("L2-module");
     await go(fixture.nested);await page.getByRole("heading",{name:"L2 · Модуль",exact:true}).waitFor();
     await go(fixture.deep);await page.getByRole("heading",{name:"L3 · Рабочее место",exact:true}).waitFor();
+    await space().locator("canvas").waitFor();await capture("L3-desktop");
     await button("Таблица").click();await table.getByText(fixture.deep,{exact:true}).waitFor();
     assert((await table.innerText()).includes("idle"),"inactive native worker was lost at L3");
     await capture("L3-inactive");checks.recursiveInactive=true;
     await go(fixture.deep,"space",fixture.lastCommitSeq);
-    await button("История").click();await button("Создать точку выбранного среза").click();
+    await button("История").click();await capture("historical-time");await button("Создать точку выбранного среза").click();
     await capture("historical-checkpoint");
     await go(null,"space");
     await page.setViewportSize({width:390,height:844});
@@ -323,6 +327,7 @@ export async function runOfficeVisualProfile({browser,context,origin,scope=null,
     checks.wire=wire.maxFrameBytes>0&&wire.maxFrameBytes<=65536&&report.fixedReadBytes.max<=65536;
     checks.boot=wire.bootReplyBytes>0&&wire.bootReplyBytes<=512*1024;
     if(targetSource)await targetSource({page,capture});
+    report.usability={status:"awaiting-independent-operators",participants:0,observations:0};
     const cdp=await runner.newCDPSession(page);
     await go(null,"table");await loadAll();await button("Пространство").click();await space().locator("canvas").waitFor();
     report.heapDataset={entities:canonicalCount,permanent:nodes};

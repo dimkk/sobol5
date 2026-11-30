@@ -1,0 +1,56 @@
+name: Installed stock T3 provider regression
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/h2-installed-stock-provider.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  previously-packaged-binary:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      TARBALL: 5e8ed9c9579fe1acfab5e46fcb0f73247f2bbe361908a1b7a729d11f8a3de4dc
+      GENERATION: 67a52e8b60f82676013302d76aa0d2cfee6c5612c35ab4fd65095ead28b6f62e
+      EXTRACTOR: 32408b5a96dcf2dcdb17d75e03d38ea0b843aefb8e671181ffa98f574f5b692c
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          sparse-checkout: platform/greenfield/qualification/handoff2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          repository: ${{ github.repository }}
+          run-id: 46436821918
+          name: engineering-runtime-linux-x64
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/diagnostic-runtime
+      - name: Reproduce the native T3 stock path using the same pinned artifact as the failed install
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d /tmp/sobol-stock-regression-XXXXXXXX)
+          echo "STOCK_PROBE=$work" >> "$GITHUB_ENV"
+          chmod 755 "$work"
+          incoming="$RUNNER_TEMP/diagnostic-runtime"
+          echo "$EXTRACTOR  $incoming/extract_kit.py" | sha256sum --check --strict
+          mv "$incoming/sobol-engineering-linux-x64.tar.gz" "$work/runtime.tar.gz"
+          install -m 444 "$incoming/extract_kit.py" "$work/extract.py"
+          install -m 444 platform/greenfield/qualification/handoff2/{installed.py,native_mcp.py,pinned_stock.py} "$work/"
+          sudo unshare --mount --net -- bash -euc '
+            mount --make-rprivate /
+            ip link set lo up
+            mount -t tmpfs -o size=1m tmpfs /home/runner
+            cd "$1"
+            exec setpriv --reuid="$2" --regid="$3" --init-groups --no-new-privs env -i HOME="$1" PATH=/usr/bin:/bin \
+              /bin/bash -euc '\''python3 -I extract.py extract runtime.tar.gz "$1" kit >/dev/null; python3 -B pinned_stock.py "$1" "$2"'\'' _ "$4" "$5"
+          ' _ "$work" "$(id -u)" "$(id -g)" "$TARBALL" "$GENERATION"
+      - name: Retain ordinary turn, exact binary identity and transport facts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: pinned-stock-T3-provider-receipt
+          path: ${{ env.STOCK_PROBE }}/proof.json
+          if-no-files-found: warn

@@ -89,3 +89,17 @@ python3 -B platform/greenfield/ops/release/select_routine.py \
 Селектор под общей блокировкой проверяет текущие эпоху и хеш, подписи независимых от автора ключей и байты обеих версий. Он записывает в новую эпоху хеш политики, пять квитанций и точку отката, затем атомарно публикует указатель. Активный процесс T3 удерживает ту же блокировку. После утраты ответа повтор той же команды возвращает прежнюю квитанцию. Старт службы и откат остаются отдельными действиями оператора.
 
 В `qualify_routine.py` используются одноразовые тестовые ключи, отдельный файл политики и состав уже проверенной поставки. Испытание загружает обе версии T3 одной базы, проверяет исполняемый процесс через Linux, сохранение новых решений и откат. Доверие к ключам этого испытания ограничено временной инженерной установкой.
+
+## Installed Handoff 2 application on Linux x86-64
+
+Use profile `handoff2-linux-x64` for the Office/native MCP distribution. Freeze `runtimeDelivery` from the runtime artifact's `delivery.json` and `workerDelivery` from the delivered OCI artifact's `oci-delivery.json` with the other subject files. The assembler pins their hashes. The assessor matches the runtime generation to its closure and validates the advertised archive, extractor and worker coordinates.
+
+The registry contains the 80 Handoff test cases, 36 Office cases and 30 MCP cases. Each independent positive receipt signs a content-addressed `sobol.h2-execution.v1` index for its own criterion and exact release subject. It records `runtimeSha256`, `workerSha256`, counts of executed tests, assertions, failures and skips, and the hashes of observed output objects. Installed product criteria require `installed: true`. Each of the three E2E stories reports nonzero assertion counts separately for `api`, `mcp` and `office`. Full logs, traces, screenshots and seed schedules can remain separate objects in the dossier. The review key and trusted mandates stay with the independent receiver.
+
+```sh
+python3 platform/greenfield/ops/release/assess.py "$DOSSIER" \
+  --expect-profile handoff2-linux-x64 --manifest-sha256 "$MANIFEST_SHA256" \
+  --trust "$REVIEWER_TRUST" --trust-sha256 "$TRUST_SHA256"
+```
+
+A partial dossier prints every missing or blocked criterion and exits with a hold. Historical release subjects continue to use their original registry digest.

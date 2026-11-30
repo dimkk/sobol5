@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import {createRequire} from "node:module";
 import {resolve} from "node:path";
 import {stdin} from "node:process";
+import {runOfficePressure} from "./office_pressure.mjs";
 import {runOfficeVisualProfile} from "./office_browser_profile.mjs";
 
-const [driver,executablePath,outputDirectory,nodes,minutes]=process.argv.slice(2);
+const [driver,executablePath,outputDirectory,nodes,minutes,mode="visual"]=process.argv.slice(2);
 const {chromium}=createRequire(resolve(driver,"package.json"))("playwright");
 let text="";
 for await(const chunk of stdin)text+=chunk;
@@ -44,8 +45,9 @@ try{
       pending.set(id,{resolve,reject,timer});ws.send(JSON.stringify({_tag:"Request",id,tag,payload,headers:[]}));
     });
   });
-  const report=await runOfficeVisualProfile({browser,context,origin,outputDirectory,nodes:Number(nodes),soakMinutes:Number(minutes),
-    ownerRpc:(tag,payload)=>control.evaluate(frame=>window.__sobolQualificationOwner(frame),{tag,payload})});
+  const ownerRpc=(tag,payload)=>control.evaluate(frame=>window.__sobolQualificationOwner(frame),{tag,payload});
+  const report=mode==="pressure"?await runOfficePressure({browser,context,origin,outputDirectory,ownerRpc}):
+    await runOfficeVisualProfile({browser,context,origin,outputDirectory,nodes:Number(nodes),soakMinutes:Number(minutes),ownerRpc});
   console.log(JSON.stringify({profile:report.schemaVersion,hardware:report.hardware,checks:report.checks,shots:report.shots,
     keyboardToPaintMs:report.keyboardToPaintMs,interactiveDrawFps:report.interactiveDrawFps,bootReplyBytes:report.bootReplyBytes,
     maxOfficeFrameBytes:report.maxOfficeFrameBytes,heapAtStart:report.heapAtStart,soakGrowthMiB:report.soak?.delta15to120MiB}));

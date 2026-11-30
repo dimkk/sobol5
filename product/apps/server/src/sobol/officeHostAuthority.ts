@@ -1,7 +1,11 @@
+// The SQLite program also runs directly from the installed offline owner CLI.
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import { randomUUID } from "node:crypto";
+import { isRecord } from "./intent.ts";
 import { fail, hash, identify, rows, type Program, type Scope } from "./officeAuthority.ts";
 import { publishNative } from "./officeNativeHistory.ts";
 import { historicalOrgGraph, instanceId, type Graph, type OrgRow } from "./orgTime.ts";
+import { prepareExternalObservation, registerExternalObservation } from "./officeEffectEvidence.ts";
 import { hostFenceReason } from "./officeHostGuard.ts";
 
 type Expected = { branchRevision:number; activationGeneration:number; policyRevision:number };
@@ -66,7 +70,10 @@ function* fresh(scope:Scope, stamp:Expected, branch:OrgRow):Program<Graph>{
 // HTTP requests before terminal notification; a queued cancel is not quiescence.
 export function* requireOfficeHostQuiescence(graph:Graph):Program<void>{
   const blocked=()=>fail("EXTERNAL_EFFECT_UNRESOLVED","Wait for terminal native attempts, settled reservations and evidenced effects");
-  if([...graph.nodes.values()].some(e=>(e.kind==="effect" && !["settled","cancelled","historical"].includes(e.state??""))
+  // An uncertain external outcome travels in the exact checkpoint. It issues no
+  // resend authority. The physical attempts and holds below must still be drained.
+  const retainedEffects = new Set(["unknown","reconcile","settled","cancelled","historical"]);
+  if([...graph.nodes.values()].some(e=>(e.kind==="effect" && !retainedEffects.has(e.state??""))
     || (e.kind==="lease" && !["ungranted","released","expired","cancelled"].includes(e.state??""))))blocked();
   const tables=new Set((yield* rows("SELECT name FROM sqlite_schema WHERE type='table'")).map(r=>r.name));
   if(tables.has("sobol_control_charges") && (yield* rows("SELECT 1 FROM sobol_control_charges WHERE branch=? AND settlement IS NULL LIMIT 1",graph.branch)).length)blocked();
@@ -117,7 +124,7 @@ function* bump(branch:string) {
 // Called only by the native, loopback owner ingress. BEGIN/writer precedes
 // CAS, reservation, grant invalidation and receipt creation on each host.
 export function* ownerCutover(sessionId:string, raw:unknown):Program<unknown>{
-  if(!raw || typeof raw!=="object" || !("op" in raw))fail("INVALID_ARGUMENT","Unknown host command");
+  if(!isRecord(raw) || typeof raw.op!=="string")fail("INVALID_ARGUMENT","Unknown host command");
   yield* rows("UPDATE sobol_control_authority SET policy=policy WHERE singleton=1");
   const actor=yield* identify({channel:"office",sessionId});
   if(!actor.owner)fail("FORBIDDEN","Installation owner required");
@@ -141,6 +148,19 @@ export function* ownerCutover(sessionId:string, raw:unknown):Program<unknown>{
     const [activated]=yield* rows("SELECT seal_digest FROM sobol_host_activations WHERE branch=?",raw.scope.branchId);
     return {authority:local,branch:raw.scope.branchId,generation:b!.generation,policyRevision:b!.policy,branchRevision:(yield* historicalOrgGraph(raw.scope.branchId)).at,phase:reason==="source-retired"?"source-retired":
       reason==="restore-not-activated"?"restore-awaiting-cutover":activated?"receiver-authorized":"local",sealDigest:retired?.seal_digest??activated?.seal_digest??null};
+  }
+  if(raw.op==="control.effectEvidence"){
+    if(!exact(raw,["op","scope","expected","observation"]) || !wholeScope(raw.scope) || !expected(raw.expected))
+      fail("INVALID_ARGUMENT","Restored whole scope, expected versions and external observation are required");
+    const scope=raw.scope;
+    const [branch]=yield* rows(`SELECT b.*,o.namespace FROM sobol_control_branches b JOIN sobol_org_branches o USING(branch)
+      WHERE b.branch=? AND b.org=? AND b.creator=?`,scope.branchId,scope.organizationId,actor.principal);
+    if(!branch)fail("FORBIDDEN","Restored scope is unavailable to this owner");
+    const evidence=yield* prepareExternalObservation(scope.branchId,String(branch.namespace),local,raw.observation);
+    if(evidence.prior)return evidence.prior;
+    if((yield* hostFenceReason(scope.branchId))!=="restore-not-activated")fail("FORBIDDEN","Receiver must await owner cutover");
+    const graph=yield* fresh(scope,raw.expected,branch);
+    return yield* registerExternalObservation(graph,evidence);
   }
   const retiring=raw.op==="cutover.retire";
   if(!(retiring || raw.op==="cutover.activate") || !exact(raw,retiring?

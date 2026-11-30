@@ -18,9 +18,16 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 6
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
         with:
           node-version: 26.13.1
       - working-directory: product/packages/contracts
         run: node scripts/generate-sobol-types.mjs --check && node --test test/sobol-office/registry.node.mjs
+      - name: Typecheck the public registry against the web language target
+        working-directory: product/packages/contracts
+        run: >
+          npm exec --yes --package=typescript@6.0.3 -- tsc
+          --ignoreConfig --target es2023 --lib es2023,dom --module nodenext --resolveJsonModule
+          --noEmit --allowImportingTsExtensions --skipLibCheck --strict --noUncheckedIndexedAccess
+          --exactOptionalPropertyTypes src/sobol-office/index.ts

@@ -10,7 +10,7 @@ import {compareOffice} from "./officeCompare.ts";
 import {createHmac,randomBytes,randomUUID,timingSafeEqual} from "node:crypto";
 import {sobolOperations,sobolOperation,type SobolOperation,type SobolInput,type SobolOutput} from "@t3tools/contracts/sobol-office";
 import {visibleBranches,visiblePoints} from "./officeBranches.ts";
-import {historicalOrgGraph,instanceId,officeEntityModel,type Graph,type OrgRow} from "./orgTime.ts";
+import {historicalOrgGraph,instanceId,officeEntityModel,pausedOrgMembers,type Graph,type OrgRow} from "./orgTime.ts";
 import {authorize,contains,fail,hash,keyOf,OfficeFault,rows,type Actor,type Program,type Scope} from "./officeAuthority.ts";
 
 export const available=new Set<SobolOperation>([
@@ -52,13 +52,13 @@ function authored(e:Entity){
   if(!e.text?.startsWith('{"officeV1":'))return undefined;
   try{return JSON.parse(e.text).officeV1;}catch{return undefined;}
 }
-function entitySummary(g:Graph,e:Entity,visible:Set<string>,observations:Map<string,OrderObservation>){
+function entitySummary(g:Graph,e:Entity,visible:Set<string>,observations:Map<string,OrderObservation>,pauses:ReadonlySet<string>){
   const own=observations.get(e.key);
   const active=e.kind==="matryoshka"?[...observations].filter(([key,o])=>visible.has(key) && o.state==="running"
     && g.nodes.get(key)?.links.some(l=>l.rel==="assigned" && !l.external && l.to===e.key)): [];
   const observed=own??(active.length===1?active[0]?.[1]:undefined);
   const f=authored(e);
-  const paused=[...g.fences.values()].some(s=>s.scope==="self"?s.root===e.key:contains(g,s.root,e.key));
+  const paused=pauses.has(e.key);
   return {id:instanceId(g.namespace,e.key),originId:e.origin,kind:e.kind,
     parentId:e.parent&&visible.has(e.parent)?instanceId(g.namespace,e.parent):null,role:e.kind==="matryoshka"&&["advisor","guardian","worker"].includes(f?.role)?f.role:null,
     title:f?.title??e.kind,executionState:paused?"paused":observed?.state??(f?.inactive?"idle":"unknown"),
@@ -66,9 +66,9 @@ function entitySummary(g:Graph,e:Entity,visible:Set<string>,observations:Map<str
     runtimeId:observed?.thread??null,nativeSessionId:observed?.nativeSession??null,
     activeWorkOrderId:observed?.state==="running"&&!paused?instanceId(g.namespace,own?e.key:active[0]![0]):null};
 }
-function* orderSummary(g:Graph,e:Entity,visible:Set<string>,scope:Scope,observations:Map<string,OrderObservation>){
+function* orderSummary(g:Graph,e:Entity,visible:Set<string>,scope:Scope,observations:Map<string,OrderObservation>,pauses:ReadonlySet<string>){
   const f=authored(e)??{};
-  const item=entitySummary(g,e,visible,observations);
+  const item=entitySummary(g,e,visible,observations,pauses);
   const assigned=e.links.find(l=>l.rel==="assigned"&&!l.external&&visible.has(l.to));
   const parentKey=e.links.find(l=>l.rel==="parent-order"&&!l.external)?.to??e.parent;
   const parent=parentKey&&visible.has(parentKey)?g.nodes.get(parentKey):null;
@@ -109,6 +109,8 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
   const visible=new Set(selected.map(e=>e.key));
   const cut=readPoint.mode==="time"&&!cursor?Number(point.seq):seq;
   const pos={branchId:scope.branchId,commitSeq:cut,branchRevision:g.at};
+  const stateQuery=op==="organization.get"||op==="entity.get"||op==="workOrders.list";
+  const pauses=stateQuery?pausedOrgMembers(g):new Set<string>();
   const observations=yield* orderObservationsAt(g.branch,cut);
   const hasNative=[...observations.keys()].some(key=>visible.has(key));
   const [unmapped]=yield* rows("SELECT MAX(seq) AS last FROM sobol_control_commits WHERE branch=? AND operation IN (\'native.observe\',\'legacy.observe\') AND seq<=?",scope.branchId,cut);
@@ -121,11 +123,13 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
   if(op==="acceptance.get")return reply(yield* acceptanceView(g,scope,args as SobolInput<"acceptance.get">["args"]));
   if(op==="artifact.get")return reply(yield* artifactView(g,scope,args as SobolInput<"artifact.get">["args"],visible));
   if(op==="organization.get"){
-    const entities=selected.filter(e=>args.includeInactive!==false||!authored(e)?.inactive).map(e=>entitySummary(g,e,visible,observations));
+    const entities=selected.filter(e=>args.includeInactive!==false||!authored(e)?.inactive).map(e=>entitySummary(g,e,visible,observations,pauses));
     const page=paginate(entities), advisor=branch.advisor?String(branch.advisor):null;
     return {...reply({organizationId:scope.organizationId,advisorId:advisor&&visible.has(advisor)?instanceId(g.namespace,advisor):null,
-      entities:page.items,summary:{active:entities.filter(e=>e.executionState==="running"||e.executionState==="ready").length,blocked:entities.filter(e=>e.executionState==="failed").length,inactive:entities.filter(e=>e.executionState==="paused"||e.executionState==="idle").length,
-      unavailable:entities.filter(e=>e.executionState==="unknown").length}}),page:page.page};
+      entities:page.items,summary:{active:entities.filter(e=>["active","preparing","ready","running","pause_requested"].includes(e.executionState)).length,
+      blocked:entities.filter(e=>["blocked","failed"].includes(e.executionState)).length,
+      inactive:entities.filter(e=>["paused","idle","completed"].includes(e.executionState)).length,
+      unavailable:entities.filter(e=>["unknown","unavailable"].includes(e.executionState)).length}}),page:page.page};
   }
   if(op==="entity.get"){
     const e=selected.find(n=>instanceId(g.namespace,n.key)===args.entityId);
@@ -139,8 +143,8 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
       metrics=(yield* scopeResources(g,entityScope,cut)).total;
       if(metrics.tokens===null&&observed?.tokens!=null)metrics={...metrics,tokens:observed.tokens,coverage:"partial"};
     }catch(error){if(!(error instanceof OfficeFault&&["FORBIDDEN","NOT_FOUND"].includes(error.code)))throw error;}
-    const entity=entitySummary(g,e,visible,observations);
-    return reply({entity,workOrder:e.kind==="order"?yield* orderSummary(g,e,visible,scope,observations):null,
+    const entity=entitySummary(g,e,visible,observations,pauses);
+    return reply({entity,workOrder:e.kind==="order"?yield* orderSummary(g,e,visible,scope,observations,pauses):null,
       metrics,links:entity.runtimeId?[{kind:"t3_session",ref:entity.runtimeId,label:"T3 thread"}]:[],checkpointRefs:[]});
   }
   if(op==="attention.list"){
@@ -172,7 +176,7 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
   }
   if(op==="workOrders.list"){
     const orders=[];
-    for(const e of selected)if(e.kind==="order")orders.push(yield* orderSummary(g,e,visible,scope,observations));
+    for(const e of selected)if(e.kind==="order")orders.push(yield* orderSummary(g,e,visible,scope,observations,pauses));
     const p=paginate(orders.filter(o=>o&&(args.assigneeId===undefined||o.assigneeId===args.assigneeId)
       &&(args.parentWorkOrderId===undefined||o.parentWorkOrderId===args.parentWorkOrderId)
       &&(!Array.isArray(args.statuses)||args.statuses.includes(o.status))));
@@ -213,7 +217,14 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
         }
         ops.push(spec.operation);
       }
-      catch(e){if(!(e instanceof OfficeFault && e.code==="FORBIDDEN")) throw e;}
+      catch(e){
+        if(!(e instanceof OfficeFault))throw e;
+        if(e.code==="BINDING_STALE" && e.message==="source-retired"){
+          if(actor.owner)disabled.push({operation:spec.operation,reason:"Source host is retired."});
+          continue;
+        }
+        if(e.code!=="FORBIDDEN")throw e;
+      }
     }
     return reply({schemaVersion:"sobol.office-mcp.v1",availableOperations:ops,disabledOperations:disabled,
       allowedModelIds:yield* permittedModelIds(actor,branch,scope,live,catalog),nativeFork:"unavailable",serverEpoch:epoch,bindingEpoch:actor.epoch,grantEpoch:policy,policyRevision:policy,responseBudgetBytes:65536});

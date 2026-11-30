@@ -5,6 +5,8 @@ on:
   pull_request:
     paths:
       - 'product/apps/server/src/sobol/officeHost*.ts'
+      - 'product/apps/server/src/sobol/officeNativeEffects.ts'
+      - 'product/apps/server/src/sobol/officeEffectEvidence.ts'
       - 'product/apps/server/src/persistence/Migrations/148_SobolHostCutover.ts'
       - '.github/workflows/h2-host-cutover.yml'
 permissions:
@@ -29,3 +31,32 @@ jobs:
           ln -s ../../packages/contracts product/node_modules/@t3tools/contracts
           ln -s ../../packages/shared product/node_modules/@t3tools/shared
           node --test product/apps/server/src/sobol/officeHostCutover.test.ts
+  retired-host-types:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install the pinned product toolchain
+        run: |
+          dir="$RUNNER_TEMP/host-tools"
+          mkdir "$dir"
+          cp platform/greenfield/ops/demo-tools/package*.json "$dir/"
+          npm ci --prefix "$dir" --include=optional --ignore-scripts --no-audit --no-fund
+          echo "$dir/node_modules/node-linux-x64/bin" >> "$GITHUB_PATH"
+          echo "$dir/node_modules/@pnpm/exe.linux-x64" >> "$GITHUB_PATH"
+      - name: Typecheck the host and external-effect modules in the real server project
+        working-directory: product
+        run: |
+          pnpm --filter 't3...' --filter '@t3tools/scripts...' install --frozen-lockfile --reporter=append-only
+          result=0
+          pnpm exec effect-tsgo tsrs --noEmit -p apps/server/tsconfig.json > "$RUNNER_TEMP/server-types.log" 2>&1 || result=$?
+          if [[ $result != 0 ]]; then
+            grep -Eq 'error TS[0-9]+' "$RUNNER_TEMP/server-types.log" || { cat "$RUNNER_TEMP/server-types.log"; exit 1; }
+          fi
+          if grep -E 'src/sobol/(officeHost[^/]*|officeNativeEffects|officeEffectEvidence)\.ts\(' "$RUNNER_TEMP/server-types.log"; then
+            exit 1
+          fi
+          echo "Host cutover and external-effect modules have no diagnostics in the full server typecheck"

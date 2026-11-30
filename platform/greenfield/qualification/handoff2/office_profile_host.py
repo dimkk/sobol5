@@ -16,12 +16,13 @@ def main():
         parser.add_argument("--" + field, type=Path, required=True)
     for field in ("runtime-sha256", "generation"):
         parser.add_argument("--" + field, required=True)
+    parser.add_argument("--mode", choices=("visual", "pressure"), default="visual")
     parser.add_argument("--nodes", type=int, default=500)
     parser.add_argument("--soak-minutes", type=int, choices=(0, 120), default=120)
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     evidence = {"schemaVersion": "sobol.office-browser-installed.v1", "runtimeSha256": args.runtime_sha256,
-                "generation": args.generation, "nodes": args.nodes, "soakMinutes": args.soak_minutes, "qualified": False}
+                "generation": args.generation, "mode": args.mode, "nodes": args.nodes, "soakMinutes": args.soak_minutes, "qualified": False}
     start = time.monotonic()
     try:
         assert digest(args.archive) == args.runtime_sha256, "installed archive differs from upstream build receipt"
@@ -37,8 +38,8 @@ def main():
             try:
                 subprocess.run(["node", str(Path(__file__).with_name("office_profile_cli.mjs")),
                                 str(args.playwright_root), str(args.chromium), str(args.output),
-                                str(args.nodes), str(args.soak_minutes)], text=True, check=True,
-                               input=json.dumps({"origin": origin, "bootstrap": bootstrap}), timeout=60 * (args.soak_minutes + 28))
+                                str(args.nodes), str(args.soak_minutes), args.mode], text=True, check=True,
+                               input=json.dumps({"origin": origin, "bootstrap": bootstrap}), timeout=60 * (105 if args.mode == "pressure" else args.soak_minutes + 28))
             finally:
                 evidence["modelAttemptDelta"] = attempts() - before
                 evidence["physicalProviderRequests"] = physical_count() - physical_before

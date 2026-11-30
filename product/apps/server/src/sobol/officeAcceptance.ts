@@ -8,6 +8,8 @@ import {authorize,contains,fail,hash,keyOf,OfficeFault,rows,type Actor,type Prog
 import {fact,reviewCommandId,shaBytes,canonical as reviewCanonical,type ReviewFact} from "./reviewProof.ts";
 import {isRecord} from "./intent.ts";
 import {reviewObject} from "./officeReviewObjects.ts";
+import {independentReviewIdentity} from "./officeReviewerIdentity.ts";
+import {managedCriterion} from "./officeManagedReview.ts";
 import {signedRepairImages} from "./officeSignedAssets.ts";
 import type {Change} from "./officeProgram.ts";
 
@@ -70,47 +72,10 @@ function* source(g:Graph,s:Scope,args:ReviewRequest,fresh:boolean) {
 
 /** The independent verifier signs this witness inside the existing verdict's evidence object. */
 export type OfficeReviewerWitness={workOrderId:string;generation:number;runId:string;attemptId:string;threadId:string;nativeSessionId:string};
-function owner(g:Graph,e:Entity):Entity|undefined{
-  const assigned=e.links.filter(l=>l.rel==="assigned");
-  if(assigned.length>1||assigned[0]?.external)return fail("EVIDENCE_INVALID","Native work order assignment is ambiguous.");
-  if(assigned[0])return g.nodes.get(assigned[0].to);
-  let p=e.parent;
-  while(p){const entry=g.nodes.get(p);if(!entry)return;if(entry.kind==="matryoshka")return entry;p=entry.parent;}
-}
-function* independent(g:Graph,producer:Entity,reviewer:Entity,record:ReviewFact) {
-  const {proof}=fact(record);
-  if(!isRecord(proof.evidence)||!isRecord(proof.evidence.reviewer))return fail("EVIDENCE_INVALID","The signed verdict lacks an independent native reviewer binding.");
-  const witness=proof.evidence.reviewer,producingRun=proof.evidence.producer;
-  const producerId=id(g,producer),reviewerId=id(g,reviewer);
-  if(producerId===reviewerId||witness.workOrderId===producerId)return fail("SELF_ACCEPTANCE_FORBIDDEN","The producer cannot review its own result.");
-  if(witness.workOrderId!==reviewerId || proof.workOrderId!==producerId)return fail("EVIDENCE_INVALID","The signed work order identities differ.");
-  const p=owner(g,producer),r=owner(g,reviewer);
-  if(!p||!r||p.kind!=="matryoshka"||r.kind!=="matryoshka")return fail("EVIDENCE_INVALID","Organizational reviewer lineage is unavailable.");
-  if(p.origin===r.origin || contains(g,producer.key,reviewer.key)||contains(g,reviewer.key,producer.key)||
-    contains(g,p.key,r.key)||contains(g,r.key,p.key))return fail("LINEAGE_ACCEPTANCE_FORBIDDEN","Reviewer and producer share an execution lineage.");
-  const bindings=yield* rows(`SELECT work_order_id,generation,worker_id,thread_id,run_id,attempt_id,native_session_id,provider_thread_id,
-    provider_instance_id FROM sobol_bindings WHERE work_order_id IN (?,?)`,producerId,reviewerId);
-  const a=bindings.find(x=>x.work_order_id===producerId),b=bindings.find(x=>x.work_order_id===reviewerId);
-  if(!isRecord(producingRun)||!a||producingRun.workOrderId!==producerId||producingRun.generation!==proof.generation ||
-    producingRun.runId!==a.run_id||producingRun.attemptId!==a.attempt_id||producingRun.threadId!==a.thread_id||producingRun.nativeSessionId!==a.native_session_id)
-    return fail("EVIDENCE_INVALID","The signed producer run does not match native admission.");
-  if(!b||a.generation!==proof.generation||b.generation!==witness.generation||b.run_id!==witness.runId||
-    b.thread_id!==witness.threadId||b.attempt_id!==witness.attemptId||b.native_session_id!==witness.nativeSessionId)
-    return fail("EVIDENCE_INVALID","The signed reviewer run does not match native admission.");
-  if(["worker_id","thread_id","run_id","attempt_id","provider_thread_id"].some(k=>a[k]===b[k]) ||
-    (a.provider_instance_id===b.provider_instance_id&&a.native_session_id===b.native_session_id))
-    return fail("SELF_ACCEPTANCE_FORBIDDEN","Producer and reviewer share a native execution identity.");
-  const [match]=yield* rows(`WITH RECURSIVE parents(work,ancestor) AS
-    (SELECT work_order,parent_order FROM sobol_delegation_grants WHERE work_order IN (?,?) UNION
-     SELECT parents.work,g.parent_order FROM parents JOIN sobol_delegation_grants g ON g.work_order=parents.ancestor)
-    SELECT 1 FROM parents WHERE (work=? AND ancestor=?) OR (work=? AND ancestor=?) LIMIT 1`,producerId,reviewerId,producerId,reviewerId,reviewerId,producerId);
-  if(match)return fail("LINEAGE_ACCEPTANCE_FORBIDDEN","Native delegation places the reviewer in the producer's lineage.");
-  return String(b.worker_id);
-}
 export function* nativeReview(eventId:string) {
   const [row]=yield* rows(`SELECT e.event_id,e.payload_json,e.metadata_json,e.occurred_at,e.correlation_id,e.command_id,r.sobol_command_digest
     FROM orchestration_events e JOIN orchestration_command_receipts r ON r.command_id=e.command_id AND r.result_sequence=e.sequence
-    WHERE e.event_id=? AND e.event_type='sobol.review.recorded' AND e.aggregate_kind='sobol' AND r.command_type='sobol.review.submit'
+    WHERE e.event_id=? AND e.event_type='sobol.review.recorded' AND e.aggregate_kind IN ('sobol','sobol-office-review') AND r.command_type='sobol.review.submit'
       AND r.status='accepted'`,eventId);
   if(!row)return fail("EVIDENCE_INVALID","The signed native review has no committed event and receipt.");
   try{
@@ -144,11 +109,11 @@ function* reviewed(g:Graph,s:Scope,reviewer:Entity,request:OrgRow,eventId:string
   const originalReviewer=byOrigin(original,reviewer.origin,"order"),originalProducer=byOrigin(original,producer.origin,"order");
   if(originalProducer.key!==cmd.order || original.nodes.get(cmd.result)?.origin!==item.origin || original.nodes.get(cmd.criteria)?.origin!==criteria.origin)
     return fail("EVIDENCE_INVALID","Native result provenance does not match the requested review.");
-  const reviewerIdentityRef=frozenReviewer ?? (yield* independent(original,originalProducer,originalReviewer,record));
+  const reviewerIdentityRef=frozenReviewer ?? (yield* independentReviewIdentity(original,originalProducer,originalReviewer,record));
   const decision=byOrigin(g,original.nodes.get(cmd.key)?.origin);
   if(!seen(g,s,decision.key))return fail("FORBIDDEN","Native decision is outside the selected scope.");
   if(oid(decision,"evidence")!==cmd.receiptOid || proof.criteria!==String(request.criteria_digest).slice(7) ||
-    proof.artifact!==String(request.artifact_digest).slice(7) || oid(item,"artifact")!==cmd.artifactOid || oid(criteria,"criteria")!==cmd.criteriaOid)
+    proof.artifact!==String(request.artifact_digest).slice(7) || oid(item,"artifact")!==cmd.artifactOid || !(criteria.refs.length?oid(criteria,"criteria")===cmd.criteriaOid:decision.refs.some(ref=>ref.kind==="criteria"&&ref.oid===cmd.criteriaOid)&&managedCriterion(g,criteria,cmd.criteriaOid)))
     return fail("EVIDENCE_INVALID","Native evidence no longer matches the requested versions.");
   if(proof.decision==="accepted"){
     try{

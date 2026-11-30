@@ -1,7 +1,7 @@
 import {requestAcceptance,recordAcceptance} from "./officeAcceptance.ts";
 import {commitTransfer,type TransferProof} from "./officePortable.ts";
 import {recordOfficeDecision} from "./officeAttention.ts";
-import {activationReceipt,cancelOfficeActivations,enqueueOfficeActivation} from "./officeActivation.ts";
+import {type ActivationEvidence,activationReceipt,cancelOfficeActivations,enqueueOfficeActivation} from "./officeActivation.ts";
 import { configureOfficeBranch, type ModelCatalog } from "./officeModels.ts";
 import {delegateOffice} from "./officeDelegation.ts";
 import {transferBudget} from "./officeBudget.ts";
@@ -111,9 +111,10 @@ function validated(op:SobolOperation,payload:unknown){
   if(Buffer.byteLength(JSON.stringify(result))>65536)fail("PAYLOAD_TOO_LARGE","Response exceeds transport byte budget.");
   return result;
 }
-export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unknown,catalog:ModelCatalog=new Map(),verifiedRoots:ReadonlySet<string>=new Set(),prepared?:TransferProof|string,workspaceRoot?:string):Program<unknown>{
+export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unknown,catalog:ModelCatalog=new Map(),verifiedRoots:ReadonlySet<string>=new Set(),prepared?:TransferProof|string,native?:string|ActivationEvidence,evidence:ActivationEvidence={}):Program<unknown>{
   const transferProof=typeof prepared==="string"?undefined:prepared;
-  workspaceRoot??=typeof prepared==="string"?prepared:undefined;
+  const workspaceRoot=typeof native==="string"?native:typeof prepared==="string"?prepared:undefined;
+  if (native && typeof native==="object") evidence=native;
   const spec=sobolOperation(op);
   if(!spec)fail("INVALID_ARGUMENT","Unknown operation.");
   const parsed=parseSobolInput(op,input),intent=parsed as unknown as Intent,scope=intent.scope;
@@ -158,7 +159,7 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
     else if (op === "result.transfer") result = yield* transferOfficeResult(actor,parsed as SobolInput<"result.transfer">,g!,verifiedRoots);
     else if (op === "checkpoint.create") result = yield* createOfficePoint(actor,parsed as SobolInput<"checkpoint.create">,branch!,g!,operationId,recordedAt,verifiedRoots);
     else if (op === "branch.fork") result = yield* forkOfficePoint(actor,parsed as SobolInput<"branch.fork">,branch!,g!,operationId,verifiedRoots);
-    else if(op==="scope.resume")result=yield* enqueueOfficeActivation(g!,scope!,intent,actor,operationId,policy,{catalog,workspaceRoot,caller});
+    else if(op==="scope.resume")result=yield* enqueueOfficeActivation(g!,scope!,intent,actor,operationId,policy,{catalog,workspaceRoot,caller,...evidence});
     else if (op==="state.export" || op==="state.restore") result=yield* commitTransfer(actor,op,parsed,branch!,g!,operationId,transferProof);
     else result = yield* mutate(op,intent,g!,scope!,actor,branch!,catalog);
   }catch(e){

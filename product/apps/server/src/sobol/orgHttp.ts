@@ -68,7 +68,7 @@ export const layer = HttpRouter.add(
       Effect.flatMap((body) =>
         isRecord(body) && body.op==="control.stageInput"
           ? stageOfficeInput(sql,sessionId,body)
-          : isRecord(body) && typeof body.op==="string" && ["cutover.target","cutover.status","cutover.retire","cutover.activate"].includes(body.op)
+          : isRecord(body) && typeof body.op==="string" && ["cutover.target","cutover.status","cutover.retire","cutover.activate","control.effectEvidence"].includes(body.op)
           ? sql.withTransaction(execute(sql,ownerCutover(sessionId,body)))
           : isRecord(body) && body.op==="control.delegationProfile"
           ? sql.withTransaction(execute(sql,provisionDelegation(sessionId,body)))

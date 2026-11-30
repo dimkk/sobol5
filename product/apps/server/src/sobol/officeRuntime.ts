@@ -1,11 +1,14 @@
 import {transferClosurePlan} from "./officeTransfer.ts";
 import {planTransfer,type TransferProof} from "./officePortable.ts";
 import {verifyTransfer} from "./officePortableHost.ts";
+import { officeReviewerContext } from "./officeManagedReview.ts";
+import { officeRepairEvidence } from "./officeRepairEvidence.ts";
+import { officePlanAt } from "./officePlans.ts";
 import { ServerConfig } from "../config.ts";
 import { EffectOutboxV2 } from "../orchestration-v2/EffectOutbox.ts";
 import { CommandId, ThreadId } from "@t3tools/contracts";
 import {notifyOfficeCommit} from "./officeSignal.ts";
-import {sobolOperation} from "@t3tools/contracts/sobol-office";
+import {parseSobolOutput,sobolOperation} from "@t3tools/contracts/sobol-office";
 export {officeObserve,type OfficeObserveInput} from "./officeObserve.ts";
 import * as Effect from "effect/Effect";
 import {officeClosurePlan, verifyOfficeRoots} from "./officeBranches.ts";
@@ -42,7 +45,7 @@ export function officeRequest(sql:SqlClient.SqlClient, caller:OfficeCaller, oper
     const cwd = yield* Effect.withFiber(f => Effect.succeed(Context.getOrUndefined(f.context,ServerConfig)?.cwd));
     const outbox = yield* Effect.withFiber(f => Effect.succeed(Context.getOrUndefined(f.context,EffectOutboxV2)));
     return yield* sql.withTransaction(Effect.gen(function*(){
-      const result = yield* execute(sql, officeProgram(caller,operation,input,nativeSelectionCatalog(providers),verified,proof,cwd));
+      const result = yield* execute(sql, officeProgram(caller,operation,input,nativeSelectionCatalog(providers),verified,proof,cwd,{repair:officeRepairEvidence,plan:officePlanAt,review:officeReviewerContext}));
       if(operation==="scope.resume" && result && typeof result==="object" && "status" in result && result.status==="accepted"
           && "operationId" in result && typeof result.operationId==="string"){
         if(!outbox)return yield* Effect.fail("TEMPORARILY_UNAVAILABLE");
@@ -51,7 +54,9 @@ export function officeRequest(sql:SqlClient.SqlClient, caller:OfficeCaller, oper
           threadId:ThreadId.make(job.thread),request:{type:"sobol.scope.activate",operationId:result.operationId}}]);
       }
       if(operation==="scope.pause" && result && typeof result==="object" && "status" in result && result.status==="succeeded"){
-        const branch=(result as {resultRef:{scope:{branchId:string}}}).resultRef.scope.branchId;
+        const acknowledged=parseSobolOutput("scope.pause",result);
+        if(!acknowledged.resultRef)return yield* Effect.fail("Missing scoped pause receipt");
+        const branch=acknowledged.resultRef.scope.branchId;
         const jobs=yield* sql<{thread:string,run:string,stop_id:string}>`SELECT j.thread,j.run,j.stop_id FROM sobol_control_native_orders j
           JOIN sobol_control_activations a ON a.id=j.activation AND a.status='cancelled'
           JOIN orchestration_v2_projection_runs r ON r.thread_id=j.thread AND r.run_id=j.run

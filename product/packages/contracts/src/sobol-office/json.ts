@@ -2,7 +2,10 @@ export const SOBOL_BYTE_LIMIT = 65536;
 const encoder = new TextEncoder();
 const hasUnpairedSurrogate = (value: string) => /[\uD800-\uDFFF]/u.test(value);
 
+// The synchronous wire parser runs in browsers and the standalone native verifier before Effect starts.
+// @effect-diagnostics-next-line extendsNativeError:off
 export class SobolContractError extends Error {
+  readonly _tag = "SobolContractError";
   readonly code: "SCHEMA_INVALID" | "INVALID_ARGUMENT" | "PAYLOAD_TOO_LARGE" | "READ_POINT_MISMATCH" | "SCOPE_MISMATCH" | "MANIFEST_INVALID";
   constructor(code: SobolContractError["code"], message: string) {
     super(message);

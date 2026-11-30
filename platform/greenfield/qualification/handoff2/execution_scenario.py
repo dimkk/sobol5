@@ -15,23 +15,49 @@ from office_mcp_scenario import administrative_token, change_grant, owner_comman
 from rendezvous import owner_rpc, public_rpc
 
 
-def observe_settlement(database, order, activation, until):
+def approve_bounded_command(args, origin, bootstrap, row, command, approved):
+    inspected = public_rpc(args, origin, bootstrap, "orchestration.getThreadProjection", {"threadId":row["thread"]})
+    pending = {r["id"]:r for r in inspected["runtimeRequests"] if r["status"]=="pending"}
+    if not pending:
+        return
+    if len(pending)!=1 or len(approved):
+        raise AssertionError("work order requested an unplanned or repeated native permission")
+    rid, request = next(iter(pending.items()))
+    items = [x for x in inspected["turnItems"] if x["threadId"]==row["thread"] and x["runId"]==row["run"]]
+    event = next((x for x in items if x["type"]=="approval_request" and x["requestId"]==rid), None)
+    turn = next((t for t in inspected["providerTurns"] if event and t["id"]==event["providerTurnId"]), None)
+    if not event or not turn or turn["runAttemptId"]!=row["attempt"] or request["providerTurnId"]!=turn["id"] or event.get("fullAccessOverride"):
+        raise AssertionError("native approval does not identify the exact running producer attempt")
+    command_item = next((x for x in items if x["type"]=="command_execution" and x["input"]==command and (
+        x.get("parentItemId")==event["id"] or event.get("parentItemId")==x["id"])), None)
+    if not command_item and not any(event.get(k)==command for k in ("prompt","reason","title")):
+        raise AssertionError("native approval does not identify the exact bounded fixture command")
+    public_rpc(args, origin, bootstrap, "orchestration.dispatchCommand", {"type":"runtime-request.respond",
+           "commandId":request_id(),"threadId":row["thread"],"requestId":rid,"decision":"accept"})
+    approved.append(rid)
+
+
+def observe_settlement(database, order, activation, until, approval=None):
     query = """
-      SELECT j.thread,j.run,j.attempt,j.native_session,j.provider_session,j.model,j.settled,
+      SELECT j.thread,j.run,j.attempt,j.native_session,j.provider_session,j.model,j.settled,a.generation+1 AS generation,
              c.settlement,r.status AS run_status,t.status AS attempt_status
-      FROM sobol_control_native_orders j
+      FROM sobol_control_native_orders j JOIN sobol_control_activations a ON a.id=j.activation
       LEFT JOIN sobol_control_charges c ON c.attempt=j.attempt
       LEFT JOIN orchestration_v2_projection_runs r ON r.run_id=j.run AND r.thread_id=j.thread
       LEFT JOIN orchestration_v2_projection_run_attempts t ON t.attempt_id=j.attempt AND t.run_id=j.run
       WHERE j.order_id=? AND j.activation=?"""
     with contextlib.closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
         db.row_factory = sqlite3.Row
+        next_approval_check = 0
         while time.monotonic() < until:
             rows = db.execute(query, (order, activation)).fetchall()
             if len(rows) > 1:
                 raise AssertionError("one admitted work order spawned multiple native submissions")
             if rows:
                 row = dict(rows[0])
+                if (approval and row["run_status"]=="running" and row["attempt"] and time.monotonic() >= next_approval_check):
+                    approval(row)
+                    next_approval_check = time.monotonic() + 3
                 if row["run_status"] in {"cancelled", "failed"} or row["attempt_status"] in {"cancelled", "failed"}:
                     raise AssertionError("the canonical T3 work order failed following admission")
                 if row["settled"] and row["settlement"] is not None and row["run_status"] == row["attempt_status"] == "completed":
@@ -93,12 +119,17 @@ def seed_topology(fixture, scope, mcp, protocol, read):
                  "nativeMutations":len(receipts), "fixtureDigest":hashlib.sha256(canonical(fixture)).hexdigest()}
 
 
-def producer_script():
+def producer_script(plan):
     trace = []
     def reply(request, ordinal):
         functions = {t["function"]["name"]: t["function"] for t in request["tools"]}
         replies = [m for m in request["messages"] if m.get("role") == "tool"]
         if not trace:
+            physical_messages = json.dumps(request.get("messages",[]),ensure_ascii=False)
+            expected_digest = "sha256:" + hashlib.sha256(canonical({"steps":plan["steps"]})).hexdigest()
+            if plan["planRef"]["digest"] not in physical_messages or expected_digest not in physical_messages:
+                trace.append({"fault":"issued provider capsule omitted committed plan identity/content"})
+                return "Frozen application plan was unavailable."
             selected = next((n for n in ("bash", "shell") if n in functions), None)
             if not selected:
                 trace.append({"fault":"bounded shell unavailable","offered":sorted(functions)[:80]})
@@ -130,7 +161,7 @@ def frozen_seed(args):
     return {"app.mjs":good.replace(GOOD,BAD),"reviewer-contract.py":(directory / "tally_contract.py").read_bytes()}
 
 
-def output_artifact(args, database, order, scope, thread, read, expected):
+def output_artifact(args, database, order, scope, thread, read, expected, *, repair=False):
     from tally_grading import grade
     deadline = time.monotonic() + 30
     with contextlib.closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as connection:
@@ -160,14 +191,15 @@ def output_artifact(args, database, order, scope, thread, read, expected):
     artifact = read("artifact.get",scope,arguments={"artifactRef":ref})["data"]["artifact"]
     if artifact["producerWorkOrderId"] != order or artifact["availability"] != "available":
         raise AssertionError("owner and native public artifact disagree on producer or availability")
-    frozen = args.output.with_suffix(".tally.mjs")
+    marker = "fixed" if repair else "defective"
+    frozen = args.output.with_suffix("."+marker+".tally.mjs")
     with frozen.open("xb") as out:
         out.write(blob)
-    location = args.output.with_suffix(".grader")
+    location = args.output.with_suffix("."+marker+".grader")
     observed, _ = grade(frozen,Path(__file__).with_name("shared-canvas.mjs"),location,
                         args.kit/"generation/bin/node",args.playwright_root,args.chromium,"raw-source")
-    if observed["decision"] != "repair" or observed["evidence"]["clickTotals"] != [2,4]:
-        raise AssertionError("actual frozen defective producer passed or failed with the wrong behavior")
+    if (observed["decision"],observed["evidence"]["clickTotals"]) != (("accepted",[1,2]) if repair else ("repair",[2,4])):
+        raise AssertionError("independent physical grader observed the wrong behavior for the native producer phase")
     return {"ref":ref,"workspaceTree":tree,"artifactOid":oid,"observed":observed}
 
 
@@ -199,25 +231,33 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
         raise AssertionError("installed T3 registry did not expose the selected stock deterministic model")
     allowed = sorted({by_op[k]["neededPermission"] for k in ("resources.get", "branches.list", "organization.get",
             "entity.get", "workOrder.create", "operation.get", "scope.resume", "capabilities.get",
-            "structure.change", "dependency.change", "dependencies.list", "artifact.get")})
+            "structure.change", "dependency.change", "dependencies.list", "artifact.get", "plan.set", "plan.get",
+            "workOrder.assign","workOrder.update","acceptance.request","acceptance.record","acceptance.get","scope.pause","checkpoint.create")})
     change_grant(origin, owner, http, session_id, scope, owner_cap["policyRevision"], "control.grant", [*allowed, "sobol:model:select:" + model_id])
     if model_id not in read("capabilities.get", scope)["data"]["allowedModelIds"]:
         raise AssertionError("scoped native MCP did not receive its separately authorized registered selection")
     ids, topology = seed_topology(fixture, scope, mcp, here, read)
     args.verified.append({"phase":"frozen-native-fixture-topology", **topology})
     draft = {"scope": scope, "requestId": request_id(), "expected": branch_expected(read, scope),
-             "args": {"title": "Physically witness authorized model invocation", "description": witness.prompt,
-                      "criteria": {"kind": "draft", "draft": {"items": [{"id": "native-trace",
-                         "description": "Retain the thread, run, attempt and accurate settlement.",
-                         "verification": {"kind": "test", "instruction": "Cross-check native receipts and real HTTP request."},
+             "args": {"title": "Repair the shared tally", "description": witness.prompt + " Every click must add one hit shared by two clients after a Node restart.",
+                      "criteria": {"kind": "draft", "draft": {"items": [{"id": "two-clients",
+                         "description": "Two independent clients score 1 and 2 and both see 2 after a Node restart.",
+                         "verification": {"kind": "test", "instruction": "Click both canvases, restart Node, then verify both totals and distinct stable identities."},
                          "required": True}]}}, "assigneeId": ids["builder"], "parentWorkOrderId": None, "priority": "normal"}}
     work = mcp.call(here("workOrder.create"), draft)
     if work["status"] != "succeeded":
         raise AssertionError("external scoped draft was not committed")
     order = work["resultRef"]["id"]
+    steps = [{"id":"appearance","text":"Adjust the tally appearance",
+              "verify":"Capture both rendered clients; independent grading checks pointer behavior."}]
+    plan_write = mcp.call(here("plan.set"), {"scope":scope,"requestId":request_id(),"expected":branch_expected(read,scope),
+                     "args":{"workOrderId":order,"basedOnPlanVersion":None,"steps":steps}})
+    plan = read("plan.get",scope,arguments={"workOrderId":order})["data"]
+    if plan_write["status"]!="succeeded" or plan["steps"]!=steps or plan["planVersion"]!=1:
+        raise AssertionError("native plan marker is not the committed first version")
     files = frozen_seed(args)
     control = {"op":"control.stageInput","requestId":request_id(),"scope":scope,
-               "expected":branch_expected(read,scope),"workOrderId":order,
+               "expected":branch_expected(read,scope),"workOrderId":order,"reviewInputPath":"app.mjs",
                "files":[{"path":path,"contentBase64":base64.b64encode(body).decode(),"executable":False}
                         for path,body in files.items()]}
     staged = owner_command(origin,owner,http,control)
@@ -226,7 +266,7 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
         raise AssertionError("native installation did not seal the exact frozen input idempotently")
     args.verified.append({"phase":"immutable-native-work-input","tree":staged["tree"],
                           "blobDigests":{x["path"]:x["digest"] for x in staged["inputs"]}})
-    handler, script = producer_script()
+    handler, script = producer_script(plan)
     witness.routes[order] = handler
     opening = owner_command(origin, owner, http, {"op": "control.fund", "requestId": request_id(), "scope": scope,
              "expected": branch_expected(read, scope), "authorizationRef": {"id": "deterministic-4387", "digest": definition["digest"]},
@@ -252,7 +292,11 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
         raise TimeoutError("native activation receipt never observed the admitted T3 turn")
     if receipt["operationId"] != ack["operationId"] or receipt["phase"] != "running":
         raise AssertionError("activation advanced a different work order or failed to reach dispatch")
-    settled = observe_settlement(database, order, ack["operationId"], stop)
+    approved = []
+    def approval(row):
+        if script and not approved:
+            approve_bounded_command(args,origin,bootstrap,row,"mkdir -p results && cp app.mjs results/app.mjs",approved)
+    settled = observe_settlement(database, order, ack["operationId"], stop, approval)
     if len(script) != 2 or "outcomeSha256" not in script[1]:
         raise AssertionError("physical deterministic build did not observe one tool and its result: " + str(script)[:160])
     if (len(witness.request_digests) != before + 2 or json.loads(settled["settlement"]) != [34, 10]
@@ -268,10 +312,16 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
         raise AssertionError("Office projects a different native session from T3")
     product = output_artifact(args,database,order,scope,settled["thread"],read,files["app.mjs"])
     args.verified.append({"phase":"real-producer-frozen-rejection","ref":product["ref"],"clicks":[2,4]})
-    return {"phase": "funded-organizational-native-work-order", "seed": 4387,
+    reviewed = None
+    if args.rendezvous:
+        from signed_scenario import repair_and_review
+        reviewed = repair_and_review(args,origin,bootstrap,database,mcp,here,read,witness,scope,order,ids,files,
+                                     staged,settled,product,plan,draft,session_id,[*allowed,"sobol:model:select:"+model_id])
+        args.verified.append(reviewed)
+    return {"phase": "funded-organizational-native-work-order", "seed": 4387, "signedRepair":reviewed,
             "workOrderId": order, "runtimeId": settled["thread"], "runId": settled["run"],
             "attemptId": settled["attempt"], "nativeSessionId": settled["native_session"],
             "providerSessionId": settled["provider_session"], "modelId": model_id,
             "physicalRequestSha256": witness.request_digests[before:], "inputTokens": 34, "outputTokens": 10,
-            "script":script,"frozenProduct":product,
+            "script":script,"frozenProduct":product,"boundedNativeApprovals":approved,
             "settledMoney": account["spent"], "funding": opening["budgetId"], "operator": "independently-granted-external-MCP", "topology":topology}

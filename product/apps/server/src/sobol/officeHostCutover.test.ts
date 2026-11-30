@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+// File-backed SQLite and the independent key in this test must outlive the simulated restart.
+// @effect-diagnostics-next-line nodeBuiltinImport:off
+import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
+// @effect-diagnostics-next-line nodeBuiltinImport:off
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
@@ -14,9 +18,11 @@ import { officeBudgetSchema } from "./officeBudgetSchema.ts";
 import { officeBranchSchema } from "./officeBranchSchema.ts";
 import { officeRestoreSchema } from "./officeRestoreSchema.ts";
 import { officeHostSchema } from "./officeHostSchema.ts";
+import { observeOfficeNativeTool } from "./officeNativeEffects.ts";
 import { ownerCutover } from "./officeHostAuthority.ts";
 import { orgTransaction, historicalOrgGraph, orgAdmissionProgram, instanceId, runOrg, type OrgQuery, type OrgRow } from "./orgTime.ts";
 import { hash } from "./officeAuthority.ts";
+import { canonical as signedCanonical } from "./reviewProof.ts";
 
 const call=<T>(db:DatabaseSync, program:Generator<OrgQuery,T,OrgRow[]>)=>{
   db.exec("BEGIN IMMEDIATE");
@@ -49,7 +55,7 @@ function appendControl(db:DatabaseSync,branch:string,rev:number,op:string) {
   return operation;
 }
 
-test("receiver-bound retirement survives restart; a second clean host and old source cannot consume it",()=>{
+for(const unknown of [false,true]) test(unknown ? "a drained source retains its uncertain outcome while a restarted receiver awaits evidence" : "receiver-bound retirement survives restart; a second clean host and old source cannot consume it",()=>{
   const dir=mkdtempSync(join(tmpdir(),"sobol-cutover-")),sourcePath=join(dir,"a.sqlite"),targetPath=join(dir,"b.sqlite");
   let a=install(sourcePath),b=install(targetPath);const c=install(join(dir,"c.sqlite"));
   try {
@@ -58,12 +64,38 @@ test("receiver-bound retirement survives restart; a second clean host and old so
     a.prepare("INSERT INTO sobol_control_branches(branch,org,name,creator) VALUES(?,?,?,?)").run(branch,org,"Source","installation-owner");
     command(a,branch,"put",{expected:0,entity:{key:org,kind:"organization",parent:null}});
     command(a,branch,"put",{expected:1,entity:{key:"job",kind:"order",parent:org}});
-    command(a,branch,"pause",{expected:2,scope:"subtree",root:null});
+    if(unknown) {
+      const source=runOrg(a,null,historicalOrgGraph(branch));
+      const input="perform declared external test operation";
+      const actionDigest="sha256:"+hash(["command_execution",input]);
+      a.exec(`CREATE TABLE sobol_control_declared_effects(order_id TEXT,token TEXT,action_digest TEXT,origin_commit TEXT);
+        CREATE TABLE sobol_control_activations(id TEXT PRIMARY KEY,branch TEXT,generation INT,status TEXT);
+        CREATE TABLE sobol_control_native_orders(thread TEXT PRIMARY KEY,activation TEXT,order_id TEXT,order_key TEXT,run TEXT,attempt TEXT,
+          provider_thread TEXT,submitted INT,settled INT,sealed_tree TEXT);
+        CREATE TABLE orchestration_v2_projection_runs(run_id TEXT PRIMARY KEY,status TEXT);
+        CREATE TABLE orchestration_v2_projection_run_attempts(attempt_id TEXT PRIMARY KEY,run_id TEXT,status TEXT);
+        INSERT INTO sobol_control_activations VALUES('act','source',0,'running');
+        INSERT INTO orchestration_v2_projection_runs VALUES('native-run','completed');
+        INSERT INTO orchestration_v2_projection_run_attempts VALUES('native-attempt','native-run','completed')`);
+      const order=instanceId(source.namespace,"job");
+      a.prepare("INSERT INTO sobol_control_native_orders VALUES(?,?,?,?,'native-run','native-attempt','bound-provider-thread',1,1,?)")
+        .run("thread","act",order,"job","a".repeat(40));
+      a.prepare("INSERT INTO sobol_control_declared_effects VALUES(?,?,?,?)").run(order,"7dcf1030-cb0b-4d8b-9aa8-ea3d5cece709",actionDigest,"retained-input");
+      const item={type:"command_execution" as const,status:"failed" as const,threadId:"thread",id:"native-item",runId:"native-run",
+        providerThreadId:"bound-provider-thread",nativeItemRef:{nativeId:"native-tool-id"},input};
+      call(a,observeOfficeNativeTool("thread",{...item,input:"some other input"}));
+      call(a,observeOfficeNativeTool("thread",{...item,providerThreadId:"different-provider-thread"}));
+      call(a,observeOfficeNativeTool("thread",{...item,status:"pending"}));
+      assert.equal(runOrg(a,null,historicalOrgGraph(branch)).at,2);
+      call(a,observeOfficeNativeTool("thread",item));call(a,observeOfficeNativeTool("thread",{...item,status:"completed"}));
+      assert.equal(runOrg(a,null,historicalOrgGraph(branch)).at,3);
+    }
+    command(a,branch,"pause",{expected:unknown?3:2,scope:"subtree",root:null});
     call(a,publishNative(branch));
     const targetRequest={op:"cutover.target",requestId:randomUUID()};
     const target=invoke(b,targetRequest);assert.deepEqual(invoke(b,targetRequest),target);
     assert.throws(()=>invoke(b,{op:"cutover.target",requestId:randomUUID()},"paired"),/Installation owner/);
-    const native=command(a,branch,"checkpoint",{expected:3,scope:"subtree",root:null});
+    const native=command(a,branch,"checkpoint",{expected:unknown?4:3,scope:"subtree",root:null});
     const snapshot=orgTransaction(a,{op:"export",checkpoint:native.checkpoint});
     const sourceGraph=runOrg(a,null,historicalOrgGraph(branch));
     const nativeDigest=String(native.checkpoint),checkpointId="checkpoint-one",pointDigest="sha256:"+hash(["point",nativeDigest]);
@@ -79,6 +111,7 @@ test("receiver-bound retirement survives restart; a second clean host and old so
       db.prepare("INSERT INTO sobol_control_branches(branch,org,name,creator) VALUES(?,?,?,?)").run(dest.branchId,dest.organizationId,"Recovered","installation-owner");
       command(db,dest.branchId,"pause",{expected:0,scope:"subtree",root:null});
       const authority=a.prepare("SELECT id FROM sobol_control_authority").get()!.id;
+      assert.ok(typeof authority==="string");
       db.prepare("INSERT INTO sobol_control_restores VALUES(?,?,?,?,?,?,?,?,?,?,?)").run(dest.branchId,authority,org,branch,sourceGraph.namespace,sourceSeq,sourceGraph.at,checkpointId,pointDigest,nativeDigest,manifestDigest);
     }
     restored(b);restored(c);
@@ -93,6 +126,69 @@ test("receiver-bound retirement survives restart; a second clean host and old so
     assert.throws(()=>invoke(a,retire),/settled reservations/);
     a.prepare("UPDATE sobol_model_attempts SET state='settled' WHERE work_order_id=?").run(job);
     const receipt=invoke(a,retire);assert.deepEqual(invoke(a,retire),receipt);
+    if(unknown) {
+      const graph=()=>runOrg(b,null,historicalOrgGraph(dest.branchId));
+      const key=[...graph().nodes.values()].find(e=>e.kind==="effect")!.key;
+      const retained=graph().nodes.get(key)!;
+      assert.equal(sourceGraph.nodes.get(key)!.state,"unknown");
+      assert.equal(retained.origin,sourceGraph.nodes.get(key)!.origin);
+      assert.equal(retained.state,"reconcile");
+      assert.deepEqual((snapshot.entities as {key:string;state:string}[]).find(e=>e.key===key)?.state,"unknown");
+      const activate=()=>invoke(b,{op:"cutover.activate",scope:dest,expected:stamp(b,dest),
+        seal:receipt.seal,expectedSealDigest:receipt.sealDigest});
+      assert.throws(activate,/Witnessed reconciliation/);
+      assert.throws(()=>command(b,dest.branchId,"reconcile",{expected:graph().at,key,state:"settled",
+        refs:[{kind:"evidence",oid:"b".repeat(40)}]}),/verified effect decision/);
+      const incoming=instanceId(graph().namespace,"job");
+      assert.equal(runOrg(b,null,orgAdmissionProgram(incoming)).reason,"restore-not-activated");
+      a.close();b.close();a=new DatabaseSync(sourcePath);b=new DatabaseSync(targetPath);
+      assert.deepEqual(invoke(a,retire),receipt);
+      assert.equal(status(a,local).phase,"source-retired");
+      assert.equal(runOrg(a,null,orgAdmissionProgram(job)).reason,"source-retired");
+      assert.throws(()=>command(a,branch,"resume",{expected:sourceGraph.at,scope:"subtree",root:null}),/host authority fenced/);
+      assert.equal(status(b,dest).phase,"restore-awaiting-cutover");
+      assert.deepEqual(graph().nodes.get(key),retained);
+      assert.throws(activate,/Witnessed reconciliation/);
+      assert.equal(runOrg(b,null,orgAdmissionProgram(incoming)).reason,"restore-not-activated");
+      const oldTrust=process.env.SOBOL_VERIFIER_PUBLIC_KEY;
+      const signer=generateKeyPairSync("ed25519"),wrong=generateKeyPairSync("ed25519");
+      const publicPath=join(dir,"independent-public.pem");
+      writeFileSync(publicPath,signer.publicKey.export({type:"spki",format:"pem"}));
+      process.env.SOBOL_VERIFIER_PUBLIC_KEY=publicPath;
+      try{
+        const external=JSON.parse(retained.text!);
+        const body={schemaVersion:"sobol.external-effect.receipt.v1",receiverAuthority:status(b,dest).authority,
+          manifestDigest,effectOrigin:retained.origin,effectDigest:"sha256:"+hash(retained),
+          operationId:external.operationId,actionDigest:external.actionDigest,outcome:"applied",physicalCalls:1,uniqueEffects:1,
+          ledgerDigest:"sha256:"+hash(["independent-witness",external.operationId,1])};
+        const payload=(value:object, signingKey=signer.privateKey)=>({op:"control.effectEvidence",scope:dest,
+          expected:stamp(b,dest),observation:{body:value,signature:sign(null,Buffer.from(signedCanonical(value)),signingKey).toString("base64")}});
+        assert.throws(()=>invoke(b,payload(body,wrong.privateKey)),/independently signed/);
+        assert.throws(()=>invoke(b,payload({...body,physicalCalls:2})),/independently signed/);
+        assert.throws(()=>invoke(b,payload({...body,operationId:randomUUID()})),/independently signed/);
+        assert.throws(()=>invoke(c,payload(body)),/independently signed/);
+        assert.throws(()=>invoke(b,payload(body),"paired"),/Installation owner/);
+        const registration=payload(body);
+        const receipt=invoke(b,registration);
+        assert.deepEqual(invoke(b,registration),receipt);
+        assert.throws(activate,/Witnessed reconciliation/);
+        const args={decisionRequestId:receipt.decisionRequestId,decision:"approved",evidenceRefs:[receipt.evidenceRef],
+          rationale:"Reconciled against the independent external ledger.",deferUntil:null};
+        const request={scope:dest,requestId:randomUUID(),expected:stamp(b,dest),args};
+        const settle=(input:unknown)=>JSON.parse(JSON.stringify(call(b,officeProgram({channel:"office",sessionId:"owner"},"decision.record",input))));
+        const result=settle(request);
+        assert.equal(result.status,"succeeded",JSON.stringify(result));assert.deepEqual(settle(request),result);
+        assert.equal(graph().nodes.get(key)!.state,"settled");
+        assert.equal(graph().nodes.get(key)!.origin,retained.origin);
+        assert.equal(activate().phase,"paused");
+        assert.equal(runOrg(b,null,orgAdmissionProgram(incoming)).reason,"paused");
+        assert.equal(runOrg(a,null,orgAdmissionProgram(job)).reason,"source-retired");
+        assert.equal([...graph().nodes.values()].filter(e=>e.kind==="effect").length,1);
+      } finally {
+        if(oldTrust===undefined)delete process.env.SOBOL_VERIFIER_PUBLIC_KEY;else process.env.SOBOL_VERIFIER_PUBLIC_KEY=oldTrust;
+      }
+      return;
+    }
     const budgetScope=whole(dest.organizationId,"receiving-base");
     command(b,budgetScope.branchId,"init");
     b.prepare("INSERT INTO sobol_control_branches(branch,org,name,creator) VALUES(?,?,?,'installation-owner')").run(budgetScope.branchId,dest.organizationId,"Receiving owner root");

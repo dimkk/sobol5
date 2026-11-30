@@ -277,6 +277,7 @@ export function verifyCompletionClaims(db: DatabaseSync) {
         r.aggregate_kind === "thread" &&
         r.aggregate_id === payload.threadId &&
         r.status === "accepted" &&
+        typeof r.result_sequence === "number" && Number.isSafeInteger(r.result_sequence) &&
         r.result_sequence === payload.reviewSequence,
     );
     const e = db

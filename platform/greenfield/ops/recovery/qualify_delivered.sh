@@ -29,7 +29,7 @@ install -m 444 "$bootstrap" "$work/extract.py"
 # The receiver owns its driver and oracle. They stay outside the artifact.
 verifier="$work/independent"
 install -d -m 755 "$verifier" "$verifier/driver"
-install -m 444 "$tools/../../qualification/handoff2/"{installed.py,native_mcp.py,office_mcp_scenario.py,installed_office.mjs,handoff_host.py,rendezvous.py,execution_scenario.py,office_browser_profile.mjs,tally_grader.mjs,tally_grading.py} "$verifier/"
+install -m 444 "$tools/../../qualification/handoff2/"{installed.py,native_mcp.py,office_mcp_scenario.py,installed_office.mjs,handoff_host.py,rendezvous.py,execution_scenario.py,effect_scenario.py,signed_scenario.py,verify_grading_input.py,provider_mcp_scenario.py,resource_scenario.py,office_visual_decision.mjs,office_browser_profile.mjs,tally_grader.mjs,tally_grading.py} "$verifier/"
 install -m 444 "$tools/../../qualification/handoff2/fixtures/organization.fixture.v1.json" "$tools/../../worker/fixtures/shared-canvas.mjs" "$verifier/"
 install -m 444 "$tools/../../production-repair/contract.py" "$verifier/tally_contract.py"
 install -m 444 "$tools/../../qualification/owner-ui/"{package.json,package-lock.json} "$verifier/driver/"

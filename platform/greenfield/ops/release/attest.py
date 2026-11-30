@@ -9,19 +9,19 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from assess import REGISTRY, SUBJECT_FIELDS, canonical, key_identity, object_record, openssl, regular, require, sha, verify_subject_inputs
+from assess import registry_for, subject_fields, canonical, key_identity, object_record, openssl, regular, require, sha, verify_subject_inputs
 from freeze import publish_once
 
 
 def sign(dossier, expected, profile, trust_file, trust_anchor, signer, private_key, criterion, outcome, evidence, output):
-    registry = json.loads(REGISTRY.read_bytes())
+    registry = json.loads(registry_for(profile).read_bytes())
     require(profile in registry["profiles"] and criterion in registry["profiles"][profile], "criterion outside profile")
     require(outcome in ("pass", "fail", "not_run") and evidence, "explicit outcome and evidence required")
     subject = object_record(dossier/"subject.json", expected)
     require(subject.get("format") == "sobol.release-subject/v1" and subject.get("profile") == profile and
-            subject.get("registry") == sha(REGISTRY.read_bytes()) and set(subject.get("inputs",{})) == SUBJECT_FIELDS,
+            subject.get("registry") == sha(registry_for(profile).read_bytes()) and set(subject.get("inputs",{})) == subject_fields(profile),
             "unexpected release subject")
-    verify_subject_inputs(dossier, subject["inputs"])
+    verify_subject_inputs(dossier, subject["inputs"], profile)
     trust = object_record(trust_file, trust_anchor)
     require(trust.get("format") == "sobol.release-trust/v1" and signer not in subject["producerKeys"], "invalid reviewer role")
     authority = trust["reviewers"].get(signer,{})

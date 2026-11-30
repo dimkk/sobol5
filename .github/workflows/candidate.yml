@@ -14,6 +14,8 @@ env:
 permissions:
   contents: read
 jobs:
+  native-business-mutations:
+    uses: ./.github/workflows/h2-business-mutations.yml
   office-control:
     uses: ./.github/workflows/h2-control.yml
   source:

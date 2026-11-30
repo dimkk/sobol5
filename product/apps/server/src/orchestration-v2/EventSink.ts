@@ -1,3 +1,6 @@
+import { officeReviewerContext } from "../sobol/officeManagedReview.ts";
+import { observeOfficeNativeTool } from "../sobol/officeNativeEffects.ts";
+import { officeRepairEvidence } from "../sobol/officeRepairEvidence.ts";
 import {
   CommandId,
   type OrchestrationV2Run,
@@ -460,6 +463,7 @@ const layerBase: Layer.Layer<
       Effect.fnUntraced(function* (storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>) {
         for (const { event } of storedEvents) {
           yield* projectionStore.apply(event);
+          if(event.type==="turn-item.updated")yield* execute(sql,observeOfficeNativeTool(event.threadId,event.payload));
           if (
             event.type === "message.updated" &&
             !event.payload.streaming &&
@@ -631,7 +635,7 @@ const layerBase: Layer.Layer<
             let officeAdmitted=false;
             if (input.ordinaryNativeTurn) {
               yield* assertOrdinaryNativeTurn(sql, input.ordinaryNativeTurn);
-              officeAdmitted=yield* execute(sql, admitOfficeNativeTurn(input.ordinaryNativeTurn));
+              officeAdmitted=yield* execute(sql, admitOfficeNativeTurn(input.ordinaryNativeTurn,officeRepairEvidence,officeReviewerContext));
             }
             const normalized = yield* normalizeEvents(
               input.guardPendingUserInputCancellations === true

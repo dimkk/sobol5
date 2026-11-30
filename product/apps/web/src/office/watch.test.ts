@@ -105,3 +105,21 @@ it("keeps an incompatible feed closed if its discarded snapshot later throws", a
     vi.useRealTimers();
   }
 });
+
+it("catches up a moving commit head without clearing valid in-flight projections or dropping its stream",async()=>{
+  const first=Promise.withResolvers<Projection>(),middle=Promise.withResolvers<Projection>(),last=Promise.withResolvers<Projection>();
+  const read=vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(middle.promise).mockReturnValueOnce(last.promise);
+  const bus=observer(),shown=vi.fn(),cleared=vi.fn();
+  const stop=watchOffice(read,bus.open,shown,cleared);
+  first.resolve(projection(20));await first.promise;
+  const feed=bus.current();
+  feed.signal({kind:"committed",through:21});
+  feed.signal({kind:"committed",through:22});
+  middle.resolve(projection(21));await middle.promise;
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(bus.current()).toBe(feed);
+  expect(shown.mock.calls.map(call=>call[0].observedThrough)).toEqual([20,21]);
+  last.resolve(projection(22));await last.promise;stop();
+  expect(shown.mock.calls.map(call=>call[0].observedThrough)).toEqual([20,21,22]);
+  expect(cleared).not.toHaveBeenCalled();
+});

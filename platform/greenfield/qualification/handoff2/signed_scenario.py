@@ -1,0 +1,188 @@
+"""Exercise signed repair and acceptance using native work, frozen artifacts and external reviewers."""
+import base64
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import time
+import uuid
+import urllib.request
+
+from execution_scenario import approve_bounded_command, observe_settlement, output_artifact
+from handoff_host import branch_expected, canonical
+from native_mcp import NoRedirect
+from office_mcp_scenario import administrative_token, change_grant, owner_command, owner_browser, receive, request_id
+from rendezvous import await_signal,owner_rpc,signal
+
+
+def instance_key(value):
+    segment=value.rsplit(".",1)[1]
+    return base64.urlsafe_b64decode(segment + "="*(-len(segment)%4)).decode()
+
+
+def identity(job,order):
+    return {"workOrderId":order,"generation":job["generation"],"threadId":job["thread"],"runId":job["run"],
+            "attemptId":job["attempt"],"nativeSessionId":job["native_session"]}
+
+
+def blob(git_dir,bytes_,expected=None):
+    if expected and hashlib.sha256(bytes_).hexdigest()!=expected:
+        raise AssertionError("trusted owner artifact import received different bytes")
+    return subprocess.check_output(["git","--git-dir",git_dir,"hash-object","-w","--stdin"],input=bytes_).decode().strip()
+
+
+def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,order,ids,inputs,stage,prior,product,plan,draft,session_id,all_permissions):
+    http=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
+    owner=administrative_token(origin,secret,http)
+    def send(op,scope,input_args):
+        return mcp.call(name(op),{"scope":scope,"requestId":request_id(),"expected":branch_expected(read,scope),"args":input_args})
+    store=database.parents[2]/"artifacts.git"
+    def run_order(subject,command=None):
+        local={**scope,"rootId":subject,"extent":"self"}
+        if send("scope.pause",local,{"reason":"Bind the independently controlled work attempt"})["status"]!="succeeded":
+            raise AssertionError("native order could not enter its explicit pause")
+        issued=send("scope.resume",local,{"reason":"Resume one authorized native task in its existing bounded allocation"})
+        approvals=[]
+        def answer(row):
+            if command and not approvals:
+                approve_bounded_command(args,origin,secret,row,command,approvals)
+        return observe_settlement(database,subject,issued["operationId"],time.monotonic()+150,answer)
+    def review(slot,producer,physical,issued_plan,expected):
+        criteria=read("entity.get",scope,arguments={"entityId":order})["data"]["workOrder"]["criteriaRef"]
+        request={"producerWorkOrderId":order,"artifactRef":physical["ref"],"criteriaRef":criteria}
+        planned=send("acceptance.request",scope,request)
+        review_order=planned["resultRef"]["id"]
+        send("workOrder.assign",scope,{"workOrderId":review_order,"assigneeId":ids["reviewer_"+slot]})
+        send("workOrder.update",scope,{"workOrderId":review_order,
+              "description":witness.prompt+" Independently verify the frozen tally "+physical["ref"]["digest"]})
+        reviewer=run_order(review_order)
+        artifact_bytes=subprocess.check_output(["git","--git-dir",store,"cat-file","blob",physical["artifactOid"]])
+        disclosed={"producer":identity(producer,order),"reviewer":identity(reviewer,review_order),
+                   "binding":{"workOrderId":order,"generation":producer["generation"],
+                              "input":hashlib.sha256(inputs["app.mjs"]).hexdigest(),"artifact":hashlib.sha256(artifact_bytes).hexdigest(),
+                              "criteria":hashlib.sha256(canonical(draft["args"]["criteria"]["draft"])).hexdigest(),
+                              "plan":hashlib.sha256(canonical({"steps":issued_plan["steps"]})).hexdigest()}}
+        signal(args.rendezvous,"grade-"+slot+".json",{"native":disclosed,"artifactBase64":base64.b64encode(artifact_bytes).decode(),
+                 "database":str(database),"artifactOid":physical["artifactOid"],"workspaceTree":physical["workspaceTree"]})
+        external=await_signal(args.rendezvous,"graded-"+slot+".json")
+        report=external["verdict"]
+        evidence=report["body"]["evidence"]
+        if (report["body"]["binding"]!=disclosed["binding"] or evidence["producer"]!=disclosed["producer"]
+                or evidence["reviewer"]!=disclosed["reviewer"] or report["body"]["decision"]!=expected):
+            raise AssertionError("separate grader returned a different native tuple or observed outcome")
+        if expected=="repair":
+            png=base64.b64decode(external["pngBase64"],validate=True)
+            asset=evidence["repair"]["assets"][0]
+            if blob(store,png,asset["digest"].removeprefix("sha256:"))!=asset["oid"]:
+                raise AssertionError("actual external PNG is not the asset bound to the signed rejection")
+        receipt_oid=blob(store,canonical(report))
+        criterion_oid=blob(store,canonical(draft["args"]["criteria"]["draft"]),disclosed["binding"]["criteria"])
+        app=next(x for x in stage["inputs"] if x["path"]=="app.mjs")
+        native=owner_command(origin,owner,http,{"op":"review.submit","branch":scope["branchId"],"request":request_id(),
+            "expected":branch_expected(read,scope)["branchRevision"],"order":instance_key(order),
+            "result":instance_key(physical["ref"]["id"]),"criteria":instance_key(criteria["id"]),
+            "key":str(uuid.uuid4()),"generation":producer["generation"],"expectedPlanRevision":issued_plan["planVersion"],
+            "artifactOid":physical["artifactOid"],"criteriaOid":criterion_oid,"inputOid":app["oid"],"receiptOid":receipt_oid})
+        ref={"id":native["eventId"],"digest":"sha256:"+hashlib.sha256(canonical(report)).hexdigest()}
+        if native["receiptRef"]!=ref["digest"] or native["decision"]!=expected:
+            raise AssertionError("native review writer changed the independently signed proof")
+        decision=send("acceptance.record",scope,{**request,"reviewWorkOrderId":review_order,"signedEvidenceRef":ref,
+                      "verdict":"accepted" if expected=="accepted" else "rejected"})
+        resolved=read("acceptance.get",scope,arguments={"acceptanceId":decision["resultRef"]["id"]})["data"]["decision"]
+        if resolved["mode"]!="independent" or resolved["independence"]!="verified":
+            raise AssertionError("Office could not recover the independent signed decision")
+        witness.routes.pop(review_order,None)
+        return {"producer":disclosed["producer"],"reviewer":disclosed["reviewer"],"evidenceRef":ref,
+                "artifactRef":physical["ref"],"criteriaRef":criteria,"receipt":decision,"reviewed":resolved,
+                "pngSha256":evidence["viewportSha256"],"verifierSha256":external["reviewerKeySha256"]}
+    first=review("a",prior,product,plan,"repair")
+    args.verified.append({"phase":"actual-independent-first-review","receipt":first["receipt"]["operationId"],
+                          "record":first["evidenceRef"],"png":first["pngSha256"]})
+    changes=[{"id":"fix-increment","text":"Restore one hit per canvas click",
+              "verify":"Use two independent browser clients, restart Node and verify both identities and totals."}]
+    updated=send("plan.set",scope,{"workOrderId":order,"basedOnPlanVersion":plan["planVersion"],"steps":changes})
+    second_plan=read("plan.get",scope,arguments={"workOrderId":order})["data"]
+    if updated["status"]!="succeeded" or second_plan["planVersion"]!=2:
+        raise AssertionError("the legitimate signed repair could not commit the second native plan")
+    command="sed -i 's/) + 2;/) + 1;/' app.mjs && cp app.mjs results/app.mjs"
+    trace=[]
+    def repair(request,ordinal):
+        if not trace:
+            messages=json.dumps(request["messages"],ensure_ascii=False)
+            if (first["pngSha256"] not in witness.image_digests or "sobol.verdict.v1" not in messages
+                    or first["reviewer"]["attemptId"] not in messages or second_plan["planRef"]["digest"] not in messages):
+                trace.append({"fault":"signed rejection, native reviewer, PNG or retained plan absent in physical request"})
+                return "Required signed repair context was unavailable."
+            advertised={t["function"]["name"]:t["function"] for t in request["tools"]}
+            tool=next((x for x in ("bash","shell") if x in advertised),None)
+            if not tool:
+                trace.append({"fault":"real bounded repair tool absent"})
+                return "The requested native tool is unavailable."
+            action={"command":command}
+            if "description" in advertised[tool]["parameters"].get("properties",{}):
+                action["description"]="Apply the independently documented one-line increment repair"
+            trace.append({"ordinal":ordinal,"tool":tool})
+            return {"name":tool,"arguments":action}
+        if len(trace)==1 and any(m.get("role")=="tool" for m in request["messages"]):
+            trace.append({"ordinal":ordinal})
+            return "FIXTURE_REPAIR_CANDIDATE"
+        trace.append({"fault":"unexpected repair model input"})
+        return "Stopped unexpected repair."
+    witness.routes[order]=repair
+    try:
+        fixed=run_order(order,command)
+    finally:
+        witness.routes.pop(order,None)
+    if len(trace)!=2 or any("fault" in entry for entry in trace):
+        raise AssertionError("producer's stock model did not consume signed repair and make the scoped edit")
+    good=Path(__file__).with_name("shared-canvas.mjs").read_bytes()
+    after=output_artifact(args,database,order,scope,fixed["thread"],read,good,repair=True)
+    final=review("b",fixed,after,second_plan,"accepted")
+    if (final["verifierSha256"]==first["verifierSha256"] or final["artifactRef"]==first["artifactRef"] or
+            final["reviewer"]["nativeSessionId"]==first["reviewer"]["nativeSessionId"]):
+        raise AssertionError("independent terminal review reused prior signer, product or native reviewer session")
+    def owner_read(op,sub,point=None,arguments=None):
+        return owner_rpc(args,origin,secret,"Query",op,{"scope":sub,"args":arguments or {},"readPoint":point or {"mode":"live"}})
+    def owner_write(op,sub,arguments):
+        return owner_rpc(args,origin,secret,"Command",op,{"scope":sub,"args":arguments,
+                         "requestId":request_id(),"expected":branch_expected(owner_read,sub)})
+    past={"mode":"at","branchId":scope["branchId"],"commitSeq":stage["commitSeq"]}
+    frozen=send("checkpoint.create",scope,{"fromReadPoint":past,"continuation":"portable",
+                   "closureRequired":True,"label":"Before independent tally execution"})
+    checkpoint={k:frozen["resultRef"][k] for k in ("id","digest")}
+    fork=owner_write("branch.fork",scope,{"checkpointRef":checkpoint,"name":"Independent accepted-result target",
+                       "initialState":"paused","continuation":"portable"})
+    target=fork["resultRef"]["scope"]
+    a=final["receipt"]["resultRef"]
+    acceptance={k:a[k] for k in ("id","digest")}
+    selected={"targetScope":target,"sourceScope":scope,"workOrderId":order,"artifactRef":final["artifactRef"],
+              "acceptanceRef":acceptance,"reviewerIdentityRef":final["reviewed"]["reviewerIdentityRef"]}
+    with owner_browser(args,origin,secret,decision=selected) as viewer:
+        visual=receive(viewer)["visual"]
+        if viewer.wait(timeout=30) or not visual["shots"]:
+            raise AssertionError("installed Office did not render the signed independent result provenance")
+    source_point={"mode":"at","branchId":scope["branchId"],"commitSeq":final["receipt"]["commitSeq"]}
+    transfer=owner_write("result.transfer",target,{"source":{"scope":scope,"readPoint":source_point},"artifactRef":final["artifactRef"],
+                 "acceptanceRef":acceptance,"criteriaRef":final["criteriaRef"],"targetParentId":None})
+    if transfer["status"]!="succeeded":
+        raise AssertionError("native owner could not transfer the independently accepted artifact")
+    moved={k:transfer["resultRef"][k] for k in ("id","digest")}
+    imported=owner_read("artifact.get",target,arguments={"artifactRef":moved})["data"]["artifact"]
+    if imported["producerWorkOrderId"]!=order or imported["acceptanceIds"]:
+        raise AssertionError("cross-branch import laundered the identity of the producer or reviewer")
+    def provision(op,permissions):
+        policy=owner_read("capabilities.get",scope)["data"]["policyRevision"]
+        return change_grant(origin,owner,http,session_id,scope,policy,op,permissions)
+    provision("control.revoke",all_permissions)
+    observer=["sobol:read","sobol:history:read","sobol:evidence:read"]
+    from resource_scenario import exercise_resources
+    def stimulus():
+        return owner_write("workOrder.create",scope,{"title":"Independent live notification stimulus","description":"Read-only resource monitor",
+                  "priority":"normal","assigneeId":None,"parentWorkOrderId":None,"criteria":draft["args"]["criteria"]})
+    resources=exercise_resources(origin,mcp,scope,{"entityId":order,"operationId":final["receipt"]["operationId"],
+              "checkpointId":checkpoint["id"],"artifactRef":final["artifactRef"],"acceptanceId":acceptance["id"]},
+              lambda:provision("control.grant",observer),lambda:provision("control.revoke",observer),stimulus,foreign_scope=target)
+    return {"phase":"signed-native-repair-and-acceptance","initial":first,"final":final,
+            "crossBranchTransfer":{"receipt":transfer,"artifact":imported,"sourceAcceptance":acceptance,"independentViews":visual},
+            "resources":resources,
+            "actualNativeRepairRequests":trace,"repaired":after["ref"]}

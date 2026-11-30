@@ -26,7 +26,7 @@ sudo useradd --no-create-home --home-dir "$work/home" --user-group "$user"
 sudo install -d -m 700 -o "$user" -g "$user" "$work/home"
 sudo install -d -m 755 -o "$user" -g "$user" "$work/exchange/out"
 here=$(cd "$(dirname "$0")" && pwd)
-install -m 444 "$here"/{installed.py,native_mcp.py,office_mcp_scenario.py,installed_office.mjs,handoff_host.py,rendezvous.py,execution_scenario.py,office_browser_profile.mjs,tally_grader.mjs,tally_grading.py} "$work/independent/"
+install -m 444 "$here"/{installed.py,native_mcp.py,office_mcp_scenario.py,installed_office.mjs,handoff_host.py,rendezvous.py,execution_scenario.py,effect_scenario.py,signed_scenario.py,verify_grading_input.py,provider_mcp_scenario.py,resource_scenario.py,office_visual_decision.mjs,office_browser_profile.mjs,tally_grader.mjs,tally_grading.py} "$work/independent/"
 install -m 444 "$here/fixtures/organization.fixture.v1.json" "$here/../../worker/fixtures/shared-canvas.mjs" "$work/independent/"
 install -m 444 "$here/../../production-repair/contract.py" "$work/independent/tally_contract.py"
 install -m 444 "$here/contracts/mcp-tool-catalog.v1.json" "$work/independent/catalog.json"
@@ -37,6 +37,17 @@ echo "$extractor_sha  $incoming/extract_kit.py" | sha256sum --check --strict
 install -m 444 "$incoming/extract_kit.py" "$work/extract.py"
 mv -- "$incoming/sobol-engineering-linux-x64.tar.gz" "$work/runtime.tar.gz"
 chmod 444 "$work/runtime.tar.gz"
+install -d -m 700 "$work/reviewer"
+for key in a b; do
+  openssl genpkey -algorithm ed25519 -out "$work/reviewer/$key.pem"
+  openssl pkey -in "$work/reviewer/$key.pem" -pubout -out "$work/reviewer/$key.pub"
+done
+cat "$work/reviewer/"{a,b}.pub > "$work/independent/receiver-public.pem"
+if [[ $role == receiver ]]; then
+  openssl genpkey -algorithm ed25519 -out "$work/reviewer/key.pem"
+  openssl pkey -in "$work/reviewer/key.pem" -pubout >> "$work/independent/receiver-public.pem"
+fi
+chmod 444 "$work/independent/receiver-public.pem"
 chrome=$(command -v google-chrome || command -v chromium)
 phase=isolated-installation
 set +e
