@@ -349,6 +349,41 @@ test("stream survives a native write between snapshot and catch-up, resumes once
   }finally{db.close();}
 });
 
+test("an explicitly deactivated worker stays idle at its desk on a paused branch", () => {
+  const db = install();
+  try {
+    const created = call(db, owner, "organization.create", create());
+    const scope = created.resultRef.scope;
+    const state = call(db, owner, "organization.get", live(scope)).data;
+    const parent = state.entities.find((entry: { kind: string }) => entry.kind === "organization").id;
+    const add = call(db, owner, "structure.change", {
+      scope, requestId: randomUUID(),
+      expected: { branchRevision: created.branchRevision, policyRevision: 1, activationGeneration: 0 },
+      args: { action: "create_matryoshka", parentId: parent, name: "Archivist",
+              definitionRef: { id: "archivist", digest: "sha256:" + "b".repeat(64) } },
+    });
+    const worker = add.resultRef.id;
+    const deactivate = call(db, owner, "structure.change", {
+      scope, requestId: randomUUID(),
+      expected: { branchRevision: add.branchRevision, policyRevision: 1, activationGeneration: 0 },
+      args: { action: "deactivate", entityId: worker, reason: "Retain the inactive desk." },
+    });
+    assert.equal(deactivate.status, "succeeded");
+    const desk = { ...scope, rootId: worker, extent: "self" };
+    const result = call(db, owner, "organization.get", live(desk)).data.entities;
+    assert.deepEqual(result.map((e: { id: string }) => e.id), [worker]);
+    assert.equal(result[0].executionState, "idle");
+    assert.equal(result[0].activeWorkOrderId, null);
+    assert.equal(call(db, owner, "organization.get", live(desk, { includeInactive: false })).data.entities.length, 0);
+    const before = { ...live(desk), readPoint: { mode: "at", branchId: scope.branchId, commitSeq: add.commitSeq } };
+    assert.equal(call(db, owner, "organization.get", before).data.entities[0].executionState, "paused");
+    assert.equal(call(db, owner, "entity.get", live(scope, { entityId: state.advisorId })).data.entity.executionState, "paused");
+    assert.equal(call(db, owner, "branches.list", live(scope)).data.items[0].executionState, "paused");
+  } finally {
+    db.close();
+  }
+});
+
 test("reassigning a draft changes its actual native home, preserves its logical parent and retains every pause fence",()=>{
   const db=install();
   try{
