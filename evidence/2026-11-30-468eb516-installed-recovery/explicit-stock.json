@@ -1,0 +1,20 @@
+{
+  "disposition": "pass",
+  "generation": "67a52e8b60f82676013302d76aa0d2cfee6c5612c35ab4fd65095ead28b6f62e",
+  "package": "@opencode/ai/providers/openai-compatible",
+  "protectedSha256": "3cb5cb2740f3f327a7169faf9ac43a15e1b5fa02199e42f51292b31c0c680cbc",
+  "runtimeTarSha256": "5e8ed9c9579fe1acfab5e46fcb0f73247f2bbe361908a1b7a729d11f8a3de4dc",
+  "scope": "pinned-early-runtime-stock-provider",
+  "stockSha256": "66489b515d7c36f8de8ed8e8ab2e3d3ab51e596e9988e8ef1af683d5b1b91c44",
+  "turn": {
+    "nativeProject": "bf5e3d7e-cc28-4228-87b5-32b223134f5c",
+    "nativeRun": "run:thread:mcp%3A052a6025-8b32-4543-a68d-89e530b3184c:ordinal:1",
+    "nativeThread": "mcp:052a6025-8b32-4543-a68d-89e530b3184c",
+    "physicalRequests": 1,
+    "providerModel": "release-witness-provider/release-witness-model",
+    "requestSha256": "014921e33ac8e9d3544f83b588eed9276005e5c5068699e0fd014384a89d4f7e",
+    "responseSha256": "386522b780ec4c61abe8b8ae08d3d5918b24eaf44c9b4d5012fdab8ef48a67ee",
+    "scope": "ordinary-T3-thread",
+    "seed": 4387
+  }
+}
