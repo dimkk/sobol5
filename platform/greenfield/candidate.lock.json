@@ -64,11 +64,31 @@
           "sha256": "8f944f7498e65152ae74810f19cb54ad27c733b1c37f3713e0a23d021853d0d5"
         },
         {
+          "path": "patches/t3/0007a-verified-review-restore.patch",
+          "sha256": "49918f0d94c2beeabc9b4004dfc35bf4f65bef3822ece1d57492a7f818360869"
+        },
+        {
           "path": "patches/t3/0008-scoped-delegation.patch",
           "sha256": "e3574f53298c81e07fa969d1c09537c7750548b79b68fbc5aa9be53ca051b0a2"
+        },
+        {
+          "path": "patches/t3/0008a-workspace-seal-watermark.patch",
+          "sha256": "e1785db5702a7a2eb56c28de0e553b4db38c15e76076161595811235680f1fef"
+        },
+        {
+          "path": "patches/t3/0008b-nested-workspace-ownership.patch",
+          "sha256": "442441fa61f08bab39c5075edee7c2690fd640bc972090aaff80fb5d9117c1ba"
+        },
+        {
+          "path": "patches/t3/0008c-quiescent-workspace-seal.patch",
+          "sha256": "6326873d376c72ca14597ba0e0a032716ef6fd320745cdaadb904a52d90b40f4"
+        },
+        {
+          "path": "patches/t3/0009-local-inference.patch",
+          "sha256": "df8bf2fb9feedaeb2ac6764cb71663e932c921a999cb299dd14b3d996b075a04"
         }
       ],
-      "patchedTree": "0098e2516498a58ca5dabb4c87d6fb6723cb0417"
+      "patchedTree": "e85d901e1d668c2e15d2a4d97c41b04e7505cb5d"
     },
     "opencode": {
       "url": "https://github.com/anomalyco/opencode.git",
@@ -109,9 +129,13 @@
         {
           "path": "patches/opencode/0007-retained-review-capsule.patch",
           "sha256": "5ef10d276e8094540c862b055988d5b19f529a96f21497759e40c3b058920a92"
+        },
+        {
+          "path": "patches/opencode/0009-local-inference.patch",
+          "sha256": "5fc3a66d8a2490f0fe5d8fffa92d00773ab654a7e466e76aea7e9450a7a8fd5c"
         }
       ],
-      "patchedTree": "edd21e79923b7c2f9a75dd53d6438fb09ed20cb0"
+      "patchedTree": "1668e424425090fa74e2049ba4a928effe6650a4"
     }
   }
 }

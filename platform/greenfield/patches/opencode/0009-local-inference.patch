@@ -1,0 +1,105 @@
+diff --git a/packages/core/src/plugin/sobol-worker.ts b/packages/core/src/plugin/sobol-worker.ts
+index 331b98a0aecfdef9de1eb2a59415dbe4a53f35bd..f160f9de8e678d179b1cbe88ca63ef39205cb095 100644
+--- a/packages/core/src/plugin/sobol-worker.ts
++++ b/packages/core/src/plugin/sobol-worker.ts
+@@ -76,7 +76,8 @@ export const Plugin = define({
+   effect: Effect.fn(function* (ctx) {
+     const environment = yield* Environment.Service
+     const planEnabled = SobolPlan.enabled()
+-    const names = ["shell", "browser_screenshot", ...(planEnabled ? ["recordPlan"] : [])]
++    const scopedEdit = process.env.SOBOL_LOCAL_MODEL === "qwen3-vl-2b-instruct-q4km"
++    const names = [...(scopedEdit ? ["replaceLine"] : []), "shell", "browser_screenshot", ...(planEnabled ? ["recordPlan"] : [])]
+     if (planEnabled) yield* ctx.session.hook("context", SobolPlan.onContext)
+     yield* ctx.tool.hook("execute.before", (event) =>
+       event.info && event.tool === event.info.name && known.has(event.info) && !event.codemode
+@@ -155,6 +156,21 @@ export const Plugin = define({
+               return { content: result.stdout + result.stderr }
+             }),
+         })
++        const shell = editor.get("shell")
++        if (scopedEdit && shell) {
++          editor.add({
++            name: "replaceLine",
++            description: "Replace one complete unique line in app.mjs in the retained worker. Supply the original and revised lines without indentation. The worker compares the original line and preserves its indentation. The owner grant restricts the permitted change.",
++            input: Schema.Struct({ oldLine: Schema.String, newLine: Schema.String }),
++            options: { codemode: false },
++            execute: ({ oldLine, newLine }, context) => {
++              if ([oldLine, newLine].some((line) => !line.trim() || /[\r\n\0]/.test(line) || Buffer.byteLength(line) > 300))
++                return Effect.fail(deny("Expected a single bounded source line"))
++              const encoded = [oldLine, newLine].map((line) => Buffer.from(line.trim()).toString("base64url"))
++              return shell.execute({ command: "node /state/sobol-replace.mjs " + encoded.join(" ") }, context)
++            },
++          })
++        }
+         editor.add({
+           name: "browser_screenshot",
+           description: "Navigate the approved worker-local application and return its viewport PNG.",
+diff --git a/packages/core/src/session/sobol-model-attempt.ts b/packages/core/src/session/sobol-model-attempt.ts
+index 649ba911927cd8f13d379448a3756c54e2123163..7d615371ab7aedee9dcc74d789ca629d1da11498 100644
+--- a/packages/core/src/session/sobol-model-attempt.ts
++++ b/packages/core/src/session/sobol-model-attempt.ts
+@@ -1,8 +1,11 @@
+ import { createHash, randomUUID } from "node:crypto"
++import { appendFile } from "node:fs/promises"
+ import { request } from "node:http"
+ import { Context, Effect, Layer } from "effect"
+ import { HttpClient, HttpClientResponse } from "effect/http"
+ 
++const localModel = "qwen3-vl-2b-instruct-q4km"
++
+ // SessionInfo.fromRow materializes an omitted variant as "default"; native withVariant
+ // maps that sentinel to no overlay. Every actual option and every other route stays closed.
+ export function isSobolFixtureSelection(
+@@ -10,8 +13,8 @@ export function isSobolFixtureSelection(
+   variant: string | undefined,
+ ) {
+   return (
+-    model.providerID === "sobol-fixture" &&
+-    (model.id === "inert" || model.id === "inert-alt") &&
++    ((model.providerID === "sobol-fixture" && (model.id === "inert" || model.id === "inert-alt")) ||
++      (model.providerID === "sobol-local" && model.id === localModel)) &&
+     model.modelID === model.id &&
+     model.package === "@opencode/ai/providers/openai-compatible" &&
+     (variant === undefined || variant === "default")
+@@ -37,7 +40,7 @@ const denied = (): never => {
+ 
+ // Both sockets target literal IPv4 loopback. No redirects, retries, proxies or inherited
+ // provider headers. Buffering is bounded and specific to this small-response fixture profile.
+-function localPost(url: string, body: Uint8Array | string, signal: AbortSignal, credential?: string) {
++function localPost(url: string, body: Uint8Array | string, signal: AbortSignal, credential?: string, timeoutMs = 10_000) {
+   return new Promise<{ status: number; text: string; contentType: string }>((resolve, reject) => {
+     const req = request(
+       url,
+@@ -48,7 +51,7 @@ function localPost(url: string, body: Uint8Array | string, signal: AbortSignal,
+           "content-type": "application/json",
+           ...(credential ? { authorization: "Bearer " + credential } : {}),
+         },
+-        signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
++        signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]),
+       },
+       (res) => {
+         const chunks: Buffer[] = []
+@@ -121,7 +124,7 @@ export async function sendFixtureAttempt(scope: Scope, url: string, bytes: Uint8
+   const body = Uint8Array.from(bytes)
+   const wire = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body))
+   if (
+-    (wire?.model !== "inert" && wire?.model !== "inert-alt") ||
++    (wire?.model !== "inert" && wire?.model !== "inert-alt" && wire?.model !== localModel) ||
+     wire.stream !== true ||
+     !Array.isArray(wire.messages) ||
+     wire.tools?.some((tool: { type?: string }) => tool?.type !== "function")
+@@ -154,7 +157,13 @@ export async function sendFixtureAttempt(scope: Scope, url: string, bytes: Uint8
+   }
+   await exchange({ kind: "model.reserve" })
+   signal.throwIfAborted()
+-  const response = await localPost(url, body, signal)
++  // Optional owner-selected, private engineering witness. Only synthetic evidence
++  // runs enable this. Hashes are published, raw messages stay in temporary storage.
++  const witness = process.env.SOBOL_LOCAL_MODEL_WITNESS
++  if (wire.model === localModel && witness) {
++    await appendFile(witness, JSON.stringify({ attemptID: attempt.attemptID, body: Buffer.from(body).toString("base64") }) + "\n", { mode: 0o600 })
++  }
++  const response = await localPost(url, body, signal, undefined, wire.model === localModel ? 240_000 : 10_000)
+   if (response.status !== 200 || response.contentType.split(";")[0] !== "text/event-stream") return denied()
+   const usage = fixtureUsage(response.text)
+   if (usage) await exchange({ kind: "model.settle", ...usage })

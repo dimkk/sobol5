@@ -31,6 +31,13 @@ jobs:
         run: python3 platform/greenfield/worker/worker.py doctor
       - name: Exercise shell, shared Node state and two isolated Chromium clients
         run: python3 platform/greenfield/worker/smoke.py
+      - name: Recreate the pinned Chromium image in a fresh offline store
+        run: bash platform/greenfield/ops/recovery/qualify_worker_image.sh "$RUNNER_TEMP/worker-oci-receipt.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: offline-worker-image
+          path: ${{ runner.temp }}/worker-oci-receipt.json
+          if-no-files-found: error
   opencode:
     runs-on: ubuntu-24.04
     timeout-minutes: 25

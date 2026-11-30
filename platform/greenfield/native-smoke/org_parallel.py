@@ -1,13 +1,12 @@
 """Two independent real native T3 provider instances, each with a scoped grant and worker."""
 import concurrent.futures
-import hashlib
 import json
 import os
-import secrets
 import subprocess
 import threading
 import uuid
 
+from grant import issue
 from fixture import BUILD_CMD, LocalModel
 import worker_probe
 
@@ -16,7 +15,7 @@ def private_file(path, data):
         json.dump(data,stream)
 
 class Pair:
-    def __init__(self, cleanup, control, origin_worker, child_worker, intent, child_model, child_token, env, cli, settings):
+    def __init__(self, cleanup, control, origin_worker, child_worker, intent, child_model, env, cli, settings):
         self.control = control
         self.source = LocalModel(build=True)
         cleanup.enter_context(self.source)
@@ -44,14 +43,10 @@ class Pair:
             env.pop(key,None)
         env["SOBOL_ORG_GRANTS_DIR"] = str(directory)
         native_settings = {"opencode":{"driver":"opencode","enabled":False,"config":{"binaryPath":str(cli)}}}
-        for name,grant,model,token in (("source",self.source_intent,self.source,secrets.token_hex(32)),
-                                        ("child",intent,child_model,child_token)):
+        for name,grant,model in (("source",self.source_intent,self.source), ("child",intent,child_model)):
             provider = grant["providerInstanceId"]
-            grant["credentialDigest"] = hashlib.sha256(token.encode()).hexdigest()
-            root = hashlib.sha256(provider.encode()).hexdigest()
-            (directory/(root+".runtime")).mkdir(mode=0o700)
-            private_file(directory/(root+".json"), {"schema":"sobol.provider-launch.v1","model":model.model_name,
-                "workerToken":token,"intent":grant,"workspaceReceipt":json.loads((control/(name+".receipt")).read_text())})
+            fresh = {k:v for k,v in grant.items() if k != "credentialDigest"}
+            issue(directory, model.model_name, fresh, json.loads((control/(name+".receipt")).read_bytes()))
             native_settings[provider]={"driver":"opencode","enabled":True,"config":{"binaryPath":str(cli)}}
         tmp_settings = control / "provider-settings.json"
         private_file(tmp_settings, {"providerInstances":native_settings})

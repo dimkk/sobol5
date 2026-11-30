@@ -71,6 +71,32 @@
         "10 regression tests passed. Separate reviewer mutations rejected an incorrect trust anchor, changed executable mode, unexpected files and replaced build output. An existing unrelated file was preserved, and the previously staged generation remained verifiable."
       ],
       "limit": "Local probes use a synthetic version-reporting ELF. The build qualification separately exercises the actual T3/OpenCode binaries."
+    },
+    {
+      "component": "Trusted native acceptance across material transfer and restored state",
+      "candidateFiles": {
+        "review.ts": "9ee673ecd800a4025affcfa6bf8173cd5d5dd66320942dbb55138f573235db7b",
+        "reviewGit.ts": "cd1be500d9f0caabc7240d1951f511d03977654db4ec2fcc0472c1d86b8485d3",
+        "verifyHistory.ts": "b3d5adbede87ff3e30ce493f5c7c78d9bd26871ee2ab65a6ba156705caae44ad"
+      },
+      "beforeFix": "A signed parent decision could validate a nested order’s artifact. Plain Git garbage collection removed accepted bytes before transfer. An incomplete restored database could lose the decision seal and still pass retained history verification.",
+      "observed": [
+        "An independently modified real native test inserted a second order with different input between the signed parent and both the result and criterion. After repair it was rejected as invalid_review_subject.",
+        "The accepted Git artifact survived git gc --prune=now in the test’s bare repository. The unchanged original experiment previously pruned it.",
+        "Reconstructed fresh SQLite image from the original native signed-turn database preserving all other rows and receipts but deliberately omitting one verified sobol_org_approvals entry. The revised read-only verifier rejected review_graph_closure_mismatch. The unmodified source still verified with the same trusted key."
+      ],
+      "limit": "Tests use real Ed25519, local Git, synthetic products, native T3 and isolated storage. Trust in an independent external key is explicitly supplied."
+    },
+    {
+      "component": "E1 offline passport, home and interaction migration",
+      "candidateFiles": {
+        "import_capture.py": "54638c6cdb3fde9b4d1ecdb127d785e12bb08c6f4c8ad2b33e21d5146ba003c0"
+      },
+      "observed": [
+        "Nine synthetic source files produced 14 inert native facts. Correcting a message produced 16; submitting the same source version again produced no new facts.",
+        "A separate reviewer inserted an unknown executable-style MCP configuration and interrupted at the fourth write. A competing operation was rejected, a matching retry completed with 15 inert facts, the same receipt replayed, and the marker was absent."
+      ],
+      "limit": "Closed synthetic dialect. Unknown raw records remain quarantined. Native sources, field credentials and production activation were not read or used."
     }
   ]
 }

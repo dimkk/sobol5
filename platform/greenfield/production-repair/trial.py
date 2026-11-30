@@ -99,6 +99,8 @@ def prepare(model, order):
         freeze.publish_once(out / "before.json", freeze.canonical(model.report))
         grader.stage(binding, grader.snapshot_source(out / "store", model.before), "app.mjs")
         grader.stage(binding, freeze.canonical(model.report).decode(), "/state/sobol-feedback.json")
+        if hasattr(model, "stage"):
+            model.stage(binding, source)
         # Leave the observed failing tally in the producer's private state. Its
         # next native screenshot sees the result of a real interaction.
         with grader.server(binding):
@@ -114,9 +116,9 @@ def prepare(model, order):
         after = freeze.freeze_worker(*binding, out / "store")
         if after == model.before:
             raise ValueError("native edit did not change the frozen candidate")
-        receipt = grader.grade(out / "store", after, order, secret)
+        receipt = grader.grade(out / "store", after, order, secret, getattr(model, "plan_digest", grader.PLAN_DIGEST))
         freeze.publish_once(out / "after.json", freeze.canonical(receipt))
-        if grader.verify_receipt(receipt, public, order, after) != "accepted":
+        if grader.verify_receipt(receipt, public, order, after, getattr(model, "plan_digest", grader.PLAN_DIGEST)) != "accepted":
             raise ValueError("independent verifier rejected the edited tally")
         freeze.publish_once(out / "manifest.json", freeze.canonical({
             "format": "sobol.repair-trial.v1", "workOrderId": order, "before": model.before, "after": after}))

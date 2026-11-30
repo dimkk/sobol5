@@ -18,6 +18,8 @@ trap cleanup EXIT
 generation="$private/generation"
 python3 -B "$tools/runtime_generation.py" assemble "$demo" "$generation" > "$private/built.json"
 anchor=$(jq -er .anchor "$private/built.json")
+# Verifier comes from the reviewed checkout, not the generation to be executed.
+install -m 444 "$tools/verify_toolkit.py" "$private/verify_toolkit.py"
 sudo useradd --no-create-home --home-dir "$private/home" --user-group "$engineer"
 created=1
 mkdir "$private/home"
@@ -31,9 +33,11 @@ sudo unshare --mount --net -- bash -euc '
   ip link set lo up
   mount -t tmpfs -o size=1m tmpfs /home/runner
   cd "$1"
+  setpriv --reuid="$2" --regid="$2" --init-groups env -i HOME="$1" PATH=/usr/bin:/bin \
+    /usr/bin/python3 -I "$5" "$3" --expect "$4" >&2
   exec setpriv --reuid="$2" --regid="$2" --init-groups env -i HOME="$1" PATH=/usr/bin:/bin \
     /usr/bin/python3 -B "$3/tools/runtime_generation.py" health "$3" --expect "$4"
-' _ "$private/home" "$engineer" "$generation" "$anchor" > "$private/health.json"
+' _ "$private/home" "$engineer" "$generation" "$anchor" "$private/verify_toolkit.py" > "$private/health.json"
 python3 - "$private/built.json" "$private/health.json" "$receipt" <<'PY'
 import json, sys
 from pathlib import Path

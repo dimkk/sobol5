@@ -44,7 +44,7 @@ def resolve_package(start, name, t3):
     return None
 
 
-def copy_payload(package, target):
+def copy_payload(package, target, relocation):
     # Installed PNPM dependencies are graph edges. Copy the module itself once
     # and generate the edges separately so symlinks survive a different machine.
     for base, dirs, names in os.walk(package, followlinks=False):
@@ -57,8 +57,10 @@ def copy_payload(package, target):
             src = folder / name
             if src.is_symlink():
                 endpoint = src.resolve(strict=True)
-                require(endpoint.is_relative_to(package), "module payload symlink escapes its package")
-                relative_link(target / endpoint.relative_to(package), dst / name)
+                owner = package if endpoint.is_relative_to(package) else next(
+                    (known for known in relocation if endpoint.is_relative_to(known)), None)
+                require(owner is not None, "module payload symlink escapes its declared runtime graph")
+                relative_link(relocation[owner] / endpoint.relative_to(owner), dst / name)
             elif name in names:
                 shape = src.stat()
                 require(stat.S_ISREG(shape.st_mode), "unsupported package payload type")
@@ -102,9 +104,10 @@ def stage_modules(t3, root, names):
         require(len(packages) <= 1024, "package graph exceeds engineering profile")
     for name, src in sorted(roots.items()):
         relative_link(target(src), root / "node_modules" / name)
+    relocation = {src: target(src) for src in packages}
     for src, links in packages.items():
-        copied = target(src)
-        copy_payload(src, copied)
+        copied = relocation[src]
+        copy_payload(src, copied, relocation)
         for name, dep in links.items():
             relative_link(target(dep), copied.parent / "node_modules" / name)
     return len(packages)
@@ -112,9 +115,11 @@ def stage_modules(t3, root, names):
 
 def fingerprints(root):
     root = root.resolve(strict=True)
+    require(root.stat().st_uid == os.getuid() and root.stat().st_mode & 0o077 == 0, "generation must be private and owned")
     files, links, folders, total = {}, {}, [], 0
     for base, dirs, names in os.walk(root, followlinks=False):
         path = Path(base)
+        require(path.stat().st_uid == os.getuid() and path.stat().st_mode & 0o022 == 0, "shared runtime directory")
         folders.append(path.relative_to(root).as_posix())
         for name in list(dirs) + names:
             entry = path / name
@@ -129,6 +134,7 @@ def fingerprints(root):
             elif name in names:
                 info = entry.stat()
                 require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "runtime file must be a private regular copy")
+                require(info.st_uid == os.getuid() and info.st_mode & 0o022 == 0, "shared runtime file")
                 total += info.st_size
                 require(total <= 6 << 30 and len(files) < 130000, "runtime closure exceeds size budget")
                 files[key] = [digest(entry), bool(info.st_mode & 0o111)]
@@ -173,7 +179,6 @@ def copy_attestation(demo, root, package, lock):
 
 def assemble(demo, destination, package=components.PACKAGE):
     require(not destination.resolve().is_relative_to(demo.resolve()), "choose an external runtime generation")
-    require(not os.path.lexists(destination), "use a fresh runtime generation")
     demo = demo.resolve(strict=True)
     source = demo / SOURCE / "t3"
     node = (demo / "tools/node_modules/node-linux-x64/bin/node").resolve(strict=True)
@@ -184,6 +189,14 @@ def assemble(demo, destination, package=components.PACKAGE):
     # Consume the pinned upstream selector used by T3's own CLI archive. Its
     # source is contained in the verified T3 input tree of this demo.
     selector = source / "scripts/lib/cli-external-packages.ts"
+    pinned_tree = json.loads((demo / "build-inventory/source-receipt.json").read_bytes())["sources"]["t3"]["patchedTree"]
+    require(re.fullmatch(r"[a-f0-9]{40,64}", pinned_tree), "invalid patched T3 tree")
+    git_env = {"PATH":os.defpath,"GIT_CONFIG_GLOBAL":os.devnull,"GIT_CONFIG_NOSYSTEM":"1",
+               "GIT_NO_LAZY_FETCH":"1","GIT_ALLOW_PROTOCOL":""}
+    for path in (selector, source / "apps/server/package.json"):
+        trusted = subprocess.check_output(["git","--no-replace-objects","-C",source,"cat-file","blob",
+                        pinned_tree+":"+path.relative_to(source).as_posix()], env=git_env)
+        require(trusted == path.read_bytes(), "T3 runtime selection inputs changed after qualification")
     script = """import fs from 'node:fs';import {pathToFileURL} from 'node:url';
 const {selectCliRuntimeExternalDependencies:select}=await import(pathToFileURL(process.argv[1]));
 const app=JSON.parse(fs.readFileSync(process.argv[2]));console.log(JSON.stringify(Object.keys(select(app.dependencies))));"""

@@ -70,7 +70,7 @@ def decision(e):
     return "repair"
 
 
-def grade(store, digest, work_order, key):
+def grade(store, digest, work_order, key, plan=PLAN_DIGEST):
     source = snapshot_source(store, digest)
     with worker_probe.isolated("verify-" + uuid.uuid4().hex) as binding, ExitStack() as stack:
         stage(binding, source, "app.mjs")
@@ -99,17 +99,17 @@ def grade(store, digest, work_order, key):
                     "viewportChanged": initial["sha256"] != final["sha256"]}
     body = {"format": "sobol.tally-verdict.v1", "binding": {
         "workOrderId": work_order, "generation": 1, "artifact": digest, "input": freeze.sha(BRIEF.encode()),
-        "criteria": freeze.sha(freeze.canonical(CRITERIA)), "plan": PLAN_DIGEST},
+        "criteria": freeze.sha(freeze.canonical(CRITERIA)), "plan": plan},
         "evidence": observations, "decision": decision(observations)}
     return {"body": body, "signature": base64.b64encode(verify.openssl(freeze.canonical(body), key)).decode()}
 
 
-def verify_receipt(receipt, key, order, digest):
+def verify_receipt(receipt, key, order, digest, plan=PLAN_DIGEST):
     body = receipt["body"]
     verify.openssl(freeze.canonical(body), key, base64.b64decode(receipt["signature"], validate=True))
     if (body.get("format") != "sobol.tally-verdict.v1" or body["binding"] !=
         {"workOrderId": order, "generation": 1, "artifact": digest, "input": freeze.sha(BRIEF.encode()),
-         "criteria": freeze.sha(freeze.canonical(CRITERIA)), "plan": PLAN_DIGEST}
+         "criteria": freeze.sha(freeze.canonical(CRITERIA)), "plan": plan}
         or decision(body["evidence"]) != body["decision"]):
         raise ValueError("stale or inconsistent tally receipt")
     return body["decision"]
@@ -144,18 +144,24 @@ def replay(bundle, output, native_path):
     import tempfile
     manifest = json.loads((bundle / "manifest.json").read_bytes())
     before, after = [json.loads((bundle / (name + ".json")).read_bytes())["body"] for name in ("before", "after")]
-    check_native(manifest, json.loads(native_path.read_bytes()), before, after,
-                 freeze.sha((PACKAGE / "candidate.lock.json").read_bytes()))
+    native = json.loads(native_path.read_bytes())
+    real = native.get("scope") == "native-open-weight-tally"
+    if real:
+        from open_weight import check_native as check_real
+        check_real(manifest, native, before, after, freeze.sha((PACKAGE / "candidate.lock.json").read_bytes()))
+    else:
+        check_native(manifest, native, before, after, freeze.sha((PACKAGE / "candidate.lock.json").read_bytes()))
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
     with tempfile.TemporaryDirectory() as private:
         secret, public = keys(Path(private))
         for name, expected in (("before", "repair"), ("after", "accepted")):
             digest = manifest[name]
             old = json.loads((bundle / (name + ".json")).read_bytes())
-            if verify_receipt(old, bundle / "producer-grader-public.pem", manifest["workOrderId"], digest) != expected:
+            plan = native["plan"]["digest"] if real and name == "after" else PLAN_DIGEST
+            if verify_receipt(old, bundle / "producer-grader-public.pem", manifest["workOrderId"], digest, plan) != expected:
                 raise ValueError("previous verdict mismatches the frozen tuple")
-            receipt = grade(bundle / "store", digest, manifest["workOrderId"], secret)
-            if verify_receipt(receipt, public, manifest["workOrderId"], digest) != expected or receipt["body"] != old["body"]:
+            receipt = grade(bundle / "store", digest, manifest["workOrderId"], secret, plan)
+            if verify_receipt(receipt, public, manifest["workOrderId"], digest, plan) != expected or receipt["body"] != old["body"]:
                 raise ValueError("independent replay disagrees with the frozen observations")
             freeze.publish_once(output / (name + ".json"), freeze.canonical(receipt))
         freeze.publish_once(output / "independent-public.pem", public.read_bytes())

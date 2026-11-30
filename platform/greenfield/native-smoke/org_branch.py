@@ -68,3 +68,26 @@ def workers(cleanup, control, git_dir, data):
         if worker_probe.cli("exec",*original,"--","cat","source.mjs") != worker_probe.APP.rstrip():
             raise ValueError("child altered source workspace")
     return child,check_original,original
+
+def live_seal(cleanup, control, git_dir, origin, bearer, source_binding, child_binding):
+    from seal import seal
+    do=lambda cmd:request(origin,bearer,cmd)
+    at=do({"op":"view","branch":"alt"})["at"]
+    args=(do,git_dir,control/"seals","alt","work","files",child_binding[0],1,at,"native-seal")
+    saved=seal(*args)
+    if saved!=seal(*args) or saved["observedTools"]<1:
+        raise ValueError("native seal retry lost an admitted workspace action")
+    recipe=do({"op":"export","checkpoint":saved["checkpoint"]})
+    ws=next(e for e in recipe["entities"] if e["kind"]=="workspace")
+    if ws["refs"]!=[{"kind":"workspace-tree","oid":saved["tree"]}]:
+        raise ValueError("checkpoint lost the exact stopped worker Git tree")
+    do({"op":"fork","branch":"after-seal","request":"fork-seal","checkpoint":saved["checkpoint"]})
+    target=do({"op":"view","branch":"after-seal","root":"work","scope":"self"})
+    order=next(e["id"] for e in target["entities"] if e["key"]=="work")
+    recipient=cleanup.enter_context(worker_probe.isolated(order))
+    materialize(git_dir,saved["tree"],recipient[0],order,1,control/"restored-seal.receipt")
+    if worker_probe.cli("exec",*recipient,"--","cat","branch.txt")!="child":
+        raise ValueError("fork did not restore the worker's modified product")
+    if worker_probe.cli("exec",*source_binding,"--","cat","branch.txt")!="source":
+        raise ValueError("sealing child disturbed running source")
+    return {**saved,"restoredWorkspaceOrder":order,"restoredProduct":"child","sourceProduct":"source"}

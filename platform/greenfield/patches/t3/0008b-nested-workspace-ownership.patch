@@ -1,0 +1,141 @@
+diff --git a/apps/server/src/sobol/orgTime.test.ts b/apps/server/src/sobol/orgTime.test.ts
+index e69ea5022384b21fc7de9f52f172cad85844e9d0..39f1865d79bc3ae8ba9f416fd602afe4cd72aefc 100644
+--- a/apps/server/src/sobol/orgTime.test.ts
++++ b/apps/server/src/sobol/orgTime.test.ts
+@@ -171,6 +171,14 @@ test("native charge, tool and plan facts share the branch history without transf
+   const first = runOrg(db, null, captureOrgNativeProgram(id));
+   assert.equal(first.captured, 1);
+   assert.equal(runOrg(db, null, captureOrgNativeProgram(id)).captured, 0);
++  const dedup = cmd("checkpoint", {
++    branch: "base",
++    request: "already-retained",
++  });
++  const retained = db
++    .prepare("SELECT observations FROM sobol_org_points WHERE digest=?")
++    .get(String(dedup.checkpoint));
++  assert.equal(retained?.observations, "[]");
+   const original = cmd("view", { branch: "base", at: 2 }).entities as {
+     kind: string;
+     state: string;
+@@ -429,3 +437,41 @@ test("an old Git tree remains historical after a tool action until the actual wo
+   assert.deepEqual(refs("dirty-again"), [ref("workspace-baseline", "f")]);
+   db.close();
+ });
++
++test("nested order retains its own execution resources, while an org-wide checkpoint still contains both", () => {
++  const { db, cmd, sid } = fixture();
++  const entities = [
++    { key: "parent", kind: "order" },
++    { key: "child", kind: "order", parent: "parent" },
++    {
++      key: "child-files",
++      kind: "workspace",
++      parent: "child",
++      refs: [ref("workspace-tree", "a")],
++    },
++    { key: "pending", kind: "effect", parent: "child", state: "unknown" },
++  ];
++  entities.forEach((entity, i) =>
++    cmd("put", { branch: "base", request: "nested-" + i, expected: i, entity }),
++  );
++  const cp = cmd("checkpoint", { branch: "base", request: "all" });
++  cmd("fork", { branch: "new", request: "copy", checkpoint: cp.checkpoint });
++  const local = cmd("view", { branch: "new", root: "parent", scope: "self" })
++    .entities as { key: string }[];
++  assert.deepEqual(
++    local.map((e) => e.key),
++    ["parent"],
++  );
++  const tree = cmd("view", { branch: "new", root: "parent", scope: "subtree" })
++    .entities as { key: string }[];
++  assert.equal(tree.length, 4);
++  assert.equal(
++    runOrg(db, null, orgAdmissionProgram(sid("new", "parent"))).allowed,
++    true,
++  );
++  assert.equal(
++    runOrg(db, null, orgAdmissionProgram(sid("new", "child"))).reason,
++    "reconcile",
++  );
++  db.close();
++});
+diff --git a/apps/server/src/sobol/orgTime.ts b/apps/server/src/sobol/orgTime.ts
+index 4809fde605ab9f996d5a4eddaacc5479b30dbe66..140e500cf53282b7323c0c02b6db9f4b42ba0366 100644
+--- a/apps/server/src/sobol/orgTime.ts
++++ b/apps/server/src/sobol/orgTime.ts
+@@ -216,8 +216,15 @@ function select(
+     const e = stack.pop()!;
+     if (picked.has(e.key)) fail("cyclic hierarchy");
+     picked.set(e.key, e);
+-    for (const child of children.get(e.key) ?? [])
+-      if (scope === "subtree" || child.kind !== "matryoshka") stack.push(child);
++    for (const child of children.get(e.key) ?? []) {
++      if (
++        scope === "self" &&
++        (child.kind === "matryoshka" ||
++          (child.kind === "order" && nodes.get(root)?.kind === "order"))
++      )
++        continue;
++      stack.push(child);
++    }
+   }
+   return picked;
+ }
+@@ -594,7 +601,7 @@ function* nativeObservations(
+       for (const b of bindings) {
+         const parent = orders.get(String(b.work_order_id))!;
+         if (includeUnpinned) {
+-          const children = select(nodes, parent, "subtree");
++          const children = select(nodes, parent, "self");
+           const watermark = yield* workspaceWatermark(
+             String(b.work_order_id),
+             integer(b.generation),
+@@ -957,7 +964,11 @@ function* mutate(
+       at: g.at,
+       root,
+       scope,
+-      observations: n.observations,
++      // Facts already persisted at this revision can be recovered from the immutable branch stream.
++      observations: n.observations.filter((e) => {
++        const known = g.nodes.get(e.key);
++        return !known || canonical(known) !== canonical(e);
++      }),
+       nativeCoverage: n.coverage,
+     };
+     const body = viewSnapshot(g, p),
+@@ -974,7 +985,7 @@ function* mutate(
+         root,
+         scope,
+         n.coverage,
+-        canonical(n.observations),
++        canonical(p.observations),
+       );
+     return {
+       branch,
+@@ -1260,7 +1271,7 @@ export function* recordOrgSealProgram(input: unknown): Program<Reply> {
+     binding.generation !== generation
+   )
+     fail("seal native binding mismatch");
+-  const children = select(g.nodes, orderKey, "subtree"),
++  const children = select(g.nodes, orderKey, "self"),
+     existing = children.get(workspaceKey);
+   if (
+     existing?.kind !== "workspace" &&
+@@ -1403,7 +1414,7 @@ export function* orgAdmissionProgram(id: string): Program<OrgAdmission> {
+     };
+   if (fenced(g, key))
+     return { tracked: true, allowed: false, branch, key, reason: "paused" };
+-  for (const member of select(g.nodes, key, "subtree").values())
++  for (const member of select(g.nodes, key, "self").values())
+     if (member.kind === "effect" && member.state === "reconcile")
+       return {
+         tracked: true,
+@@ -1412,7 +1423,7 @@ export function* orgAdmissionProgram(id: string): Program<OrgAdmission> {
+         key,
+         reason: "reconcile",
+       };
+-  for (const member of select(g.nodes, key, "subtree").values()) {
++  for (const member of select(g.nodes, key, "self").values()) {
+     if (
+       member.kind === "workspace" &&
+       member.state === "detached" &&

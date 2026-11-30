@@ -1,0 +1,341 @@
+diff --git a/apps/server/src/sobol/orgTime.test.ts b/apps/server/src/sobol/orgTime.test.ts
+index aa53c00c9b0f7bd40782bed0fc902403533bf305..e69ea5022384b21fc7de9f52f172cad85844e9d0 100644
+--- a/apps/server/src/sobol/orgTime.test.ts
++++ b/apps/server/src/sobol/orgTime.test.ts
+@@ -8,6 +8,7 @@ import {
+   orgAdmissionProgram,
+   orgTransaction,
+   recordOrgDecisionProgram,
++  recordOrgSealProgram,
+   runOrg,
+ } from "./orgTime.ts";
+ 
+@@ -344,3 +345,87 @@ test("longest legal order fits the worker profile and namesakes are separate ori
+   assert.equal(runOrg(db, null, orgAdmissionProgram(id + ".")).allowed, false);
+   db.close();
+ });
++
++test("an old Git tree remains historical after a tool action until the actual worker is frozen and sealed", () => {
++  const { db, cmd, sid } = fixture(),
++    work = sid("base", "work"),
++    worker = "a".repeat(64);
++  cmd("put", {
++    branch: "base",
++    request: "order",
++    expected: 0,
++    entity: { key: "work", kind: "order" },
++  });
++  cmd("put", {
++    branch: "base",
++    request: "asset",
++    expected: 1,
++    entity: {
++      key: "files",
++      kind: "workspace",
++      parent: "work",
++      refs: [ref("workspace-tree", "b")],
++    },
++  });
++  db.exec(
++    "CREATE TABLE sobol_bindings(work_order_id,generation,worker_id,criteria_digest,artifact_digest);CREATE TABLE sobol_model_attempts(work_order_id,generation,attempt_id,state);CREATE TABLE sobol_tool_reservations(work_order_id,generation,invocation_id,action_digest)",
++  );
++  db.prepare("INSERT INTO sobol_bindings VALUES(?,1,?,?,?)").run(
++    work,
++    worker,
++    "c".repeat(64),
++    "d".repeat(64),
++  );
++  db.prepare("INSERT INTO sobol_tool_reservations VALUES(?,1,'shell1',?)").run(
++    work,
++    "e".repeat(64),
++  );
++  const refs = (request: string) => {
++    const cp = cmd("checkpoint", { branch: "base", request });
++    const out = cmd("export", { checkpoint: cp.checkpoint });
++    const ws = (
++      out.entities as { key: string; refs: { kind: string; oid: string }[] }[]
++    ).find((e) => e.key === "files");
++    return ws?.refs;
++  };
++  assert.deepEqual(refs("unsealed"), [ref("workspace-baseline", "b")]);
++  const { at } = cmd("pause", {
++    branch: "base",
++    request: "pause-dirty",
++    root: "work",
++  });
++  const seal = {
++    op: "seal",
++    branch: "base",
++    order: "work",
++    workspace: "files",
++    expected: at,
++    request: "seal-now",
++    ref: ref("workspace-tree", "f"),
++    observedWorker: worker,
++    generation: 1,
++  };
++  assert.throws(() => cmd("seal", seal), /unsupported/);
++  assert.throws(
++    () =>
++      runOrg(
++        db,
++        null,
++        recordOrgSealProgram({ ...seal, observedWorker: "0".repeat(64) }),
++      ),
++    /binding mismatch/,
++  );
++  db.exec("BEGIN IMMEDIATE");
++  const sealed = runOrg(db, null, recordOrgSealProgram(seal));
++  db.exec("COMMIT");
++  assert.equal(sealed.observedTools, 1);
++  assert.deepEqual(runOrg(db, null, recordOrgSealProgram(seal)), sealed);
++  assert.deepEqual(refs("sealed"), [ref("workspace-tree", "f")]);
++  cmd("resume", { branch: "base", request: "resume-dirty", root: "work" });
++  db.prepare("INSERT INTO sobol_tool_reservations VALUES(?,1,'shell2',?)").run(
++    work,
++    "e".repeat(64),
++  );
++  assert.deepEqual(refs("dirty-again"), [ref("workspace-baseline", "f")]);
++  db.close();
++});
+diff --git a/apps/server/src/sobol/orgTime.ts b/apps/server/src/sobol/orgTime.ts
+index 141103143bee4fb7eb0e334189110e629f9f62da..4809fde605ab9f996d5a4eddaacc5479b30dbe66 100644
+--- a/apps/server/src/sobol/orgTime.ts
++++ b/apps/server/src/sobol/orgTime.ts
+@@ -360,7 +360,8 @@ function viewSnapshot(g: Graph, p: Point): Omit<Snapshot, "digest"> {
+     const prior = chosen.get(e.key);
+     if (
+       prior &&
+-      (!e.key.startsWith("n.") ||
++      ((!e.key.startsWith("n.") &&
++        !(e.kind === "workspace" && e.state === "unsealed")) ||
+         prior.origin !== e.origin ||
+         prior.kind !== e.kind)
+     )
+@@ -497,6 +498,24 @@ function fenced(g: Graph, key: string): boolean {
+       return true;
+   return false;
+ }
++function* workspaceWatermark(
++  work: string,
++  generation: number,
++): Program<{ count: number; value: string }> {
++  const rows = yield* sql(
++    "SELECT invocation_id,action_digest FROM sobol_tool_reservations WHERE work_order_id=? AND generation=? ORDER BY invocation_id",
++    work,
++    generation,
++  );
++  return {
++    count: rows.length,
++    value: digest([
++      work,
++      generation,
++      rows.map((r) => [r.invocation_id, r.action_digest]),
++    ]),
++  };
++}
+ function* nativeObservations(
+   branch: string,
+   nodes: Map<string, Entity>,
+@@ -569,13 +588,49 @@ function* nativeObservations(
+     }
+     if (installed.has("sobol_bindings")) {
+       const bindings = yield* sql(
+-        `SELECT work_order_id,generation,criteria_digest,artifact_digest FROM sobol_bindings WHERE work_order_id IN (${marks})`,
++        `SELECT work_order_id,generation,criteria_digest,artifact_digest,worker_id FROM sobol_bindings WHERE work_order_id IN (${marks})`,
+         ...group,
+       );
+       for (const b of bindings) {
+         const parent = orders.get(String(b.work_order_id))!;
+         if (includeUnpinned) {
+           const children = select(nodes, parent, "subtree");
++          const watermark = yield* workspaceWatermark(
++            String(b.work_order_id),
++            integer(b.generation),
++          );
++          if (watermark.count) {
++            for (const w of children.values()) {
++              if (w.kind !== "workspace") continue;
++              const tree = w.refs.find((ref) => ref.kind === "workspace-tree");
++              if (!tree) continue;
++              const proof = canonical({
++                format: "sobol.workspace.seal.v1",
++                work: String(b.work_order_id),
++                generation: integer(b.generation),
++                workerFingerprint: digest(sha(b.worker_id)),
++                workspace: w.origin,
++                tree: tree.oid,
++                watermark: watermark.value,
++              });
++              const sealed = [...children.values()].some(
++                (item) =>
++                  item.kind === "decision" &&
++                  item.key.startsWith("w.") &&
++                  item.text === proof,
++              );
++              if (!sealed)
++                observations.push({
++                  ...w,
++                  state: "unsealed",
++                  refs: w.refs.map((ref) =>
++                    ref.kind === "workspace-tree"
++                      ? { kind: "workspace-baseline", oid: ref.oid }
++                      : ref,
++                  ),
++                });
++            }
++          }
+           for (const kind of ["workspace", "session"])
+             if (![...children.values()].some((e) => e.kind === kind))
+               observe(
+@@ -757,7 +812,12 @@ function* approve(
+   const key = token(c.key),
+     item = g.nodes.get(token(c.result)),
+     criteria = g.nodes.get(token(c.criteria));
+-  if (g.nodes.has(key) || key.startsWith("n.") || key.startsWith("d."))
++  if (
++    g.nodes.has(key) ||
++    key.startsWith("n.") ||
++    key.startsWith("d.") ||
++    key.startsWith("w.")
++  )
+     fail("decision identity already allocated");
+   if (
+     item?.kind !== "artifact" ||
+@@ -846,7 +906,11 @@ function* mutate(
+   if (op === "put") {
+     integer(c.expected);
+     const e = parseEntity(c.entity);
+-    if (e.key.startsWith("n.") || e.key.startsWith("d."))
++    if (
++      e.key.startsWith("n.") ||
++      e.key.startsWith("d.") ||
++      e.key.startsWith("w.")
++    )
+       fail("native evidence is immutable");
+     if (
+       e.kind === "acceptance" &&
+@@ -1146,6 +1210,123 @@ function* commandsProgram(
+   );
+   return reply;
+ }
++// Trusted host entry only. Caller verifies stopped worker, frozen bytes, Git tree and attestation
++// before entering this T3 transaction. The native generation and tool watermark are checked here.
++export function* recordOrgSealProgram(input: unknown): Program<Reply> {
++  const c = obj(input);
++  fields(c, [
++    "op",
++    "branch",
++    "order",
++    "workspace",
++    "expected",
++    "request",
++    "ref",
++    "observedWorker",
++    "generation",
++  ]);
++  if (c.op !== "seal") fail("seal command required");
++  const branch = token(c.branch),
++    orderKey = token(c.order),
++    workspaceKey = token(c.workspace),
++    request = token(c.request, 160),
++    generation = integer(c.generation);
++  const commandDigest = digest(c),
++    worker = sha(c.observedWorker);
++  const [prior] = yield* sql(
++    "SELECT digest,reply FROM sobol_org_receipts WHERE request=?",
++    request,
++  );
++  if (prior) {
++    if (prior.digest !== commandDigest) fail("seal request conflict");
++    return obj(JSON.parse(String(prior.reply)));
++  }
++  const g = yield* graph(branch),
++    o = g.nodes.get(orderKey);
++  if (
++    integer(c.expected) !== g.at ||
++    o?.kind !== "order" ||
++    !fenced(g, orderKey)
++  )
++    fail("seal requires the paused order at its current revision");
++  const work = instanceId(g.namespace, orderKey),
++    [binding] = yield* sql(
++      "SELECT worker_id,generation FROM sobol_bindings WHERE work_order_id=?",
++      work,
++    );
++  if (
++    !binding ||
++    binding.worker_id !== worker ||
++    binding.generation !== generation
++  )
++    fail("seal native binding mismatch");
++  const children = select(g.nodes, orderKey, "subtree"),
++    existing = children.get(workspaceKey);
++  if (
++    existing?.kind !== "workspace" &&
++    (g.nodes.has(workspaceKey) || /^[ndw]\./.test(workspaceKey))
++  )
++    fail("invalid workspace identity");
++  if (
++    [...children.values()].some(
++      (e) => e.kind === "workspace" && e.key !== workspaceKey,
++    )
++  )
++    fail("ambiguous sealed workspace");
++  const ws = parseEntity({
++    ...existing,
++    key: workspaceKey,
++    kind: "workspace",
++    parent: existing?.parent ?? orderKey,
++    refs: [c.ref],
++    state: "sealed",
++  });
++  if (ws.refs[0]?.kind !== "workspace-tree")
++    fail("exact workspace tree required");
++  const stored = yield* save(g, ws, false, true);
++  const watermark = yield* workspaceWatermark(work, generation);
++  const origin = existing?.origin ?? instanceId(g.namespace, ws.key);
++  const proof = canonical({
++    format: "sobol.workspace.seal.v1",
++    work,
++    generation,
++    workerFingerprint: digest(worker),
++    workspace: origin,
++    tree: ws.refs[0].oid,
++    watermark: watermark.value,
++  });
++  const key = "w." + digest([request, proof]).slice(0, 38);
++  if (g.nodes.has(key)) fail("seal receipt collision");
++  const evidence = yield* save(
++    { ...g, at: integer(stored.at) },
++    {
++      key,
++      kind: "decision",
++      parent: orderKey,
++      links: [{ rel: "seals-workspace", to: workspaceKey }],
++      refs: [],
++      state: "sealed",
++      text: proof,
++    },
++    false,
++    true,
++  );
++  const reply = {
++    branch,
++    at: evidence.at,
++    workspace: workspaceKey,
++    tree: ws.refs[0].oid,
++    watermark: watermark.value,
++    observedTools: watermark.count,
++  };
++  yield* sql(
++    "INSERT INTO sobol_org_receipts VALUES(?,?,?)",
++    request,
++    commandDigest,
++    canonical(reply),
++  );
++  return reply;
++}
+ // The private escrow projection and this retained scoped fact commit on the same writer.
+ export function* recordOrgDelegationFact(
+   branch: string,

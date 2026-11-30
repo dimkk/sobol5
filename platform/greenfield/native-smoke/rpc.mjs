@@ -10,6 +10,7 @@ import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 
 const [origin, workspace, threadId, output, brief, selectedModel = "inert", providerInstance = "opencode", readyDirectory] = process.argv.slice(2);
+const realInference = selectedModel === "qwen3-vl-2b-instruct-q4km";
 const chunks = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
 const token = Buffer.concat(chunks).toString("utf8").trim();
@@ -46,7 +47,7 @@ await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
   const client = yield* RpcClient.make(WsRpcGroup).pipe(Effect.provideContext(protocol));
   yield* client["orchestration.launchThread"]({
     commandId: randomUUID(), threadId, projectId, title: "Sobol A1 native turn",
-    modelSelection: { instanceId: providerInstance, model: "sobol-fixture/" + selectedModel },
+    modelSelection: { instanceId: providerInstance, model: (realInference ? "sobol-local/" : "sobol-fixture/") + selectedModel },
     runtimeMode: "full-access", interactionMode: "default", workspaceStrategy: { type: "root" },
   });
   if (readyDirectory) {
@@ -66,12 +67,12 @@ await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
     attachments: [], dispatchMode: { type: "queue_after_active" },
     createdBy: "user", creationSource: "server",
   });
-  for (let poll = 0; poll < 240; poll++) {
+  for (let poll = 0; poll < (realInference ? 1800 : 240); poll++) {
     const projection = yield* client["orchestration.getThreadProjection"]({ threadId });
     if (projection.runs.length) {
       const run = projection.runs.at(-1);
       if (run.status === "completed") {
-        if (!JSON.stringify(projection).includes("SOBOL_NATIVE_OK")) {
+        if (!realInference && !JSON.stringify(projection).includes("SOBOL_NATIVE_OK")) {
           throw new Error("completed T3 projection lacks the fixture's reply");
         }
         yield* Effect.promise(() => writeFile(output, JSON.stringify({ threadId, runId: run.id })));

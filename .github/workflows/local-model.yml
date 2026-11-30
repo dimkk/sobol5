@@ -1,0 +1,68 @@
+name: Local open-weight product qualification
+on:
+  workflow_dispatch:
+  push:
+    branches: [qualification/local-model]
+permissions:
+  contents: read
+concurrency:
+  group: local-model-qualification
+  cancel-in-progress: false
+jobs:
+  produce:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare and compile exact native runtime
+        run: bash platform/greenfield/ops/demo.sh --build-only "$RUNNER_TEMP/sobol-build"
+      - name: Download exact public CPU model and inference runtime
+        run: bash platform/greenfield/qualification/local-model/prepare.sh "$RUNNER_TEMP/model"
+      - name: Run bounded local inference in a real native repair session
+        run: |
+          root="$RUNNER_TEMP/sobol-build"
+          tools="$root/tools/node_modules"
+          export PATH="$tools/node-linux-x64/bin:$tools/@pnpm/exe.linux-x64:$tools/@oven/bun-linux-x64/bin:$tools/.bin:$PATH"
+          python3 platform/greenfield/native-smoke/run.py --t3 "$root/source/t3" --opencode "$root/source/opencode" \
+            --t3-bundle --opencode-bin "$root/source/opencode/packages/cli/dist/cli-linux-x64/bin/opencode" \
+            --local-model-dir "$RUNNER_TEMP/model" --repair-output "$RUNNER_TEMP/qwen-product" --receipt "$RUNNER_TEMP/native-openweight.json"
+      - name: Preserve physical result or incomplete attempt evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: local-model-product
+          path: ${{ runner.temp }}/qwen-product
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: local-model-native-receipt
+          path: ${{ runner.temp }}/native-openweight.json
+          if-no-files-found: warn
+  evaluate:
+    needs: produce
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: local-model-product
+          path: ${{ runner.temp }}/product
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: local-model-native-receipt
+          path: ${{ runner.temp }}/proof
+      - name: Regrade raw frozen bytes under a new verifier key
+        run: |
+          python3 platform/greenfield/production-repair/grader.py "$RUNNER_TEMP/product" \
+            "$RUNNER_TEMP/verified" "$RUNNER_TEMP/proof/native-openweight.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: local-model-independent-verdicts
+          path: ${{ runner.temp }}/verified
+          if-no-files-found: error

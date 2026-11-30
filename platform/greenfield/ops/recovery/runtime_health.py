@@ -16,7 +16,7 @@ import urllib.parse
 import urllib.request
 
 from component_stage import T3
-from recovery import canonical, require
+from recovery import canonical, require, retain, restore
 
 
 def port():
@@ -141,5 +141,31 @@ def drill(root):
             tables = {r[0] for r in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
             require(required <= tables,"installed T3 omitted Sobol tables")
             require(db.execute("SELECT count(*) FROM sobol_model_attempts").fetchone()[0] == 0,"unexpected physical attempts")
+        # On the recursive-history build, exercise a real new native fact after
+        # retaining the old state. A binary/DB recovery attempt cannot overwrite it.
+        retained_fact = None
+        if "sobol_org_events" in tables:
+            branch = "installed-runtime-health"
+            def organization(command):
+                call = urllib.request.Request(f"http://127.0.0.1:{t3port}/api/sobol/v1/organization",
+                        headers={"Authorization":"Bearer "+answer["access_token"],"Content-Type":"application/json"},
+                        data=json.dumps(command).encode())
+                return read_when_ready(t3, call, t3log)
+            organization({"op":"init","branch":branch})
+            kits = state / "kits"
+            old = retain(dbfile, root / "components/evidence/candidate.lock.json", kits)["anchor"]
+            written = organization({"op":"put","branch":branch,"request":"offline-install-fact","expected":0,
+                         "entity":{"key":"after-backup","kind":"decision","parent":None,"state":"recorded"}})
+            try:
+                restore(kits/old, old, home / "userdata")
+            except ValueError:
+                pass
+            else:
+                raise ValueError("old database snapshot replaced operational state")
+            now = organization({"op":"view","branch":branch})
+            require(written["at"] == now["at"] == 1 and any(e["key"] == "after-backup" for e in now["entities"]),
+                    "new native fact was lost during failed recovery")
+            retained_fact = True
         return {"t3Authenticated":True,"sobolTables":sorted(required),"openCodeServerInfo":info["version"],
+                "newNativeFactRetained":retained_fact,
                 "modelAttempts":0,"sourceCheckoutRequired":False}
