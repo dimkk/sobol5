@@ -1,0 +1,63 @@
+name: Physical cold rootless receiver store
+on:
+  push:
+    branches:
+      - qualification/receiver-worker-store
+permissions:
+  contents: read
+  actions: read
+jobs:
+  physical:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Retrieve the previously delivered OCI archive by immutable artifact and digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api -H 'Accept: application/octet-stream' repos/dimkk/sobol5/actions/artifacts/15395783032/zip > "$RUNNER_TEMP/oci.zip"
+          echo "7453252ea3b59c4ab0176559293dbb865a131411386552fd24e8737f08a1324b  $RUNNER_TEMP/oci.zip" | sha256sum -c -
+          unzip -p "$RUNNER_TEMP/oci.zip" worker.oci.tar > "$RUNNER_TEMP/worker.oci.tar"
+          echo "1b59e03b1041d6261b56d45b33e9fdbdbd5c54e448d012dbca16d79e604ce701  $RUNNER_TEMP/worker.oci.tar" | sha256sum -c -
+          rm "$RUNNER_TEMP/oci.zip"
+      - name: Start, inspect, retire and test a failing delegated receiver
+        run: |
+          set -euo pipefail
+          tools=$(realpath platform/greenfield/ops/recovery)
+          work=$(mktemp -d /tmp/s5kit-XXXXXXXX)
+          user="sobol-recv-${work##*-}"; user=${user,,}
+          chmod 711 "$work"
+          sudo useradd --no-create-home --home-dir "$work/home" --user-group "$user"
+          trap 'sudo userdel "$user"; sudo rm -rf -- "$work"' EXIT
+          for mapping in /etc/subuid /etc/subgid; do
+            awk -F: -v user="$user" '$1 == user && $3 >= 65536 { found=1 } END {exit !found}' "$mapping"
+          done
+          sudo install -d -m 700 -o "$user" -g "$user" "$work/home" "$work/run"
+          install -d "$work/platform/greenfield/ops/recovery" "$work/platform/greenfield/worker"
+          install -m 444 "$tools/"{recovery.py,worker_image.py,qualify_receiver_worker.sh} "$work/platform/greenfield/ops/recovery/"
+          install -m 444 platform/greenfield/worker/{worker.py,worker_capture.py,image.lock.json} "$work/platform/greenfield/worker/"
+          mv "$RUNNER_TEMP/worker.oci.tar" "$work/worker.oci.tar"; chmod 444 "$work/worker.oci.tar"
+          bash "$tools/receiver_namespace.sh" "$work" "$user" "$work" <<'WORKER'
+          [[ $(ls /sys/class/net) == lo ]]
+          base="$1/platform/greenfield"
+          bash "$base/ops/recovery/qualify_receiver_worker.sh" "$1/worker.oci.tar" \
+            1b59e03b1041d6261b56d45b33e9fdbdbd5c54e448d012dbca16d79e604ce701 \
+            "$base/worker/worker.py" "$base/ops/recovery/worker_image.py" "$HOME"
+          WORKER
+          failed=0
+          bash "$tools/receiver_namespace.sh" "$work" "$user" <<'EXPECTED' || failed=$?
+          sleep 300 &
+          exit 17
+          EXPECTED
+          [[ "$failed" == 17 && ! -d "/sys/fs/cgroup/system.slice/$user.service" ]]
+          sudo cat "$work/home/oci.json" | jq -e '. + {failedUnitRemoved:true, scope:"isolated-source-operator-with-original-delivered-oci"}' > "$RUNNER_TEMP/physical-store.json"
+          cat "$RUNNER_TEMP/physical-store.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: receiving-account-worker-store
+          path: ${{ runner.temp }}/physical-store.json
+          if-no-files-found: error
