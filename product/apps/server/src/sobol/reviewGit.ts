@@ -12,9 +12,9 @@ import { readFile } from "node:fs/promises";
 // @effect-diagnostics-next-line nodeBuiltinImport:off
 import { isAbsolute } from "node:path";
 import { promisify } from "node:util";
-import * as Data from "effect/Data";
+import * as Schema from "effect/Schema";
 
-export class SignedReviewError extends Data.TaggedError("SignedReviewError")<{cause:unknown}>{
+export class SignedReviewError extends Schema.TaggedError<SignedReviewError>()("SignedReviewError",{cause:Schema.Unknown}){
   override get message(){return this.cause instanceof Error?this.cause.message:"invalid_signed_review";}
 }
 export const invalidReview=(cause:unknown)=>new SignedReviewError({cause});
