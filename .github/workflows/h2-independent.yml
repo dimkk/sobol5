@@ -28,9 +28,12 @@ jobs:
             product/apps/server/src/sobol
             product/packages/contracts
             product/packages/shared
+            platform/greenfield/qualification/handoff2
       - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
         with:
           node-version: 26.13.1
+      - name: Verify the independent 80-case trace and pinned sources
+        run: python3 qualification/platform/greenfield/qualification/handoff2/independent/verify_trace.py candidate
       - name: Observe native writes and qualify each independent assertion
         run: |
           test "$(git -C candidate rev-parse HEAD)" = "$SOURCE_SHA"
