@@ -172,6 +172,7 @@ def verify(binary):
         base = "http://127.0.0.1:" + str(receiver.server_port)
         config["settings"]["baseURL"] = base + "/v1"
         config["models"][model_id]["limit"].update(input=256,output=64)
+        provider.config["compaction"] = {"auto":False,"background":False}
         thread = threading.Thread(target=receiver.serve_forever,daemon=True)
         thread.start()
         stack.callback(thread.join)
@@ -217,6 +218,7 @@ def verify(binary):
                               endpoint=base+"/api/sobol/v1/admit",bearer=case["bearer"],maxWallMs=10000)
             if name!="missing": signed_marker(private,control,marker,name=="tampered")
             session = api("/api/session",{"parentID":root,"model":model})["data"]["id"] if name=="subagent" else root
+            if session!=root: api("/api/session/"+root+"/prompt",{"text":provider.prompt,"resume":False})
             api("/api/session/"+session+"/prompt",{"text":provider.prompt})
             api("/api/experimental/session/"+session+"/wait",{})
             if session!=root: api("/api/experimental/session/"+root+"/wait",{})
