@@ -41,7 +41,8 @@ def routed_reply(routes, request, ordinal):
                 if not {"workOrderId", "workspaceTree", "criteria", "resultDelivery"} <= envelope.keys():
                     continue
                 route = routes.get(envelope["workOrderId"])
-                return route(request, ordinal) if route else None
+                if route:
+                    return route(request, ordinal)
             # Advisor/coordinator capsules from the same stock runtime predate the
             # explicit prefix but still begin their private envelope at the plan key.
             for marker in re.finditer(r'\\{\\s*"plan"\\s*:', text):
@@ -52,7 +53,8 @@ def routed_reply(routes, request, ordinal):
                 if not {"workOrderId", "workspaceTree", "criteria", "resultDelivery"} <= envelope.keys():
                     continue
                 route = routes.get(envelope["workOrderId"])
-                return route(request, ordinal) if route else None
+                if route:
+                    return route(request, ordinal)
             matches = [(order, route) for order, route in routes.items() if order in text]
             if len(matches) > 1:
                 raise AssertionError("one native user capsule names multiple active work orders")
