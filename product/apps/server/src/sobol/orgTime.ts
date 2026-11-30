@@ -545,6 +545,15 @@ function* continuousScope(
   );
   return event?.kind === "pause" && integer(event.rev) <= since;
 }
+// Apply the same native "self" membership used by admission to a complete Office snapshot.
+export function pausedOrgMembers(g: Graph): Set<string> {
+  const paused=new Set<string>();
+  for(const fence of g.fences.values()){
+    if(fence.root===null)return new Set(g.nodes.keys());
+    for(const key of select(g.nodes,fence.root,fence.scope).keys())paused.add(key);
+  }
+  return paused;
+}
 function fenced(g: Graph, key: string): boolean {
   for (const f of g.fences.values())
     if (f.root === null || select(g.nodes, f.root, f.scope).has(key))
