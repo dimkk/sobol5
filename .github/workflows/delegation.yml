@@ -4,15 +4,13 @@ on:
   pull_request:
     paths:
       - 'platform/greenfield/qualification/delegation/**'
-      - 'platform/greenfield/patches/t3/*delegation*'
-      - 'platform/greenfield/patches/t3/*agreement*'
+      - 'product/**'
       - '.github/workflows/delegation.yml'
   push:
     branches: [main]
     paths:
       - 'platform/greenfield/qualification/delegation/**'
-      - 'platform/greenfield/patches/t3/*delegation*'
-      - 'platform/greenfield/patches/t3/*agreement*'
+      - 'product/**'
       - '.github/workflows/delegation.yml'
 permissions:
   contents: read

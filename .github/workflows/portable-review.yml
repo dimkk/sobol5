@@ -5,7 +5,7 @@ on:
     branches: [main]
     paths:
       - 'platform/greenfield/candidate.lock.json'
-      - 'platform/greenfield/patches/t3/0007*.patch'
+      - 'product/**'
       - 'platform/greenfield/qualification/review/**'
       - 'platform/greenfield/ops/organization/portable.py'
       - '.github/workflows/portable-review.yml'
@@ -13,7 +13,7 @@ on:
   pull_request:
     paths:
       - 'platform/greenfield/candidate.lock.json'
-      - 'platform/greenfield/patches/t3/0007*.patch'
+      - 'product/**'
       - 'platform/greenfield/qualification/review/**'
       - 'platform/greenfield/ops/organization/portable.py'
       - '.github/workflows/portable-review.yml'

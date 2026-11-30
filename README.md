@@ -15,7 +15,7 @@
 
 - [Программа реализации и состояния пакетов](docs/programme.md) · [WORKLOG](WORKLOG.md)
 - [Архитектура, матрёшки и этапы реализации](docs/architecture.md)
-- [Зафиксированные исходники и очередь патчей](platform/greenfield/candidate.lock.json)
+- [Продуктовый workspace T3](product/) · [Зафиксированные версии, дерево и патчи OpenCode](platform/greenfield/candidate.lock.json)
 - [Контракт поручения и привязки к сессии](platform/greenfield/t3-domain/README.md)
 - [История поручения и replay](platform/greenfield/t3-domain/semantic-history.md)
 - [Запись плана в T3](platform/greenfield/t3-domain/canonical-plan.md) и [инструмент OpenCode](platform/greenfield/production-plugin/record-plan.md)
@@ -31,7 +31,7 @@
 
 ## Собрать и проверить из исходников
 
-На Linux x86-64 из чистого клона выполните одну команду. Нужны glibc, Python 3.10+, Git, Node с npm и rootless Podman с настроенными диапазонами UID/GID для текущего пользователя. Первичная сборка скачивает исходники, зависимости и образ Chromium. На этапе проверки T3 отправляет запросы тестовому HTTP-ответчику на локальном компьютере.
+На Linux x86-64 из чистого клона выполните одну команду. Нужны glibc, Python 3.10+, Git, Node с npm и rootless Podman с настроенными диапазонами UID/GID для текущего пользователя. T3 собирается из каталога `product/` этого коммита. Первичная сборка скачивает закреплённый OpenCode, зависимости и образ Chromium. На этапе проверки T3 отправляет запросы тестовому HTTP-ответчику на локальном компьютере.
 
 ```sh
 bash platform/greenfield/ops/demo.sh
@@ -39,12 +39,14 @@ bash platform/greenfield/ops/demo.sh
 
 Скрипт проверяет хеши патчей и версий, собирает T3 и OpenCode, проводит разрешённое действие, проверяет отказ, а затем сверяет PNG из браузера с байтами в запросе к локальной модели. В конце он выводит путь к квитанциям `negative-a1.json`, `native-a1.json`, хешам бинарных файлов и перечню зависимостей CycloneDX. Для хранения результата можно передать путь к новому каталогу за пределами клона. При ошибке промежуточные квитанции и журналы этапов остаются в нём. [Результаты прогона на Linux](https://github.com/dimkk/sobol5/actions/workflows/candidate.yml).
 
-Чтобы проверить только подготовку исходников, используйте команды ниже. Для локальных зеркал у `prepare` есть параметр `--mirrors` с подпапками `t3` и `opencode`.
+Чтобы проверить только подготовку исходников, используйте команды ниже. Для офлайн-подготовки передайте `--mirrors` с локальным Git-репозиторием `opencode`.
 
 ```sh
 python3 platform/greenfield/ops/candidate.py prepare ../sobol-candidate
 python3 platform/greenfield/ops/candidate.py verify ../sobol-candidate
 ```
+
+При изменении T3 редактируйте исходники в `product/`. Добавьте изменения в Git index, запустите `python3 platform/greenfield/ops/candidate.py pin-workspace` и включите обновлённый `platform/greenfield/candidate.lock.json` в тот же коммит. Сборка проверяет дерево и зависимости по этой фиксации. До переноса тот же workspace восстанавливали 37 патчей. [Архив очереди и исходный lock](https://github.com/dimkk/sobol5/tree/616707d211676b3e67cd9f00dc300af8023ae366/platform/greenfield).
 
 ## Статус
 
