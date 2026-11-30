@@ -121,6 +121,9 @@ class LocalModel(ThreadingHTTPServer):
                                       "sobol.portable-context.v1" not in json.dumps(body.get("messages", []))):
             raise ValueError("fresh model request lacks the portable checkpoint context")
         messages = body["messages"]
+        if getattr(self,"resume_ready",False) and any(m.get("role")=="user" and "SOBOL_CONTINUE_EXISTING" in str(m.get("content")) for m in messages):
+            self.resume_observed=True
+            return {"content":"SOBOL_NATIVE_OK SOBOL_RESUME_COMPLETE"}, "stop"
         if self.record_plan:
             step = self.plan_step(body, PLAN)
             if step is not None:

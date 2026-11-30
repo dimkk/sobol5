@@ -89,7 +89,12 @@ def entry(control, audit):
     # Only this trusted host shim has the rootless engine identity. T3 and OpenCode keep a private HOME.
     path = control / "worker-entry.py"
     cfg = control / "witness.json"
-    cfg.write_text(json.dumps({"env": worker.engine_env(), "worker": str(WORKER_DIR / "worker.py"),
+    sys.path.insert(0,str(WORKER_DIR.parent/"ops"/"organization"))
+    from controller import prepare
+    private = control/"native-worker-entry"
+    private.mkdir(mode=0o700)
+    entry = prepare(private/"worker.py")
+    cfg.write_text(json.dumps({"env": {"PATH":"/usr/bin:/bin","HOME":str(control/"isolated-provider-home")}, "worker": str(entry),
                                "audit": str(audit), "images": str(control / "mcp-sha256")}))
     witness = Path(__file__).resolve().with_name("mcp_witness.py")
     path.write_text("import os,sys\n" + "os.execv('/usr/bin/python3', ['/usr/bin/python3','-I',"

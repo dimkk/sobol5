@@ -106,6 +106,44 @@ def seal(do, repo, directory, branch, order, workspace, worker, generation, expe
             "observedTools":sealed["observedTools"],"watermark":sealed["watermark"]}
 
 
+def resume(do, repo, directory, branch, order, request, expected):
+    # Proof is from the same scoped host freeze. It identifies the original physical process,
+    # not a portable checkpoint sharing the same logical order name.
+    from workspace import materialize
+    sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"worker"))
+    import worker as controller
+    directory=Path(directory)
+    protected(directory,directory=True)
+    name=hashlib.sha256(canonical([branch,request])).hexdigest()+".json"
+    att=json.loads(protected(directory/name).read_bytes())
+    cmd=att["command"]
+    if cmd["op"]!="seal" or cmd["branch"]!=branch or cmd["order"]!=order or cmd["request"]!=request:
+        raise ValueError("seal proof does not select this order")
+    sealed=do(cmd)
+    view=do({"op":"view","branch":branch,"root":order,"scope":"self"})
+    work=next(e["id"] for e in view["entities"] if e["kind"]=="order" and e["key"]==order)
+    ws=next(e for e in view["entities"] if e["key"]==cmd["workspace"])
+    if ws["refs"]!=[{"kind":"workspace-tree","oid":sealed["tree"]}]:
+        raise ValueError("working tree changed since host seal")
+    unpause={"op":"resume","branch":branch,"root":order,"scope":"self","expected":expected,"request":request+".resume"}
+    if view["at"]!=expected or {"root":order,"scope":"self"} not in view["paused"]:
+        # Only SQLite can acknowledge a retry of the exact past resume in this case.
+        if view["at"]<=expected:
+            raise ValueError("worker does not have the selected pause at that revision")
+        return do(unpause)
+    controller.local_rootless()
+    ref=cmd["observedWorker"]
+    generation=str(cmd["generation"])
+    controller.checked_container(ref,work,generation)
+    with tempfile.TemporaryDirectory() as temp:
+        if freeze_worker(ref,work,generation,temp)!=att["frozenDigest"]:
+            raise ValueError("worker drifted after the captured cut")
+    reopened=controller.start(work,generation,controller.locked_image()[1])
+    if reopened!=ref:
+        raise ValueError("sealed native worker changed identity")
+    materialize(repo,sealed["tree"],ref,work,cmd["generation"],directory/(name+".resume"))
+    return do(unpause)
+
 def main():
     from portable import native, read_token
     parser=argparse.ArgumentParser(description=__doc__)
@@ -120,8 +158,8 @@ def main():
     a=parser.parse_args()
     a.database=None
     token=read_token(a.token_fd)
-    result=seal(lambda command:native(a,command,bearer=token),a.git_dir,a.attestations,a.branch,a.order,
-                a.workspace,a.worker,a.generation,a.expected,a.request)
+    do=lambda command:native(a,command,bearer=token)
+    result=seal(do,a.git_dir,a.attestations,a.branch,a.order,a.workspace,a.worker,a.generation,a.expected,a.request)
     print(json.dumps(result,sort_keys=True))
 
 if __name__=="__main__":

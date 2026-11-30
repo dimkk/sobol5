@@ -9,7 +9,7 @@ import * as Layer from "effect/Layer";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 
-const [origin, workspace, threadId, output, brief, selectedModel = "inert", providerInstance = "opencode", readyDirectory] = process.argv.slice(2);
+const [origin, workspace, threadId, output, brief, selectedModel = "inert", providerInstance = "opencode", readyDirectory, priorRunId] = process.argv.slice(2);
 const realInference = selectedModel === "qwen3-vl-2b-instruct-q4km";
 const chunks = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
@@ -29,7 +29,7 @@ async function post(path, payload) {
 }
 
 const projectId = randomUUID();
-await post("/api/projects/mutate", {
+if (!priorRunId) await post("/api/projects/mutate", {
   type: "project.create", commandId: randomUUID(), projectId,
   title: "Isolated Sobol native smoke", workspaceRoot: workspace,
 });
@@ -45,7 +45,7 @@ await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
     Layer.provide(NodeWS.layerWebSocketConstructor),
   ));
   const client = yield* RpcClient.make(WsRpcGroup).pipe(Effect.provideContext(protocol));
-  yield* client["orchestration.launchThread"]({
+  if (!priorRunId) yield* client["orchestration.launchThread"]({
     commandId: randomUUID(), threadId, projectId, title: "Sobol A1 native turn",
     modelSelection: { instanceId: providerInstance, model: (realInference ? "sobol-local/" : "sobol-fixture/") + selectedModel },
     runtimeMode: "full-access", interactionMode: "default", workspaceStrategy: { type: "root" },
@@ -71,8 +71,9 @@ await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
     const projection = yield* client["orchestration.getThreadProjection"]({ threadId });
     if (projection.runs.length) {
       const run = projection.runs.at(-1);
+      if (run.id === priorRunId) { yield* Effect.sleep("200 millis"); continue; }
       if (run.status === "completed") {
-        if (!realInference && !JSON.stringify(projection).includes("SOBOL_NATIVE_OK")) {
+        if (!realInference && !JSON.stringify(projection).includes(priorRunId ? "SOBOL_RESUME_COMPLETE" : "SOBOL_NATIVE_OK")) {
           throw new Error("completed T3 projection lacks the fixture's reply");
         }
         yield* Effect.promise(() => writeFile(output, JSON.stringify({ threadId, runId: run.id })));

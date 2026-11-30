@@ -186,13 +186,19 @@ def check(args):
         token = secrets.token_hex(32)
         work = str(uuid.uuid4())
         thread = str(uuid.uuid4())
+        graph = None
+        graph_scope = None
+        if args.graph_product:
+            from graph_product import Product
+            graph = Product(control, base, model.output)
+            graph_scope = cleanup.enter_context(contextlib.ExitStack())
         scope = repair.prepare(model, work) if repair else worker_probe.retained(work, args.observe)
-        binding = cleanup.enter_context(scope) if model.build and not args.organization_fork else None
+        binding = cleanup.enter_context(scope) if model.build and not args.organization_fork and not graph else None
         worker_id = binding[0] if binding else secrets.token_hex(32)
         intent = {"commandId": str(uuid.uuid4()), "workOrderId": work, "threadId": thread,
                   "providerInstanceId": "opencode", "generation": 1, "workerId": worker_id,
                   "credentialDigest": sha(token), "criteriaDigest": repair.freeze.sha(repair.freeze.canonical(repair.CRITERIA)) if repair else sha("zero effect when denied"),
-                  "artifactDigest": model.before if repair else sha(worker_probe.APP) if model.build else sha("local negative-control fixture"), "fixtureUrl": model.url,
+                  "artifactDigest": sha("pending graph bootstrap") if graph else model.before if repair else sha(worker_probe.APP) if model.build else sha("local negative-control fixture"), "fixtureUrl": model.url,
                   "maxModelAttempts": model.expected_attempts, "allowedCommands": model.commands if repair else [BUILD_CMD] if model.build else []}
         if args.record_plan:
             intent["planEnabled"] = True
@@ -258,6 +264,8 @@ def check(args):
             env["SOBOL_ORG_SEALS_DIR"] = str(control/"seals")
             env["SOBOL_ORG_GIT_DIR"] = str(git_dir)
             env["SOBOL_ORG_WORKSPACE_RECEIPT"] = str(control / "child.receipt")
+        if graph:
+            env.update(graph.env())
         if args.record_plan:
             env["SOBOL_PLAN_PROFILE"] = "1"
         subprocess.run(["git", "init", "-q", "-b", "main", str(workspace)], env=env, check=True)
@@ -318,6 +326,27 @@ def check(args):
                         time.sleep(0.5)
                 else:
                     raise TimeoutError("T3 did not finish its startup migrations")
+                if graph:
+                    work = graph.start(origin, bearer, model.name if args.local_model_dir else "inert")
+                    binding = graph_scope.enter_context(repair.prepare(model, work, graph))
+                    intent.update(workOrderId=work,workerId=binding[0],artifactDigest=model.before,allowedCommands=model.commands)
+                    os.killpg(server.pid, signal.SIGTERM)
+                    server.wait(timeout=25)
+                    refreshed=control / "bound-organization-intent.json"
+                    private_json(refreshed, intent)
+                    os.replace(refreshed,intent_file)
+                    env["SOBOL_WORK_ORDER_ID"]=work
+                    server=launch()
+                    for _ in range(180):
+                        require(server.poll() is None, "T3 exited while reopening graph product")
+                        try:
+                            if graph.revision() >= 1: break
+                        except (OSError,urllib.error.URLError):
+                            time.sleep(.5)
+                    else:
+                        raise TimeoutError("live product organization did not reopen")
+                    graph.watch(model)
+                    cleanup.callback(graph.stop_watching)
                 if args.organization_fork:
                     fork = org_branch.checkpoint(origin, bearer, token, tree)
                     binding, check_original, source_binding = org_branch.workers(cleanup, control, git_dir, fork)
@@ -357,6 +386,7 @@ def check(args):
                     proof["sources"] = provenance
                     proof["executables"] = {"t3":{"type":"node-bundle","entrySHA256":file_hash(t3_entry)},
                                              "opencode":{"type":"compiled-binary","entrySHA256":file_hash(oc_entry),"version":version}}
+                    if graph_scope: graph_scope.close()
                     return proof
                 require(model.denial and not (workspace / MARKER).exists(),
                         "negative-control marker, worker, or tool response failed check")
@@ -402,12 +432,15 @@ def check(args):
                         proof["parallelNativeTurns"] = pair.evidence(base,model,proof,verify_db)
                         proof["sealedLiveWorkspace"] = org_branch.live_seal(
                             cleanup, control, git_dir, origin, bearer, source_binding, binding)
+                        proof["resumedOriginalOrder"] = pair.continue_sealed(node,control/"rpc.mjs",origin,t3,env,bearer,
+                            base,git_dir,workspace,intent,model,proof["binding"])
                     else:
                         check_original()
                     proof["nativeVisibleTranscript"] = org_branch.visible_history(origin,bearer,git_dir)
                     proof["organizationFork"] = {**fork, "sourceWorkspaceIsolated":True, "contextAtModel":True,
                         "wireModel":model.model_name, "distinctWorkers":True, "freshNativeSession":proof["binding"]["native_session_id"],
                         "externalInference":False}
+                if graph_scope: graph_scope.close()
                 return proof
             except Exception as exc:
                 if args.local_model_dir:
@@ -454,12 +487,15 @@ def main():
     parser.add_argument("--negative-only", action="store_true", help="exercise just denied dispatch without Podman")
     parser.add_argument("--observe", action="store_true", help="verify the browser PNG in the raw model POST")
     parser.add_argument("--record-plan", action="store_true", help="verify the native C plan tool in a physical loopback model turn")
+    parser.add_argument("--graph-product", action="store_true", help="execute a real graph-owned product and retain the signed acceptance through fork and transfer")
     parser.add_argument("--local-model-dir", type=Path, help="run pinned local open-weight inference with --repair-output")
     parser.add_argument("--repair-output", type=Path,
                         help="run the frozen shared tally repair trial and persist its two exact snapshots in a new directory")
     parser.add_argument("--organization-fork", action="store_true", help="fork an order, materialize its exact workspace in a new worker and run the alternate loopback model")
     parser.add_argument("--organization-parallel", action="store_true", help="exercise concurrent original and child native turns under a single T3 writer")
     args = parser.parse_args()
+    if args.graph_product and not args.repair_output:
+        parser.error("--graph-product requires --repair-output")
     if args.local_model_dir and not args.repair_output:
         parser.error("--local-model-dir requires --repair-output")
     if args.organization_parallel:

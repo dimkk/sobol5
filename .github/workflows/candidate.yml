@@ -61,6 +61,8 @@ jobs:
           bun test test/sobol-guard.test.ts test/sobol-model-attempt.test.ts test/sobol-plan.test.ts
           bun check -b --no-script --threads=2 -p tsconfig.tests.json
   native:
+    outputs:
+      product_ready: ${{ steps.product-upload.outcome }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -69,17 +71,30 @@ jobs:
           persist-credentials: false
       - name: Reproduce the candidate from a clean checkout
         run: bash platform/greenfield/ops/demo.sh "$RUNNER_TEMP/sobol-a1"
+      - name: Read completed setup prerequisites
+        if: ${{ !cancelled() }}
+        id: prerequisites
+        run: |
+          root="$RUNNER_TEMP/sobol-a1"
+          if [[ -f "$root/build-inventory/build-inputs.cdx.json" && -f "$root/native-a1.json" ]]; then
+            echo "qualified_build=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Install the complete pinned engineering runtime and start both programs offline
+        if: ${{ !cancelled() && steps.prerequisites.outputs.qualified_build == 'true' }}
         run: bash platform/greenfield/ops/recovery/qualify_install.sh "$RUNNER_TEMP/sobol-a1" "$RUNNER_TEMP/sobol-a1/offline-install.json"
       - name: Repair one observed interaction in the bound native session
+        id: repair
+        if: ${{ !cancelled() && steps.prerequisites.outputs.qualified_build == 'true' }}
         run: |
           output="$RUNNER_TEMP/sobol-a1"
           tools="$output/tools/node_modules"
           export PATH="$tools/node-linux-x64/bin:$tools/@pnpm/exe.linux-x64:$tools/@oven/bun-linux-x64/bin:$tools/.bin:$PATH"
           python3 platform/greenfield/native-smoke/run.py --t3 "$output/source/t3" --opencode "$output/source/opencode" \
             --t3-bundle --opencode-bin "$output/source/opencode/packages/cli/dist/cli-linux-x64/bin/opencode" \
-            --repair-output "$RUNNER_TEMP/tally" --receipt "$output/native-a2-repair.json"
+            --graph-product --repair-output "$RUNNER_TEMP/tally" --receipt "$output/native-a2-repair.json"
       - name: Preserve the frozen products for independent replay
+        id: product-upload
+        if: ${{ !cancelled() && steps.repair.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: frozen-tally-trial
@@ -104,6 +119,7 @@ jobs:
 
   independent-product:
     needs: native
+    if: ${{ !cancelled() && needs.native.outputs.product_ready == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -119,7 +135,7 @@ jobs:
           name: candidate-receipts
           path: ${{ runner.temp }}/native-proof
       - name: Replay both frozen products under a fresh signing key
-        run: python3 platform/greenfield/production-repair/grader.py "$RUNNER_TEMP/frozen-tally" "$RUNNER_TEMP/independent" "$RUNNER_TEMP/native-proof/native-a2-repair.json"
+        run: python3 platform/greenfield/production-repair/grader.py "$RUNNER_TEMP/frozen-tally" "$RUNNER_TEMP/independent" "$RUNNER_TEMP/native-proof/native-a2-repair.json" --require-graph
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: independent-product-verdicts

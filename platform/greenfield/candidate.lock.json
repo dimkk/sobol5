@@ -68,6 +68,10 @@
           "sha256": "49918f0d94c2beeabc9b4004dfc35bf4f65bef3822ece1d57492a7f818360869"
         },
         {
+          "path": "patches/t3/0007b-portable-result-authority.patch",
+          "sha256": "416171174009372a1d9bdde8a17dcd390b0b79fb7fc0342714c8e296fecef9d2"
+        },
+        {
           "path": "patches/t3/0008-scoped-delegation.patch",
           "sha256": "e3574f53298c81e07fa969d1c09537c7750548b79b68fbc5aa9be53ca051b0a2"
         },
@@ -94,9 +98,17 @@
         {
           "path": "patches/t3/0010-native-visible-transcript.patch",
           "sha256": "ac82ffe2537afc83c704d5d048dae6071d3e7c0380b5eb947f657f227aa89eb6"
+        },
+        {
+          "path": "patches/t3/0010a-opencode-message-node-ownership.patch",
+          "sha256": "9316a2794168f4ab9603bc5fa586bbf783e26c1b44ef6fd9dde77c1e0097f082"
+        },
+        {
+          "path": "patches/t3/0011-native-turn-continuation.patch",
+          "sha256": "11f0ad4371059193f1b18995658e10395bb2f9810c88869659d4af81af6437c2"
         }
       ],
-      "patchedTree": "56270a859a61cfaa0c02f62b91e45ad327e4bb7e"
+      "patchedTree": "647817c95e33edba5fffcd2d236c6d9234596cc9"
     },
     "opencode": {
       "url": "https://github.com/anomalyco/opencode.git",
@@ -141,9 +153,13 @@
         {
           "path": "patches/opencode/0009-local-inference.patch",
           "sha256": "5fc3a66d8a2490f0fe5d8fffa92d00773ab654a7e466e76aea7e9450a7a8fd5c"
+        },
+        {
+          "path": "patches/opencode/0011-native-turn-attribution.patch",
+          "sha256": "4549b9986866bb884bd7cd925e452e26d13cae60dfd88a8f7e71444b35a80a8b"
         }
       ],
-      "patchedTree": "1668e424425090fa74e2049ba4a928effe6650a4"
+      "patchedTree": "5a5778398c1c6166a594e759b027da5b7fcb3d60"
     }
   }
 }

@@ -1,0 +1,261 @@
+diff --git a/apps/server/src/sobol/admission.ts b/apps/server/src/sobol/admission.ts
+index dfd3de0..9e12312 100644
+--- a/apps/server/src/sobol/admission.ts
++++ b/apps/server/src/sobol/admission.ts
+@@ -1,3 +1,4 @@
++import { bindNextRun } from "./continueRun.ts";
+ import { providerGrant } from "@t3tools/shared/sobolLaunchGrant";
+ import * as Effect from "effect/Effect";
+ import type * as SqlClient from "effect/sql/SqlClient";
+@@ -43,6 +44,12 @@ export const bindTurn = (
+         existing.provider_thread_id === turn.providerThreadId
+       )
+         return;
++      if (existing.command_digest === commandDigest && existing.native_session_id === turn.sessionID &&
++          existing.provider_thread_id === turn.providerThreadId && existing.run_id !== turn.runId && existing.attempt_id !== turn.attemptId) {
++        yield* bindNextRun(sql,intent,turn,sequence,commandDigest);
++        if (intent.visibleTranscript) yield* enrollVisibleTranscript(sql,intent,turn);
++        return;
++      }
+       return yield* Effect.fail("sobol_binding_conflict");
+     }
+     yield* sql`INSERT INTO orchestration_command_receipts
+@@ -97,6 +104,7 @@ export const admit = (
+         if (settled.allowed) yield* retainNativeFacts(sql, body.workOrderId);
+         return settled;
+       }
++      const prompt = typeof body.turnPrompt === "string" ? body.turnPrompt : null;
+       const [row] = yield* sql<{
+         workerId: string;
+         credentialDigest: string;
+@@ -112,16 +120,19 @@ export const admit = (
+        FROM sobol_bindings b
+        JOIN orchestration_v2_projection_threads t ON t.thread_id=b.thread_id
+         AND t.deleted_at IS NULL AND t.archived_at IS NULL AND t.active_provider_thread_id=b.provider_thread_id
+-       JOIN orchestration_v2_projection_runs r ON r.run_id=b.run_id AND r.thread_id=b.thread_id
+-        AND r.status='running' AND json_extract(r.payload_json,'$.activeAttemptId')=b.attempt_id
+-       JOIN orchestration_v2_projection_run_attempts a ON a.attempt_id=b.attempt_id AND a.run_id=r.run_id
++       JOIN orchestration_v2_projection_runs r ON r.thread_id=b.thread_id AND r.status='running'
++       JOIN orchestration_v2_projection_run_attempts a ON a.attempt_id=json_extract(r.payload_json,'$.activeAttemptId') AND a.run_id=r.run_id
+         AND a.provider_thread_id=b.provider_thread_id AND a.thread_id=b.thread_id AND a.status='running'
+        JOIN orchestration_v2_projection_provider_threads p ON p.provider_thread_id=b.provider_thread_id
+         AND p.thread_id=b.thread_id AND p.status='active' AND p.owner_node_id IS NULL
+         AND json_extract(p.payload_json,'$.providerInstanceId')=b.provider_instance_id
+         AND json_extract(p.payload_json,'$.nativeThreadRef.strength')='strong'
+         AND json_extract(p.payload_json,'$.nativeThreadRef.nativeId')=b.native_session_id
+-       WHERE b.work_order_id=${body.workOrderId} AND b.generation=${body.generation} AND b.native_session_id=${body.sessionID}`;
++       WHERE b.work_order_id=${body.workOrderId} AND b.generation=${body.generation} AND b.native_session_id=${body.sessionID}
++         AND ((b.run_id=r.run_id AND b.attempt_id=a.attempt_id AND (${prompt} IS NULL OR ${prompt}='msg_t3_turn_'||b.native_session_id||':'||a.attempt_id)) OR
++           (${prompt}='msg_t3_turn_'||b.native_session_id||':'||a.attempt_id AND EXISTS (
++             SELECT 1 FROM orchestration_command_receipts c WHERE c.command_id='sobol.continue:'||b.work_order_id||':'||a.attempt_id
++             AND c.command_type='sobol.continue' AND c.aggregate_id=r.run_id AND c.status='accepted' AND c.sobol_command_digest=b.command_digest)))`;
+       if (!row || !credentialMatches(authorization, row.credentialDigest))
+         return yield* Effect.fail("admission_denied");
+       const expectedModel = yield* activeModel(sql, body.workOrderId, row.nativeSelection, {workerId:row.workerId,generation:body.generation,providerInstanceId:row.providerInstanceId,credentialDigest:row.credentialDigest});
+diff --git a/apps/server/src/sobol/continueRun.test.ts b/apps/server/src/sobol/continueRun.test.ts
+new file mode 100644
+index 0000000..2f682be
+--- /dev/null
++++ b/apps/server/src/sobol/continueRun.test.ts
+@@ -0,0 +1,85 @@
++import assert from "node:assert/strict";
++import { randomUUID } from "node:crypto";
++import { test } from "node:test";
++import * as NodeSqlite from "@t3tools/shared/nodeSqliteClient";
++import * as Effect from "effect/Effect";
++import { admit, bindTurn } from "./admission.ts";
++import { body, intent, setup, token, turn } from "./admissionTestFixture.ts";
++import { orgSchema } from "./orgSchema.ts";
++import { organizationCommand } from "./orgRuntime.ts";
++import { instanceId } from "./orgTime.ts";
++
++test("a settled completed turn continues on the same order without renewing its budget or accepting delayed writes", async () => {
++  await Effect.runPromise(
++    Effect.gen(function* () {
++      const sql = yield* setup;
++      for (const q of orgSchema) yield* sql.unsafe(q);
++      const cmd = (c: unknown) => organizationCommand(sql, c);
++      const base = yield* cmd({ op: "init", branch: "base" });
++      yield* cmd({
++        op: "put",
++        branch: "base",
++        expected: 0,
++        request: "order",
++        entity: { kind: "order", key: "work" },
++      });
++      const order = instanceId(String(base.namespace), "work"),
++        own = { ...intent, workOrderId: order };
++      const active = { ...turn, model: "sobol-fixture/inert" };
++      const next = { ...active, runId: "next", attemptId: "second" };
++      const bind = (t: typeof active) =>
++        sql.withTransaction(bindTurn(sql, own, t, 2));
++      const call = (c: Record<string, unknown>) =>
++        admit(sql, "Bearer " + token, { ...body, workOrderId: order, ...c });
++      const req = (token: string) => ({
++        kind: "model.reserve",
++        attemptID: randomUUID(),
++        logicalID: randomUUID(),
++        bodyDigest: "e".repeat(64),
++        requestKind: "primary",
++        url: intent.fixtureUrl,
++        model: "inert",
++        turnPrompt: "msg_t3_turn_native:" + token,
++      });
++      yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json=json_set(payload_json,'$.modelSelection.model','sobol-fixture/inert')`;
++      yield* bind(active);
++      const first = req("attempt");
++      assert.ok((yield* call(first)).allowed);
++      yield* sql`INSERT INTO orchestration_v2_projection_runs VALUES ('next','thread','running','{"activeAttemptId":"second","modelSelection":{"model":"sobol-fixture/inert"}}')`;
++      yield* sql`INSERT INTO orchestration_v2_projection_run_attempts VALUES ('second','next','pt','thread','running')`;
++      assert.ok(yield* Effect.isFailure(bind(next)));
++      yield* sql`UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id='run'`;
++      yield* sql`UPDATE orchestration_v2_projection_run_attempts SET status='completed' WHERE attempt_id='attempt'`;
++      assert.ok(yield* Effect.isFailure(bind(next)));
++      assert.ok(
++        (yield* call({
++          ...first,
++          kind: "model.settle",
++          inputTokens: 1,
++          outputTokens: 1,
++        })).allowed,
++      );
++      yield* bind(next);
++      yield* bind(next);
++      assert.equal((yield* sql`SELECT * FROM sobol_bindings`).length, 1);
++      assert.equal(
++        (yield* sql`SELECT * FROM orchestration_command_receipts WHERE command_type='sobol.continue'`)
++          .length,
++        1,
++      );
++      assert.ok(yield* Effect.isFailure(call(req("attempt"))));
++      assert.ok(
++        yield* Effect.isFailure(
++          call({
++            invocationId: "stale",
++            turnPrompt: "msg_t3_turn_native:attempt",
++          }),
++        ),
++      );
++      assert.ok(yield* Effect.isFailure(call({ invocationId: "missing" })));
++      assert.ok((yield* call(req("second"))).allowed);
++      const depleted = yield* call(req("second")).pipe(Effect.option);
++      assert.ok(depleted._tag === "None" || !depleted.value.allowed);
++    }).pipe(Effect.provide(NodeSqlite.layer({ filename: ":memory:" }))),
++  );
++});
+diff --git a/apps/server/src/sobol/continueRun.ts b/apps/server/src/sobol/continueRun.ts
+new file mode 100644
+index 0000000..445dd5d
+--- /dev/null
++++ b/apps/server/src/sobol/continueRun.ts
+@@ -0,0 +1,56 @@
++import * as Effect from "effect/Effect";
++import type * as SqlClient from "effect/sql/SqlClient";
++import type { SobolIntent, SobolTurn } from "./intent.ts";
++
++export const bindNextRun = (
++  sql: SqlClient.SqlClient,
++  intent: SobolIntent,
++  turn: SobolTurn,
++  sequence: number,
++  commandDigest: string,
++) =>
++  Effect.gen(function* () {
++    const order = intent.workOrderId;
++    if (!order.startsWith("s5."))
++      return yield* Effect.fail("sobol_binding_conflict");
++    // A native command receipt ties exactly one subsequent attempt to the unchanged grant and budget.
++    const commandId = "sobol.continue:" + order + ":" + turn.attemptId;
++    const [receipt] =
++      yield* sql`SELECT command_type,sobol_command_digest,aggregate_id FROM orchestration_command_receipts WHERE command_id=${commandId}`;
++    if (receipt) {
++      if (
++        receipt.command_type === "sobol.continue" &&
++        receipt.sobol_command_digest === commandDigest &&
++        receipt.aggregate_id === turn.runId
++      )
++        return;
++      return yield* Effect.fail("sobol_continuation_conflict");
++    }
++    const [previous] = yield* sql`
++      SELECT r.status AS runStatus, a.status AS attemptStatus
++      FROM sobol_bindings b
++      JOIN orchestration_v2_projection_run_attempts a ON a.thread_id=b.thread_id AND a.provider_thread_id=b.provider_thread_id
++      JOIN orchestration_v2_projection_runs r ON r.run_id=a.run_id AND r.thread_id=a.thread_id
++      LEFT JOIN orchestration_command_receipts c ON c.command_id='sobol.continue:'||b.work_order_id||':'||a.attempt_id
++        AND c.command_type='sobol.continue' AND c.aggregate_id=r.run_id AND c.sobol_command_digest=b.command_digest
++      WHERE b.work_order_id=${order} AND ((a.run_id=b.run_id AND a.attempt_id=b.attempt_id) OR c.command_id IS NOT NULL)
++      ORDER BY COALESCE(c.result_sequence,-1) DESC LIMIT 1`;
++    if (
++      previous?.runStatus !== "completed" ||
++      previous?.attemptStatus !== "completed"
++    )
++      return yield* Effect.fail("sobol_previous_turn_incomplete");
++    const [unsettled] =
++      yield* sql`SELECT 1 FROM sobol_model_attempts WHERE work_order_id=${order} AND generation=${intent.generation} AND state='unknown' LIMIT 1`;
++    if (unsettled) return yield* Effect.fail("sobol_previous_model_unsettled");
++    const [current] =
++      yield* sql`SELECT 1 FROM orchestration_v2_projection_runs r
++      JOIN orchestration_v2_projection_run_attempts a ON a.run_id=r.run_id AND a.thread_id=r.thread_id
++      WHERE r.thread_id=${turn.threadId} AND r.run_id=${turn.runId} AND a.attempt_id=${turn.attemptId}
++        AND a.provider_thread_id=${turn.providerThreadId} AND a.status='running' AND r.status='running'
++        AND json_extract(r.payload_json,'$.activeAttemptId')=a.attempt_id`;
++    if (!current) return yield* Effect.fail("sobol_continuation_not_current");
++    yield* sql`INSERT INTO orchestration_command_receipts
++      (command_id,aggregate_kind,aggregate_id,command_type,accepted_at,result_sequence,status,error,sobol_command_digest)
++      VALUES (${commandId},'run',${turn.runId},'sobol.continue',strftime('%Y-%m-%dT%H:%M:%fZ','now'),${sequence},'accepted',NULL,${commandDigest})`;
++  });
+diff --git a/apps/server/src/sobol/orgRuntime.ts b/apps/server/src/sobol/orgRuntime.ts
+index fc23a62..572f816 100644
+--- a/apps/server/src/sobol/orgRuntime.ts
++++ b/apps/server/src/sobol/orgRuntime.ts
+@@ -11,7 +11,12 @@ import {
+   type OrgQuery,
+   type OrgRow,
+ } from "./orgTime.ts";
+-import { isRecord, readPrivateRecord, type SobolIntent } from "./intent.ts";
++import {
++  digest,
++  isRecord,
++  readPrivateRecord,
++  type SobolIntent,
++} from "./intent.ts";
+ import {
+   checkDelegatedOrder,
+   delegationProgram,
+@@ -167,10 +172,34 @@ export function activeModel(
+             ? grant.workspaceReceipt
+             : readPrivateRecord(process.env.SOBOL_ORG_WORKSPACE_RECEIPT),
+         );
++        // A verified host seal can change the tree of an already-bound physical worker. Foreign
++        // branch seal records carry the previous work ID and cannot satisfy a fresh fork grant.
++        const sameNativeSeal = view.entities.some(
++          (e: Record<string, unknown>) => {
++            if (
++              e.kind !== "decision" ||
++              typeof e.key !== "string" ||
++              !e.key.startsWith("w.") ||
++              typeof e.text !== "string"
++            )
++              return false;
++            const proof: unknown = JSON.parse(e.text);
++            return (
++              isRecord(proof) &&
++              proof.format === "sobol.workspace.seal.v1" &&
++              proof.work === order &&
++              proof.generation === worker.generation &&
++              proof.workerFingerprint ===
++                digest(JSON.stringify(worker.workerId)) &&
++              proof.workspace === workspaces[0].origin &&
++              proof.tree === refs[0].oid
++            );
++          },
++        );
+         if (
+           !isRecord(att) ||
+           att.schema !== "sobol.workspace-materialization.v1" ||
+-          att.tree !== refs[0].oid ||
++          (att.tree !== refs[0].oid && !sameNativeSeal) ||
+           att.workOrderId !== order ||
+           att.generation !== worker.generation ||
+           att.workerId !== worker.workerId ||

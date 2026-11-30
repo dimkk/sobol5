@@ -140,7 +140,7 @@ def check_native(manifest, native, before, after, lock):
         raise ValueError("bundle differs from the separate compiled-native receipt or checked-out source lock")
 
 
-def replay(bundle, output, native_path):
+def replay(bundle, output, native_path, require_graph=False):
     import tempfile
     manifest = json.loads((bundle / "manifest.json").read_bytes())
     before, after = [json.loads((bundle / (name + ".json")).read_bytes())["body"] for name in ("before", "after")]
@@ -152,6 +152,12 @@ def replay(bundle, output, native_path):
     else:
         check_native(manifest, native, before, after, freeze.sha((PACKAGE / "candidate.lock.json").read_bytes()))
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
+    graph = None
+    if require_graph and not native.get("repair",{}).get("organizationReceiptDigest"):
+        raise ValueError("required native organization receipt missing")
+    if native.get("repair",{}).get("organizationReceiptDigest"):
+        from graph_product import verify_public
+        graph = verify_public(bundle, native)
     with tempfile.TemporaryDirectory() as private:
         secret, public = keys(Path(private))
         for name, expected in (("before", "repair"), ("after", "accepted")):
@@ -164,6 +170,13 @@ def replay(bundle, output, native_path):
             if verify_receipt(receipt, public, manifest["workOrderId"], digest, plan) != expected or receipt["body"] != old["body"]:
                 raise ValueError("independent replay disagrees with the frozen observations")
             freeze.publish_once(output / (name + ".json"), freeze.canonical(receipt))
+        if graph:
+            envelope = {"format":"sobol.independent.graph-product.v1","checkpoint":graph["checkpoint"],
+                        "nativeReceipt":freeze.sha(native_path.read_bytes()),"organizationReceipt":native["repair"]["organizationReceiptDigest"],
+                        "artifact":graph["artifact"],"frozenArtifact":graph["frozenArtifact"],
+                        "planDigest":graph["planDigest"],"decisionMode":graph["transfer"]["decisionMode"]}
+            signed = {"body":envelope,"signature":base64.b64encode(verify.openssl(freeze.canonical(envelope),secret)).decode()}
+            freeze.publish_once(output / "organization.json",freeze.canonical(signed))
         freeze.publish_once(output / "independent-public.pem", public.read_bytes())
 
 
@@ -172,5 +185,6 @@ if __name__ == "__main__":
     parser.add_argument("bundle", type=Path)
     parser.add_argument("new_output", type=Path)
     parser.add_argument("native_receipt", type=Path, help="receipt from the separate native job output")
+    parser.add_argument("--require-graph", action="store_true", help="require the graph-owned product, fork and verified transfer evidence")
     args = parser.parse_args()
-    replay(args.bundle, args.new_output, args.native_receipt)
+    replay(args.bundle, args.new_output, args.native_receipt, args.require_graph)

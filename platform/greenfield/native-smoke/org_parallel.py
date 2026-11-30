@@ -2,6 +2,7 @@
 import concurrent.futures
 import json
 import os
+import sqlite3
 import subprocess
 import threading
 import uuid
@@ -31,6 +32,7 @@ class Pair:
         self.source_intent = {**intent,"commandId":str(uuid.uuid4()),"providerInstanceId":"sobol-source",
                 "threadId":str(uuid.uuid4()),"fixtureUrl":self.source.url, "workOrderId":origin_worker[1],
                 "workerId":origin_worker[0],"allowedCommands":[self.source.build_command]}
+        intent["maxModelAttempts"] += 1  # reserve one within the original grant for the post-seal run
         intent.update(providerInstanceId="sobol-alternative",allowedCommands=[child_model.build_command])
         self.source_worker = origin_worker
         self.child_worker = child_worker
@@ -83,3 +85,29 @@ class Pair:
                 "sourceFirstRequestNs":a,"childFirstRequestNs":b,
                 "maxObservedConcurrentPhysicalRequests":2, "writerProcessesDuringBothTurns":1,
                 "sourceProduct":"source","childProduct":"child","sharedAuthority":False}
+
+    def continue_sealed(self, node, rpc, origin, cwd, env, bearer, base, git_dir, project, child, model, binding):
+        from org_branch import request
+        from seal import resume
+        do=lambda cmd:request(origin,bearer,cmd)
+        at=do({"op":"view","branch":"alt"})["at"]
+        resumed=resume(do,git_dir,self.control/"seals","alt","work","native-seal",at)
+        if resumed.get("paused") is not False:
+            raise ValueError("native order remained paused")
+        model.expected_attempts+=1
+        model.resume_ready=True
+        result=self.control/"resumed-turn.json"
+        turn=subprocess.run([node,str(rpc),origin,str(project),child["threadId"],str(result),
+            "SOBOL_CONTINUE_EXISTING: verify the sealed result.", "inert-alt", child["providerInstanceId"],"",binding["run_id"]],
+            cwd=cwd,env=env,input=bearer,capture_output=True,timeout=170)
+        if turn.returncode or not getattr(model,"resume_observed",False):
+            raise ValueError("resumed native turn did not reach its physical model: "+str(model.last_error or "no qualifying model reply"))
+        new=json.loads(result.read_bytes())
+        with sqlite3.connect((base/"userdata/statev2.sqlite").as_uri()+"?mode=ro",uri=True) as db:
+            orders=db.execute("SELECT max_model_attempts,native_session_id FROM sobol_bindings WHERE work_order_id=?", (child["workOrderId"],)).fetchall()
+            row=db.execute("SELECT count(*),count(DISTINCT session_id) FROM sobol_model_attempts WHERE work_order_id=? AND state='settled'", (child["workOrderId"],)).fetchone()
+            subsequent=db.execute("SELECT count(*) FROM orchestration_command_receipts WHERE aggregate_id=? AND command_type='sobol.continue' AND status='accepted'", (new["runId"],)).fetchone()[0]
+        if new["runId"]==binding["run_id"] or orders!=[(child["maxModelAttempts"],binding["native_session_id"])] or row!=(model.expected_attempts,1) or subsequent!=1:
+            raise ValueError("continuation lost its original session, grant or cumulative budget")
+        return {"previousRun":binding["run_id"],"newRun":new["runId"],"nativeSession":binding["native_session_id"],
+                "physicalRequestsAcrossRuns":row[0],"originalMaxAttempts":child["maxModelAttempts"],"sameWorker":child["workerId"]}

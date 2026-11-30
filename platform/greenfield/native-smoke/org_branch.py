@@ -87,7 +87,7 @@ def visible_history(origin, bearer, git_dir):
         final |= meta["role"]=="assistant" and b"SOBOL_NATIVE_OK" in content
         prompt |= meta["role"]=="user" and b"SOBOL_A1_FIXTURE" in content
     if roles != {"user","assistant"} or not final or not prompt:
-        raise ValueError("missing completed native user or assistant message")
+        raise ValueError(f"missing visible message: records={len(source)}, roles={sorted(roles)}, final={final}, prompt={prompt}")
     point = request(origin,bearer,{"op":"checkpoint","branch":"alt","root":"work","scope":"self","request":"transcript-point"})
     request(origin,bearer,{"op":"fork","branch":"history","request":"transcript-fork","checkpoint":point["checkpoint"]})
     inherited = messages(cut("history"))

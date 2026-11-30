@@ -107,11 +107,13 @@ run_stage compiled-plan python3 "$package/native-smoke/run.py" --negative-only -
 run_stage native-observation python3 "$package/native-smoke/run.py" --t3 "$t3" --opencode "$oc" \
   --t3-bundle --opencode-bin "$oc/packages/cli/dist/cli-linux-x64/bin/opencode" \
   --observe --receipt "$output/native-a1.json"
+run_stage inventory bash "$ops/build-inventory.sh" "$source_dir" "$output/build-inventory"
+failed=0
 run_stage organization-fork python3 "$package/native-smoke/run.py" --t3 "$t3" --opencode "$oc" \
   --t3-bundle --opencode-bin "$oc/packages/cli/dist/cli-linux-x64/bin/opencode" \
-  --organization-fork --receipt "$output/native-organization.json"
+  --organization-fork --receipt "$output/native-organization.json" || failed=1
 run_stage independent-branches python3 "$package/native-smoke/run.py" --t3 "$t3" --opencode "$oc" \
   --t3-bundle --opencode-bin "$oc/packages/cli/dist/cli-linux-x64/bin/opencode" \
-  --organization-parallel --receipt "$output/native-org-parallel.json"
-run_stage inventory bash "$ops/build-inventory.sh" "$source_dir" "$output/build-inventory"
+  --organization-parallel --receipt "$output/native-org-parallel.json" || failed=1
+(( failed == 0 )) || fail "organization qualification failed; individual receipts are retained"
 printf '\nA1 demo passed. Native receipts, logs and build inventory: %s\n' "$output"

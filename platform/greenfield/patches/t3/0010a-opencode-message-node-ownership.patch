@@ -1,0 +1,71 @@
+diff --git a/apps/server/src/orchestration-v2/EventSink.ts b/apps/server/src/orchestration-v2/EventSink.ts
+index a711cf8344253ef23912a921409b90ca1945c460..ef4589105150563cb170c6d02a5377fc30778d53 100644
+--- a/apps/server/src/orchestration-v2/EventSink.ts
++++ b/apps/server/src/orchestration-v2/EventSink.ts
+@@ -464,6 +464,13 @@ const layerBase: Layer.Layer<
+             event.payload.role !== "system"
+           ) {
+             yield* captureVisibleUpdate(sql, event.threadId, event.payload.id);
++          } else if (
++            event.type === "turn-item.updated" &&
++            (event.payload.type === "assistant_message" || event.payload.type === "user_message") &&
++            event.payload.status === "completed" && event.payload.messageId != null
++          ) {
++            // OpenCode emits the public message before the turn item that proves its provider thread.
++            yield* captureVisibleUpdate(sql, event.threadId, event.payload.messageId);
+           }
+         }
+         const sequence = storedEvents.at(-1)?.sequence;
+diff --git a/apps/server/src/sobol/visibleTranscript.test.ts b/apps/server/src/sobol/visibleTranscript.test.ts
+index d34bf17cd584f105c4aa73c7919ae23ea30b1cba..08a36406e3031284a8ac820f12e2e6e2e719db85 100644
+--- a/apps/server/src/sobol/visibleTranscript.test.ts
++++ b/apps/server/src/sobol/visibleTranscript.test.ts
+@@ -26,6 +26,7 @@ test("bound final visible records survive projection pruning, fork and a fresh G
+         const sql = yield* setup;
+         for (const statement of orgSchema) yield* sql.unsafe(statement);
+         yield* visibleMigration;
++        yield* sql`CREATE TABLE orchestration_v2_projection_turn_items(thread_id TEXT,run_id TEXT,node_id TEXT,provider_thread_id TEXT,status TEXT,type TEXT,payload_json TEXT)`;
+         yield* sql`CREATE TABLE orchestration_v2_projection_messages(message_id TEXT PRIMARY KEY,thread_id TEXT,run_id TEXT,node_id TEXT,role TEXT,streaming INTEGER,created_at TEXT,updated_at TEXT,payload_json TEXT)`;
+         yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json=json_set(payload_json,'$.userMessageId','prompt','$.rootNodeId','root','$.modelSelection.model','sobol-fixture/inert')`;
+         const command = (v: unknown) => organizationCommand(sql, v);
+@@ -108,6 +109,13 @@ test("bound final visible records survive projection pruning, fork and a fresh G
+           },
+         });
+         const view = () => command({ op: "view", branch: "source" });
++        yield* message("per-item","Pinned OpenCode per-item text",{node:"native-item"});
++        yield* sql`INSERT INTO orchestration_v2_projection_turn_items VALUES ('thread','run','native-item','wrong-native-thread','completed','assistant_message','{"messageId":"per-item"}')`;
++        yield* captureVisibleUpdate(sql,"thread","per-item");
++        const unproven=yield* view();
++        assert.ok(!JSON.stringify(unproven.entities).includes("Pinned OpenCode per-item text"));
++        yield* sql`INSERT INTO orchestration_v2_projection_turn_items VALUES ('thread','run','native-item','pt','completed','assistant_message','{"messageId":"per-item"}')`;
++        yield* captureVisibleUpdate(sql,"thread","per-item");
+         const before = yield* view();
+         yield* message("answer", long);
+         assert.equal((yield* view()).at, before.at);
+@@ -180,7 +188,7 @@ test("bound final visible records survive projection pruning, fork and a fresh G
+           refs: { oid: string; kind: string }[];
+         }[];
+         const retained = nodes.filter((e) => e.key.startsWith("m."));
+-        assert.equal(retained.length, 5);
++        assert.equal(retained.length, 6);
+         assert.equal(retained.filter((m) => m.state === "omitted").length, 2);
+         assert.ok(retained.every((m) => m.origin !== m.id));
+         const info = retained.map((e) => JSON.parse(e.text));
+diff --git a/apps/server/src/sobol/visibleTranscript.ts b/apps/server/src/sobol/visibleTranscript.ts
+index 9a416393bf91b68ff97e805167adaa8835dde63d..5bef9a3fc49f129c8e1730204825fb2954da2b1b 100644
+--- a/apps/server/src/sobol/visibleTranscript.ts
++++ b/apps/server/src/sobol/visibleTranscript.ts
+@@ -113,7 +113,12 @@ export function captureVisibleUpdate(
+        e.run_id=m.run_id OR (m.run_id IS NULL AND m.role='user' AND e.user_message_id=m.message_id))
+        JOIN sobol_bindings b ON b.work_order_id=e.work_order_id AND b.generation=e.generation
+       WHERE m.thread_id=${threadId} AND m.message_id=${messageId} AND m.streaming=0 AND m.role IN ('user','assistant')
+-       AND (m.node_id IS NULL OR m.node_id=e.root_node_id)`;
++       AND (m.node_id IS NULL OR m.node_id=e.root_node_id OR EXISTS (
++        SELECT 1 FROM orchestration_v2_projection_turn_items t
++        WHERE t.run_id=e.run_id AND t.thread_id=e.thread_id AND t.node_id=m.node_id
++         AND t.provider_thread_id=b.provider_thread_id AND t.status='completed'
++         AND t.type=CASE m.role WHEN 'user' THEN 'user_message' ELSE 'assistant_message' END
++         AND json_extract(t.payload_json,'$.messageId')=m.message_id))`;
+     for (const row of rows) yield* retain(sql, row);
+   });
+ }
