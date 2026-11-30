@@ -11,7 +11,7 @@ from advisor_scenario import native_office_actor
 from branch_barrier import overlap_and_pause
 from execution_scenario import approve_bounded_command, output_artifact, producer_script, seed_topology
 from experiment_results import build_result, compare_and_transfer, grade_result
-from handoff_host import branch_expected,canonical
+from handoff_host import branch_expected,canonical,public_snapshot
 from native_mcp import NoRedirect
 from office_mcp_scenario import administrative_token,change_grant,owner_browser,owner_command,receive,request_id
 from rendezvous import owner_rpc
@@ -31,8 +31,18 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
     by_tool={row["mcpName"]:row for row in specs}
     def domain(kind,op,payload):
         return owner_rpc(args,origin,secret,kind,op,payload)
-    def read(op,scope,point=None,arguments=None):
-        return domain("Query",op,{"scope":scope,"readPoint":point or {"mode":"live"},"args":arguments or {}})
+    def read(op,scope,point=None,arguments=None,page=None):
+        query={"scope":scope,"readPoint":point or {"mode":"live"},"args":arguments or {}}
+        if page:
+            query["page"]=page
+        return domain("Query",op,query)
+    def members(region,point=None):
+        if point is None:
+            live=read("organization.get",region)["readPoint"]
+            point={"mode":"at","branchId":region["branchId"],"commitSeq":live["commitSeq"]}
+        def page_read(op,scope,at,page):
+            return read(op,scope,at,{"includeInactive":True},page)
+        return public_snapshot(page_read,region,point)
     def envelope(scope,arguments):
         return {"scope":scope,"requestId":request_id(),"expected":branch_expected(read,scope),"args":arguments}
     def write(op,scope,arguments):
@@ -98,7 +108,7 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
         checkpoint=write("checkpoint.create",study,{"fromReadPoint":point,"label":"Seed 8017 research complete scope",
                               "continuation":"portable","closureRequired":True})
         ref={k:checkpoint["resultRef"][k] for k in ("id","digest")}
-        source_data=read("organization.get",study,point,{"includeInactive":True})["data"]["entities"]
+        source_data=members(study,point)
         before_neighbor=read("entity.get",product_scope,point,{"entityId":product_work})["data"]
         def begin_keeper():
             return write("scope.resume",keeper_self,{"reason":"Commit one factual change through the product guardian"})
@@ -132,7 +142,7 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
         if event_cut["readPoint"]["commitSeq"]!=point["commitSeq"]:
             raise AssertionError("advisor historical read escaped the fixed research cut")
         intent=envelope(study,{"checkpointRef":ref,"name":"experiment/model-b","initialState":"paused","continuation":"portable"})
-        source_before=read("organization.get",study,arguments={"includeInactive":True})["data"]
+        source_before=members(study)
         actor.call("branch.fork",intent,discard_result=True)
         known=actor.call("operation.get",query(study,arguments={"requestId":intent["requestId"]}))["data"]["receipt"]
         recovered=actor.call("branch.fork",intent)
@@ -141,13 +151,13 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
         child=recovered["resultRef"]["scope"]
         branches=read("branches.list",study)["data"]["items"]
         if (sum(b["name"]=="experiment/model-b" for b in branches)!=1 or
-                read("organization.get",study,arguments={"includeInactive":True})["data"]!=source_before):
+                members(study)!=source_before):
             raise AssertionError("retry created another branch or mutated the source")
         if read("resources.get",child)["data"]["groups"]:
             raise AssertionError("the newly forked research scope inherited active funds")
         from office_mcp_scenario import assert_denied
         assert_denied(mcp,by_op["organization.get"]["mcpName"],query(child),"FORBIDDEN")
-        inherited=read("organization.get",child,arguments={"includeInactive":True})["data"]["entities"]
+        inherited=members(child)
         target_by_origin={row["originId"]:row for row in inherited}
         if set(target_by_origin)!={row["originId"] for row in source_data}:
             raise AssertionError("child lost scoped portable identities")

@@ -58,7 +58,7 @@ def check_install(record, runtime, worker, catalog, expected_assets):
 
 
 def review(frozen, expected_subject, expected_manifest, catalog_path, receipt, destination, counterexample=None,
-           mutations=None, mutation_review_sha=None, mutation_trust_sha=None):
+           mutations=None, mutation_review_sha=None, mutation_trust_sha=None, packages=()):
     dossier = frozen / "dossier"
     manifest = object_record(dossier / "manifest.json", expected_manifest)
     require(manifest["subject"] == expected_subject and not manifest["receipts"], "unexpected starting dossier")
@@ -122,6 +122,11 @@ def review(frozen, expected_subject, expected_manifest, catalog_path, receipt, d
     if mutations is not None:
         collect_review(mutations, mutation_review_sha, mutation_trust_sha, expected_subject, scope["source"],
                        {f"MUT-{number:02d}" for number in range(1, 12)}, trust, spec)
+    mandates = {"graph": {"PROP-01", "PROP-02"}, "delivery": {"LIFE-06"}}
+    for family, directory, review_sha, trust_sha in packages:
+        require(family in mandates, "unassigned reviewer scope")
+        collect_review(Path(directory), review_sha, trust_sha, expected_subject, scope["source"],
+                       mandates[family], trust, spec)
     trust_file.write_bytes(canonical(trust))
     spec_path = destination / "inputs.json"
     spec_path.write_bytes(canonical(spec))
@@ -153,9 +158,11 @@ if __name__ == "__main__":
     p.add_argument("--mutations", type=Path)
     p.add_argument("--mutation-review-sha")
     p.add_argument("--mutation-trust-sha")
+    p.add_argument("--review", nargs=4, action="append", default=[],
+                   metavar=("SCOPE", "DIRECTORY", "REVIEW_SHA256", "TRUST_SHA256"))
     a = p.parse_args()
     pins = (a.mutations, a.mutation_review_sha, a.mutation_trust_sha)
     if any(pins) and not all(pins):
         p.error("mutation review requires its directory and both output anchors")
     print(json.dumps(review(a.frozen, a.subject, a.manifest, a.catalog, a.receipt, a.destination, a.counterexample,
-                            a.mutations, a.mutation_review_sha, a.mutation_trust_sha), sort_keys=True))
+                            a.mutations, a.mutation_review_sha, a.mutation_trust_sha, a.review), sort_keys=True))

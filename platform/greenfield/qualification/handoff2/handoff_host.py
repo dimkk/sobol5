@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import urllib.request
 
-from office_mcp_scenario import administrative_token, assert_denied, change_grant, owner_browser, receive, request_id
+from office_mcp_scenario import administrative_token, assert_denied, change_grant, owner_browser, owner_command, receive, request_id
 from native_mcp import NoRedirect
 import rendezvous
 
@@ -32,6 +32,37 @@ def semantic_digest(entities):
     rows = [{"origin": e["originId"], "parentOrigin": origins[e["parentId"]] if e["parentId"] is not None else None,
              "kind": e["kind"], "role": e["role"], "title": e["title"]} for e in entities]
     return hashlib.sha256(canonical(sorted(rows, key=lambda row: row["origin"]))).hexdigest()
+
+
+
+def portable_relations(entities, *, rendered):
+    by_key = {entity["key"]: entity for entity in entities}
+    origins = {entity["origin"] for entity in entities}
+    if len(by_key) != len(entities) or len(origins) != len(entities) or not all(origins):
+        raise AssertionError("portable organization contains duplicate keys or semantic identities")
+    ids = {entity["id"] for entity in entities} if rendered else set()
+    if rendered and (len(ids) != len(entities) or not all(ids)):
+        raise AssertionError("a restored organization member has a missing or duplicated local identity")
+    result = {}
+    for entity in entities:
+        parent = by_key[entity["parent"]] if entity["parent"] is not None else None
+        if rendered and entity["parentId"] != (parent["id"] if parent else None):
+            raise AssertionError("a restored parent link did not resolve to its local identity")
+        edges = []
+        for link in entity["links"]:
+            if link.get("external"):
+                source = link["source"] if rendered else link["external"]
+                if rendered and link["id"] is not None:
+                    raise AssertionError("an external link acquired a live local target")
+                edges.append((link["rel"], "external", source, link["to"]))
+            else:
+                target = by_key[link["to"]]
+                if rendered and link["id"] != target["id"]:
+                    raise AssertionError("an internal relation did not resolve to a restored member")
+                edges.append((link["rel"], "internal", target["origin"]))
+        result[entity["origin"]] = {"kind": entity["kind"], "parent": parent["origin"] if parent else None,
+                                     "links": sorted(edges), "refs": sorted((ref["kind"], ref["oid"]) for ref in entity["refs"])}
+    return result
 
 
 def machine(origin):
@@ -354,6 +385,22 @@ def restore(args, origin, secret, session_id, mcp, state, specs, directory, reco
     entities = public_snapshot(owner_read, target, at)
     if len(entities) != record["entityCount"] or semantic_digest(entities) != record["semanticSha256"]:
         raise AssertionError("restored organization changed origins, relationships, types or titles")
+    # The public map is paged and intentionally projects display fields. The
+    # owner-visible native graph also exposes all frozen relations and Git refs.
+    archived = json.loads(bundle.read_bytes())["snapshot"]
+    restored = owner_command(origin, owner, http, {"op": "view", "branch": target["branchId"],
+                             "root": None, "scope": "subtree", "at": received["resultRef"]["branchRevision"]})
+    if restored["namespace"] == archived["sourceId"] or restored["branch"] != target["branchId"]:
+        raise AssertionError("receiver retained the source namespace or viewed a different branch")
+    expected_graph = portable_relations(archived["entities"], rendered=False)
+    actual_graph = portable_relations(restored["entities"], rendered=True)
+    if actual_graph != expected_graph:
+        raise AssertionError("restored organization changed a frozen origin, parent, link or object reference")
+    args.verified.append({"phase": "restored-native-semantic-graph", "entities": len(actual_graph),
+                          "links": sum(len(row["links"]) for row in actual_graph.values()),
+                          "objectReferences": sum(len(row["refs"]) for row in actual_graph.values()),
+                          "graphSha256": hashlib.sha256(canonical(actual_graph)).hexdigest(),
+                          "branchRevision": restored["at"]})
     branch = next(x for x in owner_read("branches.list", target)["data"]["items"] if x["id"] == target["branchId"])
     if branch["executionState"] != "paused" or owner_read("resources.get", target)["data"]["groups"]:
         raise AssertionError("restored branch is executing or has spend authority")
