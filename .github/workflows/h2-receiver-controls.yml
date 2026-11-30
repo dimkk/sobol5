@@ -9,6 +9,7 @@ on:
       - 'platform/greenfield/qualification/handoff2/handoff_host.py'
       - 'platform/greenfield/qualification/handoff2/rendezvous.py'
       - 'platform/greenfield/qualification/handoff2/execution_scenario.py'
+      - 'platform/greenfield/qualification/handoff2/physical_request_witness.py'
       - 'platform/greenfield/qualification/handoff2/effect_scenario.py'
       - 'platform/greenfield/qualification/handoff2/signed_scenario.py'
       - 'platform/greenfield/qualification/handoff2/verify_grading_input.py'
@@ -38,7 +39,7 @@ jobs:
           directory="$RUNNER_TEMP/pre-h2"
           mkdir -m 700 "$directory"
           mkdir -m 700 "$directory/verifier"
-          for file in installed.py native_mcp.py office_mcp_scenario.py installed_office.mjs handoff_host.py rendezvous.py host_exchange.py start_cutover.sh effect_scenario.py signed_scenario.py verify_grading_input.py resource_scenario.py office_visual_decision.mjs execution_scenario.py provider_mcp_scenario.py office_browser_profile.mjs; do
+          for file in installed.py native_mcp.py office_mcp_scenario.py installed_office.mjs handoff_host.py rendezvous.py host_exchange.py start_cutover.sh effect_scenario.py signed_scenario.py verify_grading_input.py resource_scenario.py office_visual_decision.mjs execution_scenario.py physical_request_witness.py provider_mcp_scenario.py office_browser_profile.mjs; do
             gh api -H 'Accept: application/vnd.github.raw+json' \
               "repos/$GITHUB_REPOSITORY/contents/platform/greenfield/qualification/handoff2/$file?ref=$GITHUB_SHA" \
               > "$directory/verifier/$file"

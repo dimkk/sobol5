@@ -47,6 +47,43 @@ def outputs(evidence):
     return files
 
 
+def physical_admission_evidence(profile, receipt):
+    # Independently reject truncated or empty compiled campaigns at the packaging boundary.
+    sizes = {"ordinary":1,"missing":0,"tampered":0,"denied":0,"non200":0,"malformed":0,"mismatch":0,
+             "two-steps":2,"second-denied":1,"retry":2,"settle-failed":1}
+    observed = receipt.get("physicalAdmission", {})
+    cases = observed.get("cases", [])
+    names = [case.get("case") for case in cases]
+    require(profile["kind"] == "upstream-native-physical-admission" and profile.get("patches")
+            and receipt.get("patches") == profile["patches"] and re.fullmatch(r"[a-f0-9]{40}",profile.get("patchedTree",""))
+            and receipt.get("productTree") == profile["patchedTree"]
+            and observed.get("format") == "sobol.native-physical-admission.v1" and observed.get("status") == "PASS"
+            and sorted(names) == sorted([*sizes,"subagent"]), "incomplete native admission campaign or source pins")
+    for item in cases:
+        name, posts = item["case"], item["posts"]
+        require(all(re.fullmatch(r"[a-f0-9]{64}", value) for value in posts) and
+                (len(posts) == sizes[name] if name in sizes else bool(posts)), "unexpected native physical send count")
+        reserves, settlements = item["reserves"], item["settlements"]
+        if name in {"missing","tampered","ordinary"}:
+            require(not reserves and not settlements, "unexpected control traffic from native session")
+            continue
+        require(reserves and len(reserves) == len(set(reserves)) and set(settlements) <= set(reserves),
+                "invalid native physical grant identities")
+        if name == "two-steps":
+            require(len(reserves) == 2 and set(settlements) == set(reserves) and len(set(posts)) == 2,
+                    "native tool loop did not reserve and settle two physical requests")
+        elif name == "retry":
+            require(len(reserves) == 2 and settlements == [reserves[1]], "native retry did not retain its unknown first attempt")
+        elif name == "settle-failed":
+            require(len(reserves) == 1 and settlements == reserves * 2, "settlement retried a physical request")
+        elif name == "second-denied":
+            require(len(reserves) >= 2 and settlements == [reserves[0]], "second native reserve was not refused")
+        elif name == "subagent":
+            require(len(posts) == len(reserves) == len(settlements), "child model usage is incomplete")
+        else:
+            require(not settlements, "rejected native reserve received a settlement")
+
+
 def read_evidence(evidence):
     receipts = {key: digest(path) for key, path in evidence.items()}
     def load(key):
@@ -75,9 +112,11 @@ def read_evidence(evidence):
     if product is None:
         require(NATIVE_OC not in files and NATIVE_RECEIPT not in evidence, "unexpected native OpenCode profile")
     else:
-        require(product.get("kind") == "upstream-native" and re.fullmatch(r"[a-f0-9]{40}", product.get("tree", "")),
+        require(product.get("kind") in {"upstream-native","upstream-native-physical-admission"} and re.fullmatch(r"[a-f0-9]{40}", product.get("tree", "")),
                 "invalid native OpenCode product profile")
         native = load(NATIVE_RECEIPT)
+        if product["kind"] == "upstream-native-physical-admission":
+            physical_admission_evidence(product,native)
         require(native["format"] == "sobol.native-opencode-inference.v1" and native["status"] == "PASS" and
                 native["upstreamCommit"] == lock["sources"]["opencode"]["commit"] and native["upstreamTree"] == product["tree"] and
                 native["dependencyLockSha256"] == lock["sources"]["opencode"]["dependencyLock"]["sha256"] and

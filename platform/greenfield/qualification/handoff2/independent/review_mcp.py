@@ -147,7 +147,8 @@ def review(frozen, subject_sha, manifest_sha, qualification, reports, index_sha,
     require(report["schema"]=="sobol.installed-mcp-cases.v1" and
             report["subject"]=={"runtimeSha256":runtime["tarSha256"],"generation":runtime["generation"]},"different installed receiver subject")
     require(set(report["cases"])=={f"MC-{i:02}" for i in range(1,31)},"wrong installed case inventory")
-    paths = ("MCP_ACCEPTANCE.md","native_mcp.py","installed.py","office_mcp_scenario.py","mcp_receiver_owner.mjs",
+    paths = ("MCP_ACCEPTANCE.md","native_mcp.py","installed.py","office_mcp_scenario.py","resource_scenario.py","mcp_receiver_owner.mjs",
+             "mcp_receiver_office.mjs","mcp_receiver_push.py","mcp_receiver_evidence.py",
              "installed_mcp_cases.py","contracts/mcp-tools.v1.json","contracts/mcp-tool-catalog.v1.json","contracts/fixtures/requests.valid.json")
     require(report["verifierFiles"]=={name:sha((qualification/name).read_bytes()) for name in paths},"receiver source differs from checkout")
     output.mkdir()

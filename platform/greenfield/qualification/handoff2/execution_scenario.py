@@ -48,6 +48,11 @@ def observe_settlement(database, order, activation, until, approval=None):
       WHERE j.order_id=? AND j.activation=?"""
     with contextlib.closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
         db.row_factory = sqlite3.Row
+        if db.execute("SELECT 1 FROM sqlite_schema WHERE name='sobol_control_native_physical'").fetchone():
+            query = query.replace("c.settlement,", """COALESCE(c.settlement, (
+              SELECT json_array(SUM(json_extract(w.settlement,'$[0]')),SUM(json_extract(w.settlement,'$[1]')))
+              FROM sobol_control_native_physical p JOIN sobol_control_charges w ON w.attempt=p.attempt
+              WHERE p.turn_attempt=j.attempt HAVING COUNT(*)>0 AND COUNT(*)=COUNT(w.settlement))) AS settlement,""")
         next_approval_check = 0
         while time.monotonic() < until:
             rows = db.execute(query, (order, activation)).fetchall()
@@ -339,7 +344,7 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
     opening = owner_command(origin, owner, http, {"op": "control.fund", "requestId": request_id(), "scope": scope,
              "expected": branch_expected(read, scope), "authorizationRef": {"id": "deterministic-4387", "digest": definition["digest"]},
              "amount": {"money": {"currency": "XTS", "minorUnits": 100000}, "tokens": 100000, "wallTimeMs": None},
-             "tariff": {"inputTokenMinorUnits": 1, "outputTokenMinorUnits": 4}})
+             "tariff": {"inputTokenMinorUnits": 1, "outputTokenMinorUnits": 4, "maxWallMs": 10000}})
     draft = {"scope": scope, "requestId": request_id(), "expected": branch_expected(read, scope),
              "args": {"title": "Repair the shared tally", "description": witness.prompt + " Every click must add one hit shared by two clients after a Node restart.",
                       "criteria": {"kind": "draft", "draft": {"items": [{"id": "two-clients",
@@ -363,7 +368,9 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
     args.verified.append({"phase":"immutable-native-work-input","tree":staged["tree"],
                           "blobDigests":{x["path"]:x["digest"] for x in staged["inputs"]}})
     handler, script = producer_script(plan)
-    witness.routes[order] = handler
+    from physical_request_witness import PhysicalRequestWitness
+    wire = PhysicalRequestWitness(database, order, witness, args.verified)
+    witness.routes[order] = wire.receive(handler)
     before = len(witness.request_digests)
     command = {"scope": child_scope, "requestId": request_id(), "expected": branch_expected(read, child_scope),
                "args": {"reason": "Start the explicitly funded deterministic native work order"}}
@@ -389,6 +396,7 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
         if script and not approved:
             approve_bounded_command(args,origin,bootstrap,row,"mkdir -p results && cp app.mjs results/app.mjs",approved)
     settled = observe_settlement(database, order, ack["operationId"], stop, approval)
+    wire.verify(fixture)
     if len(script) != 2 or "outcomeSha256" not in script[1]:
         raise AssertionError("physical deterministic build did not observe one tool and its result: " + str(script)[:160])
     if (len(witness.request_digests) != before + 2 or json.loads(settled["settlement"]) != [34, 10]

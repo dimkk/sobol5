@@ -135,6 +135,54 @@ def invoke(program,*args):
     return json.loads(subprocess.check_output(command))
 
 
+def upgrade_retention(generation,anchor,root):
+    older=root/"prior-node-generation"
+    require(older.is_dir(),"alternate installed generation was not staged")
+    old_anchor=digest(older/"runtime.json")
+    home=root/"upgrade-control"
+    switch=generation/"tools/runtime_switch.py"
+    invoke(switch,"init",home)
+    invoke(switch,"select",home,older,"--expect",old_anchor,"--epoch","0")
+    state=home/"state"
+    provider=root/"upgrade-provider"
+    repository=state/"artifacts.git"
+    branch="existing-pre-upgrade-content"
+    content=b"retained decision artifact, committed before switching from A to B\n"
+    checksum=hashlib.sha256(content).hexdigest()
+    expected_oid=hashlib.sha1(b"blob "+str(len(content)).encode()+b"\0"+content).hexdigest()
+    def retained_blob():
+        ref=subprocess.check_output(["git","-C",repository,"rev-parse","refs/sobol/assets/"+expected_oid],text=True).strip()
+        data=subprocess.check_output(["git","-C",repository,"cat-file","blob",ref])
+        require(ref==expected_oid and data==content,"content or protection ref differs from the pre-upgrade artifact")
+        return hashlib.sha256(data).hexdigest()
+    with native(older,state,provider,selection=(home,1,old_anchor)) as org:
+        org({"op":"init","branch":branch})
+        blob=subprocess.check_output(["git","-C",repository,"hash-object","-w","--stdin"],input=content).decode().strip()
+        require(blob==expected_oid,"unexpected Git object name")
+        ack=org({"op":"put","branch":branch,"expected":0,"request":"pre-upgrade-decision",
+                 "entity":{"key":"decision-with-file","kind":"decision","parent":None,"state":"recorded",
+                           "links":[],"refs":[{"kind":"artifact","oid":blob}]}})
+        before=org({"op":"replay","branch":branch})
+        old_payload=retained_blob()
+    db=state/"t3/userdata/statev2.sqlite"
+    identity=(db.stat().st_dev,db.stat().st_ino)
+    events=sql(db,EVENTS)
+    selected=invoke(switch,"select",home,generation,"--expect",anchor,"--epoch","1")
+    with native(generation,state,provider,selection=(home,2,anchor)) as org:
+        after=org({"op":"replay","branch":branch})
+        new_payload=retained_blob()
+    require((db.stat().st_dev,db.stat().st_ino)==identity and sql(db,EVENTS)==events and len(events)==1
+            and events[0][-1]==ack["digest"],"upgrade changed the database or acknowledged event")
+    require(before==after and after["at"]==1 and len(after["entities"])==1 and
+            after["entities"][0]["refs"]==[{"kind":"artifact","oid":blob}],"upgrade lost the decision's artifact reference")
+    return {"fromGeneration":old_anchor,"toGeneration":selected["anchor"],"epoch":selected["epoch"],
+            "acknowledgedDigest":ack["digest"],"eventDigest":events[0][-1],"sameDatabaseInode":True,
+            "oldProjectionSha256":hashlib.sha256(canonical(before)).hexdigest(),
+            "newProjectionSha256":hashlib.sha256(canonical(after)).hexdigest(),"objectId":blob,
+            "referenceAfterUpgrade":after["entities"][0]["refs"][0]["oid"],
+            "expectedContentSha256":checksum,"blobBeforeUpgrade":old_payload,"blobAfterUpgrade":new_payload}
+
+
 def rollback(generation,anchor,root):
     older=root/"prior-node-generation"
     require(older.is_dir(),"alternate installed generation was not staged")
@@ -158,7 +206,22 @@ def rollback(generation,anchor,root):
     prior_events=sql(db,EVENTS)
     identity=db.stat().st_ino
     selected=run("runtime_switch.py","select",home,older,"--expect",old_anchor,"--epoch","2")
-    cmd=[sys.executable,"-B",str(generation/"tools/runtime_switch.py"),"serve",str(home),"--epoch","2","--expect",anchor,"--port",str(port())]
+    # Re-deliver an actual state-changing selection that was valid under B's
+    # old epoch. Both the selection journal and the application database must
+    # keep the committed A/epoch-3 state when that late command arrives.
+    def epoch_state():
+        return {slot.name:digest(slot/"transition.json") for slot in (home/"epochs").iterdir()}
+    before_slots=epoch_state()
+    program=str(generation/"tools/runtime_switch.py")
+    late_select=subprocess.run([sys.executable,"-B",program,"select",str(home),str(generation),
+                               "--epoch","2","--expect",anchor],capture_output=True,timeout=120)
+    selection_after=run("runtime_switch.py","status",home)
+    selection_fence={"exit":late_select.returncode,
+                     "reason":"stale installation epoch" if b"stale installation epoch" in late_select.stderr else "unexpected",
+                     "stderrSha256":hashlib.sha256(late_select.stderr).hexdigest(),
+                     "slotsBefore":before_slots,"slotsAfter":epoch_state(),"selectedEpoch":selection_after["epoch"],
+                     "selectedAnchor":selection_after["anchor"],"databaseUnchanged":sql(db,EVENTS)==prior_events}
+    cmd=[sys.executable,"-B",program,"serve",str(home),"--epoch","2","--expect",anchor,"--port",str(port())]
     stale=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=20)
     require(stale.returncode==1 and b"service start fenced" in stale.stderr and
             run("runtime_switch.py","status",home)==selected and db.stat().st_ino==identity and sql(db,EVENTS)==prior_events,
@@ -168,7 +231,7 @@ def rollback(generation,anchor,root):
         after=org({"op":"put","branch":branch,"expected":1,"request":"writable-after-rollback",
                    "entity":{"key":"written-by-a","kind":"decision","parent":None,"state":"recorded","links":[],"refs":[]}})
     require(len(prior_events)==1 and len(sql(db,EVENTS))==2,"unexpected writes around stale writer")
-    return {"retiredEpoch":2,"currentEpoch":selected["epoch"],"currentAnchor":selected["anchor"],
+    return {"lateSelectionWrite":selection_fence,"retiredEpoch":2,"currentEpoch":selected["epoch"],"currentAnchor":selected["anchor"],
                           "attemptedAnchor":anchor,"exit":stale.returncode,"sameDatabaseInode":True,
                           "beforeEventCount":1,"afterRejectedStartEventCount":1,"afterAuthorizedWriteEventCount":2,
                           "committedByB":ack["digest"],"committedByAAfterRollback":after["digest"],
@@ -199,6 +262,7 @@ def main():
             "runnerSha256":digest(Path(__file__)),"results":{}}
     for name,run in (("migration",lambda:migration(prior/"generation",generation,root)),
                      ("transitions",lambda:transitions(kit,generation,args.generation,root)),
+                     ("upgrade",lambda:upgrade_retention(generation,args.generation,root)),
                      ("rollback",lambda:rollback(generation,args.generation,root))):
         try:
             report["results"][name]={"status":"observed","observation":run()}

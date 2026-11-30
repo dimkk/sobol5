@@ -2417,6 +2417,7 @@ export const layer: Layer.Layer<
       const catalogSelectionAvailable = Option.isSome(nativeRegistry)
         && nativeSelectionCatalog(yield* nativeRegistry.value.getProviders).has(nativeSelectionId(run.modelSelection));
       const nativeTurn = {
+        physicalAdmissionSupported: session.supportsSobolPhysicalAdmission === true,
         catalogSelectionAvailable, mcpCredentialId:mcpCredential?.id, mcpFingerprint:mcpCredential?.fingerprint, nativeMessageId:run.userMessageId, t3ProviderSessionId:session.providerSessionId,
         model: run.modelSelection.model,
         threadId: projection.thread.id,
@@ -2516,7 +2517,8 @@ export const layer: Layer.Layer<
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
-          const startInput = noteContinuation ? promptedInput : turnInput;
+          const startInput = { ...(noteContinuation ? promptedInput : turnInput),
+            ...(runningWrite.sobolPhysicalGrant ? { sobolPhysicalGrant: runningWrite.sobolPhysicalGrant } : {}) };
           const { resume: _resume, ...contextInput } = startInput;
           const { message: resumeMessage, resume: _resumeIntent, ...resumeInput } = startInput;
           const missedAttachments =
