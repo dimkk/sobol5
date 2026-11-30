@@ -10,9 +10,8 @@ type Row = Comparison["items"][number];
 type Entity = Graph["nodes"] extends Map<string,infer E> ? E : never;
 type Dimension = Request["args"]["dimensions"][number];
 
-function* fixedSide(actor: Actor, organization: string, side: Request["args"]["left"], outerCut: number) {
+function* fixedSide(actor: Actor, organization: string, side: Request["args"]["left"]) {
   if (side.scope.organizationId !== organization) fail("FORBIDDEN","Comparison crosses an organization boundary.");
-  if (side.readPoint.commitSeq > outerCut) fail("READ_POINT_MISMATCH","Comparison side is newer than the outer cut.");
   const [branch] = yield* rows("SELECT * FROM sobol_control_branches WHERE org=? AND branch=?",organization,side.scope.branchId);
   if (!branch) fail("FORBIDDEN","Comparison branch is unavailable.");
   const live = yield* historicalOrgGraph(side.scope.branchId);
@@ -106,9 +105,9 @@ function* ancestry(actor:Actor, organization:string, start:Point) {
 }
 const noMetrics=(at:number):Comparison["leftMetrics"]=>({spent:null,reserved:null,tokens:null,elapsedMs:null,
   coverage:"unavailable",measuredThroughCommitSeq:at});
-export function* compareOffice(actor:Actor, scope:Scope, args:Request["args"], cut:number) {
-  const left=yield* fixedSide(actor,scope.organizationId,args.left,cut);
-  const right=yield* fixedSide(actor,scope.organizationId,args.right,cut);
+export function* compareOffice(actor:Actor, scope:Scope, args:Request["args"]) {
+  const left=yield* fixedSide(actor,scope.organizationId,args.left);
+  const right=yield* fixedSide(actor,scope.organizationId,args.right);
   const ls=yield* ancestry(actor,scope.organizationId,left.positioned),rs=yield* ancestry(actor,scope.organizationId,right.positioned);
   let ancestor:Point|null=null;
   for(const [id,l] of ls){const r=rs.get(id);if(r){ancestor=l.commitSeq<=r.commitSeq?l:r;break;}}

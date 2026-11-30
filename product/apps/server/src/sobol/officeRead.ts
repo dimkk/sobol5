@@ -115,7 +115,7 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
     return reply({receipt:JSON.parse(String(r.receipt))});
   }
   if (op === "compare") {
-    const comparison = yield* compareOffice(actor,scope,args as SobolInput<"compare">["args"],cut);
+    const comparison = yield* compareOffice(actor,scope,args as SobolInput<"compare">["args"]);
     const p=paginate(comparison.items);
     return {...reply({...comparison,items:p.items}),page:p.page};
   }
