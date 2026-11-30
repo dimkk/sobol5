@@ -1,0 +1,55 @@
+{
+  "format": "sobol.engineering-release-preservation.v1",
+  "measuredSource": "GitHub release REST response after both preservation jobs completed",
+  "sourceDeliveryRun": 46416176371,
+  "sourceCommit": "d57ec37cea58125ddf598ad9007a7abf47ebfb8e",
+  "initialPreservationRun": 46418793167,
+  "verifiedPreservationRun": 46419481575,
+  "successfulReviewJob": 141850614434,
+  "successfulPreservationJob": 141850745633,
+  "releaseId": 463342440,
+  "releaseUrl": "https://github.com/dimkk/sobol5/releases/tag/engineering-offline-46416176371-d57ec37cea58",
+  "tag": "engineering-offline-46416176371-d57ec37cea58",
+  "prerelease": true,
+  "draft": false,
+  "latestEndpointStatus": 404,
+  "reusedDraft": true,
+  "assets": [
+    {
+      "name": "extract_kit.py",
+      "id": 812611327,
+      "bytes": 12197,
+      "sha256": "01a447c4a27f14d886ac520dbea9c561c183517786a38ff73b6b406f28579d84"
+    },
+    {
+      "name": "offline-receiver.json",
+      "id": 812611409,
+      "bytes": 1471,
+      "sha256": "8347c8383900a69c76f56345171edb92e7b62f28e576fc3bf733084140ac389f"
+    },
+    {
+      "name": "README.md",
+      "id": 812611365,
+      "bytes": 4825,
+      "sha256": "8bd81660af6220bceaf3d09a4e71bd5d0ea01cd37ae61ea294274e2bd3544eed"
+    },
+    {
+      "name": "SHA256SUMS",
+      "id": 812611457,
+      "bytes": 427,
+      "sha256": "1a733cbfce5aaf1dabcc60ce18029e387de60a7c6ca436af1efe92a3c2e4abc5"
+    },
+    {
+      "name": "sobol-engineering-linux-x64.tar.gz",
+      "id": 812609848,
+      "bytes": 301554196,
+      "sha256": "c806e5e1e68e968451111857201902a4d0b66755f85793cd21a08c3a000e9b16"
+    },
+    {
+      "name": "worker.oci.tar",
+      "id": 812610371,
+      "bytes": 462952448,
+      "sha256": "0df2237e37cf135e19005744d4917839d06f2b84f6c8e4c1350bcee137e8674e"
+    }
+  ]
+}

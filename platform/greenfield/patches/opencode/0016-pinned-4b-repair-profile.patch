@@ -1,5 +1,5 @@
 diff --git a/packages/core/src/plugin/sobol-worker.ts b/packages/core/src/plugin/sobol-worker.ts
-index ef1165c8857bcfb8c55e8da836c9d71057d4eba5..7de0bfce57d64d5c27b40d13be4d244be8e94462 100644
+index ef1165c8857bcfb8c55e8da836c9d71057d4eba5..704217839239d6d0b37c597b1125783be0eee66c 100644
 --- a/packages/core/src/plugin/sobol-worker.ts
 +++ b/packages/core/src/plugin/sobol-worker.ts
 @@ -101,7 +101,8 @@ export const Plugin = define({
@@ -8,12 +8,12 @@ index ef1165c8857bcfb8c55e8da836c9d71057d4eba5..7de0bfce57d64d5c27b40d13be4d244b
      const planEnabled = SobolPlan.enabled()
 -    const scopedEdit = process.env.SOBOL_LOCAL_MODEL === "qwen3-vl-2b-instruct-q4km"
 +    const scopedEdit = process.env.SOBOL_LOCAL_MODEL === "qwen3-vl-2b-instruct-q4km" ||
-+      (process.env.SOBOL_LOCAL_MODEL === "qwen3-vl-4b-instruct-q4km" && process.env.SOBOL_SCOPED_LINE_EDIT === "1" && !process.env.SOBOL_ORG_GRANTS_DIR)
++      (process.env.SOBOL_LOCAL_MODEL === "qwen3-vl-4b-instruct-q4km" && process.env.SOBOL_SCOPED_LINE_EDIT === "1" && process.env.SOBOL_ORG_GRANTS_DIR === undefined)
      const names = [...(scopedEdit ? ["replaceLine"] : []), "shell", "browser_screenshot", ...(planEnabled ? ["recordPlan"] : [])]
      if (planEnabled) yield* ctx.session.hook("context", SobolPlan.onContext)
      yield* ctx.tool.hook("execute.before", (event) =>
 diff --git a/packages/core/src/session/sobol-model-attempt.ts b/packages/core/src/session/sobol-model-attempt.ts
-index d92474feb431037e7f65b9a397d50c87568862dc..41fabb53cc4cdc846f5e9b6b5584dafa4ab4a610 100644
+index d92474feb431037e7f65b9a397d50c87568862dc..7c57264acebc02d093b2c05a306829d195597d7f 100644
 --- a/packages/core/src/session/sobol-model-attempt.ts
 +++ b/packages/core/src/session/sobol-model-attempt.ts
 @@ -5,6 +5,12 @@ import { Context, Effect, Layer } from "effect"
@@ -24,7 +24,7 @@ index d92474feb431037e7f65b9a397d50c87568862dc..41fabb53cc4cdc846f5e9b6b5584dafa
 +
 +function permittedLocalModel(model: unknown) {
 +  return model === localModel || (model === localRepairModel && process.env.SOBOL_LOCAL_MODEL === localRepairModel
-+    && process.env.SOBOL_SCOPED_LINE_EDIT === "1" && !process.env.SOBOL_ORG_GRANTS_DIR)
++    && process.env.SOBOL_SCOPED_LINE_EDIT === "1" && process.env.SOBOL_ORG_GRANTS_DIR === undefined)
 +}
  
  // SessionInfo.fromRow materializes an omitted variant as "default"; native withVariant
@@ -69,10 +69,10 @@ index d92474feb431037e7f65b9a397d50c87568862dc..41fabb53cc4cdc846f5e9b6b5584dafa
    const usage = fixtureUsage(response.text)
    if (usage) await exchange({ kind: "model.settle", ...usage })
 diff --git a/packages/core/test/sobol-model-attempt.test.ts b/packages/core/test/sobol-model-attempt.test.ts
-index 5246c12cf6caadb79d036557d241777a7e2740ad..ce9a4cc76c6fbcb3e27c19338668720f4cdfbc98 100644
+index 5246c12cf6caadb79d036557d241777a7e2740ad..45592ba0051f27d32f8d1d8536ec29a41940eac8 100644
 --- a/packages/core/test/sobol-model-attempt.test.ts
 +++ b/packages/core/test/sobol-model-attempt.test.ts
-@@ -148,3 +148,23 @@ test("terminal sender reserves each physical send, strips headers, rejects redir
+@@ -148,3 +148,25 @@ test("terminal sender reserves each physical send, strips headers, rejects redir
      await new Promise<void>((resolve) => server.close(() => resolve()))
    }
  })
@@ -90,6 +90,8 @@ index 5246c12cf6caadb79d036557d241777a7e2740ad..ce9a4cc76c6fbcb3e27c19338668720f
 +    process.env.SOBOL_SCOPED_LINE_EDIT = "1"
 +    expect(isSobolFixtureSelection(model, "default")).toBe(true)
 +    expect(isSobolFixtureSelection({...model,providerID:"sobol-fixture"}, "default")).toBe(false)
++    process.env.SOBOL_ORG_GRANTS_DIR = ""
++    expect(isSobolFixtureSelection(model, "default")).toBe(false)
 +    process.env.SOBOL_ORG_GRANTS_DIR = "/private"
 +    expect(isSobolFixtureSelection(model, "default")).toBe(false)
 +  } finally {

@@ -10,6 +10,7 @@ import signal
 import socket
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -129,18 +130,59 @@ def read_when_ready(proc, request, log, *, replayable=False):
     raise TimeoutError("installed service did not become ready")
 
 
-def drill(root):
+def check_owner_tools(directory, server, bearer, state):
+    directory = directory.resolve(strict=True)
+    def command(script, arguments, body=None):
+        with tempfile.TemporaryFile() as secret:
+            secret.write(bearer.encode())
+            secret.seek(0)
+            access = ["--server", server, "--token-fd", str(secret.fileno())]
+            argv = access + arguments if script == "control.py" else arguments + access
+            result = subprocess.run([sys.executable, "-B", directory / script, *argv],
+                input=canonical(body) if body is not None else None, stdout=subprocess.PIPE,
+                pass_fds=(secret.fileno(),), check=True, timeout=35)
+            return json.loads(result.stdout)
+
+    def org(*args, body=None):
+        return command("control.py",list(args),body)
+    source = "delivered-history"
+    org("init", source)
+    for rev, (key,kind,parent) in enumerate((("advisor","matryoshka",None),("order","order","advisor"))):
+        org("put",source,"--expected",str(rev),"--request","install-"+key,
+            body={"key":key,"kind":kind,"parent":parent})
+    prior = org("view",source,"--at","1")
+    require(prior==org("replay",source,"--at","1") and len(prior["entities"])==1, "owner historical replay differs")
+    point = org("checkpoint",source,"--root","advisor","--scope","subtree","--expected","2",
+                "--request","install-seal")["checkpoint"]
+    org("fork","delivered-child",point,"--request","install-fork")
+    org("put","delivered-child","--expected","0","--request","new-strategy",
+        body={"key":"strategy","kind":"decision","parent":"advisor","state":"recorded"})
+    delta = org("compare","delivered-child",source)
+    require("strategy" in delta["removed"] or "strategy" in delta["added"],"owner comparison omitted child strategy")
+    require(org("view",source)["at"]==2 and org("view","delivered-child")["at"]==1, "source or fork isolation failed")
+    bundle = state/"delivered-checkpoint.sobol"
+    repo = state/"artifacts.git"
+    send = command("portable.py",["save",point,repo,bundle])
+    restore_args = ["restore",bundle,send["bundleSha256"],repo,"delivered-restore","install-restore"]
+    first = command("portable.py",restore_args)
+    require(first == command("portable.py",restore_args) and len(org("view","delivered-restore")["entities"])==2,
+            "owner restore retry changed the branch")
+    return {"historicalRevision":1,"sourceRevision":2,"forkRevision":1,"point":point,
+            "bundleSha256":send["bundleSha256"],"restoreRetryMatched":True}
+
+
+def drill(root, owner_tools=None):
     # A whole fresh disposable home can be retried after an uncertain socket
     # close. No live service, receipt or database survives from that attempt.
     try:
-        return _fresh_drill(root)
+        return _fresh_drill(root, owner_tools)
     except (ConnectionResetError, ConnectionAbortedError):
-        result = _fresh_drill(root)
+        result = _fresh_drill(root, owner_tools)
         result["freshRetriesAfterSocketClose"] = 1
         return result
 
 
-def _fresh_drill(root):
+def _fresh_drill(root, owner_tools=None):
     with tempfile.TemporaryDirectory(prefix="sobol-installed-health-") as tmp, contextlib.ExitStack() as stack:
         state = Path(tmp)
         home, project, env = config(root, state)
@@ -206,6 +248,7 @@ def _fresh_drill(root):
             require(written["at"] == now["at"] == 1 and any(e["key"] == "after-backup" for e in now["entities"]),
                     "new native fact was lost during failed recovery")
             retained_fact = True
-        return {"t3Authenticated":True,"sobolTables":sorted(required),"openCodeServerInfo":info["version"],
+        owner = check_owner_tools(owner_tools,f"http://127.0.0.1:{t3port}",answer["access_token"],state) if owner_tools else None
+        return {"deliveredOwnerCommands":owner,"t3Authenticated":True,"sobolTables":sorted(required),"openCodeServerInfo":info["version"],
                 "newNativeFactRetained":retained_fact,
                 "modelAttempts":0,"sourceCheckoutRequired":False}

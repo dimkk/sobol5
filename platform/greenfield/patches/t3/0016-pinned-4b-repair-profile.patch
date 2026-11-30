@@ -74,7 +74,7 @@ index 246855d0cf592dc0788dbb119237aef362a8dab8..7f08c58d7d1f8936fcc41ec900e3eaa3
 +export const supportedFixtureModel = (value: unknown): value is "inert" | "inert-alt" | typeof localModel | typeof localRepairModel =>
 +  value === fixtureModel || value === "inert-alt" || value === localModel || value === localRepairModel;
 diff --git a/apps/server/src/sobol/orgRuntime.ts b/apps/server/src/sobol/orgRuntime.ts
-index a215e0d5caa9fbe507082430b7bfd54ae6648e0d..49814ae80247d450f043d23f672ca485e3348193 100644
+index a215e0d5caa9fbe507082430b7bfd54ae6648e0d..487936845472997335dd9a6cafc9037fa5de8aef 100644
 --- a/apps/server/src/sobol/orgRuntime.ts
 +++ b/apps/server/src/sobol/orgRuntime.ts
 @@ -23,7 +23,7 @@ import {
@@ -86,17 +86,18 @@ index a215e0d5caa9fbe507082430b7bfd54ae6648e0d..49814ae80247d450f043d23f672ca485
  
  // All reads and writes use the connection already owned by the native T3 transaction.
  export function execute<A>(
-@@ -112,6 +112,9 @@ export function activeModel(
+@@ -112,6 +112,10 @@ export function activeModel(
    return Effect.gen(function* () {
      const optedIn = process.env.SOBOL_LOCAL_MODEL === localModel;
      if (!order.startsWith("s5.")) {
 +      if (nativeSelection === "sobol-local/" + localRepairModel
 +          && process.env.SOBOL_LOCAL_MODEL === localRepairModel
-+          && process.env.SOBOL_SCOPED_LINE_EDIT === "1") return localRepairModel;
++          && process.env.SOBOL_SCOPED_LINE_EDIT === "1"
++          && process.env.SOBOL_ORG_GRANTS_DIR === undefined) return localRepairModel;
        if (optedIn && nativeSelection === "sobol-local/" + localModel) return localModel;
        return fixtureModel;
      }
-@@ -121,7 +124,7 @@ export function activeModel(
+@@ -121,7 +125,7 @@ export function activeModel(
        !gate.tracked ||
        !gate.allowed ||
        !supportedFixtureModel(model) ||

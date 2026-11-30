@@ -245,6 +245,8 @@ def main():
         op = subs.add_parser(label)
         op.add_argument("generation", type=Path)
         op.add_argument("--expect", required=True)
+        if label == "health":
+            op.add_argument("--owner-tools", type=Path, help="exercise the delivered owner CLI on a new engineering branch")
         if label == "serve":
             op.add_argument("state", type=Path, help="private, new or previously initialized installation home")
             op.add_argument("--port", type=int, default=3773)
@@ -257,7 +259,7 @@ def main():
             if args.action in ("health", "serve"):
                 import runtime_health
                 if args.action == "health":
-                    result["health"] = runtime_health.drill(args.generation.resolve())
+                    result["health"] = runtime_health.drill(args.generation.resolve(), args.owner_tools)
                 else:
                     runtime_health.serve(args.generation.resolve(), args.state.resolve(), args.port)
         print(json.dumps(result, sort_keys=True))

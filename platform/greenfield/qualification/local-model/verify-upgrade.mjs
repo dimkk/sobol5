@@ -18,6 +18,8 @@ const [NodeSqliteClient, Effect, { default: localModelMigration }, { admit, bind
   module(resolve(server,"src/persistence/Migrations/136_SobolLocalRepairModel.ts")),
 ]);
 const old = process.env.SOBOL_LOCAL_MODEL;
+const oldGrants = process.env.SOBOL_ORG_GRANTS_DIR;
+delete process.env.SOBOL_ORG_GRANTS_DIR;
 const oldScope = process.env.SOBOL_SCOPED_LINE_EDIT;
 delete process.env.SOBOL_SCOPED_LINE_EDIT;
   delete process.env.SOBOL_LOCAL_MODEL;
@@ -58,6 +60,9 @@ delete process.env.SOBOL_SCOPED_LINE_EDIT;
         process.env.SOBOL_LOCAL_MODEL=localRepairModel;
         assert.equal((yield* send(larger)).allowed,false);
         process.env.SOBOL_SCOPED_LINE_EDIT="1";
+        process.env.SOBOL_ORG_GRANTS_DIR="/private-organization-grants";
+        assert.equal((yield* send(larger)).allowed,false);
+        delete process.env.SOBOL_ORG_GRANTS_DIR;
         assert.equal((yield* send(larger)).allowed,true);
         assert.equal((yield* send({...larger,attemptID:randomUUID()})).allowed,false);
         assert.equal((yield* send({...larger,kind:"model.settle",inputTokens:44,outputTokens:13})).allowed,true);
@@ -70,9 +75,10 @@ delete process.env.SOBOL_SCOPED_LINE_EDIT;
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
     );
   } finally {
+    if (oldGrants === undefined) delete process.env.SOBOL_ORG_GRANTS_DIR; else process.env.SOBOL_ORG_GRANTS_DIR=oldGrants;
     if (oldScope === undefined) delete process.env.SOBOL_SCOPED_LINE_EDIT; else process.env.SOBOL_SCOPED_LINE_EDIT=oldScope;
     if (old === undefined) delete process.env.SOBOL_LOCAL_MODEL;
     else process.env.SOBOL_LOCAL_MODEL = old;
   }
 console.log(JSON.stringify({upgrade:"passed",originalLedgerRows:1,originalFactsPreserved:true,
-  legacySettlement:true,openWeightSettlement:true,separateScoped4bSelectionAndSettlement:true,ungrantedModelRejected:true,overQuotaRejected:true}));
+  legacySettlement:true,openWeightSettlement:true,separateScoped4bSelectionAndSettlement:true,organizationalGrantDirectoryDeniedStandalone4b:true,ungrantedModelRejected:true,overQuotaRejected:true}));

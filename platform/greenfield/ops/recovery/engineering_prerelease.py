@@ -24,6 +24,7 @@ import stat
 import subprocess
 import tempfile
 import zipfile
+from urllib.parse import quote
 
 REPO="dimkk/sobol5"
 HEX=re.compile(r"[0-9a-f]{64}")
@@ -189,7 +190,16 @@ def ensure_uploaded(release,plan,staging,*,upload):
                  asset.get("digest")=="sha256:"+expected["sha256"],"existing release asset differs")
         else:
             need(upload,"one or more engineering assets are absent")
-            gh("release","upload",plan["tag"],staging/name,"--repo",REPO)
+            # A draft can have no public tag. Use the REST upload endpoint of
+            # the exact checked release ID, including when resuming partial assets.
+            release_id=release["id"]
+            need(type(release_id) is int and release_id>0,"unexpected release identifier")
+            endpoint=f"https://uploads.github.com/repos/{REPO}/releases/{release_id}/assets"
+            need(release["upload_url"]==endpoint+"{?name,label}","unexpected release asset endpoint")
+            response=json.loads(gh("api","--method","POST",endpoint+"?name="+quote(name,safe=""),
+                                   "--header","Content-Type: application/octet-stream","--input",staging/name))
+            need(response["name"]==name and response["state"]=="uploaded" and response["size"]==expected["bytes"] and
+                 response.get("digest")=="sha256:"+expected["sha256"],"GitHub acknowledged different asset bytes")
 
 
 def publish(plan,notes,staging):
@@ -214,7 +224,12 @@ def publish(plan,notes,staging):
     if release is None:
         release=api("releases",{"tag_name":tag,"target_commitish":commit,"draft":True,"prerelease":True,
                     "make_latest":"false","name":"Engineering offline kit "+commit[:12],"body":notes},method="POST")
-        need(find_release()["id"]==release["id"],"draft identity changed")
+        # GitHub's paginated release list can lag draft creation. The POST
+        # response identifies the durable object; further reads address that ID.
+        created_id=release["id"]
+        need(type(created_id) is int and created_id>0,"missing created draft identity")
+        release=api("releases/"+str(created_id))
+        need(release["id"]==created_id,"draft identity changed")
     need(release and release["tag_name"]==tag and release["target_commitish"]==commit and
          release["prerelease"] is True and release["body"]==notes,"release subject or status differs")
     ensure_uploaded(release,plan,staging,upload=release["draft"])

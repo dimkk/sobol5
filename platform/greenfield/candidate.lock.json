@@ -149,10 +149,10 @@
         },
         {
           "path": "patches/t3/0016-pinned-4b-repair-profile.patch",
-          "sha256": "842a7c92c3074d36b1ecb86eef07eb413bcb7f6fdac8315387453b1b8e5ba0c7"
+          "sha256": "f76ea564057f928e7317632cc2a5533e95c19bd900fd3a74bd53092297071448"
         }
       ],
-      "patchedTree": "5897b2ee4d304d129379fba8320b7e29db3fb2cb"
+      "patchedTree": "c263a8551b456a216c133ae312c9ed49078b6e5e"
     },
     "opencode": {
       "url": "https://github.com/anomalyco/opencode.git",
@@ -212,10 +212,10 @@
         },
         {
           "path": "patches/opencode/0016-pinned-4b-repair-profile.patch",
-          "sha256": "2c77914bb263a5363a16a5b2a7332a110059d3b2e0279d9495a1aef0772dfac5"
+          "sha256": "c19fe365407a01b3e59a91ccba47a9ddd2b95ea68fb88bd81f966eb264b4b527"
         }
       ],
-      "patchedTree": "8cbaf73e4c74515bf1ab09ae52ef45638d9c7afa"
+      "patchedTree": "1b5e8e5f7baaddc5025e2c21221c0c65257cdc28"
     }
   }
 }
