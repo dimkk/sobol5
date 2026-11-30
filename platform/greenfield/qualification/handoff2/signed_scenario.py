@@ -3,6 +3,7 @@ import base64
 import contextlib
 import hashlib
 import json
+import sqlite3
 from pathlib import Path
 import subprocess
 import time
@@ -200,67 +201,72 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
     original_plan=read("plan.get",scope,historic,{"workOrderId":order})["data"]
     if original_plan!=plan:
         raise AssertionError("the first signed verdict no longer resolves to its original issued plan")
-    command="sed -i 's/) + 2;/) + 1;/' app.mjs && cp app.mjs results/app.mjs"
-    trace=[]
     from native_plan_witness import record_first,match_office
+    from repair_worker_witness import EDIT, REPORT, READ, forbidden_marker, hashes, scripted_repair, verify_worker
     def signed_context(request):
         messages=json.dumps(request["messages"],ensure_ascii=False)
-        if (first["pngSha256"] not in witness.image_digests or "sobol.verdict.v1" not in messages
+        if (first["pngSha256"] not in hashes(request) or "sobol.verdict.v1" not in messages
                 or first["reviewer"]["attemptId"] not in messages):
-            raise AssertionError("signed original rejection, its actual reviewer or PNG missing from the repair request")
-    def repair(request,ordinal):
-        if not trace:
-            advertised={t["function"]["name"]:t["function"] for t in request["tools"]}
-            tool=next((x for x in ("bash","shell") if x in advertised),None)
-            if not tool:
-                trace.append({"fault":"real bounded repair tool absent"})
-                return "The requested native tool is unavailable."
-            action={"command":command}
-            if "description" in advertised[tool]["parameters"].get("properties",{}):
-                action["description"]="Apply the independently documented one-line increment repair"
-            trace.append({"ordinal":ordinal,"tool":tool})
-            return {"name":tool,"arguments":action}
-        if len(trace)==1 and any(m.get("role")=="tool" for m in request["messages"]):
-            trace.append({"ordinal":ordinal})
-            return "FIXTURE_REPAIR_CANDIDATE"
-        trace.append({"fault":"unexpected repair model input"})
-        return "Stopped unexpected repair."
-    witness.routes[order], repair_plan = record_first(order,changes,2,repair,before_record=signed_context)
-    try:
-        target = {**scope,"rootId":order,"extent":"self"}
-        if send("scope.pause",target,{"reason":"Retain the signed repair return on its original producer"})["status"]!="succeeded":
-            raise AssertionError("the returned producer could not enter its explicit pause")
-        def allowance():
-            return owner_command(origin,owner,http,{"op":"delegation.inspect","branch":scope["branchId"],"order":instance_key(order)})
-        before=allowance()
-        model_id="t3."+hashlib.sha256(canonical(["opencode",prior["model"]])).hexdigest()
-        with keeper_task("Resume the signed repair within the builder's original allowance", first["criteriaRef"]) as (actor,local):
-            actor.grant(local,["sobol:control","sobol:model:select:"+model_id])
-            issued=actor.call("scope.resume",{"scope":target,"expected":branch_expected(read,target),"requestId":request_id(),
-                "args":{"reason":"Resume the independently returned work with the original model and remaining allowance"}})
-            if issued["status"] not in {"accepted","running","succeeded"} or issued["audit"]["actorRef"]!="native:"+actor.binding["threadId"]:
-                raise AssertionError("the live keeper could not resume its returned delegated work: "+str(issued.get("error")))
-            approvals=[]
-            def approve(row):
-                if not approvals:
-                    approve_bounded_command(args,origin,secret,row,command,approvals)
-            fixed=observe_settlement(database,order,issued["operationId"],time.monotonic()+150,approve)
-        after=allowance()
-        if (before["units"]!=12 or after["units"]!=12 or before["parentOrderId"]!=parent or after["parentOrderId"]!=parent or
-                after["spent"]-before["spent"]!=len(repair_plan["requests"]) or before["available"]-after["available"]!=len(repair_plan["requests"]) or
-                fixed["attempt"]==prior["attempt"] or not fixed["native_session"]):
-            raise AssertionError("the keeper renewed the child's allowance or lost its independent physical continuation")
-        args.verified.append({"phase":"E2E-01.S15","keeperId":keeper,"keeperWorkOrderId":local["rootId"],"producerWorkOrderId":order,
-            "receipt":issued,"signedEvidenceRef":first["evidenceRef"],"signedReturnId":first["receipt"]["resultRef"]["id"],
-            "keeperBinding":actor.binding,"calls":actor.calls,"grants":actor.grants,"settlement":actor.settlement,
-            "priorProducer":identity(prior,order),"continuedProducer":identity(fixed,order),"before":before,"after":after})
-    finally:
-        witness.routes.pop(order,None)
-    if len(trace)!=2 or any("fault" in entry for entry in trace):
-        raise AssertionError("producer's stock model did not consume signed repair and make the scoped edit")
+            raise AssertionError("signed rejection, original reviewer or PNG missing from the actual first repair POST")
+    with forbidden_marker(args.output) as (denied_command,ledger):
+        work,trace=scripted_repair(order,first,denied_command)
+        handler,repair_plan=record_first(order,changes,2,work,before_record=signed_context)
+        from physical_request_witness import PhysicalRequestWitness
+        wire_evidence=[]
+        wire=PhysicalRequestWitness(database,order,witness,wire_evidence)
+        witness.routes[order]=wire.receive(handler)
+        try:
+            target = {**scope,"rootId":order,"extent":"self"}
+            if send("scope.pause",target,{"reason":"Retain the signed repair return on its original producer"})["status"]!="succeeded":
+                raise AssertionError("the returned producer could not enter its explicit pause")
+            def allowance():
+                return owner_command(origin,owner,http,{"op":"delegation.inspect","branch":scope["branchId"],"order":instance_key(order)})
+            before=allowance()
+            model_id="t3."+hashlib.sha256(canonical(["opencode",prior["model"]])).hexdigest()
+            with keeper_task("Resume the signed repair within the builder's original allowance", first["criteriaRef"]) as (actor,local):
+                actor.grant(local,["sobol:control","sobol:model:select:"+model_id])
+                issued=actor.call("scope.resume",{"scope":target,"expected":branch_expected(read,target),"requestId":request_id(),
+                    "args":{"reason":"Resume the independently returned work with the original model and remaining allowance"}})
+                if issued["status"] not in {"accepted","running","succeeded"} or issued["audit"]["actorRef"]!="native:"+actor.binding["threadId"]:
+                    raise AssertionError("the live keeper could not resume its returned delegated work: "+str(issued.get("error")))
+                approvals={cmd:[] for cmd in (REPORT,READ,EDIT)}
+                def approve(row):
+                    # Only the actual positive tool for the current physical call may receive native approval.
+                    current={0:None,1:REPORT,2:None,3:READ,4:None,5:EDIT,6:None}.get(len(trace))
+                    if current and not approvals[current]:
+                        approve_bounded_command(args,origin,secret,row,current,approvals[current])
+                fixed=observe_settlement(database,order,issued["operationId"],time.monotonic()+150,approve)
+            after=allowance()
+            if (before["units"]!=12 or after["units"]!=12 or before["parentOrderId"]!=parent or after["parentOrderId"]!=parent or
+                    after["spent"]-before["spent"]!=len(repair_plan["requests"]) or before["available"]-after["available"]!=len(repair_plan["requests"]) or
+                    fixed["attempt"]==prior["attempt"] or not fixed["native_session"]):
+                raise AssertionError("the keeper renewed the child's allowance or lost its independent physical continuation")
+            args.verified.append({"phase":"E2E-01.S15","keeperId":keeper,"keeperWorkOrderId":local["rootId"],"producerWorkOrderId":order,
+                "receipt":issued,"signedEvidenceRef":first["evidenceRef"],"signedReturnId":first["receipt"]["resultRef"]["id"],
+                "keeperBinding":actor.binding,"calls":actor.calls,"grants":actor.grants,"settlement":actor.settlement,
+                "priorProducer":identity(prior,order),"continuedProducer":identity(fixed,order),"before":before,"after":after})
+        finally:
+            witness.routes.pop(order,None)
+        fixture=json.loads(Path(__file__).with_name("organization.fixture.v1.json").read_bytes())
+        measured=wire.verify(fixture,request_count=7)
+        args.verified.extend(wire_evidence)
+        witness_result=verify_worker(database,fixed,order,trace,denied_command,ledger)
+        if len(trace)!=6 or any("fault" in entry for entry in trace):
+            raise AssertionError("producer's stock model did not consume signed repair and make the scoped edit")
     good=Path(__file__).with_name("shared-canvas.mjs").read_bytes()
     after=output_artifact(args,database,order,scope,fixed["thread"],read,good,repair=True)
     second_plan=match_office(read,scope,order,repair_plan)
+    with contextlib.closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db:
+        accepted=db.execute("""SELECT count(*) FROM orchestration_events WHERE aggregate_kind='sobol-office-review'
+            AND correlation_id=? AND json_extract(payload_json,'$.record.receipt.body.binding.artifact')=?
+            AND json_extract(payload_json,'$.record.receipt.body.decision')='accepted'""",
+            (order,after["ref"]["digest"].removeprefix("sha256:"))).fetchone()[0]
+        if accepted:
+            raise AssertionError("repair candidate was marked accepted before reviewer B")
+    args.verified.append({"phase":"E2E-01.S16","producerWorkOrderId":order,"repairAttempt":identity(fixed,order),
+        "signedRejection":first["evidenceRef"],"repairedPlan":second_plan,"physicalPlan":repair_plan,
+        "worker":witness_result,"requests":trace,"physicalRequestSha256":[event["bodySha256"] for event in measured],
+        "artifact":after["ref"],"accepted":bool(accepted),"grading":after["observed"]})
     final=review("b",fixed,after,second_plan,"accepted")
     args.verified.append({"phase":"E2E-01.S19",**{k:final["nativeFinalization"][k] for k in ("reviewerId","signedEvidenceRef","tupleDigest","receipt","binding","calls")}})
     fixed_cut={"mode":"at","branchId":scope["branchId"],"commitSeq":final["receipt"]["commitSeq"]}

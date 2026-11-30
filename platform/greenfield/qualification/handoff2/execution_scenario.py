@@ -218,6 +218,9 @@ def stage_fixture_assets(origin, owner, http, scope, order, files, read, *, purp
                          for path, body in files.items()]}
     if purpose:
         command["purpose"] = purpose
+        if purpose=="managed-work-plan":
+            command["workerPreview"]={"runtime":"node","entry":"app.mjs","args":["/state/score.json","41073"],
+                                      "url":"http://127.0.0.1:41073/"}
     receipt = owner_command(origin, owner, http, command)
     if purpose and receipt.get("purpose") != purpose:
         raise AssertionError("installed owner input lost its explicit managed plan purpose")
