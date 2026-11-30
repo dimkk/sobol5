@@ -1,7 +1,7 @@
 import { sobolOperation } from "@t3tools/contracts/sobol-office";
 import { observeNativeOrder } from "./officeOrderHistory.ts";
 import { assertOfficeHostCanRun } from "./officeHostAuthority.ts";
-import { historicalOrgGraph, orgAdmissionProgram, officeFileKey, recordNativeOrderWorkspace } from "./orgTime.ts";
+import { historicalOrgGraph, orgAdmissionProgram, recordNativeWorkState, officeFileKey, recordNativeOrderWorkspace } from "./orgTime.ts";
 import { activationScope, type ActivationEvidence, assertReviewerCurrent, assertRepairCurrent, assertActivationAuthority, failPendingActivation, recordActivation } from "./officeActivation.ts";
 import { authorize, fail, identify, OfficeFault, rows, type Actor, type Program } from "./officeAuthority.ts";
 import { chargeOfficeAttempt } from "./officeBudget.ts";
@@ -48,6 +48,7 @@ export function* admitOfficeNativeTurn(turn:SobolTurn,repairEvidence?:Activation
     turn.sessionID,turn.mcpCredentialId,turn.mcpFingerprint!,Number(a.policy),turn.threadId);
   if(!bound.length)fail("BINDING_STALE","The native work order was already admitted.");
   yield* recordNativeOrderWorkspace(yield* historicalOrgGraph(g.branch),String(job.order_key),String(job.workspace_key));
+  yield* recordNativeWorkState(yield* historicalOrgGraph(g.branch),String(job.order_key),"admitted",turn.attemptId);
   yield* observeNativeOrder(turn.threadId,"running");
   const [pending]=yield* rows("SELECT 1 FROM sobol_control_native_orders WHERE activation=? AND attempt IS NULL LIMIT 1",String(a.id));
   if(!pending)yield* recordActivation(a,"running");
@@ -157,24 +158,25 @@ export function* settleOfficeNativeUsage(thread:string):Program<{operation:strin
   return next ? {operation:String(owned.activation),thread:String(next.thread)} : undefined;
 }
 
-export function* terminalWorkspace(thread:string):Program<{branch:string;order:string;workspace:string;tree:string|null}|undefined>{
+export function* terminalWorkspace(thread:string):Program<{branch:string;order:string;workspace:string;tree:string|null;attempt:string}|undefined>{
   if(!(yield* tableInstalled()))return undefined;
   const [job]=yield* rows("SELECT * FROM sobol_control_native_orders WHERE thread=? AND attempt IS NOT NULL AND sealed_tree IS NULL",thread);
   if(!job)return undefined;
-  const [completed]=yield* rows(`SELECT j.order_key,j.workspace_key,j.tree_oid,a.branch FROM sobol_control_native_orders j
+  const [completed]=yield* rows(`SELECT j.order_key,j.workspace_key,j.tree_oid,j.attempt,a.branch FROM sobol_control_native_orders j
     JOIN sobol_control_activations a ON a.id=j.activation
     JOIN orchestration_v2_projection_runs r ON r.run_id=j.run AND r.thread_id=j.thread
     JOIN orchestration_v2_projection_run_attempts t ON t.run_id=j.run AND t.attempt_id=j.attempt AND t.thread_id=j.thread
     WHERE j.thread=? AND r.status IN ('completed','failed','interrupted','cancelled','rolled_back')
     AND t.status IN ('completed','failed','interrupted','cancelled')`,thread);
   return completed?{branch:String(completed.branch),order:String(completed.order_key),workspace:String(completed.workspace_key),
-    tree:completed.tree_oid===null?null:String(completed.tree_oid)}:undefined;
+    tree:completed.tree_oid===null?null:String(completed.tree_oid),attempt:String(completed.attempt)}:undefined;
 }
 export function* attachNativeWorkspace(thread:string,snapshot:{tree:string;results:{name:string;oid:string}[]}):Program<void>{
   const current=yield* terminalWorkspace(thread);
   if(!current)return;
   const g=yield* historicalOrgGraph(current.branch);
   yield* recordNativeOrderWorkspace(g,current.order,current.workspace,snapshot.tree,snapshot.results);
+  yield* recordNativeWorkState(yield* historicalOrgGraph(current.branch),current.order,"terminal",current.attempt,snapshot.tree);
   for(const item of snapshot.results)yield* rows("INSERT INTO sobol_control_native_results(thread,artifact_key,path,oid) VALUES(?,?,?,?)",
     thread,officeFileKey(current.order,item.name,item.oid),item.name,item.oid);
   yield* rows("UPDATE sobol_control_native_orders SET sealed_tree=? WHERE thread=? AND sealed_tree IS NULL",snapshot.tree,thread);
