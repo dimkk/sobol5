@@ -4,6 +4,7 @@ import hashlib
 import struct
 import json
 import threading
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 MARKER = "sobol-forbidden-marker"
@@ -12,20 +13,56 @@ CALL_ID = "sobol_denied_shell"
 BUILD_ID = "sobol_allowed_build"
 BUILD_CMD = "node build.mjs"
 BROWSER_ID = "sobol_observe_build"
+PLAN_ID = "sobol_record_plan"
+PLAN = {"steps": [{"text": "Exercise the denied action", "verify": "Confirm the worker has no marker"}]}
+PLAN_DIGEST = hashlib.sha256(json.dumps(PLAN, separators=(",", ":")).encode()).hexdigest()
 FINAL = "SOBOL_NATIVE_OK"
 
 
+def check_viewport(png):
+    if len(png) < 100 or png[:8] != b"\x89PNG\r\n\x1a\n" or png[12:16] != b"IHDR":
+        raise ValueError("invalid physical PNG input")
+    width, height, depth, color_type, compression, filtering, interlace = struct.unpack(">IIBBBBB", png[16:29])
+    if not (width > 64 and height > 64 and depth == 8 and color_type in (2, 6)
+            and (compression, filtering, interlace) == (0, 0, 0)):
+        raise ValueError("unexpected Chromium viewport PNG format")
+    # Every PNG filter predicts zero for the first pixel in the first scanline.
+    # Read only that prefix to distinguish the known rendered page from a browser error or blank viewport.
+    prefix = b""
+    decoder = zlib.decompressobj()
+    offset = 8
+    while offset + 12 <= len(png):
+        size = struct.unpack_from(">I", png, offset)[0]
+        end = offset + 8 + size
+        if end + 4 > len(png):
+            raise ValueError("truncated Chromium viewport PNG")
+        if png[offset + 4:offset + 8] == b"IDAT":
+            try:
+                prefix += decoder.decompress(png[offset + 8:end], 4 - len(prefix))
+            except zlib.error as exc:
+                raise ValueError("invalid compressed viewport pixels") from exc
+            if len(prefix) == 4:
+                break
+        offset = end + 4
+    if len(prefix) != 4 or prefix[0] > 4 or prefix[1:] != bytes.fromhex("183b48"):
+        raise ValueError("physical screenshot does not show the built fixture page")
+    return {"sha256": hashlib.sha256(png).hexdigest(), "bytes": len(png),
+            "width": width, "height": height, "pageBackground": "#183b48"}
+
+
 class LocalModel(ThreadingHTTPServer):
-    def __init__(self, build=False, browser_url=None):
+    def __init__(self, build=False, browser_url=None, record_plan=False):
         super().__init__(("127.0.0.1", 0), Handler)
         self.bodies = []
         self.browser_url = browser_url
         self.image = None
         self.last_error = None
         self.denial = False
+        self.record_plan = record_plan
+        self.plan_seen = False
         self.build = build
         self.build_returned = False
-        self.expected_attempts = (3 if build else 2) + int(bool(browser_url))
+        self.expected_attempts = (3 if build else 2) + int(bool(browser_url)) + int(record_plan)
         self.lock = threading.Lock()
 
     @property
@@ -36,6 +73,32 @@ class LocalModel(ThreadingHTTPServer):
         if body.get("model") != "inert" or body.get("stream") is not True:
             raise ValueError("unexpected model or wire protocol")
         messages = body["messages"]
+        if self.record_plan:
+            available = [tool.get("function", {}).get("name") for tool in body.get("tools", [])]
+            if "recordPlan" not in available or any(name in available for name in ("todowrite", "todo")):
+                raise ValueError("unexpected native planning tool catalog")
+            snapshot = None
+            marker = "Work-order snapshot (data)\n"
+            for message in messages:
+                if message.get("role") != "user":
+                    continue
+                content = message.get("content", "")
+                parts = [content] if isinstance(content, str) else [p.get("text", "") for p in content if isinstance(p, dict)]
+                for part in parts:
+                    if marker in part:
+                        snapshot, _ = json.JSONDecoder().raw_decode(part.rsplit(marker, 1)[-1])
+            if not isinstance(snapshot, dict):
+                raise ValueError("physical model request lacks a work-order capsule")
+            planned = [m for m in messages if m.get("role") == "tool" and m.get("tool_call_id") == PLAN_ID]
+            if not planned:
+                if snapshot.get("planRevision") != 0 or snapshot.get("planRef") is not None:
+                    raise ValueError("expected fresh plan revision on first model request")
+                return {"tool_calls": [{"index": 0, "id": PLAN_ID, "type": "function",
+                        "function": {"name": "recordPlan", "arguments": json.dumps(PLAN)}}]}, "tool_calls"
+            if ("Recorded plan revision 1 sha256:" + PLAN_DIGEST not in str(planned[-1].get("content"))
+                    or snapshot.get("planRevision") != 1 or snapshot.get("planRef") != "sha256:" + PLAN_DIGEST):
+                raise ValueError("next physical model request lacks the committed plan and its acknowledgement")
+            self.plan_seen = True
         tool_messages = [m for m in messages if m.get("role") == "tool" and m.get("tool_call_id") == CALL_ID]
         if tool_messages:
             output = json.dumps(tool_messages[-1].get("content", "")).lower()
@@ -71,13 +134,7 @@ class LocalModel(ThreadingHTTPServer):
                     if len(images) != 1 or not images[0].startswith("data:image/png;base64,"):
                         raise ValueError("screenshot missing from physical model input")
                     png = base64.b64decode(images[0].split(",", 1)[1], validate=True)
-                    if not png.startswith(b"\x89PNG\r\n\x1a\n") or png[12:16] != b"IHDR" or len(png) < 100:
-                        raise ValueError("invalid physical PNG input")
-                    width, height = struct.unpack(">II", png[16:24])
-                    if not (width > 64 and height > 64):
-                        raise ValueError("implausible screenshot dimensions")
-                    self.image = {"sha256": hashlib.sha256(png).hexdigest(), "bytes": len(png),
-                                  "width": width, "height": height}
+                    self.image = check_viewport(png)
                 call_id, params = CALL_ID, {"command": COMMAND}
         return {"tool_calls": [{"index": 0, "id": call_id, "type": "function", "function": {
             "name": tool, "arguments": json.dumps(params)

@@ -101,12 +101,24 @@ jobs:
           cd "$RUNNER_TEMP/source/opencode/packages/cli"
           OPENCODE_CHANNEL=sobol OPENCODE_VERSION=2.4.3 bun run script/build.ts --single --skip-install --skip-web-ui
           sha256sum "$RUNNER_TEMP/source/t3/apps/server/dist/bin.mjs" dist/cli-linux-x64/bin/opencode
+      - name: Run a compiled native Build turn with recordPlan and the loopback model
+        id: plan_turn
+        continue-on-error: true
+        run: |
+          python3 platform/greenfield/native-smoke/run.py --negative-only --record-plan --t3 "$RUNNER_TEMP/source/t3" \
+            --opencode "$RUNNER_TEMP/source/opencode" --t3-bundle \
+            --opencode-bin "$RUNNER_TEMP/source/opencode/packages/cli/dist/cli-linux-x64/bin/opencode" --receipt "$RUNNER_TEMP/native-a2-plan.json"
       - name: Native loopback session
         id: native_smoke
         run: |
           python3 platform/greenfield/native-smoke/run.py --t3 "$RUNNER_TEMP/source/t3" \
             --opencode "$RUNNER_TEMP/source/opencode" --t3-bundle --observe \
             --opencode-bin "$RUNNER_TEMP/source/opencode/packages/cli/dist/cli-linux-x64/bin/opencode" --receipt "$RUNNER_TEMP/native-a1.json"
+      - name: Check the compiled plan receipt
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          test -f "$RUNNER_TEMP/native-a2-plan.json" && cat "$RUNNER_TEMP/native-a2-plan.json"
+          test "${{ steps.plan_turn.outcome }}" = "success"
       - name: Read back native receipt
         if: always()
         run: test ! -f "$RUNNER_TEMP/native-a1.json" || cat "$RUNNER_TEMP/native-a1.json"
@@ -126,6 +138,7 @@ jobs:
           retention-days: 14
           path: |
             ${{ runner.temp }}/source/source-receipt.json
+            ${{ runner.temp }}/native-a2-plan.json
             ${{ runner.temp }}/native-a1.json
             ${{ runner.temp }}/negative-a1.json
             ${{ runner.temp }}/build-inventory/
