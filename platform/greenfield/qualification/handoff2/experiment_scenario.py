@@ -283,11 +283,16 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
         perms=sorted({by_op[k]["neededPermission"] for k in ("events.read","branch.fork","operation.get","budget.allocate","compare","organization.get","resources.get")})
         actor.grant(study,perms)
         query=lambda region,at=None,arguments=None:{"scope":region,"readPoint":at or {"mode":"live"},"args":arguments or {}}
-        event_cut=actor.call("events.read",query(study,point))
-        if event_cut["readPoint"]["commitSeq"]!=point["commitSeq"]:
+        event_query=query(study,point)
+        event_cut=actor.call("events.read",event_query)
+        events=event_cut["data"]
+        if (event_cut["readPoint"]["branchId"]!=point["branchId"] or event_cut["readPoint"]["commitSeq"]!=point["commitSeq"] or
+                events["headCommitSeq"]!=point["commitSeq"] or events["deliveredThroughCommitSeq"]>point["commitSeq"] or
+                any(e["branchId"]!=point["branchId"] or e["commitSeq"]>point["commitSeq"] for e in events["events"])):
             raise AssertionError("advisor historical read escaped the fixed research cut")
         args.verified.append({"phase":"advisor-reads-fixed-research-events","scenarioId":"E2E-02","stepId":"S06",
                               "surface":"mcp_native","coverage":"operation_and_assertions","readPoint":event_cut["readPoint"],
+                              "issuedNativeActor":"native:"+actor.binding["threadId"],"request":event_query,"result":event_cut,
                               "observation":actor.calls[-1]})
         intent=envelope(study,{"checkpointRef":ref,"name":"experiment/model-b","initialState":"paused","continuation":"portable"})
         source_before=members(study)
@@ -303,13 +308,17 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
         if known!=recovered or recovered["status"]!="succeeded":
             raise AssertionError("the advisor could not recover the same committed branch receipt")
         child=recovered["resultRef"]["scope"]
-        branches=read("branches.list",study)["data"]["items"]
-        if (sum(b["name"]=="experiment/model-b" for b in branches)!=1 or
+        # A subtree reader only sees its current branch. The independent installation
+        # owner lists children of the donor and binds the one result to the fork receipt.
+        branches=read("branches.list",scope,arguments={"parentBranchId":study["branchId"]})["data"]["items"]
+        named=[b for b in branches if b["name"]=="experiment/model-b"]
+        if (len(named)!=1 or named[0]["id"]!=child["branchId"] or
+                named[0]["parentBranchId"]!=study["branchId"] or named[0]["sourceCheckpoint"]["digest"]!=ref["digest"] or
                 members(study)!=source_before):
             raise AssertionError("retry created another branch or mutated the source")
         args.verified.append({"phase":"advisor-recovers-committed-fork","scenarioId":"E2E-02","stepId":"S09",
                               "surface":"mcp_native","coverage":"partial","request":actual_fork,"queried":known,"retried":recovered,
-                              "recoveredBranches":1,"nativeCalls":actor.calls[-2:]})
+                              "recoveredBranches":len(named),"branchObservation":named[0],"nativeCalls":actor.calls[-2:]})
         if read("resources.get",child)["data"]["groups"]:
             raise AssertionError("the newly forked research scope inherited active funds")
         child_authority=verify_inactive_branch(database,child)

@@ -29,10 +29,15 @@ export async function captureHistoricalReplay({browser,context,origin,scope,stud
       return outcome;
     };
   });
-  const page=await independent.newPage(),report={schema:"sobol.office-historical-replay.v1",scope,studyMember,at,levels:[],spatial:[],speeds:[],repetitions:[],shots:[]};
+  const report={schema:"sobol.office-historical-replay.v1",scope,studyMember,at,levels:[],spatial:[],speeds:[],repetitions:[],shots:[]};
+  let page,graph,table,space;
   const button=name=>page.getByRole("button",{name,exact:true});
-  const graph=page.getByRole("list",{name:"Организационные связи"});
-  const table=page.getByRole("table").first(),space=page.getByRole("region",{name:"Пространство Claw3D"});
+  async function freshPage(){
+    if(page)await page.close();
+    page=await independent.newPage();
+    graph=page.getByRole("list",{name:"Организационные связи"});
+    table=page.getByRole("table").first();space=page.getByRole("region",{name:"Пространство Claw3D"});
+  }
   const cut={mode:"at",branchId:scope.branchId,commitSeq:at};
   async function query(root,seq){
     let cursor=null,advisor,all=[];
@@ -44,9 +49,9 @@ export async function captureHistoricalReplay({browser,context,origin,scope,stud
     }while(cursor);
     assert.equal(new Set(all.map(e=>e.id)).size,all.length);return {all:sort(all),advisor};
   }
-  function coordinate(root,seq){
+  function coordinate(root,seq,view="space"){
     const u=new URL("/office/"+encodeURIComponent(scope.organizationId),origin);u.searchParams.set("branch",scope.branchId);
-    u.searchParams.set("cut",String(seq));u.searchParams.set("view","space");u.searchParams.set("selected",studyMember);
+    u.searchParams.set("cut",String(seq));u.searchParams.set("view",view);u.searchParams.set("selected",studyMember);
     if(root)u.searchParams.set("root",root);return u.href;
   }
   async function stationary(root,seq){
@@ -97,6 +102,7 @@ export async function captureHistoricalReplay({browser,context,origin,scope,stud
   async function verifyLevel(root,label,repetition){
     const prefix=repetition===1?"":"r2-";
     const full=await query(root,at),members=visible(full.all,root,full.advisor);
+    report.activeCheck=label+".open";
     await page.goto(coordinate(root,at));await page.getByRole("heading",{name:new RegExp("^"+label+" ·")}).waitFor();
     await stationary(root,at);await space.locator("canvas").waitFor();
     report.activeCheck=label+".spatial";
@@ -136,6 +142,7 @@ export async function captureHistoricalReplay({browser,context,origin,scope,stud
     }
     assert(parent?.parentId,"no selected L2 module");
     for(const repetition of [1,2]){
+      await freshPage();
       const pass={repetition,at,studyMember,levels:[]};report.repetitions.push(pass);
       for(const [root,label] of [[null,"L1"],[parent.id,"L2"],[studyMember,"L3"]]){
         const level=await verifyLevel(root,label,repetition);pass.levels.push(level);
@@ -146,8 +153,9 @@ export async function captureHistoricalReplay({browser,context,origin,scope,stud
     assert.deepEqual(projection(report.repetitions[0]),projection(report.repetitions[1]),"repeated historical replay changed its visible projection");
     const root=scope.rootId;
     for(const speed of [1,4,10]){
+      await freshPage();
       report.activeCheck="playback."+speed;
-      await page.goto(coordinate(root,at));await stationary(root,at);
+      await page.goto(coordinate(root,at,"table"));await stationary(root,at);
       await button("История").click();await page.getByLabel("Скорость").selectOption(String(speed));
       await page.waitForFunction(()=>[...document.querySelectorAll("button")].some(b=>b.textContent==="Воспроизвести выборку"&&!b.disabled));
       const clock=await page.evaluate(()=>{
