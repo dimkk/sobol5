@@ -267,7 +267,9 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
     args.verified.append({"phase":"immutable-native-work-input","tree":staged["tree"],
                           "blobDigests":{x["path"]:x["digest"] for x in staged["inputs"]}})
     handler, script = producer_script(plan)
-    witness.routes[order] = handler
+    from physical_request_witness import PhysicalRequestWitness
+    wire = PhysicalRequestWitness(database, order, witness, args.verified)
+    witness.routes[order] = wire.receive(handler)
     opening = owner_command(origin, owner, http, {"op": "control.fund", "requestId": request_id(), "scope": scope,
              "expected": branch_expected(read, scope), "authorizationRef": {"id": "deterministic-4387", "digest": definition["digest"]},
              "amount": {"money": {"currency": "XTS", "minorUnits": 100000}, "tokens": 100000, "wallTimeMs": None},
@@ -297,6 +299,7 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
         if script and not approved:
             approve_bounded_command(args,origin,bootstrap,row,"mkdir -p results && cp app.mjs results/app.mjs",approved)
     settled = observe_settlement(database, order, ack["operationId"], stop, approval)
+    wire.verify(fixture)
     if len(script) != 2 or "outcomeSha256" not in script[1]:
         raise AssertionError("physical deterministic build did not observe one tool and its result: " + str(script)[:160])
     if (len(witness.request_digests) != before + 2 or json.loads(settled["settlement"]) != [34, 10]
