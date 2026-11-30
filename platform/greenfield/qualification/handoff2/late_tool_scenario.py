@@ -1,7 +1,6 @@
 """Submit the delayed real business receipt against its original native tool request."""
 import contextlib
 import hashlib
-import json
 import sqlite3
 import time
 
@@ -76,44 +75,87 @@ def await_stopped(database, order, activation):
     raise TimeoutError("paused work order retained unsettled liability or an unsealed original session")
 
 
+def verify_native_refusal(response, command, status):
+    cause = response.get("cause")
+    if response.get("_tag")!="Failure" or not isinstance(cause,list) or len(cause)!=1 or cause[0].get("_tag")!="Fail":
+        raise AssertionError("old native tool response lacks its terminal-request error")
+    error = cause[0].get("error",{})
+    reason = "Runtime request "+command["requestId"]+" is "+status+"."
+    if (error.get("_tag")!="OrchestrationV2DispatchCommandError" or error.get("commandId")!=command["commandId"]
+            or error.get("commandType")!="runtime-request.respond" or error.get("detail")!=reason):
+        raise AssertionError("a different native failure cannot attest to the retired tool request")
+
+
+def verify_retired_result(proof, signed_effect):
+    """Regrade the donor's independent observations against the signed source manifest."""
+    pending = signed_effect["lateTool"]
+    if proof["pendingBeforePause"]!=pending or pending["nativeSessionSha256"]!=signed_effect["sessionFingerprints"]["nativeWorker"]:
+        raise AssertionError("the late response refers to a different issued worker")
+    old = proof["terminalResult"]
+    request, item = old["request"], old["turnItem"]
+    native_ref = pending["nativeRequestRef"]
+    if (request["id"]!=pending["requestId"] or request["status"]!="cancelled" or request["kind"]!="user_input"
+            or native_ref.get("strength")!="strong" or native_ref.get("driver")!="opencode" or not native_ref.get("nativeId")
+            or request["nativeRequestRef"]!=native_ref or item["nativeItemRef"]!=native_ref
+            or request["providerTurnId"]!=pending["providerTurnId"] or item["providerTurnId"]!=request["providerTurnId"]
+            or item["threadId"]!=pending["thread"] or item["runId"]!=pending["run"] or item["id"]!=pending["turnItemId"]
+            or item["requestId"]!=request["id"] or proof["terminalResultAfter"]!=old):
+        raise AssertionError("the late answer did not retain the original cancelled stock question")
+    physical = signed_effect["physical"]
+    receipt = proof["lateTransport"]
+    answer = canonical(physical["businessReceipts"][0])
+    digest = hashlib.sha256(answer).hexdigest()
+    command = proof["submitted"]
+    if (physical["uniqueEffects"]!=1 or physical["deliveries"]!=1 or proof["externalAfter"]!=physical
+            or receipt["response"]!=physical["businessReceipts"][0] or receipt["businessId"]!=physical["operationId"]
+            or receipt["releasedNs"]<=receipt["originalPeerClosedNs"] or receipt["responseSha256"]!=digest
+            or command["type"]!="runtime-request.respond" or command["threadId"]!=pending["thread"]
+            or command["requestId"]!=request["id"] or command["answers"]!={pending["questionId"]:answer.decode()}
+            or proof["answerSha256"]!=digest):
+        raise AssertionError("the retired response does not carry the sole original business receipt")
+    calls = proof["modelRequestDigestsBefore"]
+    if (not calls or calls!=proof["modelRequestDigestsAfter"] or proof["sourceAdmissionsAfter"]!=proof["sourceAdmissions"]
+            or hashlib.sha256(canonical(calls)).hexdigest()!=proof["physicalModelRequestHistorySha256"]):
+        raise AssertionError("retired response changed the original admissions, wallet or model dispatches")
+    verify_native_refusal(proof["nativeRefusal"],command,request["status"])
+
+
 def submit_to_closed_request(args,origin,bootstrap,state,scope,effect):
     from transfer_surface import admission_snapshot
     pending = effect["lateTool"]
     initial = admission_snapshot(state,scope["branchId"])
-    provider_before = args.source_provider_digests()
+    provider_before = list(args.source_provider_digests())
     receipt = args.late_tool_response()
-    if receipt["response"] != effect["physical"]["businessReceipts"][0] or receipt["releasedNs"]<=receipt["originalPeerClosedNs"]:
-        raise AssertionError("late payload is not the original independent application receipt")
-    def projection():
-        result = rendezvous.public_rpc(args,origin,bootstrap,"orchestration.getThreadProjection",{"threadId":pending["thread"]})
+    worker = native_order(state/"t3/userdata/statev2.sqlite",pending["workOrder"],pending["activation"])
+    if (not worker.get("native_session") or worker["thread"]!=pending["thread"] or worker["attempt"]!=pending["attempt"]
+            or hashlib.sha256(worker["native_session"].encode()).hexdigest()!=pending["nativeSessionSha256"]):
+        raise AssertionError("the delayed response is not bound to the original worker's native session")
+
+    def projection(exchange):
+        reply = exchange("orchestration.getThreadProjection",{"threadId":pending["thread"]})
+        if reply.get("_tag")!="Success":
+            raise AssertionError("original native T3 tool projection could not be read")
+        result = reply["value"]
         requests = [r for r in result["runtimeRequests"] if r["id"]==pending["requestId"]]
         items = [e for e in result["turnItems"] if e["id"]==pending["turnItemId"] and e["runId"]==pending["run"]]
         if len(requests)!=1 or len(items)!=1 or items[0]["requestId"]!=pending["requestId"]:
             raise AssertionError("old native session no longer resolves its exact original question")
         return {"request":requests[0],"turnItem":items[0]}
-    worker = native_order(state/"t3/userdata/statev2.sqlite",pending["workOrder"],pending["activation"])
-    if (not worker.get("native_session") or worker["thread"]!=pending["thread"] or worker["attempt"]!=pending["attempt"]
-            or hashlib.sha256(worker["native_session"].encode()).hexdigest()!=pending["nativeSessionSha256"]):
-        raise AssertionError("the delayed response is not bound to the original worker's native session")
-    old = projection()
-    if (old["request"].get("nativeRequestRef")!=pending["nativeRequestRef"]
-            or old["turnItem"].get("providerTurnId")!=pending["providerTurnId"]):
-        raise AssertionError("old native provider turn or original tool request was replaced")
-    status = old["request"]["status"]
-    if status=="pending":
-        raise AssertionError("old interactive tool retained pending authority on the retired producer")
-    value = canonical(receipt["response"]).decode()
-    command = {"type":"runtime-request.respond","commandId":request_id(),"threadId":pending["thread"],
-               "requestId":pending["requestId"],"answers":{pending["questionId"]:value}}
+
     with rendezvous.owner_rpc_channel(args,origin,bootstrap) as exchange:
+        old = projection(exchange)
+        if old["request"]["status"]!="cancelled":
+            raise AssertionError("old native question was not cancelled by the source pause")
+        value = canonical(receipt["response"]).decode()
+        command = {"type":"runtime-request.respond","commandId":request_id(),"threadId":pending["thread"],
+                   "requestId":pending["requestId"],"answers":{pending["questionId"]:value}}
         response = exchange("orchestration.dispatchCommand",command)
-    reason = "Runtime request "+pending["requestId"]+" is "+status+"."
-    if response.get("_tag")!="Failure" or reason not in json.dumps(response.get("cause",{})):
-        raise AssertionError("old native tool response did not receive its explicit terminal-request refusal")
-    if (projection()!=old or admission_snapshot(state,scope["branchId"])!=initial or args.external_effect_witness()!=effect["physical"]
-            or args.source_provider_digests()!=provider_before):
-        raise AssertionError("old native answer changed the original request, admissions, wallet or external application")
-    return {"pendingBeforePause":pending,"terminalResult":old,"lateTransport":receipt,"submitted":command,
-            "nativeRefusal":response,"sourceAdmissions":initial,"uniqueEffects":1,"physicalEffectCalls":1,"newPhysicalModelCalls":0,
+        after = projection(exchange)
+    observation = {"pendingBeforePause":pending,"terminalResult":old,"terminalResultAfter":after,"lateTransport":receipt,
+            "submitted":command,"nativeRefusal":response,"sourceAdmissions":initial,"sourceAdmissionsAfter":admission_snapshot(state,scope["branchId"]),
+            "modelRequestDigestsBefore":provider_before,"modelRequestDigestsAfter":list(args.source_provider_digests()),
+            "externalAfter":args.external_effect_witness(),"uniqueEffects":1,"physicalEffectCalls":1,"newPhysicalModelCalls":0,
             "physicalModelRequestHistorySha256":hashlib.sha256(canonical(provider_before)).hexdigest(),
             "answerSha256":hashlib.sha256(value.encode()).hexdigest()}
+    verify_retired_result(observation,effect)
+    return observation

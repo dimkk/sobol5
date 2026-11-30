@@ -268,7 +268,7 @@ def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart
             rendezvous.signal(args.rendezvous,"late-checked.json",{"schema":"sobol.h2.retired-tool-refusal.v1",
                     "generation":args.generation,"runtimeSha256":args.runtime_sha256,"variant":surface.variant,
                     "sealDigest":native["sealDigest"],"businessId":effect["physical"]["operationId"],
-                    "originalRequest":delayed["pendingBeforePause"]["requestId"],"nativeRefusal":delayed["nativeRefusal"],
+                    "observation":delayed,
                     "observationSha256":hashlib.sha256(canonical(delayed)).hexdigest()})
         pins.update({"retiredAfterSecondRestart": True, "resumeRefused": True, "secondTargetRefused": True,
                      "witnessAfterReceiverResume":after})
@@ -404,8 +404,10 @@ def accept_export(args, origin, secret, session_id, mcp, state, specs):
             if (peer.get("schema")!="sobol.h2.retired-tool-refusal.v1" or peer.get("generation")!=args.generation
                     or peer.get("runtimeSha256")!=args.runtime_sha256 or peer.get("variant")!=surface.variant
                     or peer.get("sealDigest")!=activated["sealDigest"] or peer.get("businessId")!=record["externalEffect"]["physical"]["operationId"]
-                    or peer.get("nativeRefusal",{}).get("_tag")!="Failure" or not re.fullmatch(r"[a-f0-9]{64}",peer.get("observationSha256",""))):
+                    or peer.get("observationSha256")!=hashlib.sha256(canonical(peer["observation"])).hexdigest()):
                 raise AssertionError("S22 lacks the retired donor's observed earlier S21 tool response refusal")
+            from late_tool_scenario import verify_retired_result
+            verify_retired_result(peer["observation"],record["externalEffect"])
             args.verified.append({"phase":"peer-retired-response-refusal",**peer})
             surface.prepare("S22","operation.get",bootstrap_scope)
             point = read("organization.get",bootstrap_scope)["readPoint"]
