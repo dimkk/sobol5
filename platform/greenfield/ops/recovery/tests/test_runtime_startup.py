@@ -11,6 +11,18 @@ import runtime_health as h
 
 
 class Startup(unittest.TestCase):
+    def test_startup_exit_reports_only_the_process_result_and_recognized_codes(self):
+        request = urllib.request.Request("http://127.0.0.1/")
+        for status, outcome in ((-9, "signal 9"), (1, "exit 1")):
+            with self.subTest(status=status):
+                proc = mock.Mock(args=["/private/generation/bin/node", "--private-argument"])
+                proc.poll.return_value = status
+                log = io.BytesIO(b"x" * 70000 + b" Token secret-value EPERM Cannot find package '@test/module'")
+                with self.assertRaises(RuntimeError) as raised:
+                    h.read_when_ready(proc, request, log)
+                self.assertEqual(str(raised.exception),
+                                 f"node exited during health probe ({outcome}, EPERM, missing @test/module)")
+
     def test_read_retry_but_ambiguous_mutation_is_not_replayed(self):
         process=mock.Mock();process.poll.return_value=None
         api=mock.Mock()
