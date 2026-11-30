@@ -1,0 +1,14 @@
+{
+  "cases": {
+    "cold-replay": {
+      "captures": 4,
+      "evidence": "cold-replay.json.gz",
+      "sha256": "cf18899bcaa1ecff09d667df493a514b69bb0a3b290738a21cab2de941869a20",
+      "uniqueImages": 2
+    }
+  },
+  "generation": "9eb3ce1cdbed4725cbde268484427e62b0e320f823360169cb0d08aa4eda95b5",
+  "runtimeSha256": "59f7729ca8b8d253837a217fcc601dbba001f1181939d9d6ee886310740c8015",
+  "scope": "Independent historical native browser, two real restored Claw3D and 2D renders with observed fixed-cut rows; same host diagnostic only. PNG names map to complete SHA-addressed bytes.",
+  "sourceSha": "10a3b9b3f0e401ea8000680b245389da206618ef"
+}
