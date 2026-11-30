@@ -1,0 +1,35 @@
+{
+  "scope": "T3 A1 admission module only",
+  "t3SourceCommit": "c16ad0ce179d46c0ae335e6547e81d1cc3522fda",
+  "patchSha256": "e15ab1c3ce9d986984a9a1c2d08c19ae3df39b4f5a1cc1ace0e723ce75e18ee1",
+  "executor": {
+    "node": "24.22.3",
+    "effect": "4.1.6",
+    "effectPatchSha256": "c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1",
+    "sqlite": "T3 nodeSqliteClient and Node built-in node:sqlite"
+  },
+  "checks": [
+    {
+      "command": "node --test apps/server/src/sobol/admission.test.ts",
+      "result": "PASS",
+      "tests": 3,
+      "coverage": [
+        "stored command replay and changed binding conflict",
+        "wrong bearer, stale run, stale generation, alias and changed final inputs",
+        "no reservation on denial; lost ACK and new ID cannot repeat the same action",
+        "owner-only regular intent file; reject shared permission bits and symlink",
+        "reopen file database and reconcile spent reservation"
+      ]
+    },
+    {
+      "command": "tsc --noEmit --strict --module nodenext --target esnext --allowImportingTsExtensions --skipLibCheck apps/server/src/sobol/http.ts apps/server/src/sobol/intent.ts apps/server/src/sobol/admission.ts",
+      "result": "PASS",
+      "typescript": "5.9.3",
+      "typesNode": "24.12.4"
+    }
+  ],
+  "limitations": [
+    "This test supplies fixture native projections and an inert model configuration.",
+    "A T3 server build, actual OpenCode turn, physical model request and rootless worker belong to separate runtime checks."
+  ]
+}

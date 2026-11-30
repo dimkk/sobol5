@@ -14,7 +14,16 @@
         "path": "pnpm-lock.yaml",
         "sha256": "4fba318d44b84cc6af5c6e70b65560ac0d72486fe033fe2efc835566d641a876"
       },
-      "patches": []
+      "patches": [
+        {
+          "path": "patches/t3/0001-sobol-binding.patch",
+          "sha256": "e15ab1c3ce9d986984a9a1c2d08c19ae3df39b4f5a1cc1ace0e723ce75e18ee1"
+        },
+        {
+          "path": "patches/t3/0002-sobol-model-admission.patch",
+          "sha256": "aa19409b01f925179788941de2fd7d982c0420a16796dca8f3c8e27a3dc2bda3"
+        }
+      ]
     },
     "opencode": {
       "url": "https://github.com/anomalyco/opencode.git",
@@ -26,7 +35,11 @@
       "patches": [
         {
           "path": "patches/opencode-required-guard.patch",
-          "sha256": "ef4c9056f5982a5fafd8de09b98b2ced53d89071d3ce7f25e4354979f395bc08"
+          "sha256": "8705f2c02b0ad683fa02ee622a8b80dbab7e46bc5bc18a491ce638e15895023b"
+        },
+        {
+          "path": "patches/opencode/0002-model-attempt.patch",
+          "sha256": "36e8d6eb130fa0d1bccff2d73b96ce3ea2f34af72caeee0c7aaea3e5e226a8c0"
         }
       ]
     }

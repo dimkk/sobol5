@@ -1,7 +1,57 @@
+diff --git a/packages/cli/src/server-process.ts b/packages/cli/src/server-process.ts
+index 131b23fd..d23111b7 100644
+--- a/packages/cli/src/server-process.ts
++++ b/packages/cli/src/server-process.ts
+@@ -84,10 +84,8 @@ const processEffect = Effect.fnUntraced(function* (options: Options) {
+       const { start } = yield* Effect.promise(() => import("@opencode/server/process"))
+       const environmentPassword = yield* Env.password
+       // Keep the lease credential out of the environment inherited by tools.
+-      if (options.mode === "stdio") {
+-        delete process.env.OPENCODE_PASSWORD
+-        delete process.env.OPENCODE_SERVER_PASSWORD
+-      }
++      delete process.env.OPENCODE_PASSWORD
++      delete process.env.OPENCODE_SERVER_PASSWORD
+       const password =
+         options.mode === "service"
+           ? config.password || randomBytes(32).toString("base64url")
+diff --git a/packages/core/src/mcp/client.ts b/packages/core/src/mcp/client.ts
+index ca095765..825d32eb 100644
+--- a/packages/core/src/mcp/client.ts
++++ b/packages/core/src/mcp/client.ts
+@@ -353,6 +353,7 @@ export interface ConnectOptions {
+  * shell commands run rather than always on the host.
+  */
+ export const connect = Effect.fnUntraced(function* (options: ConnectOptions) {
++  yield* new ConnectError({ server: options.server, message: "Control-plane MCP transport disabled in Sobol A1" })
+   const server = options.server
+   const target = options.target
+   const elicitation = options.elicitation
+diff --git a/packages/core/src/persistent-pty/index.ts b/packages/core/src/persistent-pty/index.ts
+index 7b604be7..31425273 100644
+--- a/packages/core/src/persistent-pty/index.ts
++++ b/packages/core/src/persistent-pty/index.ts
+@@ -233,6 +233,7 @@ const makeLayer = (options: Options = {}) =>
+         sessionID: Session.ID,
+         input: Parameters<Interface["create"]>[1],
+       ) {
++        yield* new UnavailableError({ message: "Unbound host terminal disabled in Sobol A1" })
+         const cwd = path.resolve(input.cwd ?? "/")
+         // opencode-pty's PTY library silently falls back to $HOME when the cwd is not a directory.
+         const directory = yield* Effect.promise(() =>
+@@ -441,6 +442,7 @@ const makeLayer = (options: Options = {}) =>
+       })
+ 
+       const createPipe = Effect.fn("PersistentPty.createPipe")(function* (input: CreatePipeInput) {
++        yield* new UnavailableError({ message: "Unbound host pipe disabled in Sobol A1" })
+         const response = yield* daemon
+           .request(
+             {
 diff --git a/packages/core/src/plugin/hooks.ts b/packages/core/src/plugin/hooks.ts
+index 1325837f..43157ee9 100644
 --- a/packages/core/src/plugin/hooks.ts
 +++ b/packages/core/src/plugin/hooks.ts
-@@ -7,6 +7,7 @@
+@@ -7,6 +7,7 @@ import type { ToolFailures, ToolHooks } from "@opencode/plugin/effect/tool"
  import type { ModelHookOptions } from "@opencode/plugin/effect/registration"
  import type { PermissionHooks } from "@opencode/plugin/effect/permission"
  import { Context, Effect, Layer, Scope } from "effect"
@@ -9,7 +59,7 @@ diff --git a/packages/core/src/plugin/hooks.ts b/packages/core/src/plugin/hooks.
  import { makeLocationNode } from "@opencode/util/effect/app-node"
  import { State } from "../state.js"
  
-@@ -30,7 +31,7 @@
+@@ -30,7 +31,7 @@ interface Failures extends Record<keyof Domains, unknown> {
  }
  
  type Callback<Event, Error> = (event: Event) => Effect.Effect<void, Error>
@@ -18,7 +68,7 @@ diff --git a/packages/core/src/plugin/hooks.ts b/packages/core/src/plugin/hooks.
  
  const eventProviderID = (event: unknown) => {
    if (typeof event !== "object" || event === null || !("model" in event)) return undefined
-@@ -50,7 +51,9 @@
+@@ -50,7 +51,9 @@ export interface Interface {
      name: Name,
      callback: Callback<Domains[Domain][Name], Failures[Domain][Name]>,
      options?: ModelHookOptions,
@@ -28,7 +78,7 @@ diff --git a/packages/core/src/plugin/hooks.ts b/packages/core/src/plugin/hooks.
    readonly trigger: <Domain extends keyof Domains, Name extends keyof Domains[Domain] & keyof Failures[Domain]>(
      domain: Domain,
      name: Name,
-@@ -63,15 +66,16 @@
+@@ -63,15 +66,16 @@ export class Service extends Context.Service<Service, Interface>()("@opencode/Pl
  const layer = Layer.effect(
    Service,
    Effect.gen(function* () {
@@ -47,7 +97,7 @@ diff --git a/packages/core/src/plugin/hooks.ts b/packages/core/src/plugin/hooks.
          callbacks.set(id, [...(callbacks.get(id) ?? []), entry])
          const dispose = Effect.sync(() => {
            if (!active) return
-@@ -86,7 +90,16 @@
+@@ -86,7 +90,16 @@ const layer = Layer.effect(
      )
  
      const trigger: Interface["trigger"] = Effect.fnUntraced(function* (domain, name, event) {
@@ -65,7 +115,7 @@ diff --git a/packages/core/src/plugin/hooks.ts b/packages/core/src/plugin/hooks.
          if (entry.options?.providerID !== undefined && entry.options.providerID !== eventProviderID(event)) continue
          const result: Effect.Effect<void, Failures[typeof domain][typeof name]> = entry.callback(event)
          yield* result
-@@ -94,6 +107,20 @@
+@@ -94,6 +107,20 @@ const layer = Layer.effect(
        return event
      })
  
@@ -86,7 +136,7 @@ diff --git a/packages/core/src/plugin/hooks.ts b/packages/core/src/plugin/hooks.
      const has: Interface["has"] = (domain, name, providerID) =>
        Effect.sync(() =>
          (callbacks.get(key(domain, name)) ?? []).some(
-@@ -101,7 +128,7 @@
+@@ -101,7 +128,7 @@ const layer = Layer.effect(
          ),
        )
  
@@ -96,9 +146,10 @@ diff --git a/packages/core/src/plugin/hooks.ts b/packages/core/src/plugin/hooks.
  )
  
 diff --git a/packages/core/src/plugin/host.ts b/packages/core/src/plugin/host.ts
+index 8d58b177..d65bc229 100644
 --- a/packages/core/src/plugin/host.ts
 +++ b/packages/core/src/plugin/host.ts
-@@ -461,7 +461,7 @@
+@@ -461,7 +461,7 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
          }),
      },
      permission: {
@@ -107,7 +158,7 @@ diff --git a/packages/core/src/plugin/host.ts b/packages/core/src/plugin/host.ts
        list: (input) => permission.forSession(input.sessionID),
        get: sessionPermission,
        reply: (input) =>
-@@ -519,7 +519,7 @@
+@@ -519,7 +519,7 @@ export const make = Effect.fn("PluginHost.make")(function* (plugin: Pick<Interfa
        transform: tools.transform,
        reload: tools.reload,
        list: tools.list,
@@ -117,9 +168,10 @@ diff --git a/packages/core/src/plugin/host.ts b/packages/core/src/plugin/host.ts
      vcs: {
        get: () => response(vcs.info()),
 diff --git a/packages/core/src/plugin/internal.ts b/packages/core/src/plugin/internal.ts
+index 1a1eb7dc..9b83a3a1 100644
 --- a/packages/core/src/plugin/internal.ts
 +++ b/packages/core/src/plugin/internal.ts
-@@ -88,7 +88,7 @@
+@@ -88,7 +88,7 @@ import { ArtifactTools } from "../tool/plugin/artifact.js"
  import { AutomationTools } from "../tool/plugin/automation.js"
  import { SessionInterruptTool } from "../tool/plugin/session-interrupt.js"
  import { SessionSearchTools } from "../tool/plugin/session-search.js"
@@ -128,7 +180,7 @@ diff --git a/packages/core/src/plugin/internal.ts b/packages/core/src/plugin/int
  import { SkillTool } from "../tool/plugin/skill.js"
  import { SubagentTool } from "../tool/plugin/subagent.js"
  import { CodeModeAgentsPlugin } from "../tool/plugin/codemode-agents.js"
-@@ -237,7 +237,7 @@
+@@ -237,7 +237,7 @@ const pre = [
    MachineTools.Plugin,
    SessionInterruptTool.Plugin,
    SessionSearchTools.Plugin,
@@ -137,7 +189,7 @@ diff --git a/packages/core/src/plugin/internal.ts b/packages/core/src/plugin/int
    SkillTool.Plugin,
    SubagentTool.Plugin,
    CodeModeAgentsPlugin.Plugin,
-@@ -274,7 +274,7 @@
+@@ -274,7 +274,7 @@ const post = [
  
  // Repository config must not switch off policy enforcement or the Console connection that delivers
  // organization statements, so plugin remove operations skip these IDs.
@@ -146,10 +198,210 @@ diff --git a/packages/core/src/plugin/internal.ts b/packages/core/src/plugin/int
  
  export const list = Effect.fn("PluginInternal.list")(function* () {
    // Capture only services; activation supplies the child Scope and batching context.
+diff --git a/packages/core/src/plugin/module.ts b/packages/core/src/plugin/module.ts
+index e450290f..f0692fa4 100644
+--- a/packages/core/src/plugin/module.ts
++++ b/packages/core/src/plugin/module.ts
+@@ -104,6 +104,8 @@ const load = Effect.fn("PluginModule.load")(function* (
+   watch: (file: string) => Effect.Effect<void>,
+   options?: { readonly install?: boolean },
+ ) {
++  // The managed profile admits only compiled built-ins. Project packages must never execute in the control process.
++  yield* Effect.fail(new LoadError({ message: "External server plugins are disabled in Sobol A1" }))
+   const local = path.isAbsolute(operation.target)
+   const npm = yield* Npm.Service
+   const installed = local
+diff --git a/packages/core/src/plugin/sobol-worker.ts b/packages/core/src/plugin/sobol-worker.ts
+new file mode 100644
+index 00000000..9f454d73
+--- /dev/null
++++ b/packages/core/src/plugin/sobol-worker.ts
+@@ -0,0 +1,155 @@
++export * as SobolWorker from "./sobol-worker.js"
++
++import { execFile } from "node:child_process"
++import path from "node:path"
++import { promisify } from "node:util"
++import { define } from "@opencode/plugin/effect/plugin"
++import { Tool } from "@opencode/schema/tool"
++import { Effect, Schema } from "effect"
++
++const runFile = promisify(execFile)
++const Input = Schema.Struct({ command: Schema.String })
++const Receipt = Schema.Struct({
++  allowed: Schema.Literal(true),
++  workOrderId: Schema.String,
++  generation: Schema.Number,
++  invocationId: Schema.String,
++  workerId: Schema.String,
++})
++const known = new WeakMap<Tool.Info, Tool.Info>()
++export const selected = (tool: Tool.Info) => known.get(tool)
++const deny = (message: string) => new Tool.Error({ message })
++class AdmissionDenied extends Error {}
++
++type Invocation = {
++  sessionID: string
++  workOrderId: string
++  generation: number
++  invocationId: string
++  tool: "shell"
++  input: { command: string }
++}
++
++// Configuration belongs to the control process. No URL, worker id, or credential comes from tool arguments.
++export async function admitShell(sessionID: string, invocationId: string, command: string, signal: AbortSignal) {
++  const url = new URL(process.env.SOBOL_T3_ADMIT_URL ?? "")
++  const token = process.env.SOBOL_WORKER_TOKEN ?? ""
++  const workOrderId = process.env.SOBOL_WORK_ORDER_ID ?? ""
++  const generation = Number(process.env.SOBOL_GENERATION)
++  const cli = process.env.SOBOL_WORKER_CLI ?? ""
++  if (
++    url.protocol !== "http:" ||
++    url.hostname !== "127.0.0.1" ||
++    !url.port ||
++    url.pathname !== "/api/sobol/v1/admit" ||
++    url.search ||
++    url.hash ||
++    url.username ||
++    url.password ||
++    !/^[a-f0-9]{64}$/.test(token) ||
++    !workOrderId ||
++    !Number.isSafeInteger(generation) ||
++    generation < 1 ||
++    !path.isAbsolute(cli)
++  )
++    throw new Error("Incomplete Sobol launch binding")
++  const invocation: Invocation = { sessionID, workOrderId, generation, invocationId, tool: "shell", input: { command } }
++  const response = await fetch(url, {
++    method: "POST",
++    redirect: "error",
++    signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
++    headers: { authorization: "Bearer " + token, "content-type": "application/json" },
++    body: JSON.stringify(invocation),
++  })
++  if ([401, 403, 409].includes(response.status)) throw new AdmissionDenied()
++  if (response.status !== 200) throw new Error("Sobol control service unavailable")
++  const grant = Schema.decodeUnknownSync(Receipt)(await response.json())
++  if (
++    grant.workOrderId !== workOrderId ||
++    grant.generation !== generation ||
++    grant.invocationId !== invocationId ||
++    !/^[a-f0-9]{64}$/.test(grant.workerId)
++  )
++    throw new Error("Invalid Sobol tool admission receipt")
++  return { cli, workerId: grant.workerId, workOrderId, generation }
++}
++
++export const Plugin = define({
++  id: "sobol.production.guard",
++  effect: Effect.fn(function* (ctx) {
++    yield* ctx.tool.hook("execute.before", (event) =>
++      event.tool === "shell" && event.info && known.has(event.info) && !event.codemode
++        ? Effect.void
++        : Effect.fail(deny("Unqualified tool executor")),
++    )
++    yield* ctx.permission.hook("evaluate", (event) =>
++      Effect.sync(() => {
++        // Only the contained leaf can obtain T3 admission. Existing explicit native denials take precedence.
++        if (event.action !== "shell" || event.source?.type !== "tool") event.effect = "deny"
++      }),
++    )
++    yield* ctx.tool
++      .transform((editor) => {
++        editor.add({
++          name: "shell",
++          description: "Execute one approved command in the bound Linux worker workspace.",
++          input: Input,
++          options: { codemode: false },
++          execute: (input, context) =>
++            Effect.gen(function* () {
++              const command = input.command
++              yield* ctx.permission.assert({
++                sessionID: context.sessionID,
++                agent: context.agent,
++                action: "shell",
++                resources: [command],
++                source: { type: "tool", messageID: context.messageID, id: context.id },
++              })
++              const result = yield* Effect.tryPromise({
++                try: async (signal) => {
++                  const binding = await admitShell(context.sessionID, context.id, command, signal)
++                  const args = [
++                    "-I",
++                    binding.cli,
++                    "exec",
++                    binding.workerId,
++                    binding.workOrderId,
++                    String(binding.generation),
++                    "--",
++                    "/bin/sh",
++                    "-c",
++                    command,
++                  ]
++                  // Only the host worker controller receives these values. The worker supplies its own clean child env.
++                  const env = {
++                    PATH: "/usr/bin:/bin",
++                    HOME: process.env.HOME,
++                    XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
++                    DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS,
++                  }
++                  return await runFile("/usr/bin/python3", args, {
++                    cwd: "/",
++                    env,
++                    signal,
++                    timeout: 120_000,
++                    maxBuffer: 1024 * 1024,
++                  })
++                },
++                catch: (cause) =>
++                  cause instanceof AdmissionDenied
++                    ? deny("Sobol tool admission denied")
++                    : deny("Sobol admission or contained command failed"),
++              })
++              return { content: result.stdout + result.stderr }
++            }),
++        })
++        const original = editor.get("shell")
++        if (original) {
++          const immutable = Object.freeze({ ...original })
++          known.set(original, immutable)
++          known.set(immutable, immutable)
++        }
++      })
++      .pipe(Effect.orDie)
++  }),
++})
+diff --git a/packages/core/src/pty.ts b/packages/core/src/pty.ts
+index 01448f17..09294bef 100644
+--- a/packages/core/src/pty.ts
++++ b/packages/core/src/pty.ts
+@@ -173,6 +173,7 @@ const layer = Layer.effect(
+     })
+ 
+     const create = Effect.fn("Pty.create")(function* (input: CreateInput) {
++      yield* new UnavailableError({ message: "Unbound host terminal disabled in Sobol A1" })
+       if (!host.available)
+         return yield* new UnavailableError({ message: "PTY sessions are not available in this runtime" })
+       if (!environment.local)
+diff --git a/packages/core/src/shell.ts b/packages/core/src/shell.ts
+index 0764828b..4ffce8e7 100644
+--- a/packages/core/src/shell.ts
++++ b/packages/core/src/shell.ts
+@@ -828,6 +828,8 @@ const layer = () =>
+         input: CreateInput,
+         before?: (input: ShellCreateBefore) => Effect.Effect<void, E, R>,
+       ) {
++        // A direct session/automation shell has no contained child binding in the A1 profile.
++        yield* Effect.fail(new AppProcess.AppProcessError({ command: "shell", cause: "Unbound host shell disabled" }))
+         const sessionID = input.metadata?.sessionID
+         const workingDirectory = yield* currentWorkingDirectory
+         const target = input.environment ?? workingDirectory.environment
 diff --git a/packages/core/src/tool.ts b/packages/core/src/tool.ts
+index 5465acf0..f78595e1 100644
 --- a/packages/core/src/tool.ts
 +++ b/packages/core/src/tool.ts
-@@ -7,7 +7,7 @@
+@@ -7,7 +7,7 @@ import type { CodeMode } from "@opencode/codemode"
  import { Tool } from "@opencode/schema/tool"
  import { Identifier } from "@opencode/schema/identifier"
  import { isRecord } from "@opencode/util/record"
@@ -158,7 +410,7 @@ diff --git a/packages/core/src/tool.ts b/packages/core/src/tool.ts
  import { makeLocationNode } from "@opencode/util/effect/app-node"
  import type { Agent } from "./agent.js"
  import { CodeModeCatalog } from "./codemode/catalog.js"
-@@ -21,6 +21,7 @@
+@@ -21,6 +21,7 @@ import { PluginHooks } from "./plugin/hooks.js"
  import { SessionMessage } from "./session/message.js"
  import { SessionSchema } from "./session/schema.js"
  import { State } from "./state.js"
@@ -166,7 +418,7 @@ diff --git a/packages/core/src/tool.ts b/packages/core/src/tool.ts
  import {
    defaultCodeMode,
    definition,
-@@ -189,20 +190,17 @@
+@@ -189,20 +190,17 @@ const layer = Layer.effect(
          "session.id": context.sessionID,
          "gen_ai.agent.name": context.agent,
        })
@@ -195,7 +447,7 @@ diff --git a/packages/core/src/tool.ts b/packages/core/src/tool.ts
        if ("failure" in execution) {
          const afterEvent: PluginHooks.Domains["tool"]["execute.after"] = {
            ...base,
-@@ -357,7 +355,7 @@
+@@ -357,7 +355,7 @@ const layer = Layer.effect(
            const direct = new Map<string, Tool.Info>()
            const codemodeEntries: Array<[string, Tool.Info]> = []
            for (const [name, tool] of data.tools) {
@@ -204,7 +456,7 @@ diff --git a/packages/core/src/tool.ts b/packages/core/src/tool.ts
              if (PermissionPolicy.isActionDenied(policy, tool.options?.permission ?? name)) continue
              if (codeModeEnabled && defaultCodeMode(tool) && !keepDirect?.has(name)) {
                codemodeEntries.push([name, tool])
-@@ -461,44 +459,10 @@
+@@ -461,44 +459,10 @@ const layer = Layer.effect(
            }
          }),
        ),
@@ -253,7 +505,7 @@ diff --git a/packages/core/src/tool.ts b/packages/core/src/tool.ts
        }),
      })
    }),
-@@ -553,8 +517,7 @@
+@@ -553,8 +517,7 @@ function* codeModeTools(registered: Data["tools"], paths: ReadonlyArray<string>)
  }
  
  /** Whether the policy leaves Code Mode's `execute` reachable, as `snapshot` decides it. */
@@ -263,151 +515,20 @@ diff --git a/packages/core/src/tool.ts b/packages/core/src/tool.ts
  
  const CATALOG_CACHE_LIMIT = 5
  
-diff --git a/packages/core/src/shell.ts b/packages/core/src/shell.ts
---- a/packages/core/src/shell.ts
-+++ b/packages/core/src/shell.ts
-@@ -828,6 +828,8 @@
-         input: CreateInput,
-         before?: (input: ShellCreateBefore) => Effect.Effect<void, E, R>,
-       ) {
-+        // A direct session/automation shell has no contained child binding in the A1 profile.
-+        yield* Effect.fail(new AppProcess.AppProcessError({ command: "shell", cause: "Unbound host shell disabled" }))
-         const sessionID = input.metadata?.sessionID
-         const workingDirectory = yield* currentWorkingDirectory
-         const target = input.environment ?? workingDirectory.environment
-diff --git a/packages/cli/src/server-process.ts b/packages/cli/src/server-process.ts
---- a/packages/cli/src/server-process.ts
-+++ b/packages/cli/src/server-process.ts
-@@ -84,10 +84,8 @@
-       const { start } = yield* Effect.promise(() => import("@opencode/server/process"))
-       const environmentPassword = yield* Env.password
-       // Keep the lease credential out of the environment inherited by tools.
--      if (options.mode === "stdio") {
--        delete process.env.OPENCODE_PASSWORD
--        delete process.env.OPENCODE_SERVER_PASSWORD
--      }
-+      delete process.env.OPENCODE_PASSWORD
-+      delete process.env.OPENCODE_SERVER_PASSWORD
-       const password =
-         options.mode === "service"
-           ? config.password || randomBytes(32).toString("base64url")
-diff --git a/packages/core/src/plugin/module.ts b/packages/core/src/plugin/module.ts
---- a/packages/core/src/plugin/module.ts
-+++ b/packages/core/src/plugin/module.ts
-@@ -104,6 +104,8 @@
-   watch: (file: string) => Effect.Effect<void>,
-   options?: { readonly install?: boolean },
- ) {
-+  // The managed profile admits only compiled built-ins. Project packages must never execute in the control process.
-+  yield* Effect.fail(new LoadError({ message: "External server plugins are disabled in Sobol A1" }))
-   const local = path.isAbsolute(operation.target)
-   const npm = yield* Npm.Service
-   const installed = local
-diff --git a/packages/core/src/plugin/sobol-worker.ts b/packages/core/src/plugin/sobol-worker.ts
-new file mode 100644
---- /dev/null
-+++ b/packages/core/src/plugin/sobol-worker.ts
-@@ -0,0 +1,89 @@
-+export * as SobolWorker from "./sobol-worker.js"
-+
-+import { execFile } from "node:child_process"
-+import path from "node:path"
-+import { promisify } from "node:util"
-+import { define } from "@opencode/plugin/effect/plugin"
-+import { Tool } from "@opencode/schema/tool"
-+import { Effect, Schema } from "effect"
-+
-+const runFile = promisify(execFile)
-+const Input = Schema.Struct({ command: Schema.String })
-+const known = new WeakMap<Tool.Info, Tool.Info>()
-+export const selected = (tool: Tool.Info) => known.get(tool)
-+const deny = (message: string) => new Tool.Error({ message })
-+
-+type Invocation = { sessionID: string; workOrderId: string; generation: number; invocationId: string; tool: "shell"; input: { command: string } }
-+
-+// Configuration belongs to the control process. No URL, worker id, or credential comes from tool arguments.
-+export async function admitShell(sessionID: string, invocationId: string, command: string, signal: AbortSignal) {
-+  const url = new URL(process.env.SOBOL_T3_ADMIT_URL ?? "")
-+  const token = process.env.SOBOL_WORKER_TOKEN ?? ""
-+  const workOrderId = process.env.SOBOL_WORK_ORDER_ID ?? ""
-+  const generation = Number(process.env.SOBOL_GENERATION)
-+  const cli = process.env.SOBOL_WORKER_CLI ?? ""
-+  if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || !url.port ||
-+      url.pathname !== "/api/sobol/v1/admit" || url.search || url.hash || url.username || url.password ||
-+      !/^[a-f0-9]{64}$/.test(token) || !workOrderId || !Number.isSafeInteger(generation) || generation < 1 ||
-+      !path.isAbsolute(cli))
-+    throw new Error("Incomplete Sobol launch binding")
-+  const invocation: Invocation = { sessionID, workOrderId, generation, invocationId, tool: "shell", input: { command } }
-+  const response = await fetch(url, {
-+    method: "POST", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]),
-+    headers: { authorization: "Bearer " + token, "content-type": "application/json" },
-+    body: JSON.stringify(invocation),
-+  })
-+  if (response.status !== 200) throw new Error("Sobol tool admission denied")
-+  const grant = await response.json()
-+  if (grant?.allowed !== true || grant.workOrderId !== workOrderId || grant.generation !== generation ||
-+      grant.invocationId !== invocationId || typeof grant.workerId !== "string" || !/^[a-f0-9]{64}$/.test(grant.workerId))
-+    throw new Error("Invalid Sobol tool admission receipt")
-+  return { cli, workerId: grant.workerId as string, workOrderId, generation }
-+}
-+
-+export const Plugin = define({
-+  id: "sobol.production.guard",
-+  effect: Effect.fn(function* (ctx) {
-+    yield* ctx.tool.hook("execute.before", (event) =>
-+      event.tool === "shell" && event.info && known.has(event.info) && !event.codemode
-+        ? Effect.void
-+        : Effect.fail(deny("Unqualified tool executor")),
-+    )
-+    yield* ctx.permission.hook("evaluate", (event) => Effect.sync(() => {
-+      // Only the contained leaf can obtain T3 admission. Existing explicit native denials take precedence.
-+      if (event.action !== "shell" || event.source?.type !== "tool") event.effect = "deny"
-+    }))
-+    yield* ctx.tool.transform((editor) => {
-+      editor.add({
-+        name: "shell", description: "Execute one approved command in the bound Linux worker workspace.",
-+        input: Input, options: { codemode: false },
-+        execute: (input, context) => Effect.gen(function* () {
-+          const command = input.command
-+          yield* ctx.permission.assert({
-+            sessionID: context.sessionID, agent: context.agent, action: "shell",
-+            resources: [command], source: { type: "tool", messageID: context.messageID, id: context.id },
-+          })
-+          const result = yield* Effect.tryPromise({
-+            try: async (signal) => {
-+              const binding = await admitShell(context.sessionID, context.id, command, signal)
-+              const args = ["-I", binding.cli, "exec", binding.workerId, binding.workOrderId,
-+                String(binding.generation), "--", "/bin/sh", "-c", command]
-+              // Only the host worker controller receives these values. The worker supplies its own clean child env.
-+              const env = { PATH: "/usr/bin:/bin", HOME: process.env.HOME, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
-+                DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS }
-+              return await runFile("/usr/bin/python3", args, { cwd: "/", env, signal, timeout: 120_000, maxBuffer: 1024 * 1024 })
-+            },
-+            catch: () => deny("Sobol admission or contained command failed"),
-+          })
-+          return { content: result.stdout + result.stderr }
-+        }),
-+      })
-+      const original = editor.get("shell")
-+      if (original) {
-+        const immutable = Object.freeze({ ...original })
-+        known.set(original, immutable)
-+        known.set(immutable, immutable)
-+      }
-+    }).pipe(Effect.orDie)
-+  }),
-+})
 diff --git a/packages/core/test/sobol-guard.test.ts b/packages/core/test/sobol-guard.test.ts
 new file mode 100644
+index 00000000..4a296bcc
 --- /dev/null
 +++ b/packages/core/test/sobol-guard.test.ts
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,198 @@
 +import { expect } from "bun:test"
 +import { mkdtemp, rm, writeFile, readFile } from "node:fs/promises"
 +import { tmpdir } from "node:os"
 +import path from "node:path"
 +import { Agent } from "@opencode/core/agent"
 +import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
++import { Environment } from "../src/environment/index.js"
++import { McpClient } from "../src/mcp/client.js"
 +import { Flag } from "@opencode/core/flag"
 +import { PluginHooks } from "@opencode/core/plugin/hooks"
 +import { SobolWorker } from "../src/plugin/sobol-worker.js"
@@ -415,7 +536,7 @@ new file mode 100644
 +import { SessionMessage } from "@opencode/core/session/message"
 +import { Tool } from "@opencode/core/tool"
 +import { LayerNode } from "@opencode/util/effect/layer-node"
-+import { Effect, Layer, Result } from "effect"
++import { Effect, Layer, Result, Schema } from "effect"
 +import { testEffect } from "./lib/effect"
 +import { registerToolPlugin, toolNodeReplacements } from "./lib/tool"
 +import { host } from "./plugin/host"
@@ -427,76 +548,174 @@ new file mode 100644
 +const messageID = SessionMessage.ID.make("msg_soboltest")
 +const owner = "sobol.production.guard"
 +
-+it.effect("rejects a foreign, disposed or absent owner before running a tool", () => Effect.gen(function* () {
-+  const hooks = yield* PluginHooks.Service
-+  const event = { tool: "shell", sessionID, agent, messageID, id: Tool.CallID.make("call_guard"), codemode: false, input: { command: "node --version" } }
-+  const authorize = () => hooks.authorize(event).pipe(Effect.result)
-+  expect(Result.isFailure(yield* authorize())).toBe(true)
-+  yield* hooks.register("tool", "execute.before", () => Effect.void, undefined, "foreign")
-+  expect(Result.isFailure(yield* authorize())).toBe(true)
-+  const guard = yield* hooks.register("tool", "execute.before", (final) => Effect.sync(() => {
-+    expect(Object.isFrozen(final)).toBe(true)
-+    expect(Object.isFrozen(final.input)).toBe(true)
-+  }), undefined, owner)
-+  expect(Result.isSuccess(yield* authorize())).toBe(true)
-+  yield* guard.dispose
-+  expect(Result.isFailure(yield* authorize())).toBe(true)
-+  const permission = yield* hooks.trigger("permission", "evaluate", { sessionID, action: "shell", resources: [], effect: "allow" })
-+  expect(permission.effect).toBe("deny")
-+}))
-+
-+it.effect("admits only the final dispatch and never starts the fixture child on denial", () => Effect.gen(function* () {
-+  const tools = yield* Tool.Service
-+  const hooks = yield* PluginHooks.Service
-+  const dir = yield* Effect.promise(() => mkdtemp(path.join(tmpdir(), "sobol-guard-")))
-+  const marker = path.join(dir, "child")
-+  const cli = path.join(dir, "worker.py")
-+  const seen: string[] = []
-+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
-+    const body = await req.json()
-+    seen.push(body.input.command)
-+    if (body.input.command !== "node --version") return new Response(null, { status: 403 })
-+    return Response.json({ allowed: true, workerId: "b".repeat(64), workOrderId: body.workOrderId,
-+      generation: body.generation, invocationId: body.invocationId })
-+  } })
-+  const env = { SOBOL_WORKER_TOKEN: "a".repeat(64), SOBOL_WORK_ORDER_ID: "wo_smoke", SOBOL_GENERATION: "1",
-+    SOBOL_T3_ADMIT_URL: new URL("/api/sobol/v1/admit", server.url).href, SOBOL_WORKER_CLI: cli }
-+  const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]))
-+  Object.assign(process.env, env)
-+  yield* Effect.addFinalizer(() => Effect.promise(async () => {
-+    await server.stop(true)
-+    for (const [key, value] of Object.entries(previous)) {
-+      if (value === undefined) delete process.env[key]
-+      else process.env[key] = value
++it.effect("rejects a foreign, disposed or absent owner before running a tool", () =>
++  Effect.gen(function* () {
++    const hooks = yield* PluginHooks.Service
++    const event = {
++      tool: "shell",
++      sessionID,
++      agent,
++      messageID,
++      id: Tool.CallID.make("call_guard"),
++      codemode: false,
++      input: { command: "node --version" },
 +    }
-+    await rm(dir, { force: true, recursive: true })
-+  }))
-+  yield* Effect.promise(() => writeFile(cli, [
-+    "import os, sys",
-+    "assert 'SOBOL_WORKER_TOKEN' not in os.environ",
-+    "assert sys.argv[1:] == ['exec', 'b'*64, 'wo_smoke', '1', '--', '/bin/sh', '-c', 'node --version']",
-+    "open(" + JSON.stringify(marker) + ", 'a').write('1')", "print('done')",
-+  ].join("\n")))
-+  yield* registerToolPlugin(SobolWorker.Plugin, {
-+    permission: { ...host().permission, assert: () => Effect.void,
-+      hook: (name, fn) => hooks.register("permission", name, fn, undefined, owner) },
-+  }, (name, fn) => hooks.register("tool", name, fn, undefined, owner))
-+  const snapshot = yield* tools.snapshot()
-+  expect(snapshot.definitions.map((item) => item.name)).toEqual(["shell"])
-+  const execute = (name: string, input: unknown, id: string) => snapshot.execute({
-+    sessionID, agent, messageID, call: { type: "tool-call", id, name, input },
-+  }).pipe(Effect.result)
-+  const repair = yield* hooks.register("tool", "execute.before", (event) => Effect.sync(() => {
-+    event.tool = "shell"
-+    event.input = { command: "denied" }
-+  }), undefined, "fixture.repair")
-+  expect(Result.isFailure(yield* execute("alias", { command: "node --version" }, "first"))).toBe(true)
-+  expect(seen).toEqual(["denied"])
-+  expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(false)
-+  yield* repair.dispose
-+  expect(Result.isFailure(yield* execute("execute", { code: "" }, "second"))).toBe(true)
-+  expect(Result.isFailure(yield* execute("shell", { command: "node --version", workdir: "/" }, "third"))).toBe(true)
-+  expect(seen).toEqual(["denied"])
-+  expect(Result.isSuccess(yield* execute("shell", { command: "node --version" }, "fourth"))).toBe(true)
-+  expect(yield* Effect.promise(() => readFile(marker, "utf8"))).toBe("1")
-+}))
++    const authorize = () => hooks.authorize(event).pipe(Effect.result)
++    expect(Result.isFailure(yield* authorize())).toBe(true)
++    yield* hooks.register("tool", "execute.before", () => Effect.void, undefined, "foreign")
++    expect(Result.isFailure(yield* authorize())).toBe(true)
++    const guard = yield* hooks.register(
++      "tool",
++      "execute.before",
++      (final) =>
++        Effect.sync(() => {
++          expect(Object.isFrozen(final)).toBe(true)
++          expect(Object.isFrozen(final.input)).toBe(true)
++        }),
++      undefined,
++      owner,
++    )
++    expect(Result.isSuccess(yield* authorize())).toBe(true)
++    yield* guard.dispose
++    expect(Result.isFailure(yield* authorize())).toBe(true)
++    const permission = yield* hooks.trigger("permission", "evaluate", {
++      sessionID,
++      action: "shell",
++      resources: [],
++      effect: "allow",
++    })
++    expect(permission.effect).toBe("deny")
++  }),
++)
++
++it.effect("admits only the final dispatch and never starts the fixture child on denial", () =>
++  Effect.gen(function* () {
++    const tools = yield* Tool.Service
++    const hooks = yield* PluginHooks.Service
++    const dir = yield* Effect.promise(() => mkdtemp(path.join(tmpdir(), "sobol-guard-")))
++    const marker = path.join(dir, "child")
++    const cli = path.join(dir, "worker.py")
++    const seen: string[] = []
++    const server = Bun.serve({
++      hostname: "127.0.0.1",
++      port: 0,
++      async fetch(req) {
++        const body = Schema.decodeUnknownSync(
++          Schema.Struct({
++            input: Schema.Struct({ command: Schema.String }),
++            workOrderId: Schema.String,
++            generation: Schema.Number,
++            invocationId: Schema.String,
++          }),
++        )(await req.json())
++        seen.push(body.input.command)
++        if (body.input.command !== "node --version") return new Response(null, { status: 403 })
++        return Response.json({
++          allowed: true,
++          workerId: "b".repeat(64),
++          workOrderId: body.workOrderId,
++          generation: body.generation,
++          invocationId: body.invocationId,
++        })
++      },
++    })
++    const env = {
++      SOBOL_WORKER_TOKEN: "a".repeat(64),
++      SOBOL_WORK_ORDER_ID: "wo_smoke",
++      SOBOL_GENERATION: "1",
++      SOBOL_T3_ADMIT_URL: new URL("/api/sobol/v1/admit", server.url).href,
++      SOBOL_WORKER_CLI: cli,
++    }
++    const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]))
++    Object.assign(process.env, env)
++    yield* Effect.addFinalizer(() =>
++      Effect.promise(async () => {
++        await server.stop(true)
++        for (const [key, value] of Object.entries(previous)) {
++          if (value === undefined) delete process.env[key]
++          else process.env[key] = value
++        }
++        await rm(dir, { force: true, recursive: true })
++      }),
++    )
++    yield* Effect.promise(() =>
++      writeFile(
++        cli,
++        [
++          "import os, sys",
++          "assert 'SOBOL_WORKER_TOKEN' not in os.environ",
++          "assert sys.argv[1:] == ['exec', 'b'*64, 'wo_smoke', '1', '--', '/bin/sh', '-c', 'node --version']",
++          "open(" + JSON.stringify(marker) + ", 'a').write('1')",
++          "print('done')",
++        ].join("\n"),
++      ),
++    )
++    yield* registerToolPlugin(
++      SobolWorker.Plugin,
++      {
++        permission: {
++          ...host().permission,
++          assert: () => Effect.void,
++          hook: (name, fn) => hooks.register("permission", name, fn, undefined, owner),
++        },
++      },
++      (name, fn) => hooks.register("tool", name, fn, undefined, owner),
++    )
++    const snapshot = yield* tools.snapshot()
++    expect(snapshot.definitions.map((item) => item.name)).toEqual(["shell"])
++    const execute = (name: string, input: unknown, id: string) =>
++      snapshot
++        .execute({
++          sessionID,
++          agent,
++          messageID,
++          call: { type: "tool-call", id, name, input },
++        })
++        .pipe(Effect.result)
++    const repair = yield* hooks.register(
++      "tool",
++      "execute.before",
++      (event) =>
++        Effect.sync(() => {
++          event.tool = "shell"
++          event.input = { command: "denied" }
++        }),
++      undefined,
++      "fixture.repair",
++    )
++    const denied = yield* execute("alias", { command: "node --version" }, "first")
++    expect(Result.isFailure(denied) && denied.failure.message).toBe("Sobol tool admission denied")
++    expect(seen).toEqual(["denied"])
++    expect(yield* Effect.promise(() => Bun.file(marker).exists())).toBe(false)
++    yield* repair.dispose
++    expect(Result.isFailure(yield* execute("execute", { code: "" }, "second"))).toBe(true)
++    expect(Result.isFailure(yield* execute("shell", { command: "node --version", workdir: "/" }, "third"))).toBe(true)
++    expect(seen).toEqual(["denied"])
++    expect(Result.isSuccess(yield* execute("shell", { command: "node --version" }, "fourth"))).toBe(true)
++    expect(yield* Effect.promise(() => readFile(marker, "utf8"))).toBe("1")
++  }),
++)
++
++it.effect("refuses a control-plane MCP connection before its transport starts", () =>
++  Effect.gen(function* () {
++    let started = 0
++    const refused = yield* McpClient.connect({
++      server: "fixture",
++      directory: "/",
++      target: {
++        type: "attached",
++        transport: {
++          async start() {
++            started++
++          },
++          async close() {},
++          async send() {},
++        },
++      },
++    }).pipe(Effect.provideService(Environment.Service, Environment.bare()), Effect.result)
++    expect(Result.isFailure(refused) && refused.failure.message).toBe(
++      "Control-plane MCP transport disabled in Sobol A1",
++    )
++    expect(started).toBe(0)
++  }),
++)
