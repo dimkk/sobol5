@@ -13,7 +13,7 @@ import {officeSchema} from "./officeSchema.ts";
 import {officeBranchSchema} from "./officeBranchSchema.ts";
 import {nativeHistorySchema} from "./officeNativeHistory.ts";
 import {orgSchema} from "./orgSchema.ts";
-import {authorOfficeDraft,historicalOrgGraph,runOrg} from "./orgTime.ts";
+import {orgTransaction,runOrg} from "./orgTime.ts";
 import {officeProgram} from "./officeProgram.ts";
 import {officeClosurePlan,verifyOfficeRoots} from "./officeBranches.ts";
 import {planTransfer,type TransferProof} from "./officePortable.ts";
@@ -63,11 +63,12 @@ test("exported closure moves to a separately authorized store and restores exact
     const scope=src.resultRef.scope,to=dest.resultRef.scope;
     const bytes="independent target Git object\n";
     const oid=execFileSync("git",["--git-dir",source.git,"hash-object","-w","--stdin"],{input:bytes,encoding:"utf8"}).trim();
-    runOrg(source.db,null,(function*(){
-      const graph=yield* historicalOrgGraph(scope.branchId);
-      yield* authorOfficeDraft(graph,{key:"source-asset",kind:"artifact",parent:scope.organizationId,state:"input",
-        refs:[{kind:"blob",oid}],links:[]});
-    })());
+    const native=(op:string,expected:number,more:Record<string,unknown>)=>orgTransaction(source.db,{
+      op,branch:scope.branchId,request:randomUUID(),expected,...more});
+    const active=native("resume",src.branchRevision,{root:null,scope:"subtree"});
+    const savedAsset=native("put",Number(active.at),{entity:{key:"source-asset",kind:"artifact",parent:scope.organizationId,
+      state:"input",refs:[{kind:"blob",oid}],links:[]}});
+    native("pause",Number(savedAsset.at),{root:null,scope:"subtree"});
     const snap=await source.call("organization.get",{scope,readPoint:{mode:"live"},args:{}});
     assert.ok("data" in snap);
     const expected={branchRevision:snap.readPoint.branchRevision,policyRevision:1,activationGeneration:0};
