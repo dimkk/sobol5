@@ -662,7 +662,7 @@ jobs:
       generation: ${{ needs.native.outputs.generation }}
 
   handoff2-release-assessment:
-    needs: [handoff2-release-subject, independent-offline-install, handoff2-mutation-review, handoff2-graph-review, handoff2-delivery-review, handoff2-mcp-review, handoff2-lifecycle-review, handoff2-contract-review]
+    needs: [handoff2-release-subject, independent-offline-install, handoff2-mutation-review, handoff2-graph-review, handoff2-delivery-review, handoff2-mcp-review, handoff2-lifecycle-review, handoff2-contract-review, installed-native-cutover]
     if: ${{ !cancelled() && needs.handoff2-release-subject.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -687,6 +687,11 @@ jobs:
           pattern: installed-office-mcp-verdict
           merge-multiple: true
           path: ${{ runner.temp }}/counterexample
+      - if: ${{ needs.installed-native-cutover.result == 'success' || needs.installed-native-cutover.result == 'failure' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: h2-installed-*-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cutover-observations
       - if: ${{ needs.handoff2-mutation-review.result == 'success' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -772,8 +777,13 @@ jobs:
           if [[ -f "$RUNNER_TEMP/counterexample/installed-office-mcp.json" ]]; then
             sources+=("$RUNNER_TEMP/counterexample/installed-office-mcp.json")
           fi
+          for role in donor receiver experiment; do
+            folder="$RUNNER_TEMP/cutover-observations/h2-installed-$role-$GITHUB_RUN_ATTEMPT"
+            if [[ -f "$folder/receipt.json" ]]; then sources+=("$folder/receipt.json"); fi
+          done
           python3 -B platform/greenfield/qualification/handoff2/independent/index_installed_steps.py \
             "$RUNNER_TEMP/frozen/dossier" "$SUBJECT" "$RUNNER_TEMP/reviewed/installed-steps" "${sources[@]}"
+          jq -r '"Invariant coverage: " + ((.invariantCoverage.required - (.invariantCoverage.missing | length)) | tostring) + "/" + (.invariantCoverage.required | tostring)' "$RUNNER_TEMP/reviewed/assessment.json" >> "$GITHUB_STEP_SUMMARY"
           tar -C "$RUNNER_TEMP/reviewed" -cf "$RUNNER_TEMP/h2-release-assessed.tar" .
           jq -r '"Release decision: " + .decision + "; missing " + (.missing | length | tostring) + " of " + (.required | tostring)' "$RUNNER_TEMP/reviewed/assessment.json" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
