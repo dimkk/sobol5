@@ -1,0 +1,242 @@
+{
+  "schema": "sobol.h2.historical-display-development-comparison.v1",
+  "scenarioId": "E2E-02",
+  "source": "5737e9ddd0a807805f3f10b715b422e6693dfc0d",
+  "generation": "f0b470b21d915982f192b479fc9cec9f6d33eb85fcc91bb7b2b5ccbc91ac4a02",
+  "scope": "development comparison with two private managed adapter edits on prior #84",
+  "seed": 8017,
+  "researchCommitSeq": 46,
+  "selection": {
+    "view": "space",
+    "level": "L1",
+    "rootIsOrganization": true,
+    "draws": 4,
+    "rooms": 5,
+    "rawSha256": "351671af511c2fc420cde7ba4158e5162f5295c4cb2b3d8c5ad0754e2a33a521"
+  },
+  "repetitions": [
+    {
+      "repetition": 1,
+      "complete": true,
+      "levels": [
+        {
+          "label": "L1",
+          "edges": 5,
+          "tableRows": 35,
+          "returnedRooms": 5
+        },
+        {
+          "label": "L2",
+          "edges": 4,
+          "tableRows": 14,
+          "returnedRooms": 4
+        },
+        {
+          "label": "L3",
+          "edges": 1,
+          "tableRows": 7,
+          "returnedRooms": 1
+        }
+      ]
+    },
+    {
+      "repetition": 2,
+      "complete": true,
+      "levels": [
+        {
+          "label": "L1",
+          "edges": 5,
+          "tableRows": 35,
+          "returnedRooms": 5
+        },
+        {
+          "label": "L2",
+          "edges": 4,
+          "tableRows": 14,
+          "returnedRooms": 4
+        },
+        {
+          "label": "L3",
+          "edges": 1,
+          "tableRows": 7,
+          "returnedRooms": 1
+        }
+      ]
+    }
+  ],
+  "physicalRequestsBefore": 2,
+  "physicalRequestsAfter": 2,
+  "physicalRouteLogByteEqual": true,
+  "rawReportSha256": "4fa161251594f03ba6eab658ed6776567afdeb7a89ec499aacff7bfb9689f6aa",
+  "screenshots": [
+    {
+      "filename": "replay-L1-3d.png",
+      "sha256": "4ea279f244b58008542f8ca8d82a3b6002d701d0610a47ead1ada6924c0adab9",
+      "bytes": 352596,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "filename": "replay-L1-graph.png",
+      "sha256": "8690d1bd89b6f58c9b98db297e9e39f6cd272bd64d171c03d324487dbd1e0c39",
+      "bytes": 339960,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "filename": "replay-L1-table.png",
+      "sha256": "cbb703fd96d4de3a97d0cfb8c1277b075193f1562ec3edda2bdc5c8e0c9ca8ec",
+      "bytes": 387164,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "filename": "replay-L2-3d.png",
+      "sha256": "ef167a5d6a7f94b49527dbacfd95875e64550c3dc8d7a20bee1e950432b056fa",
+      "bytes": 349906,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "filename": "replay-L2-graph.png",
+      "sha256": "91fd0dbd994f7a070e2087efc9ad81e82e22f65e425718fe0de43037e415c5f6",
+      "bytes": 339586,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "filename": "replay-L2-table.png",
+      "sha256": "368eb35722ecf557ff96ba161f2bc0f0491e1a7c9e5f869849bb34f0178d9755",
+      "bytes": 371180,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "filename": "replay-L3-3d.png",
+      "sha256": "49ab450c82389e3f4606fbae2a8b267b44ce381ae6f47f2d032826a285fb9819",
+      "bytes": 338772,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "filename": "replay-L3-graph.png",
+      "sha256": "157fcc2aa1cd259149f70589bd4ee49457af238c1792498f15697eec71bb6ffd",
+      "bytes": 330299,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "filename": "replay-L3-table.png",
+      "sha256": "d8b4e2c1c36d0d236f4d185eb4b81933467cbc54c76e19330953a785d6f47661",
+      "bytes": 373729,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "filename": "replay-r2-L1-3d.png",
+      "sha256": "4ea279f244b58008542f8ca8d82a3b6002d701d0610a47ead1ada6924c0adab9",
+      "bytes": 352596,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "filename": "replay-r2-L1-graph.png",
+      "sha256": "8690d1bd89b6f58c9b98db297e9e39f6cd272bd64d171c03d324487dbd1e0c39",
+      "bytes": 339960,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "filename": "replay-r2-L1-table.png",
+      "sha256": "cbb703fd96d4de3a97d0cfb8c1277b075193f1562ec3edda2bdc5c8e0c9ca8ec",
+      "bytes": 387164,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "filename": "replay-r2-L2-3d.png",
+      "sha256": "ef167a5d6a7f94b49527dbacfd95875e64550c3dc8d7a20bee1e950432b056fa",
+      "bytes": 349906,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "filename": "replay-r2-L2-graph.png",
+      "sha256": "91fd0dbd994f7a070e2087efc9ad81e82e22f65e425718fe0de43037e415c5f6",
+      "bytes": 339586,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "filename": "replay-r2-L2-table.png",
+      "sha256": "368eb35722ecf557ff96ba161f2bc0f0491e1a7c9e5f869849bb34f0178d9755",
+      "bytes": 371180,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "filename": "replay-r2-L3-3d.png",
+      "sha256": "49ab450c82389e3f4606fbae2a8b267b44ce381ae6f47f2d032826a285fb9819",
+      "bytes": 338772,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "filename": "replay-r2-L3-graph.png",
+      "sha256": "157fcc2aa1cd259149f70589bd4ee49457af238c1792498f15697eec71bb6ffd",
+      "bytes": 330299,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "filename": "replay-r2-L3-table.png",
+      "sha256": "d8b4e2c1c36d0d236f4d185eb4b81933467cbc54c76e19330953a785d6f47661",
+      "bytes": 373729,
+      "dimensions": [
+        1440,
+        900
+      ]
+    }
+  ],
+  "terminal": {
+    "activeCheck": "playback.1",
+    "failure": "Chromium Page crashed before observing the first playback speed",
+    "completedSpeedSamples": 0,
+    "externalEffectsSampled": false
+  },
+  "repeatedProjectionByteEqual": true
+}

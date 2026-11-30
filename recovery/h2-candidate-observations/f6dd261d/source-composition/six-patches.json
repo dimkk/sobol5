@@ -1,0 +1,39 @@
+{
+  "applied": [
+    {
+      "path": "patches/opencode-native/0001-physical-admission.patch",
+      "sha256": "faa6b815879361f053d57950ec8d127cf7ff14e555ff2e1c8ef12437c9678699",
+      "tree": "7fd11d262dafc9865a6c33ea75f5270ac490036a"
+    },
+    {
+      "path": "patches/opencode-native/0002-managed-work-plan.patch",
+      "sha256": "eeb313e319b454ac1bd4357b0f18526d1fb5e1bb0a474b7db4be325002dd5710",
+      "tree": "11314745e4fd23123ff7dc52a48d5975a33dfdc5"
+    },
+    {
+      "path": "patches/opencode-native/0003-managed-worker-capture.patch",
+      "sha256": "2c642285e66e39c2a2ea55fca56963a41a9f3e51a559638ac20a49eb3ff522b8",
+      "tree": "ddfaceab433526c38eaa56f12327aaf77b92c3bb"
+    },
+    {
+      "path": "patches/opencode-native/0004-bounded-shell-admission.patch",
+      "sha256": "2ce08a37a2f47283f0e5c73ea4c6db32984e8ddc258e795a5ee33a9be7144535",
+      "tree": "968da5b3cee53b9313329577c4ebe71bc16d5448"
+    },
+    {
+      "path": "patches/opencode-native/0005-signed-repair-preview.patch",
+      "sha256": "cf884de4fd2915b068480f9d53ed7c433642bcbc09fd6f44b912930d4a713849",
+      "tree": "40c31b4537ed9fdd9677b2b56a02e12196fb265f"
+    },
+    {
+      "path": "patches/opencode-native/0006-scoped-resume-delivery.patch",
+      "sha256": "9d31d5559398903458fbab8da5d5cdfa1cb0a9103b329197665078013d0fae5f",
+      "tree": "9295d4a57e820fa3d02d55f7f91579906aef522f"
+    }
+  ],
+  "effectiveTree": "9295d4a57e820fa3d02d55f7f91579906aef522f",
+  "originalTree": "0106f6a56ceeb8774a06bf78d33b85a0592cfedd",
+  "qualifiedRuntime": false,
+  "schema": "sobol.stock-applied-source.v1",
+  "sourceCommit": "7badd5f1ff817201dc1f46e6fe59b90d72dea32b"
+}
