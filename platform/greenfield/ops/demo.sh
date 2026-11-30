@@ -61,9 +61,12 @@ run_stage verify-sources python3 "$ops/candidate.py" verify "$source_dir"
 
 cp "$ops/demo-tools/"{package.json,package-lock.json} "$output/tools/"
 # Use the system npm only to unpack verified, prebuilt toolchain packages.
-run_stage install-tools npm ci --prefix "$output/tools" --ignore-scripts --no-audit --no-fund
+run_stage install-tools npm ci --prefix "$output/tools" --include=optional --ignore-scripts --no-audit --no-fund
 modules="$output/tools/node_modules"
-export PATH="$modules/node-linux-x64/bin:$modules/@oven/bun-linux-x64/bin:$modules/.bin:$PATH"
+# With lifecycle scripts disabled, pnpm's wrapper has no shebang. Invoke its
+# lock-verified platform executable directly, including from Python subprocess.
+[[ -x "$modules/@pnpm/exe.linux-x64/pnpm" ]] || fail "missing the locked Linux pnpm executable"
+export PATH="$modules/node-linux-x64/bin:$modules/@pnpm/exe.linux-x64:$modules/@oven/bun-linux-x64/bin:$modules/.bin:$PATH"
 stage=verify-tools
 python3 - "$package/candidate.lock.json" <<'PY'
 import json, subprocess, sys
