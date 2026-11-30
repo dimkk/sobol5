@@ -1,0 +1,136 @@
+diff --git a/packages/core/src/plugin/internal.ts b/packages/core/src/plugin/internal.ts
+index 51f17c16a114a56da92196465a22811293aa611b..fb5c457332e494022a1d48bed083780174179605 100644
+--- a/packages/core/src/plugin/internal.ts
++++ b/packages/core/src/plugin/internal.ts
+@@ -71,6 +71,7 @@ import { Snapshot } from "../snapshot.js"
+ import { Skill } from "../skill.js"
+ import { SkillDiscovery } from "../skill/discovery.js"
+ import { Watcher } from "../filesystem/watcher.js"
++import * as ManagedWorkerTool from "../tool/plugin/managed-worker.js"
+ import * as ManagedPlanTool from "../tool/plugin/managed-plan.js"
+ import {configured as nativeAdmission} from "../session/native-physical.js"
+ import { PatchTool } from "../tool/plugin/patch.js"
+@@ -219,7 +220,7 @@ const pre = [
+   ModelsDevPlugin,
+   ...ProviderPlugins,
+   ...WebSearchPlugins,
+-  ...(nativeAdmission() ? [ManagedPlanTool.Plugin] : []),
++  ...(nativeAdmission() ? [ManagedPlanTool.Plugin, ManagedWorkerTool.Plugin] : []),
+   PatchTool.Plugin,
+   ...OptimizePlugin.Plugins,
+   VerbosityPlugin.Plugin,
+diff --git a/packages/core/src/session/managed-worker.ts b/packages/core/src/session/managed-worker.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..1d4f61fadc0dc05fd5e55b546060d5422eab4a18
+--- /dev/null
++++ b/packages/core/src/session/managed-worker.ts
+@@ -0,0 +1,47 @@
++import {createHash} from "node:crypto"
++import type {Managed} from "./native-physical.js"
++
++const nativeFetch = globalThis.fetch.bind(globalThis)
++const digest = (data:Buffer)=>createHash("sha256").update(data).digest("hex")
++export const reportCommand = "cat /state/sobol-feedback.json"
++
++async function observe(grant:Managed, invocation:string, action:{url:string}|{command:string}, signal:AbortSignal) {
++  if(grant.workerCapture!==true || !invocation)throw Error("Missing managed worker binding")
++  const kind="url" in action?"office.worker.screenshot":"office.worker.report"
++  const r=await nativeFetch(grant.endpoint,{method:"POST",redirect:"error",
++    signal:AbortSignal.any([signal,AbortSignal.timeout(180000)]),
++    headers:{authorization:"Bearer "+grant.bearer,"content-type":"application/json"},
++    body:JSON.stringify({kind,rootSession:grant.rootSession,sessionID:grant.rootSession,
++      turnAttempt:grant.turnAttempt,model:grant.model,invocation,...action})})
++  if(r.status!==200){await r.body?.cancel();throw Error("Worker invocation was refused")}
++  const reply=await r.json()
++  if(!reply || reply.allowed!==true || reply.kind!==kind || reply.invocation!==invocation ||
++     reply.workOrderId!==grant.workOrderId || reply.generation!==grant.generation ||
++     reply.turnAttempt!==grant.turnAttempt || reply.sessionID!==grant.rootSession)throw Error("Worker receipt differs")
++  return reply
++}
++
++export async function screenshot(grant:Managed,invocation:string,url:string,signal:AbortSignal) {
++  const reply=await observe(grant,invocation,{url},signal)
++  if(reply.previewUrl!==url || reply.mediaType!=="image/png" || typeof reply.data!=="string" ||
++     reply.data.length>11184812)throw Error("Invalid browser response")
++  const bytes=Buffer.from(reply.data,"base64")
++  if(bytes.length!==reply.sizeBytes || bytes.length<24 || bytes.toString("base64")!==reply.data ||
++     bytes.subarray(0,16).toString("hex")!=="89504e470d0a1a0a0000000d49484452" ||
++     digest(bytes)!==reply.pngSha256 || !matchesBlob(reply.pngOid,bytes))throw Error("Worker PNG does not match its receipt")
++  return {data:reply.data as string,sha256:reply.pngSha256 as string}
++}
++
++function matchesBlob(oid:unknown,data:Buffer) {
++  if(typeof oid!=="string" || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(oid))return false
++  return createHash(oid.length===40?"sha1":"sha256").update("blob "+data.length+"\0").update(data).digest("hex")===oid
++}
++
++export async function readReport(grant:Managed,invocation:string,signal:AbortSignal) {
++  const reply=await observe(grant,invocation,{command:reportCommand},signal)
++  const text=reply.stdout
++  if(typeof text!=="string" || Buffer.byteLength(text)>65536)throw Error("Invalid worker report")
++  const bytes=Buffer.from(text)
++  if(!matchesBlob(reply.reportOid,bytes) || digest(bytes)!==reply.reportSha256)throw Error("Worker report differs from its sealed Git object")
++  return text
++}
+diff --git a/packages/core/src/session/model-request.ts b/packages/core/src/session/model-request.ts
+index 5fbd9dce8e0c1add38f8756f5bc9e7e39b9e5522..79bfc99d0f89ac66336ec988399da06f67240df9 100644
+--- a/packages/core/src/session/model-request.ts
++++ b/packages/core/src/session/model-request.ts
+@@ -350,7 +350,8 @@ export const layer = Layer.effect(
+         }
+       }
+       for(const [alias,tool] of hooked) {
+-        if(tool.name==="recordPlan" ? !snapshot || alias!=="recordPlan" : snapshot?.requiresPlan) hooked.delete(alias)
++        if(tool.name==="recordPlan" ? !snapshot || alias!=="recordPlan" : snapshot?.requiresPlan ||
++           (tool.name==="browser_screenshot" && (!snapshot?.grant.workerCapture || alias!=="browser_screenshot"))) hooked.delete(alias)
+       }
+       if(snapshot?.requiresPlan && !hooked.has("recordPlan"))throw new Error("Missing required managed plan tool")
+       const managedMessages=snapshot?[...shaped.messages,Message.user(Plan.capsule(snapshot))]:shaped.messages
+diff --git a/packages/core/src/session/native-physical.ts b/packages/core/src/session/native-physical.ts
+index fb22b0e0d28891becd4c66833cd6cd06f9fa8b04..dc9dc0665228fae5a10fe10a0ad7801479e76a23 100644
+--- a/packages/core/src/session/native-physical.ts
++++ b/packages/core/src/session/native-physical.ts
+@@ -13,7 +13,7 @@ const stop = (message: string): never => { throw new Error("Native model admissi
+ 
+ export type Managed = {
+   protocol: string; mode: "managed"; rootSession: string; turnAttempt: string; workOrderId: string
+-  generation: number; model: string; endpoint: string; bearer: string; maxWallMs?: number; managedWorkPlan?: true; officeMcpServer?: string
++  generation: number; model: string; endpoint: string; bearer: string; maxWallMs?: number; managedWorkPlan?: true; workerCapture?: true; officeMcpServer?: string
+ }
+ type Marker = Managed | { protocol: string; mode: "ordinary"; rootSession: string }
+ 
+diff --git a/packages/core/src/tool/plugin/managed-worker.ts b/packages/core/src/tool/plugin/managed-worker.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..13fd038582d21997fa65bead63c6786f837b484c
+--- /dev/null
++++ b/packages/core/src/tool/plugin/managed-worker.ts
+@@ -0,0 +1,29 @@
++import {ToolFailure} from "@opencode/ai/effect"
++import type {Context} from "@opencode/plugin/effect/plugin"
++import {Effect,Schema} from "effect"
++import {Permission} from "../../permission.js"
++import * as Plan from "../../session/managed-plan.js"
++import {screenshot} from "../../session/managed-worker.js"
++
++export const Plugin={
++  id:"sobol.tool.managed-worker",
++  effect:Effect.fn("Sobol.ManagedWorker")(function* (ctx:Context) {
++    const permission=yield* Permission.Service
++    yield* ctx.tool.transform(editor=>editor.add({
++      name:"browser_screenshot",
++      description:"Capture the provisioned preview in this producer's isolated browser.",
++      input:Schema.Struct({url:Schema.String}),output:Schema.Struct({sha256:Schema.String}),
++      options:{codemode:false},
++      execute:({url},context)=>Effect.gen(function* () {
++        const bound=yield* Plan.Current
++        if(!bound?.grant.workerCapture || bound.grant.rootSession!==context.sessionID || bound.context!==context.messageID ||
++           context.agent!=="build" || !context.id)return yield* new ToolFailure({message:"No managed worker bound to this producer"})
++        yield* permission.assert({action:"browser_screenshot",resources:[url],save:[],metadata:{},...Permission.invocation(context)})
++        const observed=yield* Effect.tryPromise({try:signal=>screenshot(bound.grant,context.id,url,signal),
++          catch:()=>new ToolFailure({message:"Worker screenshot unavailable"})})
++        return {output:{sha256:observed.sha256},content:[{type:"file" as const,mime:"image/png",name:"viewport.png",
++          uri:"data:image/png;base64,"+observed.data}]}
++      }),
++    })).pipe(Effect.orDie)
++  }),
++}

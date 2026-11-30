@@ -12,21 +12,23 @@ from office_mcp_scenario import administrative_token, owner_command, request_id
 from rendezvous import owner_rpc, public_rpc
 
 
-def select_read(request, arguments):
+def select_office_tool(request, name, arguments):
+    if not name.startswith("sobol_"):
+        raise ValueError("qualification routes only native Sobol calls")
     names = [tool.get("function", {}).get("name", "") for tool in request.get("tools", [])]
     def select(name):
         matched = [offered for offered in names if offered == name or offered.endswith("_" + name)]
         if len(matched) > 1:
             raise AssertionError("ambiguous native MCP tool registration")
         return matched[0] if matched else None
-    direct = select("sobol_entity_get")
+    direct = select(name)
     if direct:
         return {"name": direct, "arguments": arguments}
     # Stock providers with frozen catalogs advertise T3's official deferred
     # tool invocation. The final tool is still the native Sobol handler.
     proxy = select("tool_call")
     if proxy:
-        return {"name": proxy, "arguments": {"name": "sobol_entity_get", "arguments": arguments}}
+        return {"name": proxy, "arguments": {"name": name, "arguments": arguments}}
     raise AssertionError("the registered OpenCode model received no callable native Sobol tool")
 
 
@@ -70,6 +72,69 @@ def resource_value(value):
     return None
 
 
+def locate_binding(args, origin, bootstrap, read, scope, order):
+    until = time.monotonic() + 40
+    while time.monotonic() < until:
+        entity = read("entity.get", scope, arguments={"entityId": order})["data"]["entity"]
+        thread_id, native_id = entity["runtimeId"], entity["nativeSessionId"]
+        if not thread_id or not native_id:
+            time.sleep(.2)
+            continue
+        record = public_rpc(args, origin, bootstrap, "orchestration.getThreadProjection", {"threadId": thread_id})
+        providers = [p for p in record["providerThreads"] if p["id"] == record["thread"].get("activeProviderThreadId")
+                     and p["appThreadId"] == thread_id and p["status"] == "active" and p["ownerNodeId"] is None
+                     and p["providerInstanceId"] == "opencode" and p["providerSessionId"]
+                     and (p["nativeThreadRef"] or {}).get("strength") == "strong"
+                     and (p["nativeThreadRef"] or {}).get("nativeId") == native_id]
+        if len(providers) != 1:
+            time.sleep(.2)
+            continue
+        provider = providers[0]
+        running = [(r["id"], a["id"]) for r in record["runs"] if r["status"] == "running" and r["threadId"] == thread_id
+                   for a in record["attempts"] if a["id"] == r["activeAttemptId"] and a["runId"] == r["id"]
+                   and a["status"] == "running" and a["providerThreadId"] == provider["id"]]
+        if len(running) != 1:
+            time.sleep(.2)
+            continue
+        return {"threadId": thread_id, "providerInstanceId": "opencode", "providerSessionId": provider["providerSessionId"],
+                "nativeSessionId": native_id, "runId": running[0][0], "attemptId": running[0][1], "originId": entity["originId"]}
+    raise TimeoutError("owner-visible running native turn did not acquire one strong provider binding")
+
+
+def prepare_provider_fork(opened, selection, read, write, fund):
+    source = opened["resultRef"]["scope"]
+    at = {"mode": "at", "branchId": source["branchId"], "commitSeq": opened["commitSeq"]}
+    checkpoint = write("checkpoint.create", source, {
+        "fromReadPoint": at, "continuation": "portable", "closureRequired": True,
+        "label": "Provider MCP source",
+    })
+    if checkpoint["status"] != "succeeded" or checkpoint["resultRef"]["kind"] != "checkpoint":
+        raise AssertionError("provider source checkpoint was not committed")
+    ref = {key: checkpoint["resultRef"][key] for key in ("id", "digest")}
+    fork = write("branch.fork", source, {
+        "checkpointRef": ref, "name": "Provider MCP execution", "initialState": "paused",
+        "continuation": "portable",
+    })
+    child = fork["resultRef"]["scope"]
+    if (fork["status"] != "succeeded" or child["organizationId"] != source["organizationId"]
+            or child["branchId"] == source["branchId"]):
+        raise AssertionError("provider qualification did not receive a distinct fork of its organization")
+    if selection not in read("capabilities.get", child)["data"]["allowedModelIds"]:
+        raise AssertionError("registered deterministic selection is unavailable")
+    configured = write("branch.configure", child, {"targetBranchId": child["branchId"], "modelId": selection})
+    amount = {"money": {"currency": "XTS", "minorUnits": 100000}, "tokens": 100000, "wallTimeMs": None}
+    opening = fund(source, amount)
+    allocated = write("budget.allocate", source, {
+        "sourceScope": source, "sourceBudgetId": opening["budgetId"], "sourceBudgetRevision": opening["budgetRevision"],
+        "targetScope": child, "targetExpected": branch_expected(read, child), "amount": amount,
+    })
+    if configured["status"] != "succeeded" or allocated["status"] != "succeeded":
+        raise AssertionError("native provider configuration and funding must both be committed")
+    return child, {"phase": "provider-mcp-configured-paused-fork", "source": source, "sourceCut": at,
+                   "checkpoint": ref, "fork": child, "modelId": selection, "configuration": configured["operationId"],
+                   "sourceBudget": opening["budgetId"], "allocation": allocated["operationId"]}
+
+
 def exercise_bound_provider(args, origin, bootstrap, database, witness, previous_scope):
     http = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     admin = administrative_token(origin, bootstrap, http)
@@ -87,11 +152,17 @@ def exercise_bound_provider(args, origin, bootstrap, database, witness, previous
     definition = {"id": "provider-bound-reader", "digest": "sha256:" + hashlib.sha256(b"bound-reader").hexdigest()}
     opened = domain("Command", "organization.create", {"requestId": request_id(), "expected": {"policyRevision": previous["policyRevision"]},
              "args": {"name": "Provider MCP qualification", "initialState": "paused", "advisorDefinitionRef": definition}})
-    scope = opened["resultRef"]["scope"]
+    if opened["status"] != "succeeded":
+        raise AssertionError("provider qualification could not create its source organization")
+    def fund(source, amount):
+        return owner_command(origin, admin, http, {
+            "op": "control.fund", "requestId": request_id(), "scope": source, "expected": branch_expected(read, source),
+            "authorizationRef": {"id": "provider-mcp-witness", "digest": definition["digest"]}, "amount": amount,
+            "tariff": {"inputTokenMinorUnits": 1, "outputTokenMinorUnits": 4},
+        })
     selection = "t3." + hashlib.sha256(canonical(["opencode", witness.selection])).hexdigest()
-    if selection not in read("capabilities.get", scope)["data"]["allowedModelIds"]:
-        raise AssertionError("registered deterministic selection is unavailable")
-    write("branch.configure", scope, {"targetBranchId": scope["branchId"], "modelId": selection})
+    scope, preparation = prepare_provider_fork(opened, selection, read, write, fund)
+    args.verified.append(preparation)
     title = "Private provider-MCP work " + request_id()
     draft = write("workOrder.create", scope, {"title": title, "description": witness.prompt,
           "criteria": {"kind": "draft", "draft": {"items": [{"id": "bound-read", "description": "Complete a scoped native read and observe revocation",
@@ -100,10 +171,6 @@ def exercise_bound_provider(args, origin, bootstrap, database, witness, previous
     order = draft["resultRef"]["id"]
     subtree = {**scope, "rootId": order}
     arguments = {"scope": subtree, "readPoint": {"mode": "live"}, "args": {"entityId": order}}
-    owner_command(origin, admin, http, {"op": "control.fund", "requestId": request_id(), "scope": scope,
-        "expected": branch_expected(read, scope), "authorizationRef": {"id": "provider-mcp-witness", "digest": definition["digest"]},
-        "amount": {"money": {"currency": "XTS", "minorUnits": 100000}, "tokens": 100000, "wallTimeMs": None},
-        "tariff": {"inputTokenMinorUnits": 1, "outputTokenMinorUnits": 4}})
     binding, proof, requests, failures = {}, {}, [], []
     completed = threading.Event()
 
@@ -117,41 +184,13 @@ def exercise_bound_provider(args, origin, bootstrap, database, witness, previous
             raise AssertionError("owner did not commit the binding-specific grant transition")
         return receipt
 
-    def locate_binding():
-        until = time.monotonic() + 40
-        while time.monotonic() < until:
-            entity = read("entity.get", scope, arguments={"entityId": order})["data"]["entity"]
-            thread_id, native_id = entity["runtimeId"], entity["nativeSessionId"]
-            if not thread_id or not native_id:
-                time.sleep(.2)
-                continue
-            record = public_rpc(args, origin, bootstrap, "orchestration.getThreadProjection", {"threadId": thread_id})
-            providers = [p for p in record["providerThreads"] if p["id"] == record["thread"].get("activeProviderThreadId")
-                         and p["appThreadId"] == thread_id and p["status"] == "active" and p["ownerNodeId"] is None
-                         and p["providerInstanceId"] == "opencode" and p["providerSessionId"]
-                         and (p["nativeThreadRef"] or {}).get("strength") == "strong"
-                         and (p["nativeThreadRef"] or {}).get("nativeId") == native_id]
-            if len(providers) != 1:
-                time.sleep(.2)
-                continue
-            provider = providers[0]
-            running = [(r["id"], a["id"]) for r in record["runs"] if r["status"] == "running" and r["threadId"] == thread_id
-                       for a in record["attempts"] if a["id"] == r["activeAttemptId"] and a["runId"] == r["id"]
-                       and a["status"] == "running" and a["providerThreadId"] == provider["id"]]
-            if len(running) != 1:
-                time.sleep(.2)
-                continue
-            return {"threadId": thread_id, "providerInstanceId": "opencode", "providerSessionId": provider["providerSessionId"],
-                    "nativeSessionId": native_id, "runId": running[0][0], "attemptId": running[0][1], "originId": entity["originId"]}
-        raise TimeoutError("owner-visible running native turn did not acquire one strong provider binding")
-
     def model(request, ordinal):
         try:
             requests.append(ordinal)
             if len(requests) == 1:
-                binding.update(locate_binding())
+                binding.update(locate_binding(args, origin, bootstrap, read, scope, order))
                 proof["grant"] = change("control.grant")
-                proof["chosen"] = select_read(request, arguments)
+                proof["chosen"] = select_office_tool(request, "sobol_entity_get", arguments)
                 return proof["chosen"]
             call, content = tool_result(request, proof["chosen"])
             if len(requests) == 2:
@@ -164,7 +203,7 @@ def exercise_bound_provider(args, origin, bootstrap, database, witness, previous
                 proof["allowedCall"] = call
                 proof["readDigest"] = hashlib.sha256(canonical(value)).hexdigest()
                 proof["revoke"] = change("control.revoke")
-                if select_read(request, arguments) != proof["chosen"]:
+                if select_office_tool(request, "sobol_entity_get", arguments) != proof["chosen"]:
                     raise AssertionError("OpenCode removed or remapped the native tool mid-turn")
                 return proof["chosen"]
             if len(requests) != 3 or call == proof["allowedCall"]:

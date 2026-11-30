@@ -54,7 +54,21 @@ class ComponentStage(unittest.TestCase):
         tested = [(components.T3,self.t3),(components.OC,self.oc)]
         if profile:
             native_src = lock["sources"]["opencode"]
-            write(components.NATIVE_RECEIPT, {"format":"sobol.native-opencode-inference.v1","status":"PASS",
+            physical = {}
+            if profile["kind"]=="upstream-native-physical-admission":
+                counts={"ordinary":1,"tampered":0,"missing":0,"denied":0,"non200":0,"malformed":0,"mismatch":0,
+                        "two-steps":2,"second-denied":1,"retry":2,"settle-failed":1,"subagent":1}
+                cases=[]
+                for name,n in counts.items():
+                    attempts = [name+str(i) for i in range(2 if name in {"two-steps","second-denied","retry"} else 1)]
+                    if name in {"ordinary","missing","tampered"}:
+                        attempts=[]
+                    settled = {"two-steps":attempts,"second-denied":attempts[:1],"retry":attempts[1:],
+                               "settle-failed":attempts*2,"subagent":attempts}.get(name,[])
+                    cases.append({"case":name,"posts":[str(i+1)*64 for i in range(n)],"reserves":attempts,"settlements":settled})
+                physical={"productTree":profile["patchedTree"],"patches":profile["patches"],
+                          "physicalAdmission":{"format":"sobol.native-physical-admission.v1","status":"PASS","executableSha256":components.digest(self.native),"cases":cases}}
+            write(components.NATIVE_RECEIPT, {**physical,"format":"sobol.native-opencode-inference.v1","status":"PASS",
                   "executableSha256":components.digest(self.native),"upstreamCommit":native_src["commit"],
                   "upstreamTree":profile["tree"],"dependencyLockSha256":native_src["dependencyLock"]["sha256"],
                   "selection":"release-witness-provider/release-witness-model","physicalRequests":1,
@@ -81,6 +95,19 @@ class ComponentStage(unittest.TestCase):
 
     def test_stock_opencode_requires_a_physical_model_receipt_for_these_bytes(self):
         native = json.loads(self.files[components.NATIVE_RECEIPT].read_bytes())
+        profile=json.loads(self.files["candidate.lock.json"].read_bytes())["sources"]["opencode"]["productProfile"]
+        if profile["kind"]=="upstream-native-physical-admission":
+            from copy import deepcopy
+            report=deepcopy(native)
+            case=next(c for c in report["physicalAdmission"]["cases"] if c["case"]=="two-steps")
+            case["settlements"]=case["settlements"][:1]
+            self.files[components.NATIVE_RECEIPT].write_text(json.dumps(report))
+            with self.assertRaisesRegex(ValueError, "settle two physical requests"):
+                components.read_evidence(self.files)
+            wrong_native = {**native, "physicalAdmission":{**native["physicalAdmission"], "executableSha256":"0"*64}}
+            self.files[components.NATIVE_RECEIPT].write_text(json.dumps(wrong_native))
+            with self.assertRaisesRegex(ValueError, "native product inference evidence"):
+                components.read_evidence(self.files)
         for change in ({"physicalRequests":0},{"upstreamTree":"0"*40},{"executableSha256":"0"*64}):
             self.files[components.NATIVE_RECEIPT].write_text(json.dumps({**native, **change}))
             with self.assertRaisesRegex(ValueError, "native product inference evidence"):

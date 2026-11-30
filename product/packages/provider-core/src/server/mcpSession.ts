@@ -52,6 +52,8 @@ export interface McpProviderSessionConfig {
   readonly providerSessionId: string;
   readonly providerInstanceId: ProviderInstanceId;
   readonly endpoint: string;
+  /** Numeric loopback URL of the issuing native writer, derived from its listening TCP socket. */
+  readonly nativeAdmissionEndpoint?: string;
   readonly authorizationHeader: string;
   /** Omit preview_* instructions when the user withholds agent browser access. */
   readonly browserToolsAvailable: boolean;

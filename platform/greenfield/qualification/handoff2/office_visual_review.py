@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import statistics
 import sys
 
@@ -43,27 +44,55 @@ def resolve_file(directory, name):
 
 
 def build(directories):
-    files, identities = {}, []
+    directories = [directory.resolve(strict=True) for directory in directories]
+    files, identities, profiles, decisions = {}, [], {}, []
     for directory in directories:
-        directory = directory.resolve(strict=True)
-        for name in ("office-profile.json", "office-visual-decision.json"):
+        for filename in ("office-installed-receipt.json", "receipt.json"):
+            if not (directory / filename).is_file():
+                continue
+            path = resolve_file(directory, filename)
+            receipt = read(path)
+            profile = receipt.get("schemaVersion") == "sobol.office-browser-installed.v1"
+            if not profile and receipt.get("schema") != "sobol.h2.installed-probe.v1":
+                continue
+            runtime, generation = receipt.get("runtimeSha256"), receipt.get("generation")
+            if not all(isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value)
+                       for value in (runtime, generation)):
+                raise ValueError("Invalid installed generation identity")
+            if identities and (runtime, generation) != (identities[0]["runtimeSha256"], identities[0]["generation"]):
+                raise ValueError("Office evidence comes from different installed generations")
+            receipt_sha = sha(path)
+            identities.append({"runtimeSha256": runtime, "generation": generation, "evidenceSha256": receipt_sha})
+            if profile:
+                if receipt.get("qualified") is True and receipt.get("mode") == "visual":
+                    profiles[receipt.get("reportSha256")] = receipt_sha
+            else:
+                signed = receipt.get("fundedNativeWorkOrder", {}).get("signedRepair") or {}
+                view = signed.get("crossBranchTransfer", {}).get("independentViews")
+                if view is not None:
+                    decisions.append((view, receipt_sha))
+    for directory in directories:
+        for name in ("office-profile.json", "office-visual-decision.json",
+                     "public/signed-transfer-views/office-visual-decision.json"):
             file = directory / name
             if not file.exists():
                 continue
+            file = resolve_file(directory, name)
             report = read(file)
+            report_sha = sha(file)
+            if name == "office-profile.json":
+                evidence_sha = profiles.get(report_sha)
+            else:
+                evidence_sha = next((digest for view, digest in decisions if view == report), None)
             for shot in report["shots"]:
-                png = resolve_file(directory, shot["file"])
+                png = resolve_file(file.parent, shot["file"])
                 if png.read_bytes()[:8] != b"\x89PNG\r\n\x1a\n" or sha(png) != shot["sha256"]:
                     raise ValueError("Wrong screenshot bytes: " + shot["name"])
-                item = {"file": png.name, "sha256": sha(png), "sourceReportSha256": sha(file)}
+                item = {"file": png.name, "sha256": sha(png), "sourceReportSha256": report_sha,
+                        "installedReceiptSha256": evidence_sha}
                 if shot["name"] in files and files[shot["name"]] != item:
                     raise ValueError("Conflicting screenshot identities")
                 files[shot["name"]] = item
-        runtime = directory / "office-installed-receipt.json"
-        if runtime.exists():
-            bound = read(runtime)
-            identities.append({"runtimeSha256": bound["runtimeSha256"], "generation": bound["generation"],
-                               "evidenceSha256": sha(runtime)})
     descriptor = {
         "schema": "sobol.office-visual-dossier.v1", "visuals": {}, "screenshots": files,
         "installedGenerations": identities, "tasks": TASKS,
@@ -92,13 +121,18 @@ def grade(dossier, judgments, fixture, observations):
     check(bool(human.get("reviewer")) and human.get("independent") is True, "Missing independent visual reviewer")
     bundle = read(dossier)
     check(bool(bundle["installedGenerations"]), "Missing installed generation identity")
+    identities = {(entry["runtimeSha256"], entry["generation"]) for entry in bundle["installedGenerations"]}
+    check(len(identities) == 1, "Visual judgment requires exactly one runtime and generation")
+    receipts = {entry["evidenceSha256"] for entry in bundle["installedGenerations"]}
     decisions = {}
     for code, names in VISUALS.items():
         report = human["visuals"][code]
         check(report.get("outcome") in ("accepted", "rejected") and bool(report.get("observations")), "Missing actual visual judgment")
         check(set(report["examined"]) == set(names), "Missing visual evidence")
         for name in names:
-            check(report["examined"][name] == bundle["screenshots"][name]["sha256"], "Wrong reviewed PNG")
+            shot = bundle["screenshots"][name]
+            check(shot.get("installedReceiptSha256") in receipts, "Screenshot lacks its successful installed receipt: " + name)
+            check(report["examined"][name] == shot["sha256"], "Wrong reviewed PNG")
         if code == "VIS-01":
             check(len(report.get("baselineSha256", "")) == 64, "Missing reviewed reference layout")
         decisions[code] = report["outcome"]
@@ -143,7 +177,8 @@ def main():
     argv = argparse.ArgumentParser()
     modes = argv.add_subparsers(dest="mode", required=True)
     prepare = modes.add_parser("prepare")
-    prepare.add_argument("directories", nargs="+", type=Path)
+    prepare.add_argument("directories", nargs="+", type=Path,
+                         help="Unpacked installed-office-browser-visual and h2-installed cutover artifact roots")
     decision = modes.add_parser("grade")
     for name in ("dossier", "judgments", "fixture", "observations"):
         decision.add_argument(name, type=Path)

@@ -6,6 +6,13 @@ on:
     branches: [main, qualification/h2-release-dossier]
     paths: ['platform/greenfield/ops/release/**', 'platform/greenfield/acceptance/verify.py', '.github/workflows/release-assessment.yml']
   workflow_dispatch:
+    inputs:
+      run_id: {description: 'Run containing the reviewed dossier artifact', type: string, required: true}
+      artifact_id: {description: 'Reviewed H2 artifact ID in this repository', type: string, required: true}
+      archive_sha256: {description: 'Independent SHA-256 of h2-release-assessed.tar', type: string, required: true}
+      subject_sha256: {description: 'Frozen release subject anchor', type: string, required: true}
+      manifest_sha256: {description: 'Reviewed dossier manifest anchor', type: string, required: true}
+      trust_sha256: {description: 'Independently authorized reviewer mandates SHA-256', type: string, required: true}
 permissions:
   contents: read
 jobs:
@@ -17,3 +24,48 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s platform/greenfield/ops/release -v
+
+  reviewed-handoff2:
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: platform/greenfield
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.run_id }}
+          artifact-ids: ${{ inputs.artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/incoming
+      - name: Assess all independently signed criteria on the frozen subject
+        env:
+          ARCHIVE: ${{ inputs.archive_sha256 }}
+          SUBJECT: ${{ inputs.subject_sha256 }}
+          MANIFEST: ${{ inputs.manifest_sha256 }}
+          TRUST: ${{ inputs.trust_sha256 }}
+        run: |
+          set -euo pipefail
+          for pin in "$ARCHIVE" "$SUBJECT" "$MANIFEST" "$TRUST"; do [[ "$pin" =~ ^[0-9a-f]{64}$ ]]; done
+          cd "$RUNNER_TEMP/incoming"
+          echo "$ARCHIVE  h2-release-assessed.tar" | sha256sum --check --strict -
+          mkdir "$RUNNER_TEMP/review"
+          python3 -m tarfile --filter data -e h2-release-assessed.tar "$RUNNER_TEMP/review"
+          cd "$RUNNER_TEMP/review"
+          echo "$MANIFEST  dossier/manifest.json" | sha256sum --check --strict -
+          jq -e --arg subject "$SUBJECT" '.subject == $subject' dossier/manifest.json
+          python3 "$GITHUB_WORKSPACE/platform/greenfield/ops/release/assess.py" dossier \
+            --expect-profile handoff2-linux-x64 --manifest-sha256 "$MANIFEST" \
+            --trust engineering-trust.json --trust-sha256 "$TRUST" > "$RUNNER_TEMP/decision.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() }}
+        with:
+          name: independently-assessed-handoff2
+          path: ${{ runner.temp }}/decision.json
+          if-no-files-found: warn

@@ -14,6 +14,7 @@ export type View = "space" | "graph" | "table";
 export type Location = {
   branch?: string;
   root?: string;
+  extent?: "self";
   selected?: string;
   cut?: number;
   view?: View;
@@ -28,6 +29,7 @@ export function officeSearch(raw: Record<string, unknown>): Location {
   return {
     ...(validId(raw.branch) ? { branch: raw.branch } : {}),
     ...(validId(raw.root) ? { root: raw.root } : {}),
+    ...(validId(raw.root) && raw.extent === "self" ? { extent: raw.extent } : {}),
     ...(validId(raw.selected) ? { selected: raw.selected } : {}),
     ...(Number.isSafeInteger(cut) && cut >= 0 ? { cut } : {}),
     ...(raw.view === "space" || raw.view === "graph" || raw.view === "table"

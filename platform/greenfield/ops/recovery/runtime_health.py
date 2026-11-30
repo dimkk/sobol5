@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import signal
 import socket
@@ -74,6 +75,16 @@ def config(root, state, opencode=None, *, engineering=True):
         "SOBOL_OFFICE_PORTABLE": str(root / "tools/portable.py"), "SOBOL_OFFICE_MANIFEST_DIR": str(manifests),
         "SOBOL_ORG_GIT_DIR":str(artifacts), "LANG":"C.UTF-8", "CI":"1", "T3CODE_HOME":str(home), "NO_PROXY":"127.0.0.1,localhost",
     }
+    worker_cli = root / "worker/worker.py"
+    if worker_cli.is_file():
+        env["SOBOL_WORKER_CLI"] = str(worker_cli.resolve(strict=True))
+        env["SOBOL_WORKER_ACCOUNT_STORE"] = "1"
+        runtime_dir = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
+        if runtime_dir.is_absolute() and not runtime_dir.is_symlink() and runtime_dir.is_dir():
+            permissions = runtime_dir.stat()
+            require(permissions.st_uid == os.getuid() and not permissions.st_mode & 0o077,
+                    "worker runtime directory must be owned and private")
+            env["XDG_RUNTIME_DIR"] = str(runtime_dir)
     if engineering:
         env.update({
             "OPENCODE_DISABLE_MODELS_FETCH":"1", "OPENCODE_DISABLE_AUTOUPDATE":"1", "OPENCODE_DISABLE_FFF":"1",
@@ -116,14 +127,21 @@ def read_when_ready(proc, request, log, *, replayable=False):
     replayable = replayable or request.get_method() in {"GET", "HEAD"}
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     for _ in range(180):
-        if proc.poll() is not None:
-            log.seek(0)
-            # Logs belong to this synthetic home. Identify module-resolution failures
-            # without exposing bootstrap credentials or printing raw service logs.
-            import re
-            diagnostic = log.read().decode(errors="replace")
-            matched = re.search(r"Cannot find (?:module|package) ['\"]([@\w./-]+)", diagnostic)
-            raise RuntimeError("service exited during health probe" + (": missing " + matched.group(1) if matched else ""))
+        status = proc.poll()
+        if status is not None:
+            log.seek(0, os.SEEK_END)
+            log.seek(max(0, log.tell() - 65536))
+            # Only report known system codes and Node's bounded module name.
+            # Native logs may contain temporary credentials or application data.
+            diagnostic = log.read(65536).decode(errors="replace")
+            codes = sorted(set(re.findall(r"\b(?:EACCES|EPERM|EADDRINUSE|ENOSPC|ENOMEM|EPIPE|EMFILE|SQLITE_BUSY|SQLITE_CANTOPEN)\b", diagnostic)))
+            missing = re.search(r"Cannot find (?:module|package) ['\"]([@\w./-]{1,160})['\"]", diagnostic)
+            program = Path(proc.args[0]).name
+            outcome = f"signal {-status}" if status < 0 else f"exit {status}"
+            details = [outcome, *codes]
+            if missing:
+                details.append("missing " + missing.group(1))
+            raise RuntimeError(f"{program} exited during health probe ({', '.join(details)})")
         try:
             with opener.open(request, timeout=3) as response:
                 return json.load(response)

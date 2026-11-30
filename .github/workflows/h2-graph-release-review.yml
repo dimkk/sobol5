@@ -1,0 +1,124 @@
+name: Current native graph properties
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/h2-graph-release-review.yml'
+      - 'platform/greenfield/qualification/handoff2/independent/generated-*.mjs'
+      - 'platform/greenfield/qualification/handoff2/independent/authority_observations.py'
+      - 'platform/greenfield/qualification/handoff2/independent/provenance_observations.py'
+      - 'product/apps/server/src/sobol/officeAcceptance.native.test.ts'
+      - 'platform/greenfield/qualification/handoff2/independent/review_graph_properties.py'
+      - 'platform/greenfield/qualification/handoff2/fixtures/generated-campaign.v1.json'
+      - 'product/apps/server/src/sobol/officeAuthority.ts'
+      - 'product/apps/server/src/sobol/officeDelegation.ts'
+      - 'product/apps/server/src/sobol/officeProvision.ts'
+      - 'product/apps/server/src/sobol/orgTime.ts'
+      - 'product/apps/server/src/sobol/orgSchema.ts'
+  workflow_call:
+    inputs:
+      source: {type: string, required: true}
+      subject: {type: string, required: true}
+      manifest: {type: string, required: true}
+      frozen_artifact: {type: string, default: h2-release-subject}
+    outputs:
+      review_sha256: {value: '${{ jobs.sign.outputs.review }}'}
+      trust_sha256: {value: '${{ jobs.sign.outputs.trust }}'}
+      review_artifact: {value: '${{ jobs.sign.outputs.artifact }}'}
+permissions:
+  contents: read
+jobs:
+  observe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      digest: ${{ steps.observe.outputs.digest }}
+      artifact: ${{ steps.observe.outputs.artifact }}
+    env:
+      SOURCE: ${{ inputs.source || github.event.pull_request.head.sha || github.sha }}
+      SOBOL_GENERATED_CAMPAIGN: ${{ github.workspace }}/platform/greenfield/qualification/handoff2/fixtures/generated-campaign.v1.json
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.SOURCE }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/prepare-review-runtime
+            platform/greenfield
+            product
+      - name: Verify the complete pinned runtime and install its locked native dependencies
+        uses: ./.github/actions/prepare-review-runtime
+      - name: Match the review checkout and resolve its native workspace packages
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          mkdir -p product/node_modules/@t3tools
+          ln -s ../../packages/contracts product/node_modules/@t3tools/contracts
+          ln -s ../../packages/shared product/node_modules/@t3tools/shared
+      - id: observe
+        name: Compare generated histories and forks with the independent graph
+        run: |
+          reports="$RUNNER_TEMP/graph"
+          qual="platform/greenfield/qualification/handoff2/independent"
+          node "$qual/generated-graph.mjs" "$GITHUB_WORKSPACE" "$reports"
+          node "$qual/generated-authority.mjs" "$GITHUB_WORKSPACE" "$reports"
+          python3 -B "$qual/provenance_observations.py" --node "$(command -v node)" --repo "$GITHUB_WORKSPACE" --prepared "$RUNNER_TEMP/source/t3" --reports "$reports"
+          python3 -B "$qual/review_graph_properties.py" observe --node "$(command -v node)" --repo "$GITHUB_WORKSPACE" --reports "$reports" | tee "$RUNNER_TEMP/anchors.json"
+          jq -er '"digest=" + .observation' "$RUNNER_TEMP/anchors.json" >> "$GITHUB_OUTPUT"
+          echo "artifact=h2-graph-observations-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - name: Exercise current budget and linear command coverage
+        shell: bash
+        run: |
+          dir=product/apps/server/src/sobol
+          node --test --test-reporter=tap --test-name-pattern='^generated fork budgets conserve holdings across allocations, retries and physical settlement$' "$dir/officeProgram.test.ts" | tee "$RUNNER_TEMP/graph/budget.tap"
+          node --test --test-reporter=tap "$dir/officeSchedules.test.ts" | tee "$RUNNER_TEMP/graph/schedules.tap"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: h2-graph-observations-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/graph
+          if-no-files-found: error
+          retention-days: 30
+  sign:
+    if: ${{ inputs.subject != '' }}
+    needs: observe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      review: ${{ steps.sign.outputs.review }}
+      trust: ${{ steps.sign.outputs.trust }}
+      artifact: ${{ steps.sign.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.source }}
+          persist-credentials: false
+          sparse-checkout: |
+            platform/greenfield
+            product/apps/server/src/sobol
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ inputs.frozen_artifact }}
+          path: ${{ runner.temp }}/subject
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.observe.outputs.artifact }}
+          path: ${{ runner.temp }}/graph
+      - id: sign
+        name: Bind generated graph observations to the delivered candidate
+        env:
+          SUBJECT: ${{ inputs.subject }}
+          MANIFEST: ${{ inputs.manifest }}
+          OBSERVATION: ${{ needs.observe.outputs.digest }}
+        run: |
+          mkdir "$RUNNER_TEMP/frozen"
+          python3 -m tarfile --filter data -e "$RUNNER_TEMP/subject/h2-release-subject.tar" "$RUNNER_TEMP/frozen"
+          python3 -B platform/greenfield/qualification/handoff2/independent/review_graph_properties.py sign \
+            --repo "$GITHUB_WORKSPACE" --reports "$RUNNER_TEMP/graph" --frozen "$RUNNER_TEMP/frozen" \
+            --subject "$SUBJECT" --manifest "$MANIFEST" --observation "$OBSERVATION" --out "$RUNNER_TEMP/review" > "$RUNNER_TEMP/anchors.json"
+          jq -er '"review=" + .reviewSha256, "trust=" + .trustSha256' "$RUNNER_TEMP/anchors.json" >> "$GITHUB_OUTPUT"
+          echo "artifact=h2-graph-receipts-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ steps.sign.outputs.artifact }}
+          path: ${{ runner.temp }}/review
+          if-no-files-found: error
+          retention-days: 30

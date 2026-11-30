@@ -99,7 +99,9 @@ def pack(demo,gen,receipt,prior_node,output):
          check["upgrade"]["sameDatabaseInode"],"need successful offline A/B/A before publication")
     verified=runtime_generation.check(gen,anchor)
     need(verified==check["closure"],"compiled runtime changed since the offline rehearsal")
-    allowed={"components","bin","modules","node_modules","source-inputs","tools","runtime.json"}
+    allowed={"components","bin","modules","node_modules","source-inputs","tools","worker","runtime.json"}
+    if not (gen/"worker").exists():
+        allowed.remove("worker")
     need(set(x.name for x in gen.iterdir())==allowed,"unknown generation content")
     output.mkdir(mode=0o700)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
@@ -110,8 +112,12 @@ def pack(demo,gen,receipt,prior_node,output):
                      "recovery.py","runtime_switch.py","runtime_upgrade_drill.py","node_patch.py","worker_image.py","native_inference.py"):
             shutil.copyfile(TOOLS/name,ops/name)
         release=package/"ops/release";release.mkdir()
-        for name in ("select_routine.py","assess.py","attest.py","assemble.py","registry.json","h2-registry.json","README.md"):
+        for name in ("select_routine.py","assess.py","attest.py","assemble.py","scenario_evidence.py","invariant_evidence.py",
+                     "registry.json","h2-registry.json","README.md"):
             shutil.copyfile(TOOLS.parent/"release"/name,release/name)
+        coverage_registry=Path("qualification/handoff2/TEST_CASE_REGISTRY.json")
+        (package/coverage_registry.parent).mkdir(parents=True)
+        shutil.copyfile(TOOLS.parents[1]/coverage_registry,package/coverage_registry)
         acceptance=package/"acceptance";acceptance.mkdir()
         for name in ("freeze.py","verify.py"):
             shutil.copyfile(TOOLS.parents[1]/"acceptance"/name,acceptance/name)
@@ -121,7 +127,7 @@ def pack(demo,gen,receipt,prior_node,output):
                      "workspace.py","README.md","runtime.md"):
             shutil.copyfile(TOOLS.parent/"organization"/name,owner/name)
         worker=package/"worker";worker.mkdir()
-        for name in ("image.lock.json","worker.py"):
+        for name in ("image.lock.json","worker.py","worker_capture.py"):
             shutil.copyfile(TOOLS.parents[1]/"worker"/name,worker/name)
         # The exact older package enables local A/B/A without download on the receiving host.
         patches=stage/"toolchain";patches.mkdir()

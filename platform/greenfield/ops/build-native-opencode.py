@@ -1,4 +1,4 @@
-"""Build the stock native CLI and restore the sealed engineering source index."""
+"""Build the pinned native product CLI and restore the separate engineering source index."""
 import argparse
 import hashlib
 import json
@@ -9,13 +9,15 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "recovery"))
 from native_inference import verify
+from native_admission_smoke import verify as verify_admission
 
 
 def build(sources, lock_path, receipt_path):
     sources = sources.resolve()
     oc = sources / "opencode"
     src = json.loads(lock_path.read_bytes())["sources"]["opencode"]
-    pin, base_tree, patched = src["commit"], src["productProfile"]["tree"], src["patchedTree"]
+    profile = src["productProfile"]
+    pin, base_tree, patched = src["commit"], profile["tree"], src["patchedTree"]
     dependency = src["dependencyLock"]
     dest = sources / "opencode-native"
     def git(*args):
@@ -32,12 +34,27 @@ def build(sources, lock_path, receipt_path):
         got = hashlib.sha256((oc/dependency["path"]).read_bytes()).hexdigest()
         if got != dependency["sha256"] or git("write-tree") != base_tree:
             raise ValueError("native OpenCode dependency/source mismatch")
+        if profile["kind"] != "upstream-native-physical-admission" or not profile.get("patches"):
+            raise ValueError("missing mandatory product-profile admission patch")
+        for patch in profile["patches"]:
+            path = (lock_path.parent / patch["path"]).resolve(strict=True)
+            if not path.is_relative_to((lock_path.parent / "patches/opencode-native").resolve()) or hashlib.sha256(path.read_bytes()).hexdigest() != patch["sha256"]:
+                raise ValueError("invalid product admission patch path or digest")
+            git("apply","--index","--whitespace=error-all",str(path))
+        if git("write-tree") != profile["patchedTree"]:
+            raise ValueError("native product source differs from its exact reconstructed tree")
         subprocess.run(["bun","install","--frozen-lockfile"],cwd=oc,check=True)
+        wire_test = lock_path.parent / "qualification/handoff2/independent/native_work_plan_transport.test.mjs"
+        subprocess.run(["node","--test",str(wire_test.resolve())],check=True,
+                       env={**os.environ,"SOBOL_NATIVE_PLAN_SOURCE":str(oc/"packages/core/src/session/managed-plan.ts")})
         subprocess.run(["bun","run","script/build.ts","--single","--skip-install","--skip-web-ui","--outdir="+str(dest)],
                        cwd=oc/"packages/cli",check=True,env={**os.environ,"OPENCODE_CHANNEL":"sobol","OPENCODE_VERSION":"2.4.3"})
         git("diff-files","--quiet","--")
-        result = verify(dest / "cli-linux-x64/bin/opencode")
-        result.update({"upstreamCommit":pin,"upstreamTree":base_tree,"dependencyLockSha256":got})
+        binary = dest / "cli-linux-x64/bin/opencode"
+        result = verify(binary)
+        result["physicalAdmission"] = verify_admission(binary)
+        result.update({"upstreamCommit":pin,"upstreamTree":base_tree,"productTree":profile["patchedTree"],
+                       "patches":profile["patches"],"dependencyLockSha256":got})
         receipt_path.write_text(json.dumps(result,sort_keys=True)+"\n")
     finally:
         git("read-tree","--reset","-u",patched)

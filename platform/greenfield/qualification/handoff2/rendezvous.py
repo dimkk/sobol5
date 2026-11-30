@@ -1,9 +1,11 @@
 """Public receipts exchanged by independent Linux receivers; the product stays offline."""
+import contextlib
 import json
 import os
 from pathlib import Path
 import re
 import time
+import threading
 import urllib.error
 from uuid import UUID
 
@@ -108,15 +110,40 @@ def owner_rpc(args, origin, secret, tag, operation, input_value, denied=None):
     return public_rpc(args, origin, secret, "sobol.office" + tag, {"operation": operation, "input": input_value}, denied)
 
 
-def public_rpc(args, origin, secret, tag, payload, denied=None):
+@contextlib.contextmanager
+def owner_rpc_channel(args, origin, secret):
     with owner_browser(args, origin, secret, rpc_only=True) as browser:
         if receive(browser) != {"ready": True}:
             raise AssertionError("owner browser did not establish a native RPC identity")
-        send(browser, {"tag": tag, "payload": payload})
-        reply = receive(browser)["exit"]
+        lock = threading.Lock()
+        def exchange(tag, payload):
+            with lock:
+                send(browser, {"tag": tag, "payload": payload})
+                return receive(browser)["exit"]
+        yield exchange
         send(browser, {"stop": True})
         if browser.wait(timeout=30):
             raise AssertionError("owner RPC browser did not shut down normally")
+
+
+@contextlib.contextmanager
+def use_owner_rpc_channel(args, origin, secret):
+    with owner_rpc_channel(args, origin, secret) as exchange:
+        previous = getattr(args, "owner_channel", None)
+        args.owner_channel = (origin, secret, exchange)
+        try:
+            yield
+        finally:
+            args.owner_channel = previous
+
+
+def public_rpc(args, origin, secret, tag, payload, denied=None):
+    current = getattr(args, "owner_channel", None)
+    if current and current[:2] == (origin, secret):
+        reply = current[2](tag, payload)
+    else:
+        with owner_rpc_channel(args, origin, secret) as exchange:
+            reply = exchange(tag, payload)
     if denied:
         error = reply.get("cause") if reply["_tag"] == "Failure" else (reply.get("value") or {}).get("error")
         if not error or denied not in json.dumps(error):

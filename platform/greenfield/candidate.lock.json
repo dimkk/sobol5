@@ -15,7 +15,7 @@
         "sha256": "4fba318d44b84cc6af5c6e70b65560ac0d72486fe033fe2efc835566d641a876"
       },
       "patches": [],
-      "patchedTree": "7c495798e75a89d1a29e34dd10dc45f56ba14270",
+      "patchedTree": "0b49f91a9d0cbf69472e8a5fb0442a56bcabd75a",
       "workspacePath": "product"
     },
     "opencode": {
@@ -97,8 +97,27 @@
       ],
       "patchedTree": "e55eeecc4bcb39cbe3c24ba0c4808e89063d2134",
       "productProfile": {
-        "kind": "upstream-native",
-        "tree": "0106f6a56ceeb8774a06bf78d33b85a0592cfedd"
+        "kind": "upstream-native-physical-admission",
+        "tree": "0106f6a56ceeb8774a06bf78d33b85a0592cfedd",
+        "patchedTree": "968da5b3cee53b9313329577c4ebe71bc16d5448",
+        "patches": [
+          {
+            "path": "patches/opencode-native/0001-physical-admission.patch",
+            "sha256": "faa6b815879361f053d57950ec8d127cf7ff14e555ff2e1c8ef12437c9678699"
+          },
+          {
+            "path": "patches/opencode-native/0002-managed-work-plan.patch",
+            "sha256": "eeb313e319b454ac1bd4357b0f18526d1fb5e1bb0a474b7db4be325002dd5710"
+          },
+          {
+            "path": "patches/opencode-native/0003-managed-worker-capture.patch",
+            "sha256": "2c642285e66e39c2a2ea55fca56963a41a9f3e51a559638ac20a49eb3ff522b8"
+          },
+          {
+            "path": "patches/opencode-native/0004-bounded-shell-admission.patch",
+            "sha256": "2ce08a37a2f47283f0e5c73ea4c6db32984e8ddc258e795a5ee33a9be7144535"
+          }
+        ]
       }
     }
   }

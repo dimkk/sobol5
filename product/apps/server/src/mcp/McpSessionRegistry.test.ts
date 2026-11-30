@@ -113,14 +113,14 @@ it.effect("always grants pull-requests and gates browser and device access indep
 it.effect("builds MCP endpoints from the bound server host", () =>
   Effect.gen(function* () {
     const cases = [
-      ["100.64.0.40", "http://100.64.0.40:43123/mcp"],
-      ["0.0.0.0", "http://127.0.0.1:43123/mcp"],
-      ["::", "http://127.0.0.1:43123/mcp"],
-      ["::1", "http://[::1]:43123/mcp"],
-      ["127.0.0.1", "http://127.0.0.1:43123/mcp"],
+      ["100.64.0.40", "http://100.64.0.40:43123/mcp", undefined],
+      ["0.0.0.0", "http://127.0.0.1:43123/mcp", "127.0.0.1"],
+      ["::", "http://127.0.0.1:43123/mcp", "[::1]"],
+      ["::1", "http://[::1]:43123/mcp", "[::1]"],
+      ["127.0.0.1", "http://127.0.0.1:43123/mcp", "127.0.0.1"],
     ] as const;
 
-    for (const [hostname, expectedEndpoint] of cases) {
+    for (const [hostname, expectedEndpoint, writerHost] of cases) {
       const registry = yield* makeRegistry(() => 1_000, makeFakeHttpServer(hostname));
       const issued = yield* registry.issue({
         threadId: ThreadId.make(`thread-${hostname}`),
@@ -128,6 +128,7 @@ it.effect("builds MCP endpoints from the bound server host", () =>
         capabilities: new Set(["preview"]),
       });
       expect(issued.config.endpoint).toBe(expectedEndpoint);
+      expect(issued.config.nativeAdmissionEndpoint).toBe(writerHost ? `http://${writerHost}:43123/api/sobol/v1/admit` : undefined);
     }
   }),
 );

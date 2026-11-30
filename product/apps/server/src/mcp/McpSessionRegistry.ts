@@ -1,5 +1,6 @@
 import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import { nativeAdmissionForListener } from "./nativeAdmissionEndpoint.ts";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -114,6 +115,8 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
     ? `http://${getHttpMcpEndpointHost(httpServer.address.address)}:${httpServer.address.port}/mcp`
     : "http://127.0.0.1/mcp";
 
+  const nativeAdmissionEndpoint = nativeAdmissionForListener(httpServer.address);
+
   const hashToken = (token: string) =>
     digest
       .digest(Digest.sha256, new TextEncoder().encode(token))
@@ -157,6 +160,7 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           providerSessionId,
           providerInstanceId: scope.thread.providerInstanceId,
           endpoint,
+          ...(nativeAdmissionEndpoint ? {nativeAdmissionEndpoint} : {}),
           authorizationHeader: `Bearer ${rawToken}`,
           browserToolsAvailable: scope.capabilities.has("preview"),
           capabilities: scope.capabilities,
