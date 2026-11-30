@@ -48,3 +48,18 @@ jobs:
             tail -n 6 "$RUNNER_TEMP/server-types.log"
             exit "$code"
           fi
+
+      - name: Resolve native OpenCode driver compiler diagnostic
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: product
+        run: |
+          pnpm --filter @t3tools/provider-opencode exec effect-tsgo tsrs --noEmit --pretty false --noErrorTruncation > "$RUNNER_TEMP/driver-diagnostic.txt" 2>&1 || true
+          python3 - <<'PY'
+          import os, pathlib
+          lines=pathlib.Path(os.environ['RUNNER_TEMP'],'driver-diagnostic.txt').read_text().splitlines()
+          for i,line in enumerate(lines):
+              if 'driver.ts(272' in line:
+                  for detail in lines[i:i+13]: print(detail[:9000])
+                  break
+          else: print('\n'.join(lines[:7]))
+          PY
