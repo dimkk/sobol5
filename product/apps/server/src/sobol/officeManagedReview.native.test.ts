@@ -27,7 +27,7 @@ import {canonical,shaBytes} from "./reviewProof.ts";
 import type {SobolOperation} from "@t3tools/contracts/sobol-office";
 
 // Terminal T3 projections are controlled integration inputs here. The installed E2E supplies actual browser/provider processes.
-test("native managed submission requires terminal producer + reviewer T3 projections, immutable issued input, plan and sealed result",async()=>{
+for(const verdict of ["accepted","rejected"] as const)test("native managed "+verdict+" verdict binds sealed input and controls append-only repair plans",async()=>{
   const dir=mkdtempSync(join(tmpdir(),"managed-review-")),git=join(dir,"objects.git"),pem=join(dir,"trust.pem");
   const keys=generateKeyPairSync("ed25519");
   execFileSync("git",["init","-q","--bare",git]);writeFileSync(pem,keys.publicKey.export({type:"spki",format:"pem"}));
@@ -92,7 +92,7 @@ test("native managed submission requires terminal producer + reviewer T3 project
       assert.equal(source?.artifact.oid,resultOid);assert.equal(source?.input.oid,inputOid);assert.equal(source?.criteria.body,canonical(criteria));
       const witnesses={producer:{workOrderId:order.id,generation:1,runId:"run",attemptId:"attempt",threadId:"thread",nativeSessionId:"native"},
         reviewer:{workOrderId:review,generation:1,runId:"runR",attemptId:"attemptR",threadId:"threadR",nativeSessionId:"nativeR"}};
-      const body={format:"sobol.verdict.v1",decision:"accepted",binding:{workOrderId:order.id,generation:1,input:shaBytes(stage),criteria:shaBytes(canonical(criteria)),
+      const body={format:"sobol.verdict.v1",decision:verdict==="rejected"?"repair":"accepted",binding:{workOrderId:order.id,generation:1,input:shaBytes(stage),criteria:shaBytes(canonical(criteria)),
         plan:plan.digest.slice(7),artifact:artifactRef.digest.slice(7)},evidence:{...witnesses,observation:"The two client states agree."}};
       const signed={body,signature:sign(null,Buffer.from(canonical(body)),keys.privateKey).toString("base64")};
       const cmd={op:"review.submit",branch,request:"signed",expected:yield* at(),order:"produce",result:"result",criteria:"criteria",key:"verified",
@@ -104,14 +104,28 @@ test("native managed submission requires terminal producer + reviewer T3 project
       assert.ok("eventId" in stored);assert.deepEqual(yield* submitReview(sql,cmd,git,pem),stored);
       assert.ok(yield* Effect.isFailure(sql.unsafe("UPDATE orchestration_events SET correlation_id=\'changed\' WHERE event_id=?",[String(stored.eventId)])));
       assert.ok(yield* Effect.isFailure(sql.unsafe("DELETE FROM orchestration_events WHERE event_id=?",[String(stored.eventId)])));
-      const claimed=yield* call("acceptance.record",{...subject,reviewWorkOrderId:review,verdict:"accepted",signedEvidenceRef:{id:stored.eventId,digest:stored.receiptRef}},true);
+      const claimed=yield* call("acceptance.record",{...subject,reviewWorkOrderId:review,verdict,signedEvidenceRef:{id:stored.eventId,digest:stored.receiptRef}},true);
       assert.equal(claimed.status,"succeeded",JSON.stringify(claimed));
       const read=yield* call("acceptance.get",{acceptanceId:claimed.resultRef.id});
       assert.equal(read.data.decision.validForReadPoint,true);assert.equal(read.data.decision.reviewerIdentityRef,String(reviewerWorker.id));
       const graph2=yield* execute(sql,historicalOrgGraph(branch));
-      const transfer=yield* execute(sql,resolveAcceptedResult({owner:true,write:true,principal:"installation-owner",epoch:0},scope,graph2,
-        {artifactRef,criteriaRef:ref,acceptanceRef:{id:claimed.resultRef.id,digest:claimed.resultRef.digest}}));
-      assert.equal(transfer.itemKey,"result");assert.equal(transfer.decisionKey,"verified");
+      const revised={workOrderId:String(order.id),basedOnPlanVersion:1,steps:[{id:"repair",text:"Repair the reported result",verify:"Rerun the independent observations"}]};
+      const change=yield* call("plan.set",revised,true);
+      if(verdict==="accepted"){
+        assert.equal(change.status,"rejected");
+        const transfer=yield* execute(sql,resolveAcceptedResult({owner:true,write:true,principal:"installation-owner",epoch:0},scope,graph2,
+          {artifactRef,criteriaRef:ref,acceptanceRef:{id:claimed.resultRef.id,digest:claimed.resultRef.digest}}));
+        assert.equal(transfer.itemKey,"result");assert.equal(transfer.decisionKey,"verified");
+      }else{
+        assert.equal(change.status,"succeeded",JSON.stringify(change));
+        const current=yield* call("plan.get",{workOrderId:String(order.id)});
+        assert.equal(current.data.planVersion,2);assert.deepEqual(current.data.steps,revised.steps);
+        const original=(yield* officeRequest(sql,caller,"plan.get",{scope,readPoint:{mode:"at",branchId:branch,commitSeq:claimed.commitSeq},args:{workOrderId:String(order.id)}})) as {data?:{planVersion:number;steps:unknown[];planRef:{id:string}}};
+        assert.ok(original.data);assert.equal(original.data.planVersion,1);assert.deepEqual(original.data.steps,steps);
+        assert.notEqual(original.data.planRef.id,current.data.planRef.id);
+        assert.equal((yield* call("plan.set",revised,true)).error.code,"STALE_REVISION");
+        assert.equal((yield* call("acceptance.get",{acceptanceId:claimed.resultRef.id})).data.decision.validForReadPoint,true);
+      }
       assert.equal((yield* sql<{n:number}>`SELECT COUNT(*) n FROM sobol_bindings`)[0]!.n,0);
       assert.ok(producerWorker.id);
     }).pipe(Effect.scoped,Effect.provide(NodeSqlite.layer({filename:join(dir,"test.sqlite")}))));

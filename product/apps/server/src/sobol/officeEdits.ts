@@ -1,6 +1,8 @@
+import {officeRepairEvidence} from "./officeRepairEvidence.ts";
+import {officePlanAt} from "./officePlans.ts";
 import {randomUUID} from "node:crypto";
 import type {SobolInput,SobolOperation} from "@t3tools/contracts/sobol-office";
-import {canonical,historicalOrgGraph,instanceId,orgProgram,writeOfficeDefinition,type Graph} from "./orgTime.ts";
+import {canonical,historicalOrgGraph,instanceId,parseInstanceId,orgProgram,writeOfficeDefinition,type Graph} from "./orgTime.ts";
 import {contains,fail,hash,keyOf,rows,type Program,type Scope} from "./officeAuthority.ts";
 import type {Change} from "./officeProgram.ts";
 
@@ -30,6 +32,22 @@ function* mutableOrder(g:Graph,order:Entity){
     fail("FORBIDDEN","The native delegation has a pinned parent and assignee.");
   if([...g.nodes.values()].some(e=>contains(g,order.key,e.key)&&e.kind==="acceptance"))
     fail("CRITERIA_CHANGED","Reviewed work is frozen.");
+}
+// A settled generation can authorize a new plan only through the latest
+// independent repair decision for the exact T3 thread and sealed result.
+function* repairForPlan(g:Graph,order:Entity){
+  const [table]=yield* rows("SELECT 1 FROM sqlite_schema WHERE name='sobol_control_native_orders'");
+  if(!table)return null;
+  const id=instanceId(g.namespace,order.key);
+  const [job]=yield* rows(`SELECT j.thread,j.settled,j.sealed_tree,j.attempt FROM sobol_control_native_orders j
+    JOIN sobol_control_activations a ON a.id=j.activation WHERE a.branch=? AND j.order_id=?
+      AND (a.status NOT IN ('failed','cancelled') OR j.attempt IS NOT NULL) ORDER BY a.rowid DESC LIMIT 1`,g.branch,id);
+  if(!job || !job.settled || !job.sealed_tree || !job.attempt)return null;
+  const repair=yield* officeRepairEvidence(g,order.key,String(job.thread));
+  if(!repair)return null;
+  if((yield* rows("SELECT 1 FROM sobol_control_native_orders WHERE order_id=? AND repair_marker=?",id,repair.marker)).length)
+    fail("BINDING_STALE","The repair decision already belongs to an issued attempt.");
+  return repair.marker;
 }
 function saved(scope:Scope,obj:{at:number;id:string;key:string;digest:string},kind:string,event:string):Change{
   return {scope,rev:obj.at,key:obj.key,id:obj.id,digest:"sha256:"+obj.digest,kind,event,phase:null};
@@ -94,13 +112,19 @@ export function* editOffice(op:SobolOperation,input:unknown,g:Graph,scope:Scope)
   }
   if(op==="plan.set"){
     const a=input as SobolInput<"plan.set">["args"],order=selected(g,scope,a.workOrderId,"order");
-    yield* mutableOrder(g,order);
+    const marker=yield* repairForPlan(g,order);
+    if(!marker)yield* mutableOrder(g,order);
     if(new Set(a.steps.map(s=>s.id)).size!==a.steps.length)fail("INVALID_ARGUMENT","Plan step IDs must be unique.");
-    const prior=[...g.nodes.values()].find(e=>e.kind==="plan"&&e.parent===order.key&&e.text?.startsWith('{"officeV1":'));
-    const version=prior?Number(metadata(prior).version):null;
-    if(version!==a.basedOnPlanVersion)fail("STALE_REVISION","Plan version changed.");
-    const data={title:"Work plan",version:(version??0)+1,steps:a.steps};
-    const plan=prior?{...prior,text:content(data)}:newDefinition(randomUUID(),order.key,"plan",data);
+    const current=officePlanAt(g,order);
+    if(current.planVersion!==a.basedOnPlanVersion)fail("STALE_REVISION","Plan version changed.");
+    const previous=current.planRef?g.nodes.get(parseInstanceId(current.planRef.id)!.key):undefined;
+    const version=(current.planVersion??0)+1;
+    const priorDraft=previous?.text?.startsWith('{"officeV1":')?previous:undefined;
+    const nativeBasis=priorDraft?metadata(priorDraft).nativeBasis:previous?.origin&&current.planRef?{origin:previous.origin,digest:current.planRef.digest}:undefined;
+    const data={title:"Work plan",version,steps:a.steps,...(marker?{repairDecisionOrigin:g.nodes.get(parseInstanceId(marker)!.key)!.origin,nativeBasis}: {})};
+    // An independent review refers to the old plan. Append a separate graph
+    // entity so the reviewer can still resolve it after the repair starts.
+    const plan=priorDraft&&!marker?{...priorDraft,text:content(data)}:newDefinition(randomUUID(),order.key,"plan",data);
     return saved(scope,yield* writeOfficeDefinition(g,plan),"plan","plan.changed");
   }
   const a=input as SobolInput<"workOrder.update">["args"]|SobolInput<"workOrder.assign">["args"];
