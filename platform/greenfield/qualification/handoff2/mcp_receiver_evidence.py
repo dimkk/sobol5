@@ -38,7 +38,7 @@ class Evidence:
         self.pins = {str(path.relative_to(HERE)): digest(path) for path in [
             HERE / "MCP_ACCEPTANCE.md", HERE / "native_mcp.py", HERE / "installed.py",
             HERE / "office_mcp_scenario.py", HERE / "resource_scenario.py", HERE / "mcp_receiver_owner.mjs",
-            HERE / "mcp_receiver_office.mjs", HERE / "mcp_receiver_push.py", HERE / "mcp_receiver_branches.py", HERE / "installed_mcp_cases.py",
+            HERE / "mcp_receiver_office.mjs", HERE / "mcp_receiver_push.py", HERE / "mcp_receiver_branches.py", HERE / "mcp_receiver_scale.py", HERE / "installed_mcp_cases.py",
             Path(__file__).resolve(),
             CONTRACTS / "mcp-tools.v1.json", CONTRACTS / "mcp-tool-catalog.v1.json",
             CONTRACTS / "fixtures/requests.valid.json"]}

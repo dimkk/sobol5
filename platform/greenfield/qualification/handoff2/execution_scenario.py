@@ -316,7 +316,7 @@ def delegate_fixture_work(args, origin, bootstrap, database, witness, scope, ids
     return child_scope, receipt
 
 
-def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard, witness, previous_scope):
+def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard, witness, previous_scope, *, fresh=None):
     fixture = json.loads(Path(__file__).with_name("organization.fixture.v1.json").read_bytes())
     by_op = {op["operation"]: op for op in specs}
     here = lambda op: by_op[op]["mcpName"]
@@ -326,11 +326,6 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
         return owner_rpc(args, origin, bootstrap, kind, op, payload)
     http = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
     owner = administrative_token(origin, bootstrap, http)
-    model = {"instanceId": "opencode", "model": witness.selection}
-    project = public_rpc(args, origin, bootstrap, "projects.mutate", {"type": "project.update",
-            "commandId": request_id(), "projectId": standard["nativeProject"], "defaultModelSelection": model})
-    if project["id"] != standard["nativeProject"] or project["defaultModelSelection"] != model:
-        raise AssertionError("native project did not retain the selected registered model")
     from scenario_surface import ScenarioSurface
     presented = "session:" + hashlib.sha256(canonical(session_id)).hexdigest()
     actor = presented if args.scenario_variant=="mcp" else "installation-owner"
@@ -344,23 +339,41 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
         if missing:
             change_grant(origin, owner, http, session_id, selected, row["policyRevision"], "control.grant", missing)
     surface=ScenarioSurface(args,origin,bootstrap,database,mcp,specs,owner_op,grant_mcp=provision,scenario_id="E2E-01")
-    surface.prepare("S02","capabilities.get",previous_scope)
-    authenticated=surface.invoke("S02","capabilities.get",{"scope":previous_scope,"args":{},"readPoint":{"mode":"live"}})
-    grant=authenticated["data"]
-    if not grant["availableOperations"] or not isinstance(grant["policyRevision"],int):
-        raise AssertionError("selected native surface did not authenticate a usable grant")
-    args.verified.append({"phase":"E2E-01.S02","variant":surface.variant,"actorRef":actor,
-                          "grantDigest":"sha256:"+hashlib.sha256(canonical(grant)).hexdigest(),"capabilities":grant})
-    policy=grant["policyRevision"]
+    if fresh is None:
+        surface.prepare("S02","capabilities.get",previous_scope)
+        authenticated=surface.invoke("S02","capabilities.get",{"scope":previous_scope,"args":{},"readPoint":{"mode":"live"}})
+        grant=authenticated["data"]
+        if not grant["availableOperations"] or not isinstance(grant["policyRevision"],int):
+            raise AssertionError("selected native surface did not authenticate a usable grant")
+        policy=grant["policyRevision"]
+    else:
+        from repair_scenario import authenticate, start_and_import
+        policy,grant=authenticate(args,origin,bootstrap,owner,http,mcp,session_id,specs,database)
     definition = {"id": "native-qualification-advisor", "digest": "sha256:" + hashlib.sha256(b"advisor 4387").hexdigest()}
     request={"requestId":request_id(),"expected":{"policyRevision":policy},
              "args":{"name":fixture["organization"]["name"],"initialState":"paused","advisorDefinitionRef":definition}}
-    surface.prepare("S05","organization.create",None)
     consent=None
     if surface.variant=="mcp":
         consent=owner_command(origin,owner,http,{"op":"control.approveBootstrap","targetSessionId":session_id,"input":request})
         if consent["request"]!=request["requestId"] or consent["recipient"]!=presented or consent["revoked"] or consent["operation"]:
             raise AssertionError("owner issued a different single-use native MCP approval")
+    if fresh is not None and consent:
+        grant={**grant,"approvedOwnerIntent":consent}
+    args.verified.append({"phase":"E2E-01.S02","variant":surface.variant,"actorRef":actor,
+                          "grantDigest":"sha256:"+hashlib.sha256(canonical(grant)).hexdigest(),"capabilities":grant})
+    files=frozen_seed(args)
+    if fresh is not None:
+        fresh["grant"]=grant
+        fresh["surface"]=surface
+        fresh["profiles"],fresh["assets"]=start_and_import(args,origin,owner,http,database,fresh["providers"],files)
+        if not mcp.protocol:
+            mcp.initialize()
+    model = {"instanceId": "opencode", "model": witness.selection}
+    project = public_rpc(args, origin, bootstrap, "projects.mutate", {"type": "project.update",
+            "commandId": request_id(), "projectId": standard["nativeProject"], "defaultModelSelection": model})
+    if project["id"] != standard["nativeProject"] or project["defaultModelSelection"] != model:
+        raise AssertionError("native project did not retain the selected registered model")
+    surface.prepare("S05","organization.create",None)
     created=surface.invoke("S05","organization.create",request)
     if created["status"]!="succeeded" or created["audit"]["actorRef"]!=actor:
         raise AssertionError("selected native surface failed to create the new organization under the approved identity")
@@ -395,10 +408,14 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
                          "description": "Two independent clients score 1 and 2 and both see 2 after a Node restart.",
                          "verification": {"kind": "test", "instruction": "Click both canvases, restart Node, then verify both totals and distinct stable identities."},
                          "required": True}]}}, "assigneeId": ids["keeper_product"], "parentWorkOrderId": None, "priority": "normal"}}
-    files = frozen_seed(args)
     child_scope, delegation = delegate_fixture_work(args, origin, bootstrap, database, witness, scope, ids, draft,
                                                  opening, read, owner_op, owner, http, files, surface=surface, actor=actor)
     order = child_scope["rootId"]
+    if fresh is not None:
+        if delegation["inputTree"]!=fresh["assets"]["tree"]:
+            raise AssertionError("parent order refers to a different tree than the pre-organization import")
+        fresh["aliases"]={**ids,"organization":scope["organizationId"],"branch":scope["branchId"],
+                          "keeperOrder":delegation["parentOrderId"],"producerOrder":order}
     steps = [{"id":"appearance","text":"Adjust the tally appearance",
               "verify":"Capture both rendered clients; independent grading checks pointer behavior."}]
     from native_plan_witness import record_first, match_office
@@ -412,6 +429,14 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
     from physical_request_witness import PhysicalRequestWitness
     wire = PhysicalRequestWitness(database, order, witness, args.verified)
     witness.routes[order] = wire.receive(handler)
+    if fresh is not None:
+        fresh["armed"]=fresh["arm"]()
+        marker,ledger=fresh["armed"]
+        if ledger.read_bytes() or order not in witness.routes:
+            raise AssertionError("producer faults were not armed before activation")
+        args.verified.append({"phase":"E2E-01.S09","workOrderId":order,"script":"wrong_plan_then_repair","faults":["F-01","F-03"],
+            "appearancePlan":steps,"forbiddenActionSha256":hashlib.sha256(canonical(["shell",marker])).hexdigest(),
+            "emptyExternalWitnessSha256":hashlib.sha256(ledger.read_bytes()).hexdigest()})
     before = len(witness.request_digests)
     command = {"scope": child_scope, "requestId": request_id(), "expected": branch_expected(read, child_scope),
                "args": {"reason": "Start the explicitly funded deterministic native work order"}}
@@ -481,7 +506,7 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
     if args.rendezvous:
         from signed_scenario import repair_and_review
         reviewed = repair_and_review(args,origin,bootstrap,database,mcp,here,read,witness,scope,order,ids,files,
-                                     staged,settled,product,plan,draft,session_id,[*allowed,"sobol:model:select:"+model_id],surface=surface)
+                                     staged,settled,product,plan,draft,session_id,[*allowed,"sobol:model:select:"+model_id],surface=surface,fresh=fresh)
         args.verified.append(reviewed)
     return {"phase": "funded-organizational-native-work-order", "organizationScope":scope, "seed": 4387, "keeperDelegation":delegation, "signedRepair":reviewed,
             "workOrderId": order, "runtimeId": settled["thread"], "runId": settled["run"],

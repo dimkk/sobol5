@@ -56,6 +56,16 @@ def main(receipt_path):
                 summary[action]=observation
             if summary["report"]["workerId"]!=summary["screenshot"]["workerId"]:
                 raise RuntimeError("Separate actions used distinct worker bindings")
+            terminal = {"retire":True,"thread":thread,"generation":1}
+            if invoke(terminal)!={"retired":True} or invoke(terminal)!={"retired":True}:
+                raise RuntimeError("Terminal retirement cannot be replayed")
+            name,_=worker.binding("office-"+thread,generation)
+            if worker.engine("container","exists",name,check=False).returncode!=1:
+                raise RuntimeError("Isolated worker still running after terminal retirement")
+            late=req | {"kind":"screenshot","binding":hashlib.sha256((thread+"late").encode()).hexdigest()}
+            if invoke(late)!={"failed":True} or worker.engine("container","exists",name,check=False).returncode!=1:
+                raise RuntimeError("Retired rootless worker was reactivated by a late invocation")
+            summary["terminalRetirement"]="observed"
             summary["sourceEntryOid"]=source_oid
             summary["generation"]=int(generation)
             receipt_path.write_text(json.dumps(summary, indent=2)+"\n")

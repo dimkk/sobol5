@@ -28,7 +28,7 @@ class PhysicalRequestWitness:
                 if db.execute("SELECT 1 FROM sqlite_schema WHERE name='sobol_control_native_prices'").fetchone():
                     rows = db.execute("""
                         SELECT p.attempt,p.logical_id,p.session_id,p.model,p.endpoint,p.generation,
-                               p.body_digest,p.work_order_id,p.turn_attempt,j.run AS run_id,
+                               p.body_digest,p.work_order_id,p.turn_attempt,j.run AS run_id,j.instance AS instance_id,
                                p.max_input,p.max_output,h.branch,h.rev,h.amount,c.settlement,
                                price.model_id,price.input_rate,price.output_rate
                         FROM sobol_control_native_physical p
@@ -41,12 +41,20 @@ class PhysicalRequestWitness:
                           AND p.model=j.model AND p.generation=(
                             SELECT generation+1 FROM sobol_control_activations WHERE id=j.activation)
                         """, (self.work_order, digest)).fetchall()
-            self.observations.append({"phase": "installed-wire-reservation", "ordinal": ordinal,
-                                      "bodySha256": digest, "committedReserves": [dict(row) for row in rows]})
+            observation = {"phase":"installed-wire-reservation","ordinal":ordinal,"bodySha256":digest,
+                           "committedReserves":[dict(row) for row in rows]}
+            if getattr(self.provider, "profiles", None):
+                pins = [event for event in self.provider.received if event.get("sha256")==digest
+                        and event.get("acceptedOrdinal")==ordinal]
+                if len(pins)!=1:
+                    raise AssertionError("a physical request must resolve to one observed local destination")
+                observation["wireEndpoint"]={key:pins[0][key] for key in ("sha256","port","providerId","ordinal","acceptedOrdinal")}
+            self.observations.append(observation)
             return handler(request, ordinal)
         return reply
 
-    def verify(self, fixture, *, model_alias="inert", request_count=2, allow_unsettled=False, expected_model=None):
+    def verify(self, fixture, *, model_alias="inert", request_count=2, allow_unsettled=False, expected_model=None,
+               expected_instance=None):
         observed = [entry for entry in self.observations if entry["phase"] == "installed-wire-reservation"]
         if request_count < 1 or len(observed) != request_count or any(len(entry["committedReserves"]) != 1 for entry in observed):
             raise AssertionError("each expected native POST requires one committed reserve for its exact wire bytes")
@@ -57,7 +65,14 @@ class PhysicalRequestWitness:
         ceiling = pricing["perAttemptReservation"]
         rates = pricing["ratesPerToken"][model_alias]
         selection = expected_model or self.provider.selection
-        registered = json.dumps(["opencode", selection], ensure_ascii=False, separators=(",", ":")).encode()
+        instance = expected_instance or getattr(self.provider,"instance_id","opencode")
+        profile = None
+        if expected_instance is not None:
+            matches = [item for item in self.provider.profiles if item["instanceId"]==instance and item["selection"]==selection]
+            if len(matches)!=1:
+                raise AssertionError("authorized installed model and provider instance have no unique physical receiver")
+            profile = matches[0]
+        registered = json.dumps([instance, selection], ensure_ascii=False, separators=(",", ":")).encode()
         model_id = "t3." + hashlib.sha256(registered).hexdigest()
         expected_hold = {"money": {"currency": pricing["currency"],
                                   "minorUnits": ceiling["maxInputTokens"] * rates["inputMinorUnits"]
@@ -72,11 +87,17 @@ class PhysicalRequestWitness:
             for event, row in zip(observed, reservations):
                 if (not all(row[key] for key in ("logical_id", "session_id", "model", "endpoint", "generation"))
                         or row["body_digest"] != event["bodySha256"] or row["work_order_id"] != self.work_order
-                        or not row["turn_attempt"] or not row["run_id"] or row["model"] != selection or row["model_id"] != model_id
+                        or not row["turn_attempt"] or not row["run_id"] or row["instance_id"] != instance
+                        or row["model"] != selection or row["model_id"] != model_id
                         or (row["input_rate"], row["output_rate"]) != (rates["inputMinorUnits"], rates["outputMinorUnits"])
                         or (row["max_input"], row["max_output"]) != (ceiling["maxInputTokens"], ceiling["maxOutputTokens"])
                         or json.loads(row["amount"]) != expected_hold or row["settlement"] is not None):
                     raise AssertionError("physical POST lacked an open, bounded, attributed wallet reserve")
+                if profile is not None:
+                    actual = event["wireEndpoint"]
+                    if (actual["sha256"] != row["body_digest"] or actual["providerId"] != profile["providerId"]
+                            or actual["port"] != profile["port"] or row["endpoint"] != profile["baseUrl"]+"/chat/completions"):
+                        raise AssertionError("registered profile, actual listener and committed wire destination differ")
                 entries = db.execute("""
                     SELECT h.rev,h.amount,c.hold,c.settlement FROM sobol_control_charges c
                     LEFT JOIN sobol_control_charge_evidence h

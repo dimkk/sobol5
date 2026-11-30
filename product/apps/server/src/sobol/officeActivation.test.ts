@@ -257,6 +257,15 @@ test("owner-scoped input import binds the exact paused order and preserves a ret
     assert.throws(()=>parseStageInput({...body,files:[{...body.files[0],path:"../escape"}]}),/Invalid native input/);
     const g=f.tx(historicalOrgGraph(f.scope.branchId));
     assert.ok([...g.nodes.values()].some(e=>e.kind==="artifact"&&e.state==="input"&&e.refs[0]?.oid===snapshot.results[0]!.oid));
+    const preview={runtime:"node",entry:"app.mjs",args:["/state/score.json","41073"],url:"http://127.0.0.1:41073/"};
+    const enrolled={...body,purpose:"managed-work-plan",workerPreview:preview};
+    assert.deepEqual(parseStageInput(enrolled).preview,preview);
+    assert.notEqual(parseStageInput(enrolled).digest,cmd.digest);
+    assert.throws(()=>f.tx(commitStageInput("owner",parseStageInput(enrolled),snapshot)),/another digest/);
+    for(const url of ["http://localhost:41073/","http://127.0.0.1:80/","http://127.0.0.1:41073/?redirect=1","https://127.0.0.1:41073/"])
+      assert.throws(()=>parseStageInput({...enrolled,workerPreview:{...preview,url}}),/worker.*loopback/);
+    assert.throws(()=>parseStageInput({...enrolled,workerPreview:{...preview,entry:"not-staged.mjs"}}),/Invalid worker preview/);
+    assert.throws(()=>parseStageInput({...enrolled,purpose:undefined}),/enrolled producer/);
   }finally{f.db.close();}
 });
 

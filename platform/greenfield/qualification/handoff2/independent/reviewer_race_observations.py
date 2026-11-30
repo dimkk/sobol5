@@ -77,12 +77,23 @@ def verify(r, work):
         blob=base64.b64decode(witness["blobs"][field],validate=True)
         oid=hashlib.sha1(b"blob "+str(len(blob)).encode()+b"\0"+blob).hexdigest()
         require(oid==entry["command"][field] and "sha256:"+sha(blob)==expected,"Git bytes differ from signed "+field)
+    command=entry["command"]
+    projection=witness["originalDecision"]
+    node=projection["node"]
+    order_namespace=a["producerWorkOrderId"].rsplit(".",1)[0]
+    native_origin=order_namespace+"."+base64.urlsafe_b64encode(command["key"].encode()).decode().rstrip("=")
+    require(projection["branch"]==command["branch"]==native["scope"]["branchId"] and
+            projection["at"]==command["expected"]+1 and node["key"]==command["key"] and
+            node["origin"]==native_origin and node["kind"] in ("decision","acceptance") and
+            {"kind":"evidence","oid":command["receiptOid"]} in node["refs"],
+            "original graph decision differs from the signed native event")
     people=witness["workers"]
     require(len(people)==2 and people[0]["assigned"]!=people[1]["assigned"]==r["reviewerIdentity"],"reviewer not independently assigned")
     for who,person in zip(("producer","reviewer"),people):
         native_job=person["actual"]
         signed_job=actor[who]
         require(person["id"]==native_job["order_id"]==signed_job["workOrderId"] and
+                native_job["generation"]+1==signed_job["generation"] and
                 all(native_job[k]==signed_job[v] for k,v in (("thread","threadId"),("run","runId"),("attempt","attemptId"),("native_session","nativeSessionId"))),
                 "signature does not match the "+who+" native projection")
     lanes=r["lanes"]
@@ -100,7 +111,11 @@ def verify(r, work):
         expected_digest="sha256:"+sha(canonical({"schemaVersion":reply["schemaVersion"],"operation":"acceptance.record",**r["input"][i]}))
         require(reply["intentDigest"]==expected_digest,"receipt was reassigned across commands")
         if i==good:
-            require(reply["status"]=="succeeded" and reply["resultRef"]["kind"]=="acceptance","valid signed result did not commit")
+            ref=reply["resultRef"]
+            require(reply["status"]=="succeeded" and ref["kind"]=="acceptance" and
+                    ref["scope"]==r["input"][i]["scope"] and ref["commitSeq"]==reply["commitSeq"] and
+                    ref["branchRevision"]==reply["branchRevision"]==r["input"][i]["expected"]["branchRevision"]+1,
+                    "acceptance reference differs from its native commit, revision or scope")
         else:
             wanted="EVIDENCE_INVALID" if i==winner and changed else "STALE_REVISION"
             require(reply["status"]=="rejected" and reply["error"]["code"]==wanted and reply["resultRef"] is None,
@@ -132,9 +147,18 @@ def verify(r, work):
         decision=decisions[0]
         require(decision["event_id"]==r["originalEvent"] and decision["marker_origin"]==marker["id"] and
                 "sha256:"+decision["marker_digest"]==marker["digest"] and decision["review_origin"]==a["reviewWorkOrderId"] and
-                decision["reviewer_identity"]==r["reviewerIdentity"] and decision["native_decision_origin"],
+                decision["reviewer_identity"]==r["reviewerIdentity"] and decision["native_decision_origin"]==native_origin,
                 "durable decision changed its immutable native reviewer or signed event")
     return {"winner":winner,"verdict":r["verdict"],"contender":r["contender"],"committedReviewer":good}
+
+
+def rebind(record, field, replacement):
+    reply=record["lanes"][0][-1]["reply"]
+    reply["resultRef"][field]=replacement
+    for point in record["observations"].values():
+        for history in point["history"]:
+            if history["request"]==reply["requestId"]:
+                history["receipt"]=copy.deepcopy(reply)
 
 
 def audit(report, source, node, fixture_tap):
@@ -154,6 +178,12 @@ def audit(report, source, node, fixture_tap):
         work=Path(d)
         results=[verify(r,work) for r in rows]
         alterations={
+            "replaced native decision":lambda r:r["observations"]["final"]["decisions"][0].update(native_decision_origin="different"),
+            "replaced stabilized native decision":lambda r:[r["observations"][s]["decisions"][0].update(native_decision_origin="different") for s in ("bothVisible","final")],
+            "rebound result position":lambda r:rebind(r,"commitSeq",r["lanes"][0][-1]["reply"]["commitSeq"]+224),
+            "rebound result revision":lambda r:rebind(r,"branchRevision",999),
+            "rebound result scope":lambda r:rebind(r,"scope",r["input"][1]["scope"]),
+            "rebound native activation generation":lambda r:r["witness"]["workers"][1]["actual"].update(generation=77),
             "another signed event":lambda r:r["observations"]["final"]["decisions"][0].update(event_id="different"),
             "changed wire evidence":lambda r:r["witness"]["blobs"].update(artifactOid="AA=="),
             "another native reviewer run":lambda r:r["witness"]["workers"][1]["actual"].update(run="other"),

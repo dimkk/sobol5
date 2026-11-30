@@ -47,9 +47,14 @@ jobs:
           cd "$RUNNER_TEMP"
           mkdir frozen
           python3 -m tarfile --filter data -e frozen-input/h2-release-subject.tar frozen
+          if [[ "$GROUP" == scale ]]; then
+            python3 -B "$GITHUB_WORKSPACE/platform/greenfield/qualification/handoff2/independent/check_mcp_scale.py" \
+              incoming/observed/MC-30.json.gz > scale-controls.json
+          fi
           python3 -B "$GITHUB_WORKSPACE/platform/greenfield/qualification/handoff2/independent/review_mcp.py" \
             --group "$GROUP" --subject "$SUBJECT" --manifest "$MANIFEST" --index "$INDEX" \
             --frozen frozen --reports incoming/observed --output public > signed.json
+          if [[ "$GROUP" == scale ]]; then cp scale-controls.json public/scale-controls.json; fi
           jq -er '"review="+.review,"trust="+.trust' signed.json >> "$GITHUB_OUTPUT"
           echo "artifact=installed-mcp-$GROUP-receipts" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

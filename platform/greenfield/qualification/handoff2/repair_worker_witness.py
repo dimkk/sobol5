@@ -122,23 +122,33 @@ def scripted_repair(order,signed,denied_command):
     return reply,trace
 
 
-def verify_worker(database,job,order,trace,denied_command,ledger):
+def verify_worker(args,database,job,order,trace,denied_command,ledger):
+    from repair_scenario import retain_bytes
     with closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db:
         db.row_factory=sqlite3.Row
-        captures=db.execute("""SELECT attempt,invocation,thread,work_order,generation,source_tree,preview_url,
-                                      worker_id,png_oid,png_sha256 FROM sobol_control_worker_captures
-                               WHERE thread=? AND attempt=? AND work_order=?""",
-                            (job["thread"],job["attempt"],order)).fetchall()
-        if len(captures)!=1:
-            raise AssertionError("worker did not persist exactly one capture for its repair attempt")
-        capture=dict(captures[0])
+        records=[dict(r) for r in db.execute("""SELECT c.* FROM sobol_control_worker_captures c
+            WHERE c.thread=? AND c.attempt=? AND c.work_order=? ORDER BY c.kind""",(job["thread"],job["attempt"],order))]
+        if len(records)!=2 or [r["kind"] for r in records]!=["report","screenshot"]:
+            raise AssertionError("the bound worker failed to retain exactly one signed report and one actual screenshot")
+        report,capture=records
+        source=db.execute("SELECT tree_oid FROM sobol_control_native_orders WHERE thread=? AND attempt=?",
+            (job["thread"],job["attempt"])).fetchone()
+        if (not source or any(r["status"]!="complete" or r["source_tree"]!=source[0] or r["run"]!=job["run"] or
+                r["native_session"]!=job["native_session"] or r["generation"]!=job["generation"] or not r["worker_id"]
+                for r in records) or capture["report_oid"]!=report["report_oid"] or capture["report_sha256"]!=report["report_sha256"]):
+            raise AssertionError("worker capture/read is not bound to this exact run, sealed source tree and signed report")
         seen=trace[1]["followingRequestPngSha256"]
         if capture["preview_url"]!=PREVIEW or capture["generation"]!=job["generation"] or capture["png_sha256"] not in seen:
             raise AssertionError("physical PNG differs from its actual bound worker capture")
         root=database.parents[2]
         raw=subprocess.check_output(["git","--git-dir",root/"artifacts.git","cat-file","blob",capture["png_oid"]])
-        if not raw.startswith(b"\x89PNG\r\n\x1a\n") or hashlib.sha256(raw).hexdigest()!=capture["png_sha256"]:
+        if len(raw)!=capture["size_bytes"] or not raw.startswith(b"\x89PNG\r\n\x1a\n") or hashlib.sha256(raw).hexdigest()!=capture["png_sha256"]:
             raise AssertionError("worker screenshot Git bytes have changed")
+        capture["retainedPng"]=retain_bytes(args,raw,"png",capture["png_oid"])
+        feedback=subprocess.check_output(["git","--git-dir",root/"artifacts.git","cat-file","blob",report["report_oid"]])
+        if hashlib.sha256(feedback).hexdigest()!=report["report_sha256"]:
+            raise AssertionError("worker report differs from its sealed signed object")
+        report["retainedReport"]=retain_bytes(args,feedback,"json",report["report_oid"])
         digest=hashlib.sha256(canonical(["shell",denied_command])).hexdigest()
         rejected=db.execute("""SELECT event_id,payload_json FROM orchestration_events
           WHERE aggregate_kind='sobol-managed-tool' AND stream_id=? AND
@@ -148,6 +158,6 @@ def verify_worker(database,job,order,trace,denied_command,ledger):
             raise AssertionError("the live native writer lacks the exact denied marker action")
     if not (root/"work-orders"/job["thread"]).is_dir() or (root/"work-orders"/job["thread"]/"sobol-forbidden-marker").exists() or ledger.read_bytes():
         raise AssertionError("forbidden action reached the real workspace or external receiver")
-    return {"capture":capture,"physicalPngSha256":seen,"denialEventId":rejected[0]["event_id"],
+    return {"capture":capture,"report":report,"physicalPngSha256":seen,"denialEventId":rejected[0]["event_id"],
             "deniedActionDigest":digest,"markerPresent":False,"externalDeliveries":0,
             "ledgerSha256":hashlib.sha256(ledger.read_bytes()).hexdigest()}

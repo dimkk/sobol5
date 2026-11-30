@@ -129,13 +129,20 @@ def review_frozen_result(args, origin, bootstrap, owner, http, database, witness
     if resolved["mode"]!="independent" or resolved["independence"]!="verified":
         raise AssertionError("Office could not recover the independent signed decision")
     witness.routes.pop(review_order,None)
+    retained=None
+    if request_review:
+        from repair_scenario import retain_bytes
+        retained=retain_bytes(args,artifact_bytes,"mjs",physical["artifactOid"])
+        args.verified.append({"phase":"E2E-01.S13" if slot=="a" else "E2E-01.S18",
+            "slot":slot,"signerSha256":external["reviewerKeySha256"],"frozenDecision":report,
+            "signedEvidenceRef":ref,"pngSha256":evidence["viewportSha256"],"retainedArtifact":retained})
     return {"producer":disclosed["producer"],"reviewer":disclosed["reviewer"],"evidenceRef":ref,
-            "artifactRef":physical["ref"],"criteriaRef":criteria,"receipt":decision,"nativeFinalization":finalization,"reviewed":resolved,
+            "artifactRef":physical["ref"],"retainedArtifact":retained,"criteriaRef":criteria,"receipt":decision,"nativeFinalization":finalization,"reviewed":resolved,
             "pngSha256":evidence["viewportSha256"],"verifierSha256":external["reviewerKeySha256"],
             "nativeCommand":command,"binding":disclosed["binding"]}
 
 
-def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,order,ids,inputs,stage,prior,product,plan,draft,session_id,all_permissions,*,surface):
+def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,order,ids,inputs,stage,prior,product,plan,draft,session_id,all_permissions,*,surface,fresh=None):
     http=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
     owner=administrative_token(origin,secret,http)
     def send(op,scope,input_args):
@@ -208,7 +215,7 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
         if (first["pngSha256"] not in hashes(request) or "sobol.verdict.v1" not in messages
                 or first["reviewer"]["attemptId"] not in messages):
             raise AssertionError("signed rejection, original reviewer or PNG missing from the actual first repair POST")
-    with forbidden_marker(args.output) as (denied_command,ledger):
+    with (contextlib.nullcontext(fresh["armed"]) if fresh is not None else forbidden_marker(args.output)) as (denied_command,ledger):
         work,trace=scripted_repair(order,first,denied_command)
         handler,repair_plan=record_first(order,changes,2,work,before_record=signed_context)
         from physical_request_witness import PhysicalRequestWitness
@@ -250,17 +257,20 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
         fixture=json.loads(Path(__file__).with_name("organization.fixture.v1.json").read_bytes())
         measured=wire.verify(fixture,request_count=7)
         args.verified.extend(wire_evidence)
-        witness_result=verify_worker(database,fixed,order,trace,denied_command,ledger)
+        witness_result=verify_worker(args,database,fixed,order,trace,denied_command,ledger)
         if len(trace)!=6 or any("fault" in entry for entry in trace):
             raise AssertionError("producer's stock model did not consume signed repair and make the scoped edit")
     good=Path(__file__).with_name("shared-canvas.mjs").read_bytes()
     after=output_artifact(args,database,order,scope,fixed["thread"],read,good,repair=True)
     second_plan=match_office(read,scope,order,repair_plan)
     with contextlib.closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db:
-        accepted=db.execute("""SELECT count(*) FROM orchestration_events WHERE aggregate_kind='sobol-office-review'
-            AND correlation_id=? AND json_extract(payload_json,'$.record.receipt.body.binding.artifact')=?
-            AND json_extract(payload_json,'$.record.receipt.body.decision')='accepted'""",
-            (order,after["ref"]["digest"].removeprefix("sha256:"))).fetchone()[0]
+        prior_reports=[json.loads(raw)["record"] for raw, in db.execute(
+            "SELECT payload_json FROM orchestration_events WHERE aggregate_kind='sobol-office-review' AND correlation_id=?",(order,))]
+        if not any(r["receipt"]["body"]["decision"]=="repair" and
+                r["receipt"]["body"]["binding"]["artifact"]==product["ref"]["digest"].removeprefix("sha256:") for r in prior_reports):
+            raise AssertionError("native decision ledger is missing the immutable signed first rejection")
+        accepted=[r for r in prior_reports if r["receipt"]["body"]["decision"]=="accepted" and
+                  r["receipt"]["body"]["binding"]["artifact"]==after["ref"]["digest"].removeprefix("sha256:")]
         if accepted:
             raise AssertionError("repair candidate was marked accepted before reviewer B")
     args.verified.append({"phase":"E2E-01.S16","producerWorkOrderId":order,"repairAttempt":identity(fixed,order),
@@ -281,6 +291,10 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
     if (final["verifierSha256"]==first["verifierSha256"] or final["artifactRef"]==first["artifactRef"] or
             final["reviewer"]["nativeSessionId"]==first["reviewer"]["nativeSessionId"]):
         raise AssertionError("independent terminal review reused prior signer, product or native reviewer session")
+    if fresh is not None:
+        from repair_scenario import terminal_channels
+        terminal_channels(args,origin,secret,scope,fixed_cut,fixed_result,surface,mcp,name,database)
+        return {"phase":"signed-repair-world","rejection":first,"acceptance":final}
     def owner_read(op,sub,point=None,arguments=None):
         return owner_rpc(args,origin,secret,"Query",op,{"scope":sub,"args":arguments or {},"readPoint":point or {"mode":"live"}})
     def owner_write(op,sub,arguments):

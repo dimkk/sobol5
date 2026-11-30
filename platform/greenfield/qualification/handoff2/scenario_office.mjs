@@ -114,9 +114,11 @@ try {
       assert.equal(result.requestId,physical.uiRequestId);
       const receipt=page.getByRole("status",{name:"Квитанция"}).filter({hasText:result.requestId}).first();
       await receipt.waitFor();
-      const rendered=await receipt.innerText();
+      const rendered=await receipt.locator("dl").innerText();
       assert(rendered.includes(result.intentDigest)&&rendered.includes(result.operationId));
+      assert(Buffer.byteLength(rendered)<=4096);
       physical.visibleReceipt=true;
+      physical.renderedReceipt=rendered;
       physical.renderedSha256=createHash("sha256").update(rendered).digest("hex");
     } else {
       assert(expectedError);
