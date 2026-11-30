@@ -1,0 +1,62 @@
+{
+  "schema": "sobol.h2.installed-resource-subscription-observations.v1",
+  "sourceSha": "5737e9ddd0a807805f3f10b715b422e6693dfc0d",
+  "runtimeSha256": "b4be6186d03d2409c85b90a3d12bfd154ebcc37b6d69342121825a0fc512086e",
+  "generation": "f0b470b21d915982f192b479fc9cec9f6d33eb85fcc91bb7b2b5ccbc91ac4a02",
+  "scope": "Fresh disposable external MCP and native owner on candidate 84; five genuine families. Acceptance and artifact require independent signed subjects.",
+  "originalHosted": {
+    "run": 46466780985,
+    "attempt": 1,
+    "job": 142049710204,
+    "artifact": 15410256390
+  },
+  "cases": {
+    "original": {
+      "evidence": "original.json.gz",
+      "sha256": "e99345b6612639c13e9055f101bb84812f496e69e66ffd7630a84fb2eed1c138",
+      "rawSha256": "96b6e9aa430020bb8fda7e15042f54764a166c50e771472d811922c0ebf3cada",
+      "rawBytes": 4552
+    },
+    "historical-window-diagnostic": {
+      "evidence": "historical-window-diagnostic.json.gz",
+      "sha256": "44a2e7fd047205af3d2a81adacd89ac98e0971d9b168d1ea8d01b4674ae141f5",
+      "rawSha256": "2e4eec967b6a962466bbd905d395b9aa7905bbbe22746f87b964aa1361108c7f",
+      "rawBytes": 79490
+    },
+    "live-and-historical": {
+      "evidence": "live-and-historical.json.gz",
+      "sha256": "7cd011c5910fb04f7cc639a004d72777720335f55aa8fabf971fb20fe0010235",
+      "rawSha256": "90454c2d4b8e233d060eb397342c4de1e89cc4b8dd62d85b0945956818360ff7",
+      "rawBytes": 127893
+    }
+  },
+  "observations": {
+    "actualStreams": 8,
+    "concurrentLiveSlots": 16,
+    "rawNotices": 7,
+    "rawPackets": 23,
+    "fixedAndLiveReads": 25,
+    "rawReadDenials": {
+      "FORBIDDEN": 15
+    },
+    "commitSeq": [
+      7,
+      8,
+      9
+    ],
+    "missingFamilies": [
+      "acceptance",
+      "artifact"
+    ]
+  },
+  "original": {
+    "originalIncorrectExpected": 10,
+    "originalNativeAcknowledged": 0,
+    "subscriptionId": "46ea7667-8f95-4ddf-acac-f0a1452c6010"
+  },
+  "regrade": {
+    "mutationsRejected": 13,
+    "attempted": 13,
+    "rows": "raw native JSON-RPC IDs, requested descriptors, ACK, updates, completion, fixed/live reads and post-revocation error packets"
+  }
+}
