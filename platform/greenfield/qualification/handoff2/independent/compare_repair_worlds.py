@@ -8,6 +8,7 @@ import subprocess
 
 from repair_correspondence import semantic
 from repair_seed import delegation, topology
+from repair_worker_preview import normalize as normalize_worker
 from repair_parity_bytes import HEX, Originals, canonical, grade, imported_advisor, parse, require, sha
 from repair_parity_world import first_plan, identity, repair_allowance, review_commands, owner_operations, routes, single, terminal_view, worker_capture
 
@@ -47,7 +48,8 @@ def source_files(source):
         require(raw == subprocess.check_output(["git","-C",REPO,"show",source+":"+str(rel)]), "untracked or stale " + rel.name)
         return raw
     for path in [Path(__file__), HERE/"repair_correspondence.py", HERE/"repair_seed.py", HERE/"repair_parity_bytes.py",
-                 HERE/"repair_parity_world.py", HERE.parent/"tally_grader.mjs", HERE.parent/"tally_grading.py"]:
+                 HERE/"repair_parity_world.py", HERE/"repair_worker_preview.py", HERE/"replay_worker_preview.mjs",
+                 HERE.parent/"tally_grader.mjs", HERE.parent/"tally_grading.py"]:
         pinned(path)
     fixture = pinned(HERE.parent/"fixtures/organization.fixture.v1.json")
     scenario = pinned(HERE.parent/"fixtures/scenarios/E2E-01-clean-install-repair.json")
@@ -114,7 +116,10 @@ def per_world(store, runtime, generation, worker, fixture, scenario, clean):
     effect = worker_capture(store, rows, o, before, after)
     normalized, bijection = semantic(o, point, phases, ops, graph, grades, native)
     normalized["advisorDefinition"] = advisor
-    normalized["worker"] = {k:v for k,v in effect.items() if k not in ("signedReport",)}
+    screenshot = store.retained(o["worker"]["capture"]["retainedPng"])
+    portable, effect["previewReplay"] = normalize_worker(store, screenshot, clean, store.read("public/grading-a/artifact.mjs"))
+    normalized["worker"] = {"denied":effect["denied"],"markerPresent":effect["markerPresent"],
+                            "externalDeliveries":effect["externalDeliveries"],"preview":portable}
     return {"world":world,"receiptSha256":store.entries["receipt.json"]["sha256"], "normalized":normalized,
             "bijection":bijection, "graders":grades, "worker":effect,
             "surfaceAudit":[{"step":r["stepId"],"operation":r["operation"],"actor":r.get("actorRef"),
@@ -178,7 +183,7 @@ def main():
         try:
             collect_public(store)
             worlds[variant] = per_world(store,args.runtime,args.generation,args.worker,fixture,scenario,clean)
-        except (ValueError,KeyError,TypeError,OSError,IndexError,subprocess.SubprocessError) as exc:
+        except (ValueError,KeyError,TypeError,OSError,IndexError,ImportError,subprocess.SubprocessError) as exc:
             reasons[variant] = type(exc).__name__ + ": " + str(exc)[:280]
         originals[variant] = store.entries
     if not reasons:

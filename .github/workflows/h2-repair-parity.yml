@@ -44,8 +44,29 @@ jobs:
         with:
           name: h2-installed-repair-office-${{ github.run_attempt }}
           path: ${{ runner.temp }}/repair-input/office
+      - name: Prepare external browser for completed worker observations
+        id: preview
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          terminal=false
+          for variant in api mcp office; do
+            if jq -e '.schema == "sobol.h2.installed-repair.v1"' "$RUNNER_TEMP/repair-input/$variant/receipt.json" >/dev/null 2>&1; then
+              terminal=true
+            fi
+          done
+          if [[ "$terminal" == false ]]; then exit 0; fi
+          driver="$PWD/platform/greenfield/qualification/owner-ui"
+          npm ci --prefix "$driver" --ignore-scripts --no-audit --no-fund
+          "$driver/node_modules/.bin/playwright" install chromium
+          chrome=$(node -e 'console.log(require(process.argv[1] + "/node_modules/playwright").chromium.executablePath())' "$driver")
+          test -x "$chrome"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-pil tesseract-ocr
+          echo "chromium=$chrome" >> "$GITHUB_OUTPUT"
       - name: Compile original receiving observations and retain content-addressed public bytes
         env:
+          SOBOL_PREVIEW_CHROMIUM: ${{ steps.preview.outputs.chromium }}
           SOURCE: ${{ inputs.source }}
           RUN_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           GENERATION: ${{ inputs.generation }}
@@ -55,7 +76,7 @@ jobs:
           set -euo pipefail
           test "$SOURCE" = "$RUN_SHA"
           test "$(git rev-parse HEAD)" = "$SOURCE"
-          python3 -B platform/greenfield/qualification/handoff2/independent/compare_repair_worlds.py \
+          /usr/bin/python3 -B platform/greenfield/qualification/handoff2/independent/compare_repair_worlds.py \
             --input "$RUNNER_TEMP/repair-input" --output "$RUNNER_TEMP/repair-parity" \
             --source "$SOURCE" --generation "$GENERATION" --runtime "$RUNTIME" --worker "$WORKER"
       - id: digest

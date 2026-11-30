@@ -62,13 +62,16 @@ class Originals:
         require(path.is_file() and not path.is_symlink() and path.stat().st_size <= 32 << 20,
                 "missing or oversized original " + name)
         data = path.read_bytes()
+        self.entries[name] = {"sha256": self.cache(data), "bytes": len(data)}
+        return data
+
+    def cache(self, data):
         digest = sha(data)
         destination = self.blobs / digest
         if not destination.exists():
             with destination.open("xb") as f:
                 f.write(data)
-        self.entries[name] = {"sha256": digest, "bytes": len(data)}
-        return data
+        return digest
 
     def json(self, name):
         return parse(self.read(name))
