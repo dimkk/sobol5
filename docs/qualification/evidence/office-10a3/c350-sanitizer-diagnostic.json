@@ -1,0 +1,25 @@
+{
+  "error": "AttributeError: 'dict' object has no attribute 'writestr'",
+  "files": {
+    "OF-01-launch.png": "0eaadc7d8513705ae3fb0c176aac352e5225ecb5c2b74f384985825df665b4e2",
+    "OF-04-0-space.png": "c52312b6f55e375ad8d95b56064acf670da4fa982e49c952cea107002ef3465f",
+    "OF-04-1-graph.png": "7094ae6c01fb984636eeb4426d1b0dbd0099ae55e0842825ad0b3921e536e82d",
+    "OF-04-2-table.png": "e7962e86748dd821345a972c9293539c0308adf175c90cfd2b109e90c39482f3",
+    "OF-04-3-space.png": "c52312b6f55e375ad8d95b56064acf670da4fa982e49c952cea107002ef3465f",
+    "OF-11-after.png": "f598d9a7b942d60b203222e7248f395061717c9b2d106c3077f31b795f295afb",
+    "OF-11-before-again.png": "714af1a79d29c10ca86f48b56b8e985f060a3a53480185b919db84043bbfe4d7",
+    "OF-11-before.png": "714af1a79d29c10ca86f48b56b8e985f060a3a53480185b919db84043bbfe4d7",
+    "OF-11-new-parent.png": "93ffe0fe4f061c56dff2c9c711c1a8298bd5af420697f32f6ad9b98118cd39ec",
+    "browser.trace.zip": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+    "office.partial.json": "9cd091efe620e76e4fa50e266c324d834666964223ae904285f986210a3e688e"
+  },
+  "rawTerminalCaseSummaries": {
+    "OF-01": "PASS",
+    "OF-04": "PASS",
+    "OF-11": "PASS"
+  },
+  "signedReceipts": 0,
+  "stage": "trace sanitation",
+  "status": "HOLD",
+  "verifier": "c3502fbe64dd1e8321acf8680cd6e065f3cb6c0b"
+}
