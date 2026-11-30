@@ -1,0 +1,73 @@
+import { submitReattestation } from "./reviewReattest.ts";
+import * as ByteSize from "effect/ByteSize";
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
+import { AuthAccessWriteScope } from "@t3tools/contracts";
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import { isRecord } from "./intent.ts";
+import { organizationCommand } from "./orgRuntime.ts";
+import { submitReview } from "./review.ts";
+import { checkRestoreObjects } from "./orgRestoreObjects.ts";
+
+const reply = (status: number, body: unknown) =>
+  HttpServerResponse.jsonUnsafe(body, {
+    status,
+    headers: { "cache-control": "no-store" },
+  });
+const forbidden = () => reply(403, { error: "owner_authorization_required" });
+const limit = 16 * 1024 * 1024;
+
+export const layer = HttpRouter.add(
+  "POST",
+  "/api/sobol/v1/organization",
+  Effect.gen(function* () {
+    const request = yield* HttpServerRequest.HttpServerRequest;
+    const socket = isRecord(request.source) ? request.source.socket : undefined;
+    const peer = isRecord(socket) ? socket.remoteAddress : null;
+    if (
+      (peer !== "127.0.0.1" && peer !== "::1" && peer !== "::ffff:127.0.0.1") ||
+      ["origin", "forwarded", "x-forwarded-for", "x-forwarded-host"].some(
+        (k) => request.headers[k] !== undefined,
+      ) ||
+      !request.headers.authorization?.startsWith("Bearer ")
+    )
+      return forbidden();
+    const auth = yield* EnvironmentAuth.EnvironmentAuth;
+    const session = yield* auth
+      .authenticateHttpRequest(request)
+      .pipe(Effect.option);
+    if (
+      session._tag !== "Some" ||
+      !session.value.scopes.includes(AuthAccessWriteScope) ||
+      ![
+        "desktop-bootstrap",
+        EnvironmentAuth.INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT,
+      ].includes(session.value.subject)
+    )
+      return forbidden();
+    if (Number(request.headers["content-length"] ?? 0) > limit)
+      return reply(413, { error: "command_too_large" });
+    const sql = yield* SqlClient.SqlClient;
+    return yield* request.json.pipe(
+      Effect.provideService(
+        HttpIncomingMessage.MaxBodySize,
+        ByteSize.bytes(limit),
+      ),
+      Effect.flatMap((body) =>
+        isRecord(body) && body.op === "review.reattest"
+          ? submitReattestation(sql, body)
+          : isRecord(body) && body.op === "review.submit"
+          ? submitReview(sql, body)
+          : Effect.tryPromise(() => checkRestoreObjects(body)).pipe(
+          Effect.andThen(organizationCommand(sql, body)),
+        ),
+      ),
+      Effect.map((value) => reply(200, value)),
+      Effect.catch(() =>
+        Effect.succeed(reply(409, { error: "organization_command_rejected" })),
+      ),
+    );
+  }),
+);
