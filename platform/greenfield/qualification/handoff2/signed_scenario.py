@@ -257,7 +257,7 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
             raise AssertionError("producer's stock model did not consume signed repair and make the scoped edit")
     good=Path(__file__).with_name("shared-canvas.mjs").read_bytes()
     after=output_artifact(args,database,order,scope,fixed["thread"],read,good,repair=True)
-    second_plan=match_office(read,scope,order,repair_plan)
+    second_plan=match_office(read,scope,order,repair_plan,database=database,physical=measured)
     with contextlib.closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db:
         prior_reports=[json.loads(raw)["record"] for raw, in db.execute(
             "SELECT payload_json FROM orchestration_events WHERE aggregate_kind='sobol-office-review' AND correlation_id=?",(order,))]

@@ -520,7 +520,7 @@ def _exercise(args, origin, bootstrap, session_id, mcp, specs, database, standar
     settled = observe_settlement(database, order, ack["operationId"], stop, approval)
     observed_wire = wire.verify(fixture, request_count=3)
     usage = [sum(event["settledUsage"][part] for event in observed_wire) for part in (0, 1)]
-    plan = match_office(read, child_scope, order, plan_wire)
+    plan = match_office(read, child_scope, order, plan_wire, database=database, physical=observed_wire)
     if len(script) != 2 or "outcomeSha256" not in script[1]:
         raise AssertionError("physical deterministic build did not observe one tool and its result: " + str(script)[:160])
     if (len(witness.request_digests) != before + len(observed_wire) or json.loads(settled["settlement"]) != usage
