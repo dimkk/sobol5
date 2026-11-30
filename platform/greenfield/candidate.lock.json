@@ -15,7 +15,7 @@
         "sha256": "4fba318d44b84cc6af5c6e70b65560ac0d72486fe033fe2efc835566d641a876"
       },
       "patches": [],
-      "patchedTree": "77c6f603e4f952729a248790541e7c3e2da8b1ab",
+      "patchedTree": "5992522bda58f781cdeb882f32c30efae1729059",
       "workspacePath": "product"
     },
     "opencode": {
@@ -99,11 +99,11 @@
       "productProfile": {
         "kind": "upstream-native-physical-admission",
         "tree": "0106f6a56ceeb8774a06bf78d33b85a0592cfedd",
-        "patchedTree": "37e2f17681f13e5971dd38ef827abb28dbf776f5",
+        "patchedTree": "7fd11d262dafc9865a6c33ea75f5270ac490036a",
         "patches": [
           {
             "path": "patches/opencode-native/0001-physical-admission.patch",
-            "sha256": "4baf4c08f4c68f0fc8ae2d76edc3d211a85f51595477007e49fb28d964678764"
+            "sha256": "faa6b815879361f053d57950ec8d127cf7ff14e555ff2e1c8ef12437c9678699"
           }
         ]
       }

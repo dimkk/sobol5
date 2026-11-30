@@ -18,6 +18,7 @@ sys.path.insert(0, str(HERE.parents[1] / "acceptance"))
 from freeze import canonical, sha
 from verify import openssl
 from scenario_evidence import trace_evidence
+from invariant_evidence import coverage
 
 HASH = re.compile("[0-9a-f]{64}")
 SUBJECT_FIELDS = {"candidateLock","buildInventory","buildInputsSBOM","t3Executable","openCodeExecutable",
@@ -139,6 +140,7 @@ def validate_h2_observation(dossier, ref, subject, criterion, inputs):
     if criterion.startswith("E2E-"):
         trace_evidence(record, lambda ref: object_record(dossier/"objects"/ref, ref),
                        lambda ref: verify_object(dossier, ref))
+    return record
 
 
 def verify_subject_inputs(dossier, inputs, profile=None):
@@ -179,6 +181,7 @@ def assess(dossier, anchor, trust_file, trust_anchor, expected_profile):
     required=set(registry["profiles"][subject["profile"]])
     require(isinstance(index["receipts"],list) and len(index["receipts"])==len(set(index["receipts"])), "duplicate receipt")
     seen={}
+    signed_indexes=[]
     with tempfile.TemporaryDirectory() as tmpdir:
         for ref in index["receipts"]:
             receipt=object_record(dossier/"receipts"/ref,ref)
@@ -203,14 +206,19 @@ def assess(dossier, anchor, trust_file, trust_anchor, expected_profile):
                 verify_object(dossier,digest)
             if expected_profile == H2_PROFILE and body["outcome"] == "pass":
                 require(len(body["evidence"]) == 1, "expected one H2 execution index per criterion")
-                validate_h2_observation(dossier,body["evidence"][0],index["subject"],ident,subject["inputs"])
+                observed=validate_h2_observation(dossier,body["evidence"][0],index["subject"],ident,subject["inputs"])
+                signed_indexes.append((ident,signer,ref,observed))
             seen[ident]={"outcome":body["outcome"],"receipt":ref}
     missing=sorted(required-set(seen))
     blocked=sorted(k for k,v in seen.items() if v["outcome"]!="pass")
-    return {"format":"sobol.release-assessment/v1","profile":subject["profile"],"subject":index["subject"],
+    invariants={}
+    if expected_profile==H2_PROFILE:
+        invariants["invariantCoverage"]=coverage(signed_indexes,lambda ref:object_record(dossier/"objects"/ref,ref),read_pinned)
+    incomplete=bool(invariants and invariants["invariantCoverage"]["missing"])
+    return {**invariants,"format":"sobol.release-assessment/v1","profile":subject["profile"],"subject":index["subject"],
             "manifest":anchor,"registry":sha(registry_bytes),"trust":trust_anchor,"required":len(required),
             "verified":seen,"missing":missing,"blocked":blocked,
-            "decision":"hold" if missing or blocked else "qualified_for_scope","activated":False}
+            "decision":"hold" if missing or blocked or incomplete else "qualified_for_scope","activated":False}
 
 
 def verify_object(dossier,digest):

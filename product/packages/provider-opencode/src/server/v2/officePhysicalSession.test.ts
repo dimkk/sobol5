@@ -12,11 +12,12 @@ test("owned process signs the exact funding class and requires the managed nativ
       endpoint: "http://127.0.0.1:8080/api/sobol/v1/admit", turnAttempt: "run-attempt" };
     assert.throws(() => channel.bind("session", grant), /did not advertise/);
     writeFileSync(join(channel.env.SOBOL_NATIVE_ADMISSION_DIR, "ready.json"), JSON.stringify({protocol:"sobol.native-physical.v1"}));
-    channel.bind("session", grant);
+    channel.bind("session", {...grant,officeMcpServer:"t3-code-bound-thread"});
     const name = "session-" + createHash("sha256").update("session").digest("hex") + ".json";
     const record = JSON.parse(readFileSync(join(channel.env.SOBOL_NATIVE_ADMISSION_DIR,name),"utf8"));
     const pub = createPublicKey({key:Buffer.from(channel.env.SOBOL_NATIVE_ADMISSION_PUBLIC_KEY,"base64"),type:"spki",format:"der"});
     assert.equal(JSON.parse(record.body).rootSession,"session");
+    assert.equal(JSON.parse(record.body).officeMcpServer,"t3-code-bound-thread");
     assert.equal(verify(null,Buffer.from(record.body),pub,Buffer.from(record.signature,"base64")),true);
     assert.equal(verify(null,Buffer.from(record.body.replace("managed","ordinary")),pub,Buffer.from(record.signature,"base64")),false);
     assert.throws(() => channel.bind("session"), /funding class changed/);

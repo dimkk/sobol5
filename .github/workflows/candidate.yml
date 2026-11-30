@@ -380,6 +380,13 @@ jobs:
             "$RUNNER_TEMP/incoming-runtime/sobol-engineering-linux-x64.tar.gz" \
             "$RUNNER_TEMP/incoming-worker/worker.oci.tar" "$RUNTIME_SHA" "$GENERATION_SHA" "$OCI_SHA" \
             "$RUNNER_TEMP/offline-receiver.json" "$EXTRACTOR_SHA"
+      - name: Retain the installed native engine's physical requests and admission decisions
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: installed-native-physical
+          path: ${{ runner.temp }}/installed-native-physical.json
+          if-no-files-found: warn
       - name: Retain the installed application's independent receipt
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -629,6 +636,14 @@ jobs:
       positive_review_sha: ${{ needs.handoff2-mutation-review.outputs.review_sha256 }}
       positive_trust_sha: ${{ needs.handoff2-mutation-review.outputs.trust_sha256 }}
 
+  handoff2-contract-review:
+    needs: handoff2-release-subject
+    uses: ./.github/workflows/h2-native-contract-review.yml
+    with:
+      source: ${{ github.event.pull_request.head.sha || github.sha }}
+      subject: ${{ needs.handoff2-release-subject.outputs.subject }}
+      manifest: ${{ needs.handoff2-release-subject.outputs.manifest }}
+
   handoff2-mcp-review:
     needs: [handoff2-release-subject, native]
     uses: ./.github/workflows/h2-mcp-release-review.yml
@@ -654,7 +669,7 @@ jobs:
       generation: ${{ needs.native.outputs.generation }}
 
   handoff2-release-assessment:
-    needs: [handoff2-release-subject, independent-offline-install, handoff2-mutation-review, handoff2-graph-review, handoff2-delivery-review, handoff2-mcp-review, handoff2-lifecycle-review]
+    needs: [handoff2-release-subject, independent-offline-install, handoff2-mutation-review, handoff2-graph-review, handoff2-delivery-review, handoff2-mcp-review, handoff2-lifecycle-review, handoff2-contract-review, installed-native-cutover]
     if: ${{ !cancelled() && needs.handoff2-release-subject.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -679,6 +694,11 @@ jobs:
           pattern: installed-office-mcp-verdict
           merge-multiple: true
           path: ${{ runner.temp }}/counterexample
+      - if: ${{ needs.installed-native-cutover.result == 'success' || needs.installed-native-cutover.result == 'failure' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: h2-installed-*-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cutover-observations
       - if: ${{ needs.handoff2-mutation-review.result == 'success' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -694,6 +714,11 @@ jobs:
         with:
           name: ${{ needs.handoff2-delivery-review.outputs.review_artifact }}
           path: ${{ runner.temp }}/delivery-receipts
+      - if: ${{ needs.handoff2-contract-review.outputs.review_sha256 != '' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.handoff2-contract-review.outputs.review_artifact }}
+          path: ${{ runner.temp }}/contract-receipts
       - if: ${{ needs.handoff2-mcp-review.outputs.review_sha256 != '' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -712,6 +737,8 @@ jobs:
           LIFECYCLE: ${{ needs.handoff2-lifecycle-review.result }}
           LIFECYCLE_REVIEW: ${{ needs.handoff2-lifecycle-review.outputs.review_sha256 }}
           LIFECYCLE_TRUST: ${{ needs.handoff2-lifecycle-review.outputs.trust_sha256 }}
+          CONTRACT_REVIEW: ${{ needs.handoff2-contract-review.outputs.review_sha256 }}
+          CONTRACT_TRUST: ${{ needs.handoff2-contract-review.outputs.trust_sha256 }}
           MCP_REVIEW: ${{ needs.handoff2-mcp-review.outputs.review_sha256 }}
           MCP_TRUST: ${{ needs.handoff2-mcp-review.outputs.trust_sha256 }}
           GRAPH: ${{ needs.handoff2-graph-review.result }}
@@ -738,6 +765,9 @@ jobs:
           if [[ "$LIFECYCLE" == success ]]; then
             args+=(--review lifecycle "$RUNNER_TEMP/lifecycle-receipts" "$LIFECYCLE_REVIEW" "$LIFECYCLE_TRUST")
           fi
+          if [[ -n "$CONTRACT_REVIEW" ]]; then
+            args+=(--review contract "$RUNNER_TEMP/contract-receipts" "$CONTRACT_REVIEW" "$CONTRACT_TRUST")
+          fi
           if [[ -n "$MCP_REVIEW" ]]; then
             args+=(--review mcp "$RUNNER_TEMP/mcp-receipts" "$MCP_REVIEW" "$MCP_TRUST")
           fi
@@ -754,8 +784,13 @@ jobs:
           if [[ -f "$RUNNER_TEMP/counterexample/installed-office-mcp.json" ]]; then
             sources+=("$RUNNER_TEMP/counterexample/installed-office-mcp.json")
           fi
+          for role in donor receiver experiment; do
+            folder="$RUNNER_TEMP/cutover-observations/h2-installed-$role-$GITHUB_RUN_ATTEMPT"
+            if [[ -f "$folder/receipt.json" ]]; then sources+=("$folder/receipt.json"); fi
+          done
           python3 -B platform/greenfield/qualification/handoff2/independent/index_installed_steps.py \
             "$RUNNER_TEMP/frozen/dossier" "$SUBJECT" "$RUNNER_TEMP/reviewed/installed-steps" "${sources[@]}"
+          jq -r '"Invariant coverage: " + ((.invariantCoverage.required - (.invariantCoverage.missing | length)) | tostring) + "/" + (.invariantCoverage.required | tostring)' "$RUNNER_TEMP/reviewed/assessment.json" >> "$GITHUB_STEP_SUMMARY"
           tar -C "$RUNNER_TEMP/reviewed" -cf "$RUNNER_TEMP/h2-release-assessed.tar" .
           jq -r '"Release decision: " + .decision + "; missing " + (.missing | length | tostring) + " of " + (.required | tostring)' "$RUNNER_TEMP/reviewed/assessment.json" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

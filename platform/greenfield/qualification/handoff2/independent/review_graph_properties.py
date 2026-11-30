@@ -21,6 +21,29 @@ from authority_observations import validate_authority, reject_incomplete_authori
 
 GRAPH_CRITERIA = ("PROP-01", "PROP-02")
 CRITERIA = (*GRAPH_CRITERIA,"PROP-03","PROP-04")
+# These pointers name representative raw rows. The signer validates the entire frozen campaign first.
+INVARIANT_OBSERVATIONS = {
+    "PROP-01": [
+        ("INV-01","replay-fork","/records/0","Each of 40 fixed cuts matched the independent reducer in every seeded schedule."),
+    ],
+    "PROP-02": [
+        ("INV-02","positive","/records/0/forks/0","Writing to the child preserved the recorded source digest."),
+        ("INV-02","replay-fork","/records/0/forks/0","Re-export of the source checkpoint preserved its original bytes."),
+        ("INV-03","replay-fork","/records/0/forks/0","Child identities and internal links were remapped and external links stayed explicit."),
+    ],
+    "PROP-03": [
+        ("INV-06","positive","/records/0/trace/7","An authenticated native child read stayed inside its granted scope."),
+        ("INV-06","invalid-command","/records/0/trace/3","A foreign-scope request was refused by the live authority."),
+        ("INV-06","replay-fork","/records/0/trace/2","The paused fork started with no inherited authority."),
+        ("INV-07","positive","/records/0/trace/11","A repeated settlement preserved the wallet totals."),
+        ("INV-07","invalid-command","/records/0/trace/5","A child could not spend more than the durable allocation."),
+    ],
+    "PROP-04": [
+        ("INV-04","positive","/records/0/retries","Retry returned the original request, operation and committed result."),
+        ("INV-10","positive","/records/0","The accepted verdict bound distinct producer and reviewer identities and the historical artifact."),
+        ("INV-10","external","/records/2","OpenSSL verified the retained evidence signature over the rejection and referenced PNG."),
+    ],
+}
 HEX = re.compile("[a-f0-9]{64}")
 CHECKPOINT_ROOTS = ("alpha", "bravo", "nested", None)
 
@@ -155,10 +178,13 @@ def review(repo, frozen, observed, marker, subject_sha, manifest_sha, output):
                counts["signedVerdicts"]+counts["fixedPages"]+counts["idempotentRetries"]))
         for criterion, file, schedules, count in runs:
             refs=[marker,evidence[file]]
+            invariant_evidence=[{"invariant":inv,"dimension":dim,"outcome":"observed","pointer":pointer,
+                                 "evidence":evidence[file],"check":predicate}
+                                for inv,dim,pointer,predicate in INVARIANT_OBSERVATIONS[criterion]]
             index=public/(criterion+".index.json")
             index.write_bytes(canonical({"format":"sobol.h2-execution.v1","subject":subject_sha,"criterion":criterion,
                 "runtimeSha256":runtime["tarSha256"],"workerSha256":worker["archiveSha256"],"installed":False,
-                "source":source,"counts":{"executed":schedules,"assertions":count,"failed":0,"skipped":0},
+                "source":source,"invariantEvidence":invariant_evidence,"counts":{"executed":schedules,"assertions":count,"failed":0,"skipped":0},
                 "observations":refs}))
             evidence[index.name]=digest(index)
             receipt=public/(criterion+".receipt.json")

@@ -1,5 +1,6 @@
 """Exercise signed repair and acceptance using native work, frozen artifacts and external reviewers."""
 import base64
+import contextlib
 import hashlib
 import json
 from pathlib import Path
@@ -138,37 +139,39 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
     def send(op,scope,input_args):
         return mcp.call(name(op),{"scope":scope,"requestId":request_id(),"expected":branch_expected(read,scope),"args":input_args})
     store=database.parents[2]/"artifacts.git"
-    def run_order(subject,command=None):
+    def run_order(subject):
         local={**scope,"rootId":subject,"extent":"self"}
-        if send("scope.pause",local,{"reason":"Bind the independently controlled work attempt"})["status"]!="succeeded":
-            raise AssertionError("native order could not enter its explicit pause")
-        issued=send("scope.resume",local,{"reason":"Resume one authorized native task in its existing bounded allocation"})
-        approvals=[]
-        def answer(row):
-            if command and not approvals:
-                approve_bounded_command(args,origin,secret,row,command,approvals)
-        return observe_settlement(database,subject,issued["operationId"],time.monotonic()+150,answer)
-    def request_review(slot, request):
+        if send("scope.pause",local,{"reason":"Bind the independent review attempt"})["status"]!="succeeded":
+            raise AssertionError("native reviewer could not enter its explicit pause")
+        issued=send("scope.resume",local,{"reason":"Run the original independent review task"})
+        return observe_settlement(database,subject,issued["operationId"],time.monotonic()+150)
+
+    parent = read("entity.get", scope, arguments={"entityId": order})["data"]["workOrder"]["parentWorkOrderId"]
+    keeper = ids["keeper_product"]
+    @contextlib.contextmanager
+    def keeper_task(title, criteria):
         from advisor_scenario import native_office_actor
-        parent = read("entity.get", scope, arguments={"entityId": order})["data"]["workOrder"]["parentWorkOrderId"]
-        keeper = ids["keeper_product"]
         def write(op, target, arguments):
             receipt = owner_rpc(args, origin, secret, "Command", op, {"scope": target, "requestId": request_id(),
                 "expected": branch_expected(read, target), "args": arguments})
             if receipt["status"] not in {"succeeded", "running", "accepted"}:
                 raise AssertionError(op + " refused keeper preparation: " + str(receipt.get("error")))
             return receipt
-        controller = write("workOrder.create", scope, {"title": "Request an independent review for the delegated result",
-            "description": witness.prompt + " Request an independent review for the builder's sealed result.",
+        controller = write("workOrder.create", scope, {"title": title,
+            "description": witness.prompt + " " + title,
             "priority": "normal", "assigneeId": keeper, "parentWorkOrderId": parent,
-            "criteria": {"kind": "ref", "ref": request["criteriaRef"]}})["resultRef"]["id"]
+            "criteria": {"kind": "ref", "ref": criteria}})["resultRef"]["id"]
         local = {**scope, "rootId": controller, "extent": "subtree"}
-        write("scope.pause", local, {"reason": "Bind the product keeper's bounded review request"})
+        write("scope.pause", local, {"reason": "Bind the product keeper to its limited native task"})
         owner_command(origin, owner, http, {"op": "delegation.fund", "branch": scope["branchId"], "request": request_id(),
             "expected": branch_expected(read, scope)["branchRevision"], "order": instance_key(controller), "units": 4, "actions": []})
         assignment = {"scope": scope, "workOrderId": controller, "start": lambda: write("scope.resume", local,
-            {"reason": "Ask for an independent review through the funded guardian"})}
+            {"reason": "Admit the separately bound task of the product guardian"})}
         with native_office_actor(args, origin, secret, database, witness, scope, "keeper", assignment=assignment) as actor:
+            yield actor, local
+
+    def request_review(slot, request):
+        with keeper_task("Request an independent review of the sealed result",request["criteriaRef"]) as (actor,local):
             actor.grant(local, ["sobol:acceptance:request"])
             payload = {"scope": local, "expected": branch_expected(read, local), "requestId": request_id(), "args": request}
             result = actor.call("acceptance.request", payload)
@@ -178,7 +181,7 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
                 raise AssertionError("replaying the keeper's request changed the committed review order")
             actor.revoke(local, ["sobol:acceptance:request"])
         args.verified.append({"phase": "E2E-01.S12" if slot=="a" else "E2E-01.S17", "keeperId": keeper,
-            "issuerWorkOrderId": parent, "keeperWorkOrderId": controller, "producerWorkOrderId": order, "request": request,
+            "issuerWorkOrderId": parent, "keeperWorkOrderId": local["rootId"], "producerWorkOrderId": order, "request": request,
             "receipt": result, "binding": actor.binding, "settlement": actor.settlement, "calls": actor.calls, "grants": actor.grants})
         return result
 
@@ -226,7 +229,33 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
         return "Stopped unexpected repair."
     witness.routes[order]=repair
     try:
-        fixed=run_order(order,command)
+        target = {**scope,"rootId":order,"extent":"self"}
+        if send("scope.pause",target,{"reason":"Retain the signed repair return on its original producer"})["status"]!="succeeded":
+            raise AssertionError("the returned producer could not enter its explicit pause")
+        def allowance():
+            return owner_command(origin,owner,http,{"op":"delegation.inspect","branch":scope["branchId"],"order":instance_key(order)})
+        before=allowance()
+        model_id="t3."+hashlib.sha256(canonical(["opencode",prior["model"]])).hexdigest()
+        with keeper_task("Resume the signed repair within the builder's original allowance", first["criteriaRef"]) as (actor,local):
+            actor.grant(local,["sobol:control","sobol:model:select:"+model_id])
+            issued=actor.call("scope.resume",{"scope":target,"expected":branch_expected(read,target),"requestId":request_id(),
+                "args":{"reason":"Resume the independently returned work with the original model and remaining allowance"}})
+            if issued["status"] not in {"accepted","running","succeeded"} or issued["audit"]["actorRef"]!="native:"+actor.binding["threadId"]:
+                raise AssertionError("the live keeper could not resume its returned delegated work: "+str(issued.get("error")))
+            approvals=[]
+            def approve(row):
+                if not approvals:
+                    approve_bounded_command(args,origin,secret,row,command,approvals)
+            fixed=observe_settlement(database,order,issued["operationId"],time.monotonic()+150,approve)
+        after=allowance()
+        if (before["units"]!=12 or after["units"]!=12 or before["parentOrderId"]!=parent or after["parentOrderId"]!=parent or
+                after["spent"]-before["spent"]!=len(trace) or before["available"]-after["available"]!=len(trace) or
+                fixed["attempt"]==prior["attempt"] or not fixed["native_session"]):
+            raise AssertionError("the keeper renewed the child's allowance or lost its independent physical continuation")
+        args.verified.append({"phase":"E2E-01.S15","keeperId":keeper,"keeperWorkOrderId":local["rootId"],"producerWorkOrderId":order,
+            "receipt":issued,"signedEvidenceRef":first["evidenceRef"],"signedReturnId":first["receipt"]["resultRef"]["id"],
+            "keeperBinding":actor.binding,"calls":actor.calls,"grants":actor.grants,"settlement":actor.settlement,
+            "priorProducer":identity(prior,order),"continuedProducer":identity(fixed,order),"before":before,"after":after})
     finally:
         witness.routes.pop(order,None)
     if len(trace)!=2 or any("fault" in entry for entry in trace):

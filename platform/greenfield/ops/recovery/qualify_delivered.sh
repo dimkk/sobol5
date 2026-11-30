@@ -12,6 +12,9 @@ work=$(mktemp -d /tmp/s5kit-XXXXXXXX)
 store=$(mktemp -d /tmp/s5oc-XXXXXXXX)
 user="sobol-recv-${work##*-}"; user=${user,,}; created=0
 cleanup() {
+  if sudo test -s "$work/home/native-physical.json"; then
+    sudo cat "$work/home/native-physical.json" > "$(dirname "$output")/installed-native-physical.json"
+  fi
   if sudo test -s "$work/home/office-mcp.json"; then
     sudo cat "$work/home/office-mcp.json" > "$(dirname "$output")/installed-office-mcp.json"
   fi
@@ -31,8 +34,9 @@ cmp -- "$bootstrap" "$tools/offline_bundle.py"
 install -m 444 "$bootstrap" "$work/extract.py"
 # The receiver owns its driver and oracle. They stay outside the artifact.
 verifier="$work/independent"
-install -d -m 755 "$verifier" "$verifier/driver"
-install -m 444 "$tools/../../qualification/handoff2/"{installed.py,installed_delivery_controls.py,native_mcp.py,office_mcp_scenario.py,installed_office.mjs,handoff_host.py,rendezvous.py,execution_scenario.py,physical_request_witness.py,effect_scenario.py,signed_scenario.py,verify_grading_input.py,provider_mcp_scenario.py,resource_scenario.py,office_visual_decision.mjs,office_browser_profile.mjs,tally_grader.mjs,tally_grading.py} "$verifier/"
+install -d -m 755 "$verifier" "$verifier/driver" "$verifier/physical"
+install -m 444 "$tools/"{native_admission_smoke.py,native_inference.py,runtime_health.py,component_stage.py,recovery.py} "$verifier/physical/"
+bash "$tools/../../qualification/handoff2/stage_receiver.sh" "$verifier"
 install -m 444 "$tools/../../qualification/handoff2/fixtures/organization.fixture.v1.json" "$tools/../../worker/fixtures/shared-canvas.mjs" "$verifier/"
 install -m 444 "$tools/../../production-repair/contract.py" "$verifier/tally_contract.py"
 install -m 444 "$tools/../../qualification/owner-ui/"{package.json,package-lock.json} "$verifier/driver/"
@@ -66,6 +70,10 @@ sudo unshare --mount --net -- bash -euc '
       if [[ "$5" == donor ]]; then
         python3 -I "$1/independent/installed_delivery_controls.py" "$1/extract.py" "$1/runtime.tar.gz" "$2" \
           "$HOME/kit" "$3" > "$HOME/delivery-controls.json"
+      fi
+      if [[ "$5" != recipient ]]; then
+        python3 -B "$1/independent/physical/native_admission_smoke.py" --installed-generation generation \
+          --generation-sha256 "$3" --runtime-sha256 "$2" --output "$HOME/native-physical.json"
       fi
       python3 -B platform/greenfield/ops/recovery/runtime_generation.py health generation --expect "$3" --owner-tools "$HOME/kit/platform/greenfield/ops/organization" > "$HOME/health.json"
       transfer=()

@@ -120,6 +120,7 @@ def read_evidence(evidence):
         require(native["format"] == "sobol.native-opencode-inference.v1" and native["status"] == "PASS" and
                 native["upstreamCommit"] == lock["sources"]["opencode"]["commit"] and native["upstreamTree"] == product["tree"] and
                 native["dependencyLockSha256"] == lock["sources"]["opencode"]["dependencyLock"]["sha256"] and
+                (product["kind"] != "upstream-native-physical-admission" or native["physicalAdmission"].get("executableSha256") == native["executableSha256"]) and
                 native["executableSha256"] == files[NATIVE_OC] and native["physicalRequests"] == 1 and native["replyObserved"] is True and
                 native["selection"] == "release-witness-provider/release-witness-model" and re.fullmatch(r"[a-f0-9]{64}",native["requestSha256"]),
                 "native product inference evidence disagrees with the qualified input")

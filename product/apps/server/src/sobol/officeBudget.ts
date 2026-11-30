@@ -6,9 +6,11 @@ import {publishNative} from "./officeNativeHistory.ts";
 import type {Change} from "./officeProgram.ts";
 
 type Amount=SobolInput<"budget.allocate">["args"]["amount"];
+type TokenRates = { inputTokenMinorUnits: number; outputTokenMinorUnits: number };
+type Tariff = TokenRates & { maxWallMs?: number; modelRates?: Record<string,TokenRates> };
 export type DispatchCeiling = { inputTokens: number; outputTokens: number; wallTimeMs: number };
 type Account={key:string;subject:string;source:string|null;revision:number;currency:string|null;
-  limit:Amount;spent:Amount;reserved:Amount;inputRate:number;outputRate:number;branch:string;maxWallMs?:number};
+  limit:Amount;spent:Amount;reserved:Amount;inputRate:number;outputRate:number;branch:string;maxWallMs?:number;modelRates?:Record<string,TokenRates>};
 type Dimensions={money:number|null;tokens:number|null;wallTimeMs:number|null};
 const dimensions=["money","tokens","wallTimeMs"] as const;
 const none=(v:Amount):Amount=>({money:v.money?{minorUnits:0,currency:v.money.currency}:null,tokens:v.tokens===null?null:0,wallTimeMs:v.wallTimeMs===null?null:0});
@@ -138,6 +140,15 @@ function validAmount(v:unknown):v is Amount{
     (v.money===null||(fields(v.money,["currency","minorUnits"])&&/^[A-Z]{3}$/.test(String(v.money.currency))&&unit(v.money.minorUnits)))&&
     (v.money!==null||v.tokens!==null||v.wallTimeMs!==null);
 }
+function validTariff(value: unknown): value is Tariff {
+  if (!record(value) || !unit(value.inputTokenMinorUnits) || !unit(value.outputTokenMinorUnits) ||
+      Object.keys(value).some(key=>!["inputTokenMinorUnits","outputTokenMinorUnits","maxWallMs","modelRates"].includes(key)) ||
+      (value.maxWallMs !== undefined && (!unit(value.maxWallMs) || value.maxWallMs===0))) return false;
+  if (value.modelRates === undefined) return true;
+  return record(value.modelRates) && Object.entries(value.modelRates).every(([id,rates]) =>
+    /^t3\.[0-9a-f]{64}$/.test(id) && fields(rates,["inputTokenMinorUnits","outputTokenMinorUnits"]) &&
+    unit(rates.inputTokenMinorUnits) && unit(rates.outputTokenMinorUnits));
+}
 // Only the authenticated installation-owner provisioning seam can establish
 // an opening balance. The envelope identifier can be consumed exactly once.
 export function* openOfficeBudget(sessionId:string,cmd:unknown):Program<unknown>{
@@ -148,9 +159,7 @@ export function* openOfficeBudget(sessionId:string,cmd:unknown):Program<unknown>
     ||!fields(cmd.scope,["organizationId","branchId","rootId","extent"])||!opaque(cmd.scope.organizationId)||!opaque(cmd.scope.branchId)
     ||(cmd.scope.rootId!==null&&!opaque(cmd.scope.rootId))||cmd.scope.extent!=="subtree"
     ||!validAmount(cmd.amount)||!positive(cmd.amount)
-    ||!(fields(cmd.tariff,["inputTokenMinorUnits","outputTokenMinorUnits"]) ||
-         (fields(cmd.tariff,["inputTokenMinorUnits","outputTokenMinorUnits","maxWallMs"]) && unit(cmd.tariff.maxWallMs) && cmd.tariff.maxWallMs>0)) ||
-       !unit(cmd.tariff.inputTokenMinorUnits)||!unit(cmd.tariff.outputTokenMinorUnits))
+    ||!validTariff(cmd.tariff))
     fail("INVALID_ARGUMENT","Invalid owner opening envelope.");
   const scope=cmd.scope as Scope;
   yield* rows("UPDATE sobol_control_authority SET policy=policy WHERE singleton=1");
@@ -179,7 +188,8 @@ export function* openOfficeBudget(sessionId:string,cmd:unknown):Program<unknown>
   const a:Account={key:randomUUID(),subject,source:null,revision:1,currency:cmd.amount.money?.currency??null,
     limit:cmd.amount,reserved:none(cmd.amount),spent:none(cmd.amount),inputRate:cmd.tariff.inputTokenMinorUnits,
     outputRate:cmd.tariff.outputTokenMinorUnits,branch:g.branch,
-    ...(unit(cmd.tariff.maxWallMs) ? {maxWallMs:cmd.tariff.maxWallMs} : {})};
+    ...(unit(cmd.tariff.maxWallMs) ? {maxWallMs:cmd.tariff.maxWallMs} : {}),
+    ...(cmd.tariff.modelRates ? {modelRates:cmd.tariff.modelRates} : {})};
   const balance=yield* put(g,a);
   const operationId=randomUUID(),recordedAt=new Date().toISOString();
   const [pos]=yield* rows(`INSERT INTO sobol_control_commits
@@ -225,7 +235,7 @@ export function dispatchHold(available: Amount, inputRate: number, outputRate: n
   return hold;
 }
 
-export function* chargeOfficeAttempt(workOrderId:string,attempt:string,action:"reserve"|"settle",inputTokens=0,outputTokens=0,ceiling?:DispatchCeiling):Program<void>{
+export function* chargeOfficeAttempt(workOrderId:string,attempt:string,action:"reserve"|"settle",inputTokens=0,outputTokens=0,ceiling?:DispatchCeiling,modelId?:string):Program<void>{
   if(!workOrderId.startsWith("s5."))return;
   const [installed]=yield* rows("SELECT 1 FROM sqlite_schema WHERE name='sobol_control_managed'");
   if(!installed)return;
@@ -245,11 +255,14 @@ export function* chargeOfficeAttempt(workOrderId:string,attempt:string,action:"r
     a=dispatchAccount(g,key,wallets);
     const available=free(a);
     // Historical engineering bindings can lack a per-call price ceiling.
-    const hold=ceiling ? dispatchHold(available,a.inputRate,a.outputRate,ceiling) : available;
+    const price=(modelId && a.modelRates?.[modelId]) || {inputTokenMinorUnits:a.inputRate,outputTokenMinorUnits:a.outputRate};
+    const hold=ceiling ? dispatchHold(available,price.inputTokenMinorUnits,price.outputTokenMinorUnits,ceiling) : available;
     observed=hold;
     if(!ceiling && dimensions.some(k=>numbers(hold)[k]===0))fail("INSUFFICIENT_BUDGET","A resource dimension is exhausted.");
     a.reserved=calc(a.reserved,hold,1);
     yield* rows("INSERT INTO sobol_control_charges(attempt,branch,account,hold,started) VALUES(?,?,?,?,?)",attempt,g.branch,a.key,JSON.stringify(hold),Date.now());
+    if (modelId) yield* rows("INSERT INTO sobol_control_native_prices(attempt,model_id,input_rate,output_rate) VALUES(?,?,?,?)",
+      attempt,modelId,price.inputTokenMinorUnits,price.outputTokenMinorUnits);
   }else{
     if(!charge||charge.branch!==g.branch)fail("OUTCOME_UNKNOWN","No matching budget reservation.");
     const usage=canonical([inputTokens,outputTokens]);
@@ -258,7 +271,10 @@ export function* chargeOfficeAttempt(workOrderId:string,attempt:string,action:"r
     if(!a)fail("OUTCOME_UNKNOWN","Reservation account is unavailable.");
     const hold=JSON.parse(String(charge.hold)) as Amount;
     const wall=Date.now()-Number(charge.started),usedTokens=inputTokens+outputTokens;
-    const cost=inputTokens*a.inputRate+outputTokens*a.outputRate;
+    const [priceTable]=yield* rows("SELECT 1 FROM sqlite_schema WHERE name='sobol_control_native_prices'");
+    const [price]=priceTable ? yield* rows("SELECT input_rate,output_rate FROM sobol_control_native_prices WHERE attempt=?",attempt) : [];
+    // Before tariff snapshots existed every attempt used the account's default rates.
+    const cost=inputTokens*Number(price?.input_rate??a.inputRate)+outputTokens*Number(price?.output_rate??a.outputRate);
     if(!unit(inputTokens)||!unit(outputTokens)||!unit(usedTokens)||!unit(cost)||!unit(wall))fail("OUTCOME_UNKNOWN","Observed usage is ambiguous.");
     const used:Amount={money:hold.money?{currency:hold.money.currency,minorUnits:cost}:null,
       tokens:hold.tokens===null?null:usedTokens,wallTimeMs:hold.wallTimeMs===null?null:wall};

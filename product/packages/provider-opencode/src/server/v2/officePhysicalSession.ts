@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const protocol = "sobol.native-physical.v1";
-type Managed = { bearer: string; workOrderId: string; generation: number; maxWallMs?: number; model: string; turnAttempt: string; endpoint: string };
+type Managed = { bearer: string; workOrderId: string; generation: number; maxWallMs?: number; officeMcpServer?: string; model: string; turnAttempt: string; endpoint: string };
 type RecordMode = "managed" | "ordinary";
 
 export function newOfficePhysicalChannel() {

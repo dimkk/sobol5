@@ -1,4 +1,5 @@
 """Exercise signed session admission with the compiled native serve process and a loopback provider."""
+import argparse
 import base64
 import contextlib
 import hashlib
@@ -15,12 +16,32 @@ import time
 import urllib.error
 import urllib.request
 
-from native_inference import deterministic_provider
+import native_inference
+from recovery import digest
 from runtime_health import port, stop
 
 PROTOCOL = "sobol.native-physical.v1"
 CASES = ("ordinary", "tampered", "missing", "denied", "non200", "malformed", "mismatch",
          "two-steps", "second-denied", "retry", "settle-failed", "subagent")
+
+
+REQUEST_FIELDS = ("attemptID", "logicalID", "turnAttempt", "rootSession", "sessionID", "model", "endpoint",
+                  "requestKind", "bodyDigest", "maxInputTokens", "maxOutputTokens", "maxWallMs", "inputTokens", "outputTokens")
+ACK_FIELDS = ("allowed", "workOrderId", "generation", "attemptID", "logicalID", "bodyDigest", "turnAttempt")
+
+
+def public_case(case):
+    events = []
+    for event in case["events"]:
+        item = {key:event[key] for key in ("action", "digest", "wireBytes", "response") if key in event}
+        if "request" in event:
+            item["request"] = {key:event["request"][key] for key in REQUEST_FIELDS if key in event["request"]}
+        events.append(item)
+    return {"case":case["name"], "workOrderId":case["workOrderId"], "generation":1,
+            "rootSession":case.get("rootSession"), "exercisedSession":case.get("session"),
+            "nativeWaitCompleted":case.get("waitCompleted",False), "events":events, "posts":list(case["posts"]),
+            "reserves":[e["request"]["attemptID"] for e in events if e["action"]=="reserve"],
+            "settlements":[e["request"]["attemptID"] for e in events if e["action"]=="settle"]}
 
 
 class Receiver(BaseHTTPRequestHandler):
@@ -37,6 +58,9 @@ class Receiver(BaseHTTPRequestHandler):
     def do_POST(self):
         state = self.server.case
         raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        if state["bearer"].encode() in raw:
+            state["leaked"] = True
+            return self.reply(403, b'{}')
         if self.path == "/api/sobol/v1/admit":
             if self.headers.get("Authorization") != "Bearer " + state["bearer"]:
                 return self.reply(403, b'{}')
@@ -44,32 +68,48 @@ class Receiver(BaseHTTPRequestHandler):
             if body["kind"] not in ("office.model.reserve", "office.model.settle"):
                 return self.reply(400, b'{}')
             action = body["kind"].rsplit(".", 1)[1]
-            state["events"].append({"action": action, "request": body})
+            event = {"action":action,"request":body}
+            state["events"].append(event)
+            expected = {name:body[name] for name in ("attemptID", "logicalID", "bodyDigest", "turnAttempt")}
+            expected.update(allowed=True, workOrderId=state["workOrderId"], generation=1)
+
+            def decision(status, raw_ack):
+                try:
+                    parsed = json.loads(raw_ack)
+                except ValueError:
+                    parsed = None
+                event["response"] = {"httpStatus":status,"bodySha256":hashlib.sha256(raw_ack).hexdigest(),
+                                     "jsonObject":isinstance(parsed,dict),"matchesExpected":parsed == expected,
+                                     "ack":{k:parsed[k] for k in ACK_FIELDS if k in parsed} if isinstance(parsed,dict) else None}
+                self.server.observe()
+                return self.reply(status,raw_ack)
             case = state["name"]
             if action == "reserve":
                 if case == "denied" or (case == "second-denied" and state["posts"]):
-                    return self.reply(200, b'{"allowed":false}')
+                    return decision(200, b'{"allowed":false}')
                 if case == "non200":
-                    return self.reply(503, b'{}')
+                    return decision(503, b'{}')
                 if case == "malformed":
-                    return self.reply(200, b'{')
+                    return decision(200, b'{')
             if action == "settle" and case == "settle-failed":
-                return self.reply(503, b'{}')
-            ack = {name: body[name] for name in ("attemptID", "logicalID", "bodyDigest", "turnAttempt")}
-            ack.update(allowed=True, workOrderId=state["workOrderId"], generation=1)
+                return decision(503, b'{}')
+            ack = dict(expected)
             if case == "mismatch":
                 ack["bodyDigest"] = "0" * 64
-            return self.reply(200, json.dumps(ack).encode())
+            return decision(200, json.dumps(ack).encode())
 
         if self.path != "/v1/chat/completions":
             return self.reply(404, b'{}')
-        if state["bearer"].encode() in raw or any(state["bearer"] in v for v in self.headers.values()):
+        if any(state["bearer"] in v for v in self.headers.values()):
             state["leaked"] = True
             return self.reply(403, b'{}')
         digest = hashlib.sha256(raw).hexdigest()
-        state["events"].append({"action": "post", "digest": digest})
+        event = {"action":"post", "digest":digest, "wireBytes":len(raw)}
+        state["events"].append(event)
         state["posts"].append(digest)
         if state["name"] == "retry" and len(state["posts"]) == 1:
+            event["response"]={"httpStatus":429,"usage":None}
+            self.server.observe()
             self.send_response(429)
             self.send_header("Retry-After", "0")
             self.send_header("Content-Length", "0")
@@ -80,7 +120,16 @@ class Receiver(BaseHTTPRequestHandler):
         request = urllib.request.Request(self.server.downstream + "/chat/completions", data=raw,
                                          headers={"Content-Type": "application/json"})
         with urllib.request.urlopen(request, timeout=20) as upstream:
-            self.reply(upstream.status, upstream.read(), upstream.headers["Content-Type"])
+            received = upstream.read()
+            usage = None
+            for line in received.splitlines():
+                if line.startswith(b"data: {"):
+                    frame = json.loads(line[6:])
+                    if frame.get("usage"):
+                        usage = {k:frame["usage"][k] for k in ("prompt_tokens","completion_tokens","total_tokens") if k in frame["usage"]}
+            event["response"] = {"httpStatus":upstream.status,"usage":usage}
+            self.server.observe()
+            self.reply(upstream.status, received, upstream.headers["Content-Type"])
 
 
 def signed_marker(private, path, body, tampered=False):
@@ -110,6 +159,7 @@ def check(case, child_id=None):
         raise AssertionError(f"{name}: no actual reserve exercise")
     else:
         records = {}
+        approved = set()
         sent = []
         for entry in events:
             if entry["action"] == "reserve":
@@ -117,8 +167,10 @@ def check(case, child_id=None):
                 if req["attemptID"] in records:
                     raise AssertionError(f"{name}: repeated reserve ID")
                 records[req["attemptID"]] = req
+                if entry["response"]["httpStatus"] == 200 and entry["response"]["matchesExpected"]:
+                    approved.add(req["attemptID"])
             elif entry["action"] == "post":
-                matches = [key for key,req in records.items() if key not in sent and req["bodyDigest"] == entry["digest"]]
+                matches = [key for key,req in records.items() if key in approved and key not in sent and req["bodyDigest"] == entry["digest"]]
                 if len(matches) != 1:
                     raise AssertionError(f"{name}: provider bytes lacked exactly one prior reserve")
                 sent.append(matches[0])
@@ -138,11 +190,20 @@ def check(case, child_id=None):
             raise AssertionError("lost settlement acknowledgement must retry that settlement only")
         if name == "subagent" and not any(s["sessionID"] == child_id for s in settlements):
             raise AssertionError("the delegated native session never settled a request against its root")
-    return {"case": name, "posts": posts, "reserves": [r["attemptID"] for r in reserves],
-            "settlements": [r["attemptID"] for r in settlements]}
+    return public_case(case)
 
 
-def verify(binary):
+def fixture_record(seed):
+    if seed is None:
+        seed = secrets.token_hex(16)
+    if not isinstance(seed,str) or len(seed) != 32 or any(c not in "0123456789abcdef" for c in seed):
+        raise ValueError("fixture seed must have exactly 32 lowercase hexadecimal digits")
+    return {"fixtureSeed":seed,"fixtureSha256":digest(Path(native_inference.__file__).resolve()),
+            "harnessSha256":digest(Path(__file__).resolve()),"caseOrder":list(CASES)}
+
+
+def verify(binary, progress=None, fixture_seed=None):
+    fixture = fixture_record(fixture_seed)
     binary = Path(binary).resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="sobol-native-admission-") as temp, contextlib.ExitStack() as stack:
         area = Path(temp)
@@ -165,7 +226,7 @@ def verify(binary):
                 raise AssertionError("native model was not offered the real filesystem tool")
             case["toolResult"] = any(m.get("role")=="tool" for m in request.get("messages", []))
             return None
-        provider = stack.enter_context(deterministic_provider(secrets.token_hex(16), reply_to_request=respond))
+        provider = stack.enter_context(native_inference.deterministic_provider(fixture["fixtureSeed"], reply_to_request=respond))
         provider_id, model_id = provider.selection.split("/", 1)
         config = provider.config["providers"][provider_id]
         receiver.downstream = config["settings"]["baseURL"]
@@ -207,9 +268,11 @@ def verify(binary):
         if not (control/"ready.json").exists() or json.loads((control/"ready.json").read_bytes()) != {"protocol":PROTOCOL}:
             raise AssertionError("compiled native server did not advertise mandatory physical admission")
         observed = []
+        receiver.observe = lambda: progress(observed,public_case(receiver.case)) if progress else None
         for name in CASES:
             case = receiver.case = {"name":name,"workOrderId":"work-"+name,"bearer":secrets.token_hex(32),
                                     "events":[],"posts":[],"toolResult":False}
+            receiver.observe()
             model = {"providerID":provider_id,"id":model_id}
             root = api("/api/session",{"title":name,"model":model,"permissions":[{"action":"*","resource":"*","effect":"allow"}]})["data"]["id"]
             marker = {"protocol":PROTOCOL,"rootSession":root,"mode":"ordinary" if name=="ordinary" else "managed"}
@@ -218,13 +281,67 @@ def verify(binary):
                               endpoint=base+"/api/sobol/v1/admit",bearer=case["bearer"],maxWallMs=10000)
             if name!="missing": signed_marker(private,control,marker,name=="tampered")
             session = api("/api/session",{"parentID":root,"model":model})["data"]["id"] if name=="subagent" else root
+            case.update(rootSession=root,session=session)
+            receiver.observe()
             if session!=root: api("/api/session/"+root+"/prompt",{"text":provider.prompt,"resume":False})
             api("/api/session/"+session+"/prompt",{"text":provider.prompt})
             api("/api/experimental/session/"+session+"/wait",{})
             if session!=root: api("/api/experimental/session/"+root+"/wait",{})
+            case["waitCompleted"] = True
+            receiver.observe()
             observed.append(check(case,session))
-        return {"format":"sobol.native-physical-admission.v1","status":"PASS","cases":observed}
+        return {"format":"sobol.native-physical-admission.v1","status":"PASS","executableSha256":digest(binary),"cases":observed,**fixture}
 
 
-if __name__=="__main__":
-    print(json.dumps(verify(sys.argv[1]),sort_keys=True))
+def installed(generation, generation_sha, archive_sha, output, fixture_seed=None):
+    binary = (generation / "bin/opencode").resolve(strict=True)
+    native = json.loads((generation / "components/evidence/native-opencode.json").read_bytes())
+    result = {"format":"sobol.installed-native-physical.v1", "generationSha256":generation_sha,
+              "runtimeTarSha256":archive_sha, "executableSha256":digest(binary), "status":"RUNNING",
+              "cases":[], "activeCase":"readiness", **fixture_record(fixture_seed)}
+
+    def publish():
+        temporary = output.with_suffix(".tmp")
+        temporary.write_text(json.dumps(result, sort_keys=True) + "\n")
+        temporary.replace(output)
+
+    lock = threading.Lock()
+
+    def progress(completed, active):
+        with lock:
+            result.update(cases=list(completed), activeCase=active["case"], activeTranscript=active)
+            publish()
+
+    try:
+        publish()
+        if result["executableSha256"] != native["executableSha256"]:
+            raise ValueError("installed OpenCode digest disagrees with the authenticated generation")
+        campaign = verify(binary, progress, result["fixtureSeed"])
+        if campaign["executableSha256"] != result["executableSha256"]:
+            raise ValueError("the installed native executable changed during qualification")
+        result.update(status="PASS", cases=campaign["cases"])
+        del result["activeCase"],result["activeTranscript"]
+        publish()
+    except BaseException as exc:
+        result.update(status="FAIL", errorType=type(exc).__name__)
+        publish()
+        raise
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("binary", nargs="?", type=Path)
+    parser.add_argument("--installed-generation", type=Path)
+    parser.add_argument("--generation-sha256")
+    parser.add_argument("--runtime-sha256")
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--fixture-seed", help="repeat a recorded 32-character hexadecimal receiver challenge seed")
+    args = parser.parse_args()
+    if args.installed_generation:
+        if args.binary or not (args.generation_sha256 and args.runtime_sha256 and args.output):
+            parser.error("an installed receiver requires generation and runtime digests and an output path")
+        installed(args.installed_generation, args.generation_sha256, args.runtime_sha256, args.output, args.fixture_seed)
+    elif args.binary:
+        print(json.dumps(verify(args.binary, fixture_seed=args.fixture_seed), sort_keys=True))
+    else:
+        parser.error("supply the native executable or an installed generation")

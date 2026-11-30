@@ -65,7 +65,21 @@ try {
       await page.getByRole("checkbox", {name:"Указать Заголовок", exact:true}).check();
       await page.getByLabel("Заголовок", {exact:true}).fill(frame.update.title);
       await button("Проверить команду").click();
-      await button("Подтвердить").click();
+      const confirmation = button("Подтвердить");
+      try {
+        await confirmation.waitFor({ timeout: 10000 });
+      } catch (error) {
+        const form = await page.locator("form").evaluateAll(forms => forms.map(form => ({
+          text: form.innerText.slice(0, 2000),
+          fields: [...form.querySelectorAll("input,select")].map(input => ({
+            label: [...input.labels].map(label => label.innerText).join(" "), value: input.value,
+            checked: input.checked, validation: input.validationMessage,
+          })),
+        })));
+        send({ formRejected: { form, alerts: await page.getByRole("alert").allTextContents() } });
+        throw error;
+      }
+      await confirmation.click();
       const status = page.getByRole("status", {name:"Квитанция",exact:true});
       await status.getByRole("heading", {name:"Квитанция · succeeded",exact:true}).waitFor();
       const fields = await status.locator("dt").evaluateAll(nodes => Object.fromEntries(
