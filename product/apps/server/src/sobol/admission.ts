@@ -20,8 +20,7 @@ import { handlePlan, shellPlanReady } from "./plan.ts";
 import { handleModelAdmission } from "./modelAdmission.ts";
 
 /** Check immutable enrollment history inside the same writer transaction as native dispatch. */
-export const assertOrdinaryNativeTurn = (sql: SqlClient.SqlClient, turn: SobolTurn) =>
-  Effect.gen(function* () {
+export const assertOrdinaryNativeTurn = Effect.fn("assertOrdinaryNativeTurn")(function* (sql: SqlClient.SqlClient, turn: SobolTurn) {
     const [enrollment] = yield* sql`
       SELECT 1 FROM orchestration_events
       WHERE aggregate_kind='sobol' AND event_type='sobol.order.bound' AND (

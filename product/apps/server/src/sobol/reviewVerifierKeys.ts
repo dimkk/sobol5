@@ -1,3 +1,5 @@
+// SPKI parsing and Ed25519 verification use the source review protocol's native key type.
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import {createPublicKey} from "node:crypto";
 
 /** The existing installation trust file may contain independent Ed25519 public keys. */

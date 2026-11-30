@@ -1,5 +1,5 @@
 import {managedWitness,independentReviewIdentity} from "./officeReviewerIdentity.ts";
-import {randomUUID} from "node:crypto";
+import {uuidV4Unsafe as randomUUID} from "effect/crypto/SecureRandom";
 import {canonical as graphJson,historicalOrgGraph,instanceId,recordManagedReviewDecision,type Graph,type OrgRow} from "./orgTime.ts";
 import {fail,hash,rows,type Program} from "./officeAuthority.ts";
 import {fact,reviewCommandId,canonical,shaBytes,type ReviewFact} from "./reviewProof.ts";
@@ -45,9 +45,11 @@ function* sourceContext(g:Graph,order:Entity,item:Entity,criterion:Entity,job:Or
     return invalid("Issued T3 criteria no longer match the immutable review request.");
   if(!isRecord(pl)||!Number.isSafeInteger(pl.revision)||!Array.isArray(pl.steps)||!pl.steps.length||pl.digest!=="sha256:"+hash({steps:pl.steps}))
     return invalid("The issued T3 prompt has no immutable plan version.");
-  const plan=[...g.nodes.values()].find(e=>e.kind==="plan"&&e.parent===order.key&&fields(e).version===pl.revision&&
+  const issued=yield* historicalOrgGraph(g.branch,Number(job.issued_revision));
+  const plan=[...issued.nodes.values()].find(e=>e.kind==="plan"&&e.parent===order.key&&fields(e).version===pl.revision&&
     graphJson(fields(e).steps)===graphJson(pl.steps));
-  if(!plan)return invalid("The issued plan is outside the producer's retained graph.");
+  if(!plan||pl.planRef!==undefined&&(!isRecord(pl.planRef)||pl.planRef.id!==instanceId(issued.namespace,plan.key)||pl.planRef.digest!=="sha256:"+hash(plan)))
+    return invalid("The issued plan is outside the producer's retention point.");
   if(!isRecord(input)||typeof input.path!=="string"||typeof input.oid!=="string"||typeof input.digest!=="string")
     return invalid("Choose one admitted immutable input for independent review.");
   const [imports]=yield* rows(`SELECT response FROM sobol_control_input_imports WHERE json_extract(response,'$.workOrderId')=?
@@ -65,8 +67,8 @@ export function* officeReviewerContext(g:Graph,orderKey:string){
   const [request]=yield* rows("SELECT * FROM sobol_office_review_requests WHERE review_origin=?",reviewer.origin!);
   if(!request)return null;
   const order=origin(g,request.producer_origin,"order"),item=origin(g,request.artifact_origin,"artifact"),criteria=origin(g,request.criteria_origin,"criteria");
-  const jobs=yield* rows(`SELECT j.* FROM sobol_control_native_results r JOIN sobol_control_native_orders j USING(thread)
-    WHERE j.order_id=? AND r.artifact_key=? AND r.oid=? AND j.sealed_tree IS NOT NULL ORDER BY j.rowid DESC`,instanceId(g.namespace,order.key),item.key,item.refs.find(r=>r.kind==="artifact")?.oid??"");
+  const jobs=yield* rows(`SELECT j.*,a.revision AS issued_revision FROM sobol_control_native_results r JOIN sobol_control_native_orders j USING(thread)
+    JOIN sobol_control_activations a ON a.id=j.activation WHERE j.order_id=? AND r.artifact_key=? AND r.oid=? AND j.sealed_tree IS NOT NULL ORDER BY j.rowid DESC`,instanceId(g.namespace,order.key),item.key,item.refs.find(r=>r.kind==="artifact")?.oid??"");
   if(!jobs[0])return invalid("No sealed managed producing thread for the requested independent review.");
   const context=yield* sourceContext(g,order,item,criteria,jobs[0]);
   if(context.artifact.digest!==request.artifact_digest||context.criteria.digest!==request.criteria_digest||context.criteria.revision!==request.criteria_revision)
@@ -99,7 +101,7 @@ export function* submitManagedReview(record:ReviewFact):Program<{decision:string
   if(tuple.artifact.oid!==cmd.artifactOid||tuple.artifact.digest!=="sha256:"+proof.artifact||tuple.input.oid!==cmd.inputOid||
     tuple.input.digest!=="sha256:"+proof.input||tuple.plan.revision!==cmd.expectedPlanRevision||tuple.plan.digest!=="sha256:"+proof.plan||
     tuple.criteria.digest!=="sha256:"+proof.criteria||!managedCriterion(g,criterion,cmd.criteriaOid))return invalid("Submitted digests differ from sealed input, plan, criteria or output.");
-  const eventId="managed-review."+randomUUID(),nativeId=reviewCommandId(cmd.request),date=new Date().toISOString();
+  const eventId="managed-review."+randomUUID(),nativeId=reviewCommandId(cmd.request),date=String((yield* rows("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now') AS now"))[0]!.now);
   const [same]=yield* rows("SELECT 1 FROM orchestration_events WHERE aggregate_kind='sobol-office-review' AND correlation_id=? AND json_extract(payload_json,'$.record.command.receiptOid')=? LIMIT 1",record.workOrderId,cmd.receiptOid);
   if(same)return invalid("The signed independent decision already exists.");
   yield* recordManagedReviewDecision(g,cmd,proof.decision,proof.proof);

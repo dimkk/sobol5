@@ -1,7 +1,15 @@
+// Verify the native Git object's format-dependent SHA directly over its bytes.
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import { createHash } from "node:crypto";
 import { installedVerifierKeys } from "./reviewVerifierKeys.ts";
+// The existing native review protocol pins immutable objects with the Git executable.
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import { execFile } from "node:child_process";
+// The existing native verifier reads the installed public key file.
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import { readFile } from "node:fs/promises";
+// Reject relative authority and object-store paths before an asynchronous Git command.
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import { isAbsolute } from "node:path";
 import { promisify } from "node:util";
 import { canonical, command, shaBytes, signed } from "./reviewProof.ts";

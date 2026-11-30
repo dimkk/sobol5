@@ -6,7 +6,7 @@ type Entity=NonNullable<ReturnType<Graph["nodes"]["get"]>>;
 const id=(g:Graph,e:Entity)=>instanceId(g.namespace,e.key);
 export function* managedWitness(orderId:string,thread:unknown,generation:unknown):Program<OrgRow|undefined>{
   if(!thread||typeof thread!=="string"||!Number.isSafeInteger(generation)||!(yield* rows("SELECT 1 FROM sqlite_schema WHERE name='sobol_control_native_orders'")).length)return;
-  const [job]=yield* rows(`SELECT j.*,a.branch,a.generation+1 AS generation FROM sobol_control_native_orders j
+  const [job]=yield* rows(`SELECT j.*,a.branch,a.revision AS issued_revision,a.generation+1 AS generation FROM sobol_control_native_orders j
     JOIN sobol_control_activations a ON a.id=j.activation
     JOIN orchestration_v2_projection_runs r ON r.run_id=j.run AND r.thread_id=j.thread AND r.status='completed'
     JOIN orchestration_v2_projection_run_attempts t ON t.attempt_id=j.attempt AND t.run_id=j.run AND t.thread_id=j.thread
