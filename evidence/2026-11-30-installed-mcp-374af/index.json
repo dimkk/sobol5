@@ -1,0 +1,135 @@
+{
+  "cases": {
+    "MC-01": {
+      "evidence": "MC-01.json.gz",
+      "observations": 6,
+      "sha256": "d1afabdea28fde7d7188a1cfd6efebbc7f9c16e8e6fb8230ecb699728338ceb7",
+      "status": "PASS"
+    },
+    "MC-02": {
+      "status": "NOT_RUN"
+    },
+    "MC-03": {
+      "status": "NOT_RUN"
+    },
+    "MC-04": {
+      "evidence": "MC-04.json.gz",
+      "observations": 6,
+      "sha256": "c210a0abef9dd57b98399297c789767295b6af158226f4bc765ee0799c94f06f",
+      "status": "PASS"
+    },
+    "MC-05": {
+      "evidence": "MC-05.json.gz",
+      "observations": 11,
+      "sha256": "242c72e5dd9d55c8ddd520887577603f831751b5bbd19426783fce8c3eb7fb11",
+      "status": "PASS"
+    },
+    "MC-06": {
+      "status": "NOT_RUN"
+    },
+    "MC-07": {
+      "evidence": "MC-07.json.gz",
+      "observations": 4,
+      "remaining": "Advisor, keeper and executor identities and filtered counts/links remain unmeasured.",
+      "sha256": "e3424204e44fa2a8d7bbc2ea57f462d90f576a936061df5e07407ed9e5a60d49",
+      "status": "PARTIAL"
+    },
+    "MC-08": {
+      "evidence": "MC-08.json.gz",
+      "observations": 4,
+      "remaining": "Provider binding generation and subscription termination require a live provider and stream.",
+      "sha256": "6db59e7b184b4bb15e858d52949c8ea06af77d0de6b054342e57f7814f3bd6a2",
+      "status": "PARTIAL"
+    },
+    "MC-09": {
+      "status": "NOT_RUN"
+    },
+    "MC-10": {
+      "status": "NOT_RUN"
+    },
+    "MC-11": {
+      "status": "NOT_RUN"
+    },
+    "MC-12": {
+      "status": "NOT_RUN"
+    },
+    "MC-13": {
+      "status": "NOT_RUN"
+    },
+    "MC-14": {
+      "status": "NOT_RUN"
+    },
+    "MC-15": {
+      "status": "NOT_RUN"
+    },
+    "MC-16": {
+      "status": "NOT_RUN"
+    },
+    "MC-17": {
+      "status": "NOT_RUN"
+    },
+    "MC-18": {
+      "status": "NOT_RUN"
+    },
+    "MC-19": {
+      "status": "NOT_RUN"
+    },
+    "MC-20": {
+      "status": "NOT_RUN"
+    },
+    "MC-21": {
+      "status": "NOT_RUN"
+    },
+    "MC-22": {
+      "status": "NOT_RUN"
+    },
+    "MC-23": {
+      "status": "NOT_RUN"
+    },
+    "MC-24": {
+      "status": "NOT_RUN"
+    },
+    "MC-25": {
+      "evidence": "MC-25.json.gz",
+      "observations": 7,
+      "sha256": "dee79edcc701670c08f1c460ec1bf4ad2b169abded2aa76043cd933f16451902",
+      "status": "PASS"
+    },
+    "MC-26": {
+      "status": "NOT_RUN"
+    },
+    "MC-27": {
+      "status": "NOT_RUN"
+    },
+    "MC-28": {
+      "evidence": "MC-28.json.gz",
+      "observations": 8,
+      "sha256": "8e1ccac390c26c01222b21a932870410b18419edff77686208bf0e3a3c2d192e",
+      "status": "PASS"
+    },
+    "MC-29": {
+      "status": "NOT_RUN"
+    },
+    "MC-30": {
+      "status": "NOT_RUN"
+    }
+  },
+  "disposition": "HOLD",
+  "receiverError": null,
+  "schema": "sobol.installed-mcp-cases.v1",
+  "subject": {
+    "generation": "423074f6713ff62f09e5df7f8ee10029275dd77f6b880b1b2728131c91b21d30",
+    "runtimeSha256": "1c824415f2ad1b62d534b61dd01d6c4e6066b6ce734bbe68bad64bcca8fd5431"
+  },
+  "verifierFiles": {
+    "MCP_ACCEPTANCE.md": "09f52f62c9fce4661bcb1cb0818c1da3d995001624853b8b5c3fa2241bb7d846",
+    "contracts/fixtures/requests.valid.json": "52ba844e76562267d5a4733f99afb5a64d31be8653314528eb2f4a323182ac04",
+    "contracts/mcp-tool-catalog.v1.json": "c6166130d99baf97b7536953d2065e2f744d008b0fde091e0163714ca216ae67",
+    "contracts/mcp-tools.v1.json": "3006da7086871114988701b7fab75973437e1a7c3bedb1d1e0b578ca212be64f",
+    "installed.py": "9dbc2fc879830158a3f4255a284d67f84a54f7da4e83628200de33a73a27d701",
+    "installed_mcp_cases.py": "784ee02eb62cc177d3059fbe9d451f885094bd166b27680b656fba23b7ec90db",
+    "mcp_receiver_owner.mjs": "c5b7d8a74fb19ae22ed86bc88e12934c5d6833bf928a68189bcea8f55878d982",
+    "native_mcp.py": "6bdb58d4a6c55a4bd50ec7a5ae05f90e2b5ac41b366b8befd89861f2b646a09b",
+    "office_mcp_scenario.py": "dc531c4e8db21411d9c00f52eaff8855768c753281e8390bfcfc80a79f7a6dcf"
+  }
+}

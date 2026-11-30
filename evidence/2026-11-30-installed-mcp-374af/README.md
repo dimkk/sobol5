@@ -1,0 +1,5 @@
+# Installed MCP receiver
+
+Product source `374af2f992834b6cdedff03de46c6c1b6ccb611b`, verified runtime archive `1c824415f2ad1b62d534b61dd01d6c4e6066b6ce734bbe68bad64bcca8fd5431`, generation `423074f6713ff62f09e5df7f8ee10029275dd77f6b880b1b2728131c91b21d30`. Verifier `61cd1a7a535a3cdd3f820bda73fd27d9a08832c2` (PR #56). Fresh temporary installed state and an isolated loopback-only network namespace. The index binds each raw gzip file to the subject and matching frozen source. MC-01/04/05/25/28 passed; 07/08 measured parts only; 23 cases were not run. Full qualification remains HOLD.
+
+To reproduce, run `python3 platform/greenfield/qualification/handoff2/installed_mcp_cases.py --kit KIT --archive TAR --runtime-sha256 SHA --generation GENERATION --output NEWDIR`. Use `--require-complete` to make partial or missing cases return a nonzero process status. Credentials are ephemeral and are never written to the transcript. This was an independent local installation, not production cutover or owner acceptance.
