@@ -89,12 +89,15 @@ def inspect_index(folder,index_sha,runtime,generation):
 
 def examine(case,meta,doc,trace,shots):
     result=doc["cases"][case];d=result["details"]
+    if result["status"]=="NOT_RUN":
+        require(result.get("stage")=="fixture-or-browser-unavailable" and doc.get("setupErrorType"),"unexplained required skip")
+        return "not_run",0
     if result["status"]=="FAIL":
         require(isinstance(result.get("stage"),str) and result["stage"] and result.get("errorType") and trace,
                 "missing attempted UI action and failure")
         return "fail",0
-    require(result["status"]=="PASS","unreported primary browser condition")
-    fixture=doc["fixture"];scope=fixture["scope"];member=fixture["member"]
+    require(result["status"]=="PASS" and all(crash["case"]!=case for crash in doc["crashes"]),
+            "unreported primary browser crash or condition")
     if case=="OF-01":
         require(meta["listenerBefore"]==meta["listenerAfter"] and meta["listenerBefore"]["origin"]==doc["origin"],"Office server replaced during the test")
         owners=meta["listenerBefore"]["owners"]
@@ -103,6 +106,7 @@ def examine(case,meta,doc,trace,shots):
         require(d["document"]["path"]=="/office" and d["document"]["status"]==200 and d["document"]["origin"]==doc["origin"]
                 and d["heading"]=="Соболь Office" and d["creationControl"] and "OF-01-launch.png" in shots,"missing visible fresh Office landing")
         return "pass",7
+    fixture=doc["fixture"];scope=fixture["scope"];member=fixture["member"]
     if case=="OF-04":
         modes=d["modes"];require([m["mode"] for m in modes]==["space","graph","table","space"] and "click" in trace,"missed a native scene transition")
         reference=modes[0]["nodes"]
@@ -163,7 +167,7 @@ def review(args):
             verdict,assertions=examine(case,meta,doc,trace,shots)
             idx=out/(case+".index.json");idx.write_bytes(canonical({"format":"sobol.h2-execution.v1","criterion":case,"subject":args.subject,
                 "source":source,"runtimeSha256":delivery["tarSha256"],"workerSha256":worker["archiveSha256"],"installed":True,
-                "counts":{"executed":1,"assertions":assertions,"failed":int(verdict=="fail"),"skipped":0},
+                "counts":{"executed":int(verdict!="not_run"),"assertions":assertions,"failed":int(verdict=="fail"),"skipped":int(verdict=="not_run")},
                 "observations":sorted({args.index,*[contents[n] for n in contents if not n.endswith(".index.json")]}),"parts":parts}))
             contents[idx.name]=sha(idx.read_bytes());receipt=out/(case+".receipt.json")
             receipts[receipt.name]=sign(dossier,args.subject,H2_PROFILE,trust,trust_sha,signer,key,case,verdict,[idx],receipt)

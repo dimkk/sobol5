@@ -12,22 +12,27 @@ const reportCodes=new Set(["AssertionError","TimeoutError","Error"]);
 export async function observeOffice({browser,context,page,origin,bootstrap,outputDirectory,ownerRpc}){
   await mkdir(outputDirectory,{recursive:true});
   const evidence={schema:"sobol.h2-office-ui-primary.v1",browser:browser.version(),origin,seed:4387,
-    cases:{},http:[],console:[],websockets:[],shots:[],mutations:[]};
+    cases:{},http:[],console:[],websockets:[],shots:[],mutations:[],crashes:[]};
   const button=name=>page.getByRole("button",{name,exact:true});
-  page.setDefaultTimeout(12000);
-  page.on("response",r=>{
+  let activeCase=null;
+  function watch(current){
+  current.setDefaultTimeout(12000);
+  current.on("crash",()=>evidence.crashes.push({case:activeCase}));
+  current.on("response",r=>{
     const u=new URL(r.url());
     if(["http:","https:"].includes(u.protocol))evidence.http.push({origin:u.origin,path:u.pathname,status:r.status(),method:r.request().method(),type:r.request().resourceType()});
   });
-  page.on("console",m=>evidence.console.push({type:m.type(),sha256:sha(m.text())}));
-  page.on("pageerror",e=>evidence.console.push({type:"pageerror",sha256:sha(e.message)}));
-  page.on("websocket",ws=>{const u=new URL(ws.url());evidence.websockets.push({host:u.host,path:u.pathname});});
+  current.on("console",m=>evidence.console.push({type:m.type(),sha256:sha(m.text())}));
+  current.on("pageerror",e=>evidence.console.push({type:"pageerror",sha256:sha(e.message)}));
+  current.on("websocket",ws=>{const u=new URL(ws.url());evidence.websockets.push({host:u.host,path:u.pathname});});
+  }
+  watch(page);
   async function shot(id){
     const name=id+".png",data=await page.screenshot({path:join(outputDirectory,name),animations:"disabled"});
     evidence.shots.push({name,sha256:sha(data)});
   }
   async function check(id,fn){
-    const details={};let stage="begin";
+    const details={};let stage="begin";activeCase=id;
     try{await fn(details,s=>stage=s);evidence.cases[id]={status:"PASS",details};}
     catch(e){
       const msg=String(e.message).split("\n")[0];
@@ -90,9 +95,12 @@ export async function observeOffice({browser,context,page,origin,bootstrap,outpu
       d.creationControl=await button("Проверить команду").isVisible();
       assert.equal(d.document.status,200);assert.equal(d.creationControl,true);await shot("OF-01-launch");
     });
-    await page.goto(origin+"/api/auth/session");
+    // Fixture provisioning uses its own stable page. A failed Office renderer
+    // must leave later, independently observed browser cases runnable.
+    const setupPage=await context.newPage();
+    await setupPage.goto(origin+"/api/auth/session");
     const raw=async(tag,payload)=>{
-      const reply=await ownerRpc(page,tag,payload);
+      const reply=await ownerRpc(setupPage,tag,payload);
       if(tag==="sobol.officeCommand")evidence.mutations.push({op:payload.operation,input:payload.input,response:reply});
       return reply;
     };
@@ -123,6 +131,8 @@ export async function observeOffice({browser,context,page,origin,bootstrap,outpu
       assert(d.modes[0].nodes.length>=2);
       for(const m of d.modes){assert.deepEqual(m.nodes,d.modes[0].nodes);assert.deepEqual(m.entrance,d.modes[0].entrance);assert.deepEqual(m.exit,d.modes[0].entrance.point);}
     });
+    await page.close().catch(()=>{});
+    page=await context.newPage();watch(page);
     const change={scope:fixture.scope,requestId:randomUUID(),expected:fixture.last,
       args:{action:"move",entityId:fixture.deep,newParentId:fixture.module}};
     const moved=await raw("sobol.officeCommand",{operation:"structure.change",input:change});
@@ -138,6 +148,10 @@ export async function observeOffice({browser,context,page,origin,bootstrap,outpu
       assert(d.frames[0].nodes.some(n=>n.id===fixture.deep));assert(!d.frames[1].nodes.some(n=>n.id===fixture.deep));
       assert.deepEqual(d.frames[0].nodes,d.frames[2].nodes);assert(d.frames[3].nodes.some(n=>n.id===fixture.deep));
     });
+  } catch(error) {
+    evidence.setupErrorType=reportCodes.has(error.name)?error.name:"Error";
+    for(const id of ["OF-01","OF-04","OF-11"])
+      if(!evidence.cases[id])evidence.cases[id]={status:"NOT_RUN",stage:"fixture-or-browser-unavailable",details:{}};
   } finally {
     await context.tracing.stop({path:trace});
     const cookies=await context.cookies();
