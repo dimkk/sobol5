@@ -139,6 +139,8 @@ def read_when_ready(proc, request, log, *, replayable=False):
             program = Path(proc.args[0]).name
             outcome = f"signal {-status}" if status < 0 else f"exit {status}"
             details = [outcome, *codes]
+            if "worker runtime directory must be owned and private" in diagnostic:
+                details.append("invalid worker runtime directory owner or mode")
             if missing:
                 details.append("missing " + missing.group(1))
             raise RuntimeError(f"{program} exited during health probe ({', '.join(details)})")
