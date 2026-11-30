@@ -14,7 +14,7 @@ import { isAbsolute } from "node:path";
 import { promisify } from "node:util";
 import * as Schema from "effect/Schema";
 
-export class SignedReviewError extends Schema.TaggedError<SignedReviewError>()("SignedReviewError",{cause:Schema.Unknown}){
+export class SignedReviewError extends Schema.TaggedError<SignedReviewError,{readonly brand:unique symbol}>()("SignedReviewError",{cause:Schema.Unknown}){
   override get message(){return this.cause instanceof Error?this.cause.message:"invalid_signed_review";}
 }
 export const invalidReview=(cause:unknown)=>new SignedReviewError({cause});
