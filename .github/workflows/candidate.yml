@@ -606,8 +606,31 @@ jobs:
       subject: ${{ needs.handoff2-release-subject.outputs.subject }}
       manifest: ${{ needs.handoff2-release-subject.outputs.manifest }}
 
+  handoff2-graph-review:
+    needs: handoff2-release-subject
+    uses: ./.github/workflows/h2-graph-release-review.yml
+    with:
+      source: ${{ github.event.pull_request.head.sha || github.sha }}
+      subject: ${{ needs.handoff2-release-subject.outputs.subject }}
+      manifest: ${{ needs.handoff2-release-subject.outputs.manifest }}
+
+  handoff2-delivery-review:
+    needs: [handoff2-release-subject, handoff2-mutation-review, independent-offline-install]
+    if: ${{ !cancelled() && needs.handoff2-release-subject.result == 'success' && needs.handoff2-mutation-review.result == 'success' && (needs.independent-offline-install.result == 'success' || needs.independent-offline-install.result == 'failure') }}
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/h2-delivery-release-review.yml
+    with:
+      source: ${{ github.event.pull_request.head.sha || github.sha }}
+      subject: ${{ needs.handoff2-release-subject.outputs.subject }}
+      manifest: ${{ needs.handoff2-release-subject.outputs.manifest }}
+      positive_artifact: ${{ needs.handoff2-mutation-review.outputs.review_artifact }}
+      positive_review_sha: ${{ needs.handoff2-mutation-review.outputs.review_sha256 }}
+      positive_trust_sha: ${{ needs.handoff2-mutation-review.outputs.trust_sha256 }}
+
   handoff2-release-assessment:
-    needs: [handoff2-release-subject, independent-offline-install, handoff2-mutation-review]
+    needs: [handoff2-release-subject, independent-offline-install, handoff2-mutation-review, handoff2-graph-review, handoff2-delivery-review]
     if: ${{ !cancelled() && needs.handoff2-release-subject.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -637,11 +660,27 @@ jobs:
         with:
           name: ${{ needs.handoff2-mutation-review.outputs.review_artifact }}
           path: ${{ runner.temp }}/mutation-receipts
+      - if: ${{ needs.handoff2-graph-review.result == 'success' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.handoff2-graph-review.outputs.review_artifact }}
+          path: ${{ runner.temp }}/graph-receipts
+      - if: ${{ needs.handoff2-delivery-review.result == 'success' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.handoff2-delivery-review.outputs.review_artifact }}
+          path: ${{ runner.temp }}/delivery-receipts
       - name: Verify the frozen subject and assess the available signed observations
         env:
           SUBJECT: ${{ needs.handoff2-release-subject.outputs.subject }}
           MANIFEST: ${{ needs.handoff2-release-subject.outputs.manifest }}
           RECEIVER: ${{ needs.independent-offline-install.result }}
+          GRAPH: ${{ needs.handoff2-graph-review.result }}
+          GRAPH_SHA: ${{ needs.handoff2-graph-review.outputs.review_sha256 }}
+          GRAPH_TRUST: ${{ needs.handoff2-graph-review.outputs.trust_sha256 }}
+          DELIVERY: ${{ needs.handoff2-delivery-review.result }}
+          DELIVERY_SHA: ${{ needs.handoff2-delivery-review.outputs.review_sha256 }}
+          DELIVERY_TRUST: ${{ needs.handoff2-delivery-review.outputs.trust_sha256 }}
           MUTATIONS: ${{ needs.handoff2-mutation-review.result }}
           REVIEW_SHA: ${{ needs.handoff2-mutation-review.outputs.review_sha256 }}
           TRUST_SHA: ${{ needs.handoff2-mutation-review.outputs.trust_sha256 }}
@@ -656,6 +695,12 @@ jobs:
           fi
           if [[ "$MUTATIONS" == success ]]; then
             args+=(--mutations "$RUNNER_TEMP/mutation-receipts" --mutation-review-sha "$REVIEW_SHA" --mutation-trust-sha "$TRUST_SHA")
+          fi
+          if [[ "$GRAPH" == success ]]; then
+            args+=(--review graph "$RUNNER_TEMP/graph-receipts" "$GRAPH_SHA" "$GRAPH_TRUST")
+          fi
+          if [[ "$DELIVERY" == success ]]; then
+            args+=(--review delivery "$RUNNER_TEMP/delivery-receipts" "$DELIVERY_SHA" "$DELIVERY_TRUST")
           fi
           python3 -B platform/greenfield/ops/release/review_handoff2_install.py "$RUNNER_TEMP/frozen" \
             platform/greenfield/qualification/handoff2/contracts/mcp-tool-catalog.v1.json "$RUNNER_TEMP/reviewed" \
