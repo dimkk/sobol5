@@ -13,18 +13,25 @@ try {
   const login=await context.request.post(origin+"/api/auth/browser-session",{data:{credential:bootstrap},maxRedirects:0});
   assert.equal(login.status(),200);
   const pages=new Map();
+  let capabilities;
   function frames(e){try {const x=JSON.parse(String(e.payload));return Array.isArray(x)?x:[x]} catch{return []}}
   page.on("websocket",ws=>{
     const sent=new Map();
     ws.on("framesent",e=>{for(const msg of frames(e)){
       const p=msg.payload;
+      if(msg._tag==="Request" && msg.tag==="sobol.officeQuery" && p?.operation==="capabilities.get" &&
+         isDeepStrictEqual(p.input.scope,scope) && p.input.readPoint?.mode==="live")
+        sent.set(msg.id,{grant:p.input});
       if(msg._tag==="Request" && msg.tag==="sobol.officeQuery" && p?.operation==="organization.get" &&
          isDeepStrictEqual(p.input.scope,scope) && isDeepStrictEqual(p.input.readPoint,cut) && p.input.args.includeInactive===true)
         sent.set(msg.id,p.input);
     }});
     ws.on("framereceived",e=>{for(const msg of frames(e)){
       if(msg._tag==="Exit" && sent.has(msg.requestId) && msg.exit?._tag==="Success"){
-        const q=sent.get(msg.requestId);pages.set(q.page?.cursor??"",{request:q,response:msg.exit.value});sent.delete(msg.requestId);
+        const q=sent.get(msg.requestId);
+        if(q.grant)capabilities={request:q.grant,response:msg.exit.value};
+        else pages.set(q.page?.cursor??"",{request:q,response:msg.exit.value});
+        sent.delete(msg.requestId);
       }
     }});
   });
@@ -42,12 +49,13 @@ try {
       if(!item.response.page.hasMore){ordered=found;break}
       key=item.response.page.nextCursor;
     }
-    if(ordered)break;
+    if(ordered && capabilities)break;
     const more=page.getByRole("button",{name:"Показать ещё",exact:true});
     if(await more.isVisible())await more.click();
     else await page.waitForTimeout(100);
   }
+  assert(capabilities?.response.data.availableOperations.length,"missing real Office capability grant");
   assert(ordered?.length,"physical Office did not exhaust the fixed historical cursor");
   assert(await table.locator("tr").count()>1,"Office rendered no data rows");
-  process.stdout.write(JSON.stringify({pages:ordered,visibleRows:await table.locator("tr").count(),path:new URL(page.url()).pathname}));
+  process.stdout.write(JSON.stringify({pages:ordered,capabilities,visibleRows:await table.locator("tr").count(),path:new URL(page.url()).pathname}));
 } finally {await browser.close()}

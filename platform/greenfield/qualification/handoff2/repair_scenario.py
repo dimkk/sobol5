@@ -272,5 +272,11 @@ def terminal_channels(args,origin,secret,scope,cut,selected,surface,mcp,name,dat
     native={native_id(k):[v["origin"],v["kind"],native_id(v["parent"])] for k,v in by_key.items()}
     if len(events)!=revision or {e["id"]:[e["originId"],e["kind"],e["parentId"]] for e in fixed["entities"]}!=native:
         raise AssertionError("three physical views differ from the original SQLite entity, origin or parent")
+    grant_input={"scope":scope,"readPoint":{"mode":"live"},"args":{}}
+    grants={"api":{"request":grant_input,"response":owner_rpc(args,origin,secret,"Query","capabilities.get",grant_input)},
+        "mcp":{"request":grant_input,"response":mcp.call(name("capabilities.get"),grant_input)},"office":office["capabilities"]}
+    for value in grants.values():
+        if value["request"]!=grant_input or not value["response"]["data"]["availableOperations"]:
+            raise AssertionError("final unscoped or missing native capability observation")
     record=next(x for x in reversed(args.verified) if x.get("phase")=="E2E-01.S20")
-    record.update({"organization":fixed,"apiPages":api,"mcpPages":protocol,"office":office,"nativeEntities":native,"nativeBirths":births})
+    record.update({"organization":fixed,"apiPages":api,"mcpPages":protocol,"office":office,"nativeEntities":native,"nativeBirths":births,"effectiveGrants":grants})
