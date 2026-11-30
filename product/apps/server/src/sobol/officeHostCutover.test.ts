@@ -14,6 +14,7 @@ import { officeBudgetSchema } from "./officeBudgetSchema.ts";
 import { officeBranchSchema } from "./officeBranchSchema.ts";
 import { officeRestoreSchema } from "./officeRestoreSchema.ts";
 import { officeHostSchema } from "./officeHostSchema.ts";
+import { observeOfficeNativeTool } from "./officeNativeEffects.ts";
 import { ownerCutover } from "./officeHostAuthority.ts";
 import { orgTransaction, historicalOrgGraph, orgAdmissionProgram, instanceId, runOrg, type OrgQuery, type OrgRow } from "./orgTime.ts";
 import { hash } from "./officeAuthority.ts";
@@ -58,8 +59,32 @@ for(const unknown of [false,true]) test(unknown ? "a drained source retains its 
     a.prepare("INSERT INTO sobol_control_branches(branch,org,name,creator) VALUES(?,?,?,?)").run(branch,org,"Source","installation-owner");
     command(a,branch,"put",{expected:0,entity:{key:org,kind:"organization",parent:null}});
     command(a,branch,"put",{expected:1,entity:{key:"job",kind:"order",parent:org}});
-    if(unknown) command(a,branch,"put",{expected:2,entity:{key:"external",kind:"effect",parent:"job",state:"unknown",
-      refs:[{kind:"evidence",oid:"a".repeat(40)}]}});
+    if(unknown) {
+      const source=runOrg(a,null,historicalOrgGraph(branch));
+      const input="perform declared external test operation";
+      const actionDigest="sha256:"+hash(["command_execution",input]);
+      a.exec(`CREATE TABLE sobol_control_declared_effects(order_id TEXT,token TEXT,action_digest TEXT,origin_commit TEXT);
+        CREATE TABLE sobol_control_activations(id TEXT PRIMARY KEY,branch TEXT,generation INT,status TEXT);
+        CREATE TABLE sobol_control_native_orders(thread TEXT PRIMARY KEY,activation TEXT,order_id TEXT,order_key TEXT,run TEXT,attempt TEXT,
+          provider_thread TEXT,submitted INT,settled INT,sealed_tree TEXT);
+        CREATE TABLE orchestration_v2_projection_runs(run_id TEXT PRIMARY KEY,status TEXT);
+        CREATE TABLE orchestration_v2_projection_run_attempts(attempt_id TEXT PRIMARY KEY,run_id TEXT,status TEXT);
+        INSERT INTO sobol_control_activations VALUES('act','source',0,'running');
+        INSERT INTO orchestration_v2_projection_runs VALUES('native-run','completed');
+        INSERT INTO orchestration_v2_projection_run_attempts VALUES('native-attempt','native-run','completed')`);
+      const order=instanceId(source.namespace,"job");
+      a.prepare("INSERT INTO sobol_control_native_orders VALUES(?,?,?,?,'native-run','native-attempt','bound-provider-thread',1,1,?)")
+        .run("thread","act",order,"job","a".repeat(40));
+      a.prepare("INSERT INTO sobol_control_declared_effects VALUES(?,?,?,?)").run(order,"7dcf1030-cb0b-4d8b-9aa8-ea3d5cece709",actionDigest,"retained-input");
+      const item={type:"command_execution" as const,status:"failed" as const,threadId:"thread",id:"native-item",runId:"native-run",
+        providerThreadId:"bound-provider-thread",nativeItemRef:{nativeId:"native-tool-id"},input};
+      call(a,observeOfficeNativeTool("thread",{...item,input:"some other input"}));
+      call(a,observeOfficeNativeTool("thread",{...item,providerThreadId:"different-provider-thread"}));
+      call(a,observeOfficeNativeTool("thread",{...item,status:"pending"}));
+      assert.equal(runOrg(a,null,historicalOrgGraph(branch)).at,2);
+      call(a,observeOfficeNativeTool("thread",item));call(a,observeOfficeNativeTool("thread",{...item,status:"completed"}));
+      assert.equal(runOrg(a,null,historicalOrgGraph(branch)).at,3);
+    }
     command(a,branch,"pause",{expected:unknown?3:2,scope:"subtree",root:null});
     call(a,publishNative(branch));
     const targetRequest={op:"cutover.target",requestId:randomUUID()};
@@ -97,15 +122,16 @@ for(const unknown of [false,true]) test(unknown ? "a drained source retains its 
     const receipt=invoke(a,retire);assert.deepEqual(invoke(a,retire),receipt);
     if(unknown) {
       const graph=()=>runOrg(b,null,historicalOrgGraph(dest.branchId));
-      const retained=graph().nodes.get("external")!;
-      assert.equal(sourceGraph.nodes.get("external")!.state,"unknown");
-      assert.equal(retained.origin,sourceGraph.nodes.get("external")!.origin);
+      const key=[...graph().nodes.values()].find(e=>e.kind==="effect")!.key;
+      const retained=graph().nodes.get(key)!;
+      assert.equal(sourceGraph.nodes.get(key)!.state,"unknown");
+      assert.equal(retained.origin,sourceGraph.nodes.get(key)!.origin);
       assert.equal(retained.state,"reconcile");
-      assert.deepEqual((snapshot.entities as {key:string;state:string}[]).find(e=>e.key==="external")?.state,"unknown");
+      assert.deepEqual((snapshot.entities as {key:string;state:string}[]).find(e=>e.key===key)?.state,"unknown");
       const activate=()=>invoke(b,{op:"cutover.activate",scope:dest,expected:stamp(b,dest),
         seal:receipt.seal,expectedSealDigest:receipt.sealDigest});
       assert.throws(activate,/Witnessed reconciliation/);
-      assert.throws(()=>command(b,dest.branchId,"reconcile",{expected:graph().at,key:"external",state:"settled",
+      assert.throws(()=>command(b,dest.branchId,"reconcile",{expected:graph().at,key,state:"settled",
         refs:[{kind:"evidence",oid:"b".repeat(40)}]}),/verified effect decision/);
       const incoming=instanceId(graph().namespace,"job");
       assert.equal(runOrg(b,null,orgAdmissionProgram(incoming)).reason,"restore-not-activated");
@@ -115,7 +141,7 @@ for(const unknown of [false,true]) test(unknown ? "a drained source retains its 
       assert.equal(runOrg(a,null,orgAdmissionProgram(job)).reason,"source-retired");
       assert.throws(()=>command(a,branch,"resume",{expected:sourceGraph.at,scope:"subtree",root:null}),/host authority fenced/);
       assert.equal(status(b,dest).phase,"restore-awaiting-cutover");
-      assert.deepEqual(graph().nodes.get("external"),retained);
+      assert.deepEqual(graph().nodes.get(key),retained);
       assert.throws(activate,/Witnessed reconciliation/);
       assert.equal(runOrg(b,null,orgAdmissionProgram(incoming)).reason,"restore-not-activated");
       return;

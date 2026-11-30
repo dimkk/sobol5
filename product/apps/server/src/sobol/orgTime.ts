@@ -1206,6 +1206,25 @@ function* retainOrganizationPoint(g: Graph, p: Point): Program<Reply> {
   return { branch: p.branch, at: p.at, checkpoint, entities: body.entities.length, nativeCoverage: p.nativeCoverage };
 }
 
+export type NativeExternalEffect = {format:"sobol.native-tool-effect.v1";operationId:string;actionDigest:string;
+  workOrderId:string;threadId:string;runId:string;attemptId:string;generation:number;providerThreadId:string;turnItemId:string;nativeItemId:string|null};
+export function* recordNativeExternalEffect(g:Graph, order:string, observation:NativeExternalEffect) {
+  if (g.nodes.get(order)?.kind!=="order" || instanceId(g.namespace,order)!==observation.workOrderId) fail("external effect has no bound work order");
+  const key="n."+digest(["external",g.namespace,order,observation.attemptId,observation.turnItemId]).slice(0,38);
+  const prior=g.nodes.get(key);
+  // The first observed invocation establishes an unresolved fact. A late
+  // terminal tool result cannot settle a remote effect or reopen a decision.
+  if (prior) {
+    const earlier=prior.text ? obj(JSON.parse(prior.text)) : {};
+    if (prior.kind!=="effect" || prior.parent!==order ||
+        canonical({...earlier,nativeItemId:null})!==canonical({...observation,nativeItemId:null}) ||
+        (earlier.nativeItemId && observation.nativeItemId && earlier.nativeItemId!==observation.nativeItemId))
+      fail("conflicting native external effect");
+    return;
+  }
+  yield* save(g,{key,kind:"effect",parent:order,state:"unknown",text:canonical(observation),refs:[],links:[]},false,true);
+}
+
 export function* retainHistoricalOfficePoint(g: Graph, root: string | null, scope: Scope) {
   return yield* retainOrganizationPoint(g, {
     branch: g.branch, namespace: g.namespace, at: g.at, root, scope,
