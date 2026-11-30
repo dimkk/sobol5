@@ -208,6 +208,7 @@ def native_office_actor(args, origin, bootstrap, database, witness, current_scop
                       "amount":{"money":{"currency":"XTS","minorUnits":100000},"tokens":100000,"wallTimeMs":None},
                       "tariff":{"inputTokenMinorUnits":1,"outputTokenMinorUnits":4}})
         def start():
+            write("scope.pause",order_scope,{"reason":"Fence only the new paid advisor order before its explicit activation"})
             return write("scope.resume",order_scope,{"reason":"Begin the independently funded native " + role})
     else:
         scope, order, start = assignment["scope"], assignment["workOrderId"], assignment["start"]
