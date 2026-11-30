@@ -1,0 +1,46 @@
+{
+  "checkpoint": "ae2ca1481a5c10a6f20a01500517ad72d7bfba0e0c0246c5a964608bdc33b90b",
+  "results": [
+    {
+      "branch": "source",
+      "order": "s5.T3eGuLErm_osmU6QKoF2hQ.d29yaw",
+      "provider": "p-source",
+      "model": "inert-alt",
+      "selected": "sobol-fixture/inert-alt",
+      "state": "settled",
+      "body_digest": "45f14c6aa2f114216f3d8cc7ad86db34ceab5a8499fbf25b3af7f6fcb56e7b87",
+      "pricing_profile": "local-inert-v1",
+      "input_tokens": 10,
+      "output_tokens": 1
+    },
+    {
+      "branch": "alt",
+      "order": "s5.ZTTq-ZQ6QCY-krph97tTYQ.d29yaw",
+      "provider": "p-alt",
+      "model": "qwen3-vl-2b-instruct-q4km",
+      "selected": "sobol-local/qwen3-vl-2b-instruct-q4km",
+      "state": "settled",
+      "body_digest": "3c3f19b133f5cb847a6cb37f5b5b6a93b55543f52bbc1c784a5dde9d6814630a",
+      "pricing_profile": "local-open-weight-v1",
+      "input_tokens": 20,
+      "output_tokens": 2,
+      "answer": "4"
+    }
+  ],
+  "externalProviderCharge": 0,
+  "schema": "sobol.scoped-cpu-wire-evidence.v1",
+  "scope": "Native organization fork and admission transactions over T3 test running-run projections; physical OpenCode requests to separate local fixture and actual CPU inference endpoints.",
+  "runtimePins": {
+    "llama-server": "40c8df2baabed052e31d8750bd3c266f1544ec3043e3e09314f68b5b0bb0a918",
+    "Qwen3VL-2B-Instruct-Q4_K_M.gguf": "089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae",
+    "mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf": "f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82"
+  },
+  "sourceDigests": {
+    "T3 admission": "2e4e4d4b72860703fe29624a10856f91257563cacf49b4cf4016e6319bbca27d",
+    "T3 orgRuntime": "991d7e84f7698f3dbb07cad165c9272fb3c1fa2fd0ca348ae18226901c77ecb7",
+    "T3 orgTime": "af7c9a24c39acfebb14a423f09e68d699bbed466d9559ede8ac0fb37adf55e6c",
+    "T3 scoped grant": "a5885bfba006be72bee6995cffc23b9f7ed220f013f6bb41ad1cd8650dd12cd7",
+    "OpenCode terminal sender": "962f5dd9271f0355a2dc12648422dc955a2bb99cfabd7b03896d840001559e66"
+  },
+  "compiledForkQualification": "native-smoke/run.py --organization-cpu-model-dir with the separately booted compiled T3/OpenCode and fresh rootless worker"
+}

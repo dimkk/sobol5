@@ -20,7 +20,7 @@ from verify import openssl
 
 HASH = re.compile("[0-9a-f]{64}")
 SUBJECT_FIELDS = {"candidateLock","buildInventory","buildInputsSBOM","t3Executable","openCodeExecutable",
-                  "config","reducer","modelAndPermissions","sourceCheckpoint","migrationScope"}
+                  "config","reducer","modelAndPermissions","sourceCheckpoint","migrationScope","runtimeClosure"}
 REGISTRY = HERE / "registry.json"
 
 
@@ -67,6 +67,30 @@ def key_identity(key):
     return hashlib.sha256(raw).hexdigest()
 
 
+CLOSURE_FILES = {
+    "t3Executable":"components/t3/apps/server/dist/bin.mjs",
+    "openCodeExecutable":"components/opencode/packages/cli/dist/cli-linux-x64/bin/opencode",
+    "candidateLock":"components/evidence/candidate.lock.json",
+    "buildInventory":"components/evidence/build-output.sha256",
+    "buildInputsSBOM":"components/evidence/build-inputs.cdx.json",
+}
+
+
+def verify_subject_inputs(dossier, inputs):
+    require(isinstance(inputs,dict) and set(inputs)==SUBJECT_FIELDS,"incomplete release subject")
+    for digest in set(inputs.values()):
+        verify_object(dossier,digest)
+    path=dossier/"objects"/inputs["runtimeClosure"]
+    closure=json.loads(read_pinned(path,inputs["runtimeClosure"],32<<20))
+    require(isinstance(closure,dict) and closure.get("schema")=="sobol.offline-linux-runtime/v1","invalid runtime generation")
+    files=closure["closure"]["files"]
+    node=files.get("bin/node")
+    require(isinstance(node,list) and len(node)==2 and isinstance(node[0],str) and HASH.fullmatch(node[0]) and
+            node[1] is True,"missing executable Node in generation")
+    for name,entry in CLOSURE_FILES.items():
+        slot=files.get(entry)
+        require(isinstance(slot,list) and len(slot)==2 and slot[0]==inputs[name],"release subject differs from installed generation")
+
 def assess(dossier, anchor, trust_file, trust_anchor, expected_profile):
     require(dossier.is_dir() and not dossier.is_symlink(), "expected self-contained release directory")
     require(all((dossier/name).is_dir() and not (dossier/name).is_symlink() for name in ("receipts","objects")),
@@ -84,9 +108,7 @@ def assess(dossier, anchor, trust_file, trust_anchor, expected_profile):
     require(set(subject.get("inputs",{}))==SUBJECT_FIELDS,"incomplete release subject")
     require(set(subject.get("producerKeys",[])) and all(isinstance(k,str) and HASH.fullmatch(k) for k in subject["producerKeys"]),
             "missing producer identities")
-    for digest in set(subject["inputs"].values()):
-        # Binary and evidence objects can be large. Stream rather than putting the release into RAM.
-        verify_object(dossier,digest)
+    verify_subject_inputs(dossier,subject["inputs"])
     required=set(registry["profiles"][subject["profile"]])
     require(isinstance(index["receipts"],list) and len(index["receipts"])==len(set(index["receipts"])), "duplicate receipt")
     seen={}

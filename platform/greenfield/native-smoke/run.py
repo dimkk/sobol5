@@ -166,7 +166,7 @@ def check(args):
         import trial as repair
         if args.local_model_dir:
             from open_weight import LocalInference
-            local_model = LocalInference(args.local_model_dir, args.repair_output)
+            local_model = LocalInference(args.local_model_dir, args.repair_output, oc if args.scoped_line_edit else None)
         else:
             local_model = repair.RepairModel(args.repair_output)
     else:
@@ -257,6 +257,7 @@ def check(args):
                "SOBOL_WORKER_CLI": str(worker_entry)}
         if args.local_model_dir:
             env["SOBOL_LOCAL_MODEL"] = model.name
+            if args.scoped_line_edit: env["SOBOL_SCOPED_LINE_EDIT"] = "1"
             env["SOBOL_LOCAL_MODEL_WITNESS"] = str(control / "inference-wire.jsonl")
         if args.organization_fork:
             git_dir, tree = org_branch.git_source(control)
@@ -351,6 +352,9 @@ def check(args):
                     from org_home import HomeCase
                     home_case = HomeCase(control, git_dir) if args.organization_parallel else None
                     fork = org_branch.checkpoint(origin, bearer, token, tree, home_case)
+                    if args.organization_cpu_model_dir:
+                        cpu_source_point = org_branch.request(origin,bearer,{"op":"checkpoint","branch":"alt",
+                            "request":"before-real-model-fork","root":"work","scope":"self"})["checkpoint"]
                     binding, check_original, source_binding = org_branch.workers(cleanup, control, git_dir, fork)
                     # Re-open the same T3 database under the fresh owner's private launch grant.
                     # The initial owner session is persisted; the worker has no access to it.
@@ -456,6 +460,10 @@ def check(args):
                     proof["organizationFork"] = {**fork, "sourceWorkspaceIsolated":True, "contextAtModel":True,
                         "wireModel":model.model_name, "distinctWorkers":True, "freshNativeSession":proof["binding"]["native_session_id"],
                         "externalInference":False}
+                if args.organization_cpu_model_dir:
+                    import org_local
+                    proof["cpuModelFork"] = org_local.check(cleanup,args.organization_cpu_model_dir,fork,cpu_source_point,
+                        origin,bearer,control,git_dir,base,env,cli,server,launch,t3,node)
                 if graph_scope: graph_scope.close()
                 return proof
             except Exception as exc:
@@ -504,16 +512,24 @@ def main():
     parser.add_argument("--observe", action="store_true", help="verify the browser PNG in the raw model POST")
     parser.add_argument("--record-plan", action="store_true", help="verify the native C plan tool in a physical loopback model turn")
     parser.add_argument("--graph-product", action="store_true", help="execute a real graph-owned product and retain the signed acceptance through fork and transfer")
+    parser.add_argument("--scoped-line-edit", action="store_true", help="use one immutable source/line grant with a model-authored bounded replacement")
     parser.add_argument("--local-model-dir", type=Path, help="run pinned local open-weight inference with --repair-output")
     parser.add_argument("--repair-output", type=Path,
                         help="run the frozen shared tally repair trial and persist its two exact snapshots in a new directory")
     parser.add_argument("--organization-fork", action="store_true", help="fork an order, materialize its exact workspace in a new worker and run the alternate loopback model")
+    parser.add_argument("--organization-cpu-model-dir", type=Path, help="qualify a real locally pinned model in a separate fork")
     parser.add_argument("--organization-parallel", action="store_true", help="exercise concurrent original and child native turns under a single T3 writer")
     args = parser.parse_args()
+    if args.scoped_line_edit and not args.local_model_dir:
+        parser.error("--scoped-line-edit requires --local-model-dir")
     if args.graph_product and not args.repair_output:
         parser.error("--graph-product requires --repair-output")
     if args.local_model_dir and not args.repair_output:
         parser.error("--local-model-dir requires --repair-output")
+    if args.organization_cpu_model_dir:
+        if args.organization_parallel or args.local_model_dir or not args.t3_bundle or not args.opencode_bin:
+            parser.error("CPU model fork requires both compiled runtimes and its own profile")
+        args.organization_fork = True
     if args.organization_parallel:
         args.organization_fork = True
     if args.organization_fork and (args.negative_only or args.observe or args.record_plan or args.repair_output):

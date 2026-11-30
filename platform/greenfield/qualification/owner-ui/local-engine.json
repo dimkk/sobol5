@@ -4,6 +4,17 @@
   "nativePage": "T3 Settings SobolOrganizationPanel",
   "transport": "native SQLite orgProgram, loopback HTTP fixture through main transport",
   "desktopBridge": "main-frame adapter under Chromium",
+  "nativeElectron": {
+    "electron": "44.10.1",
+    "chromium": "152.0.7977.169",
+    "productionPreload": true,
+    "ownerMethod": true,
+    "trustedWindow": true,
+    "foreignWindowRejected": true,
+    "nonUiOperationRejected": true,
+    "visibleNativeScope": true,
+    "environment": "Ephemeral desktop pool, owner session and window services; production IPC implementation"
+  },
   "bundledIntegrationEntrypoints": [
     "apps/web/src/components/settings/SettingsPanels.tsx",
     "apps/desktop/src/ipc/DesktopIpcHandlers.ts",

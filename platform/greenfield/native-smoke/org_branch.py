@@ -1,7 +1,6 @@
 """Owner-side evidence for a fresh native fork. Uses only T3's authenticated public commands."""
 import hashlib
 import json
-import os
 from pathlib import Path
 import subprocess
 import sys
@@ -61,7 +60,13 @@ def checkpoint(origin, bearer, worker_token, tree, home=None):
         home.restore(do,point["checkpoint"])
     else:
         do(op="fork",branch="alt",request="fork",checkpoint=point["checkpoint"])
-    do(op="put",branch="alt",request="child-model",expected=0,entity={**order,"model":"inert-alt"})
+    changing=order
+    if home:
+        viewed=do(op="view",branch="alt",root="work")
+        current=next(e for e in viewed["entities"] if e["key"]=="work")
+        links=[{"rel":l["rel"],"to":l["to"],**({"external":l["source"]} if l.get("external") else {})} for l in current["links"]]
+        changing={**order,"parent":current["parent"],"links":links}
+    do(op="put",branch="alt",request="child-model",expected=0,entity={**changing,"model":"inert-alt"})
     child=do(op="view",branch="alt",root="work")
     if home:
         home.views["child"] = do(op="view",branch="alt")
@@ -137,9 +142,4 @@ def live_seal(cleanup, control, git_dir, origin, bearer, source_binding, child_b
         raise ValueError("fork did not restore the worker's modified product")
     if worker_probe.cli("exec",*source_binding,"--","cat","branch.txt")!="source":
         raise ValueError("sealing child disturbed running source")
-    evidence={**saved,"restoredWorkspaceOrder":order,"restoredProduct":"child","sourceProduct":"source"}
-    if output:=os.environ.get("SOBOL_QUALIFICATION_EXPORT_DIR"):
-        sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"qualification"/"organization"))
-        from physical_restore import publish
-        evidence["portableExport"]=publish(do,git_dir,output,saved,child_binding[1])
-    return evidence
+    return {**saved,"restoredWorkspaceOrder":order,"restoredProduct":"child","sourceProduct":"source"}

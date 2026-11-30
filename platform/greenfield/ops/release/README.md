@@ -13,7 +13,7 @@ python3 platform/greenfield/ops/release/assess.py /private/release-dossier \
 | Запись | Содержание |
 | --- | --- |
 | `manifest.json` | `format=sobol.release-dossier/v1`, SHA-256 файла subject и список хешей квитанций. Независимый якорь фиксирует весь состав. |
-| `subject.json` | `format=sobol.release-subject/v1`, профиль, SHA-256 реестра, `producerKeys` и `inputs`. Эти ссылки закрепляют оба исполняемых файла, свод хешей, SBOM, lock, конфигурацию, reducer, модель и разрешения, исходный checkpoint и область миграции. |
+| `subject.json` | `format=sobol.release-subject/v1`, профиль, SHA-256 реестра, `producerKeys` и `inputs`. Эти ссылки закрепляют оба исполняемых файла, свод хешей, SBOM, lock, конфигурацию, reducer, модель и разрешения, исходный checkpoint и область миграции и полный манифест установленного поколения `runtimeClosure`. Он фиксирует Node, зависимости и их версии. Верификатор сверяет входы выпуска с файлами этого поколения. |
 | `objects/<sha256>` | Фактические байты входов и доказательств. Получатель вычисляет SHA-256 потоково. |
 | `receipts/<sha256>` | Тело с format `sobol.release-verdict/v1`, хешем subject, критерием, исходом, отпечатком подписанта и хешами доказательств. Подпись Ed25519 в base64 покрывает канонические JSON-байты тела по правилам acceptance/freeze.py. |
 | Внешний trust | `format=sobol.release-trust/v1`, словарь `reviewers` по SHA-256 DER-представления публичного ключа. Каждая запись содержит `publicKey` в PEM и допустимые `criteria`. |
@@ -22,7 +22,21 @@ python3 platform/greenfield/ops/release/assess.py /private/release-dossier \
 
 ## Сборка досье на Linux
 
-Создайте приватный JSON с `format: "sobol.release-inputs/v1"`, `profile`, словарём `inputs` по десяти полям subject из таблицы, массивом файлов открытых ключей сборщика `producerPublicKeys`, а также массивами файлов `receipts` и `evidence`. Пути разрешаются относительно этого JSON. В первом проходе оба последних массива могут быть пустыми. Входы должны указывать на фактические файлы выбранной установки, включая точные исполняемые файлы, модель и конфигурацию прав, checkpoint и область испытания.
+| Поле `inputs` | Какой файл передать |
+| --- | --- |
+| `candidateLock` | Закреплённый `candidate.lock.json`. |
+| `buildInventory` | Созданный при сборке `build-output.sha256`. |
+| `buildInputsSBOM` | Перечень установленных сборочных зависимостей `build-inputs.cdx.json`. |
+| `t3Executable` | Фактически проверенный T3 `apps/server/dist/bin.mjs`. |
+| `openCodeExecutable` | Исполняемый файл OpenCode из проверенного дистрибутива. |
+| `runtimeClosure` | Манифест `runtime.json` той установки, для которой проверены бинарники, Node и зависимости. После автономной квалификации его копия называется `runtime-closure.json`. |
+| `config` | Версионированная конфигурация проверяемого развёртывания. В инженерном примере это закреплённый образ worker. |
+| `reducer` | Исходник детерминированной проекции из закреплённого дерева T3. |
+| `modelAndPermissions` | Свидетельство фактической модели и допусков именно этого испытания. Секреты остаются во внешнем хранилище. |
+| `sourceCheckpoint` | Точные байты исходной поддержанной точки. Для продолжения исполнения отдельно сохраните замыкание Git. |
+| `migrationScope` | Согласованный документ об области, исходной ветви, установке и зависимостях. |
+
+Создайте приватный JSON с `format: "sobol.release-inputs/v1"`, `profile`, словарём `inputs` по одиннадцати полям subject из таблицы, массивом файлов открытых ключей сборщика `producerPublicKeys`, а также массивами файлов `receipts` и `evidence`. Пути разрешаются относительно этого JSON. В первом проходе оба последних массива могут быть пустыми. Входы должны указывать на фактические файлы выбранной установки, включая точные исполняемые файлы, модель и конфигурацию прав, checkpoint и область испытания.
 
 ```sh
 python3 platform/greenfield/ops/release/assemble.py private-inputs.json /private/candidate-before-review

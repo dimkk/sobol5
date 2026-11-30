@@ -41,12 +41,16 @@ def exercise(demo, receipt):
         inputs = {"candidateLock":pinned["candidate.lock.json"],"buildInventory":pinned["build-output.sha256"],
                   "buildInputsSBOM":pinned["build-inputs.cdx.json"],"t3Executable":source/T3,"openCodeExecutable":source/OC,
                   "config":pinned["worker-image.lock.json"],"reducer":source/"t3/apps/server/src/sobol/orgTime.ts",
-                  "modelAndPermissions":pinned["native-a1.json"],"sourceCheckpoint":root/"point.json","migrationScope":root/"scope.json"}
+                  "modelAndPermissions":pinned["native-a1.json"],"sourceCheckpoint":root/"point.json","migrationScope":root/"scope.json",
+                  "runtimeClosure":demo/"runtime-closure.json"}
         desc = {"format":"sobol.release-inputs/v1","profile":scope["criteria"],"inputs":{k:str(p) for k,p in inputs.items()},
                 "producerPublicKeys":["producer.pub"],"evidence":[],"receipts":[]}
         (root/"input.json").write_bytes(canonical(desc))
         assembled = assemble(root/"input.json", root/"bundle")
+        tested = json.loads((demo/"offline-install.json").read_bytes())
+        require(tested["verdict"]=="pass", "missing qualified offline runtime")
         subject = json.loads((root/"bundle/subject.json").read_bytes())
+        require(tested["closure"]["anchor"]==subject["inputs"]["runtimeClosure"],"installed generation differs from dossier")
         for name, key in ((T3,"t3Executable"),(OC,"openCodeExecutable")):
             require(components["qualifiedOutputs"][name]==subject["inputs"][key], "dossier and native executable differ")
         trust = canonical({"format":"sobol.release-trust/v1","reviewers":{}})

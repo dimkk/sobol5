@@ -1,0 +1,212 @@
+diff --git a/apps/server/src/sobol/homeDelivery.ts b/apps/server/src/sobol/homeDelivery.ts
+index fbab8df211b67b04d4e9d63108610ab3444fcb32..0b9d77e9ed99b60d0f0c7ed34d5461aa76ecc021 100644
+--- a/apps/server/src/sobol/homeDelivery.ts
++++ b/apps/server/src/sobol/homeDelivery.ts
+@@ -5,6 +5,7 @@ import { isAbsolute } from "node:path";
+ import { offlineGitEnv } from "./orgRestoreObjects.ts";
+ import {
+   canonical,
++  detachedHome,
+   historicalOrgGraph,
+   instanceId,
+   type OrgQuery,
+@@ -38,7 +39,15 @@ export function* orderHome(
+     path.push(item);
+     item = item.parent === null ? undefined : graph.nodes.get(item.parent);
+   }
+-  const owner = path.find((e) => e.kind === "matryoshka");
++  const liveOwner = path.find((e) => e.kind === "matryoshka");
++  const frozen = liveOwner ? undefined : detachedHome(graph.nodes, order);
++  const owner =
++    liveOwner ??
++    (frozen && {
++      key: frozen.key,
++      origin: frozen.ownerOrigin,
++      refs: [frozen.ref],
++    });
+   const references = owner?.refs.filter((r) => r.kind === "home") ?? [];
+   if (references.length === 0) {
+     requireHome(
+@@ -123,7 +132,8 @@ export function* orderHome(
+       Number.isSafeInteger(c.revision) &&
+       Number(c.revision) <= graph.at &&
+       c.home === references[0]?.oid &&
+-      c.instance === instanceId(graph.namespace, owner.key) &&
++      c.instance ===
++        (frozen?.ownerInstance ?? instanceId(graph.namespace, owner.key)) &&
+       c.origin === owner.origin &&
+       c.model === model &&
+       c.location === "local" &&
+@@ -196,5 +206,5 @@ export function* orderHome(
+       c.obligationsSha256 === digest(canonical(duties)) &&
+       canonical(c.obligations) === canonical(duties.slice(0, 8)),
+   );
+-  return c;
++  return frozen ? { ...c, sourceOwnerAtCheckpoint: true } : c;
+ }
+diff --git a/apps/server/src/sobol/orgTime.ts b/apps/server/src/sobol/orgTime.ts
+index 592ac51899d9356139945bb4474ebe6f401788de..71b06ce4b414983b60490d4ab2f5822c21a84854 100644
+--- a/apps/server/src/sobol/orgTime.ts
++++ b/apps/server/src/sobol/orgTime.ts
+@@ -761,18 +761,114 @@ function possible(g: Graph, e: Entity, revoking = false) {
+     parent = g.nodes.get(parent)?.parent ?? null;
+   }
+ }
++const homeWitnessKey = (order: Entity) =>
++  "n." + digest(["detached-home", order.origin]).slice(0, 38);
++
++// A private checkpoint may cut the structural owner of an order. Its historical
++// home is a read reference; the receiving branch still needs a new scoped grant.
++export function detachedHome(nodes: Map<string, Entity>, order: Entity) {
++  const e = nodes.get(homeWitnessKey(order));
++  if (!e || e.state === "detached-home-disabled") return;
++  let boundary: Entity | undefined = order;
++  while (
++    boundary &&
++    !boundary.links.some((l) => l.rel === "external-parent" && l.external)
++  ) {
++    boundary =
++      boundary.parent === null ? undefined : nodes.get(boundary.parent);
++  }
++  if (!boundary) return;
++  if (
++    e.kind !== "knowledge" ||
++    e.parent !== order.key ||
++    e.state !== "detached-home" ||
++    !e.text ||
++    e.refs.length !== 1 ||
++    e.refs[0]?.kind !== "home" ||
++    e.links.length !== 1
++  )
++    fail("invalid detached home evidence");
++  const body = obj(JSON.parse(e.text)),
++    link = e.links[0]!;
++  if (
++    body.format !== "sobol.detached-home.v1" ||
++    body.orderOrigin !== order.origin ||
++    typeof body.ownerOrigin !== "string" ||
++    typeof link.external !== "string" ||
++    link.rel !== "source-owner" ||
++    body.ownerInstance !== instanceId(link.external, link.to) ||
++    (body.model !== null && typeof body.model !== "string")
++  )
++    fail("invalid detached owner provenance");
++  return {
++    key: e.key,
++    ref: e.refs[0],
++    ownerOrigin: body.ownerOrigin,
++    ownerInstance: String(body.ownerInstance),
++    model: typeof body.model === "string" ? body.model : undefined,
++  };
++}
++
++function homeBoundaryFacts(g: Graph, selection: Map<string, Entity>): Entity[] {
++  const facts: Entity[] = [];
++  for (const e of selection.values()) {
++    if (e.kind !== "order") continue;
++    let owner = e.parent === null ? undefined : g.nodes.get(e.parent);
++    while (owner && owner.kind !== "matryoshka")
++      owner = owner.parent === null ? undefined : g.nodes.get(owner.parent);
++    if (!owner || selection.has(owner.key)) continue;
++    const homes = owner.refs.filter((r) => r.kind === "home");
++    const prior = g.nodes.get(homeWitnessKey(e));
++    if (!homes.length) {
++      if (prior)
++        facts.push({
++          ...prior,
++          state: "detached-home-disabled",
++          refs: [],
++          links: [],
++          text: "Owner detached its Git home",
++        });
++      continue;
++    }
++    if (homes.length !== 1) fail("ambiguous detached owner home");
++    const key = homeWitnessKey(e);
++    facts.push({
++      key,
++      origin: g.nodes.get(key)?.origin ?? instanceId(g.namespace, key),
++      kind: "knowledge",
++      state: "detached-home",
++      parent: e.key,
++      refs: homes,
++      links: [{ rel: "source-owner", to: owner.key, external: g.namespace }],
++      text: canonical({
++        format: "sobol.detached-home.v1",
++        ownerOrigin: owner.origin,
++        ownerInstance: instanceId(g.namespace, owner.key),
++        orderOrigin: e.origin,
++        model: effectiveModel(g.nodes, e.key) ?? null,
++      }),
++    });
++  }
++  return facts;
++}
++
+ function effectiveModel(
+   nodes: Map<string, Entity>,
+   key: string,
+   change?: Entity,
+ ) {
+-  let cursor = nodes.get(key);
++  let cursor = nodes.get(key),
++    hasOwner = false;
+   while (cursor) {
+     if (cursor.key === change?.key) cursor = change;
+     if (cursor.model) return cursor.model;
++    if (cursor.kind === "matryoshka") hasOwner = true;
+     cursor = cursor.parent === null ? undefined : nodes.get(cursor.parent);
+   }
+-  return undefined;
++  const order = nodes.get(key);
++  return !hasOwner && order?.kind === "order"
++    ? detachedHome(nodes, order)?.model
++    : undefined;
+ }
+ function* preserveBoundModel(g: Graph, e: Entity): Program<void> {
+   const prior = g.nodes.get(e.key);
+@@ -983,11 +1079,12 @@ function* mutate(
+     return { branch, at: g.at + 1, root, scope, paused: op === "pause" };
+   }
+   if (op === "checkpoint") {
+-    const n = yield* nativeObservations(
+-      g.namespace,
+-      select(g.nodes, root, scope),
+-      true,
+-    );
++    const selection = select(g.nodes, root, scope);
++    const n = yield* nativeObservations(g.namespace, selection, true);
++    const cutsOwner = root !== null && g.nodes.get(root)?.kind !== "matryoshka";
++    const retained = cutsOwner
++      ? [...n.observations, ...homeBoundaryFacts(g, selection)]
++      : n.observations;
+     const p: Point = {
+       branch,
+       namespace: g.namespace,
+@@ -995,7 +1092,7 @@ function* mutate(
+       root,
+       scope,
+       // Facts already persisted at this revision can be recovered from the immutable branch stream.
+-      observations: n.observations.filter((e) => {
++      observations: retained.filter((e) => {
+         const known = g.nodes.get(e.key);
+         return !known || canonical(known) !== canonical(e);
+       }),
+@@ -1503,15 +1600,13 @@ export function* orgAdmissionProgram(id: string): Program<OrgAdmission> {
+         reason: "workspace-unavailable",
+       };
+   }
+-  let cursor: Entity | undefined = e;
+-  while (cursor && !cursor.model)
+-    cursor = cursor.parent === null ? undefined : g.nodes.get(cursor.parent);
++  const model = effectiveModel(g.nodes, key);
+   return {
+     tracked: true,
+     allowed: true,
+     branch,
+     key,
+-    ...(cursor?.model ? { model: cursor.model } : {}),
++    ...(model ? { model } : {}),
+   };
+ }
+ // Native communications are inert journal facts. A completed message may arrive after a pause.

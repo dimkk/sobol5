@@ -1,0 +1,419 @@
+diff --git a/apps/server/src/persistence/Migrations.ts b/apps/server/src/persistence/Migrations.ts
+index 6d9b0b0c36c5428fda702ece97c91cd7cd17e617..5d9fdd10803f0eac0e900de1637a3fafe6400a44 100644
+--- a/apps/server/src/persistence/Migrations.ts
++++ b/apps/server/src/persistence/Migrations.ts
+@@ -139,6 +139,7 @@ import Migration0125 from "./Migrations/125_SobolOrgTime.ts";
+ import Migration0127 from "./Migrations/127_SobolReview.ts";
+ import Migration0129 from "./Migrations/129_SobolLocalModel.ts";
+ import Migration0128 from "./Migrations/128_SobolDelegation.ts";
++import Migration0134 from "./Migrations/134_SobolScopedLineEdit.ts";
+ import Migration0130 from "./Migrations/130_SobolVisibleMessages.ts";
+ 
+ const migrationEntries = [
+@@ -272,6 +273,7 @@ const migrationEntries = [
+   [128, "SobolDelegation", Migration0128],
+   [129, "SobolLocalModel", Migration0129],
+   [130, "SobolVisibleMessages", Migration0130],
++  [134, "SobolScopedLineEdit", Migration0134],
+ ] as const;
+ 
+ export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
+diff --git a/apps/server/src/persistence/Migrations/134_SobolScopedLineEdit.ts b/apps/server/src/persistence/Migrations/134_SobolScopedLineEdit.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..c1805f601263218724824b82231f6159e01cbcf1
+--- /dev/null
++++ b/apps/server/src/persistence/Migrations/134_SobolScopedLineEdit.ts
+@@ -0,0 +1,31 @@
++import * as Effect from "effect/Effect";
++import * as SqlClient from "effect/sql/SqlClient";
++
++export default Effect.gen(function* () {
++  const sql = yield* SqlClient.SqlClient;
++  yield* sql`CREATE TABLE sobol_scoped_line_edits (
++    work_order_id TEXT NOT NULL, generation INTEGER NOT NULL, invocation_id TEXT NOT NULL,
++    source_digest TEXT NOT NULL, body TEXT NOT NULL CHECK(json_valid(body)),
++    PRIMARY KEY(work_order_id,generation,invocation_id), UNIQUE(work_order_id,generation,source_digest),
++    FOREIGN KEY(work_order_id,generation,invocation_id)
++      REFERENCES sobol_tool_reservations(work_order_id,generation,invocation_id)
++  ) STRICT`;
++  yield* sql`CREATE TRIGGER sobol_line_fact AFTER INSERT ON sobol_scoped_line_edits BEGIN
++    INSERT INTO orchestration_events
++    (event_id,aggregate_kind,stream_id,stream_version,event_type,occurred_at,command_id,correlation_id,
++      actor_kind,payload_json,metadata_json,application_event_version)
++    SELECT 'sobol:'||o.id||':'||(o.head+1),'sobol',o.id,o.head+1,'sobol.line-edit.reserved',
++      strftime('%Y-%m-%dT%H:%M:%fZ','now'),b.command_id,b.work_order_id,'server',
++      json_object('schemaVersion',1,'revision',b.semantic_revision+1,'record',json(NEW.body)),
++      json_object('origin','live','principal','worker:'||b.worker_id),2
++      FROM sobol_bindings b CROSS JOIN sobol_organization o WHERE b.work_order_id=NEW.work_order_id AND b.generation=NEW.generation;
++  END`;
++  yield* sql`CREATE TRIGGER sobol_line_fact_no_replace BEFORE INSERT ON sobol_scoped_line_edits
++    WHEN EXISTS (SELECT 1 FROM sobol_scoped_line_edits e WHERE e.work_order_id=NEW.work_order_id AND e.generation=NEW.generation
++      AND (e.invocation_id=NEW.invocation_id OR e.source_digest=NEW.source_digest))
++    BEGIN SELECT RAISE(ABORT,'immutable_scoped_line_edit'); END`;
++  yield* sql`CREATE TRIGGER sobol_line_fact_no_update BEFORE UPDATE ON sobol_scoped_line_edits
++    BEGIN SELECT RAISE(ABORT,'immutable_scoped_line_edit'); END`;
++  yield* sql`CREATE TRIGGER sobol_line_fact_no_delete BEFORE DELETE ON sobol_scoped_line_edits
++    BEGIN SELECT RAISE(ABORT,'immutable_scoped_line_edit'); END`;
++});
+diff --git a/apps/server/src/sobol/admission.ts b/apps/server/src/sobol/admission.ts
+index 9e1231297a9ef755a49cbd9c3cc722c70012537e..5100788b0450d6fa27286d1dc9f1fbc2c1c37b90 100644
+--- a/apps/server/src/sobol/admission.ts
++++ b/apps/server/src/sobol/admission.ts
+@@ -1,3 +1,4 @@
++import { lineEdit, lineReservation } from "./scopedLineEdit.ts";
+ import { bindNextRun } from "./continueRun.ts";
+ import { providerGrant } from "@t3tools/shared/sobolLaunchGrant";
+ import * as Effect from "effect/Effect";
+@@ -165,11 +166,25 @@ export const admit = (
+         return plan;
+       }
+       if (
+-        body.tool === "shell" &&
++        (body.tool === "shell" || body.tool === "replaceLine") &&
+         !(yield* shellPlanReady(sql, binding.workOrderId, binding.generation, body.contextKey))
+       )
+         return yield* Effect.fail("canonical_plan_required");
+       if (body.kind !== undefined) return yield* Effect.fail("unsupported_action");
++      if (body.tool === "replaceLine") {
++        const edit=yield* Effect.try(()=>lineEdit(body.input, JSON.parse(row.commands)));
++        const invocationId=body.invocationId;
++        if (typeof invocationId!=="string" || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/.test(invocationId))
++          return yield* Effect.fail("invalid_edit_invocation");
++        // The common reservation keeps native tool counters, pause watermarks and
++        // pre-existing event projections exact. The adjacent fact binds the complete edit.
++        yield* sql`INSERT INTO sobol_tool_reservations(work_order_id,generation,invocation_id,action_digest)
++            VALUES(${binding.workOrderId},${binding.generation},${invocationId},${lineReservation(edit.grant)})`;
++        yield* sql`INSERT INTO sobol_scoped_line_edits(work_order_id,generation,invocation_id,source_digest,body)
++            VALUES(${binding.workOrderId},${binding.generation},${invocationId},${edit.source},${JSON.stringify({...edit,invocationId})})`;
++        yield* retainNativeFacts(sql,binding.workOrderId);
++        return {allowed:true as const,...binding,invocationId,sourceDigest:edit.source,editDigest:edit.action};
++      }
+       const { invocationId, actionDigest } = yield* Effect.try(() =>
+         validateTool(body, JSON.parse(row.commands), row.browserUrl),
+       );
+diff --git a/apps/server/src/sobol/intent.ts b/apps/server/src/sobol/intent.ts
+index 3ed4cd37efe1915cd3a1a042b21cc70cfb816d22..31151d85651d46511d8217c4794507ead9e1a55c 100644
+--- a/apps/server/src/sobol/intent.ts
++++ b/apps/server/src/sobol/intent.ts
+@@ -137,6 +137,7 @@ export function validateTool(
+     body.tool === "shell" &&
+     Object.hasOwn(input, "command") &&
+     typeof input.command === "string" &&
++    !input.command.startsWith("@sobol/replaceLine/v1/") &&
+     allowedCommands.includes(input.command)
+   ) {
+     value = input.command;
+diff --git a/apps/server/src/sobol/scopedLineEdit.test.ts b/apps/server/src/sobol/scopedLineEdit.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..dd6d8bfb78f75612436a0bee1c7f7a837b689cc5
+--- /dev/null
++++ b/apps/server/src/sobol/scopedLineEdit.test.ts
+@@ -0,0 +1,132 @@
++import assert from "node:assert/strict";
++import { mkdtempSync, rmSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { test } from "node:test";
++import { DatabaseSync } from "node:sqlite";
++import * as Effect from "effect/Effect";
++import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
++import { admit, bindTurn } from "./admission.ts";
++import { intent, setup, token, turn } from "./admissionTestFixture.ts";
++import { digest } from "./intent.ts";
++import { lineGrant, decodeLineFact } from "./scopedLineEdit.ts";
++import migration from "../persistence/Migrations/134_SobolScopedLineEdit.ts";
++import { verifyFile } from "./verifyHistory.ts";
++import { replay } from "./semanticHistory.ts";
++
++test("scope spends once, retains exact independently chosen source lines and rejects corrupted projections", async () => {
++  const dir = mkdtempSync(join(tmpdir(), "sobol-line-scope-"));
++  const db = join(dir, "state.sqlite");
++  const oldLine = "const increment = 47;";
++  const newLine = "const increment = Math.max(0, previous - delta);";
++  const source = digest("  " + oldLine + "\n");
++  const grant = lineGrant(source, oldLine);
++  try {
++    await Effect.runPromise(
++      Effect.gen(function* () {
++        const sql = yield* setup;
++        yield* migration;
++        const handle = (x: Record<string, unknown>) => admit(sql, "Bearer " + token, x);
++        yield* sql.withTransaction(
++          bindTurn(sql, { ...intent, allowedCommands: [grant] }, turn, 7),
++        );
++        const base = {
++          workOrderId: intent.workOrderId,
++          generation: 1,
++          sessionID: turn.sessionID,
++          tool: "replaceLine",
++          invocationId: "edit-1",
++          input: { oldLine, newLine },
++        };
++        for (const wrong of [
++          { ...base, input: { oldLine: oldLine + "x", newLine } },
++          { ...base, input: { oldLine, newLine: oldLine } },
++          { ...base, input: { oldLine, newLine, path: "some-other-file" } },
++          { ...base, input: { oldLine, newLine: "x".repeat(301) } },
++          { ...base, input: { oldLine, newLine: "x\ny" } },
++          { ...base, tool: "shell", input: { command: grant } },
++        ])
++          assert.ok(yield* Effect.isFailure(handle(wrong)));
++        const accepted = yield* handle(base);
++        assert.equal(accepted.allowed, true);
++        assert.equal(
++          "sourceDigest" in accepted && accepted.sourceDigest,
++          source,
++        );
++        assert.equal(
++          "editDigest" in accepted && accepted.editDigest,
++          digest(
++            JSON.stringify([
++              "replaceLine",
++              "app.mjs",
++              source,
++              oldLine,
++              newLine,
++            ]),
++          ),
++        );
++        assert.ok(
++          yield* Effect.isFailure(
++            handle({
++              ...base,
++              invocationId: "edit-2",
++              input: { oldLine, newLine: "another unique legitimate line" },
++            }),
++          ),
++        );
++        const [fact] = yield* sql<{
++          body: string;
++        }>`SELECT body FROM sobol_scoped_line_edits`;
++        assert.equal(JSON.parse(fact!.body).newLine, newLine);
++        assert.throws(() =>
++          decodeLineFact({ ...JSON.parse(fact!.body), newLine: "tampered" }, [
++            grant,
++          ]),
++        );
++        assert.ok(
++          yield* Effect.isFailure(sql`DELETE FROM sobol_scoped_line_edits`),
++        );
++        assert.ok(
++          yield* Effect.isFailure(
++            sql`INSERT OR REPLACE INTO sobol_scoped_line_edits SELECT * FROM sobol_scoped_line_edits`,
++          ),
++        );
++        const rows =
++          yield* sql<any>`SELECT * FROM orchestration_events WHERE aggregate_kind='sobol' ORDER BY stream_version`;
++        const [head] = yield* sql<{
++          id: string;
++          head: number;
++        }>`SELECT id,head FROM sobol_organization`;
++        assert.equal(
++          replay(rows, head!.id, head!.head).get(intent.workOrderId)?.lineEdits
++            ?.size,
++          1,
++        );
++        assert.throws(
++          () => replay(rows.slice(0, -1), head!.id, head!.head - 1),
++          /incomplete_scoped_edit/,
++        );
++        const forged = structuredClone(rows);
++        const payload = JSON.parse(forged.at(-1).payload_json);
++        payload.record.newLine = "forged by a writer";
++        forged.at(-1).payload_json = JSON.stringify(payload);
++        assert.throws(
++          () => replay(forged, head!.id, head!.head),
++          /line_edit_facts_differ/,
++        );
++      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: db }))),
++    );
++    assert.ok(verifyFile(db).tools >= 1);
++    const damaged = new DatabaseSync(db);
++    try {
++      damaged.exec(
++        "DROP TRIGGER sobol_line_fact_no_delete; DELETE FROM sobol_scoped_line_edits",
++      );
++    } finally {
++      damaged.close();
++    }
++    assert.throws(() => verifyFile(db), /missing_scoped_edit_projection/);
++  } finally {
++    rmSync(dir, { recursive: true, force: true });
++  }
++});
+diff --git a/apps/server/src/sobol/scopedLineEdit.ts b/apps/server/src/sobol/scopedLineEdit.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..36b8808682bb7574a7a613755252f7f2bbdbded4
+--- /dev/null
++++ b/apps/server/src/sobol/scopedLineEdit.ts
+@@ -0,0 +1,77 @@
++import { digest, isRecord } from "./intent.ts";
++
++export const lineGrantPrefix = "@sobol/replaceLine/v1/app.mjs/";
++const hex = /^[0-9a-f]{64}$/;
++export const lineGrant = (source: string, old: string) =>
++  lineGrantPrefix + source + "/" + digest(old);
++export const lineReservation = (grant: string) =>
++  digest(JSON.stringify(["shell", grant]));
++
++function line(value: unknown): string {
++  if (
++    typeof value !== "string" ||
++    !value.trim() ||
++    !value.isWellFormed() ||
++    /[\0-\x1f\x7f\u2028\u2029]/u.test(value) ||
++    Buffer.byteLength(value) > 300
++  )
++    throw new Error("invalid_scoped_line");
++  return value.trim();
++}
++
++export function lineEdit(input: unknown, grants: string[]) {
++  if (!isRecord(input) || Object.keys(input).length !== 2)
++    throw new Error("invalid_scoped_edit");
++  const oldLine = line(input.oldLine),
++    newLine = line(input.newLine);
++  if (oldLine === newLine) throw new Error("unchanged_scoped_line");
++  const matches = grants.filter((grant) => {
++    if (!grant.startsWith(lineGrantPrefix)) return false;
++    const [source, old, ...extra] = grant
++      .slice(lineGrantPrefix.length)
++      .split("/");
++    return (
++      !!source &&
++      !!old &&
++      !extra.length &&
++      hex.test(source) &&
++      old === digest(oldLine)
++    );
++  });
++  if (matches.length !== 1) throw new Error("ambiguous_or_missing_line_grant");
++  const grant = matches[0]!;
++  const source = grant.slice(
++    lineGrantPrefix.length,
++    lineGrantPrefix.length + 64,
++  );
++  // Keep exactly the model's effective arguments, source CAS and scoped target in the immutable digest.
++  const action = digest(
++    JSON.stringify(["replaceLine", "app.mjs", source, oldLine, newLine]),
++  );
++  return { grant, source, oldLine, newLine, action };
++}
++
++export type LineEditFact = ReturnType<typeof lineEdit> & {
++  invocationId: string;
++};
++export function decodeLineFact(
++  record: unknown,
++  grants: string[],
++): LineEditFact {
++  if (
++    !isRecord(record) ||
++    typeof record.invocationId !== "string" ||
++    !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/.test(record.invocationId)
++  )
++    throw new Error("invalid_line_edit_fact");
++  const value = lineEdit(
++    { oldLine: record.oldLine, newLine: record.newLine },
++    grants,
++  );
++  if (
++    Object.keys(record).length !== 6 ||
++    Object.entries(value).some(([k, v]) => record[k] !== v)
++  )
++    throw new Error("line_edit_facts_differ");
++  return { ...value, invocationId: record.invocationId };
++}
+diff --git a/apps/server/src/sobol/semanticHistory.ts b/apps/server/src/sobol/semanticHistory.ts
+index 3eba0b5e64bb1834e633d002097b6fdd5c9c7577..6ec592487fe99722fd38f427b3928cf7a2b2191a 100644
+--- a/apps/server/src/sobol/semanticHistory.ts
++++ b/apps/server/src/sobol/semanticHistory.ts
+@@ -1,3 +1,4 @@
++import { decodeLineFact, lineGrantPrefix, lineReservation, type LineEditFact } from "./scopedLineEdit.ts";
+ import { fact as reviewFact, type ReviewFact } from "./reviewProof.ts";
+ import { planIdentifier, planCommandDigest, planCommandId } from "./planFormat.ts";
+ import { digest, parseIntent } from "./intent.ts";
+@@ -75,6 +76,7 @@ export type Subject = {
+   binding: Binding;
+   tools: Map<string, Tool>;
+   attempts: Map<string, Attempt>;
++  lineEdits?: Map<string,LineEditFact>;
+ };
+ const planFields = {
+   workOrderId: Schema.String,
+@@ -229,6 +231,14 @@ export function replay(rows: Iterable<SemanticRow>, org: string, expectedHead: n
+       )
+         throw new Error("invalid_plan_commit_fact");
+       plans.set(p.planRevision, p);
++    } else if (row.event_type === "sobol.line-edit.reserved") {
++      if (origin!=="live") throw new Error("invalid_scoped_edit_origin");
++      const edit=decodeLineFact(record, JSON.parse(subject.binding.allowed_commands));
++      const reservation=subject.tools.get(edit.invocationId);
++      const edits=subject.lineEdits ??= new Map();
++      if (reservation?.action_digest!==lineReservation(edit.grant) || edits.has(edit.invocationId) ||
++          [...edits.values()].some(prior=>prior.source===edit.source)) throw new Error("invalid_scoped_edit_reservation");
++      edits.set(edit.invocationId,edit);
+     } else if (row.event_type === "sobol.tool.reserved") {
+       const tool = decodeTool(record);
+       const actions = (JSON.parse(subject.binding.allowed_commands) as string[]).map((command) =>
+@@ -299,6 +309,14 @@ export function replay(rows: Iterable<SemanticRow>, org: string, expectedHead: n
+     } else throw new Error("unsupported_semantic_fact");
+     subject.revision = revision;
+   }
++  for (const subject of subjects.values()) {
++    const grants=(JSON.parse(subject.binding.allowed_commands) as string[]).filter(g=>g.startsWith(lineGrantPrefix));
++    const reservations=new Set(grants.map(lineReservation));
++    for (const tool of subject.tools.values()) {
++      if (reservations.has(tool.action_digest) && !subject.lineEdits?.has(tool.invocation_id))
++        throw new Error("incomplete_scoped_edit_history");
++    }
++  }
+   if (expectedHead !== ordinal) throw new Error("unverified_semantic_tail");
+   return subjects;
+ }
+diff --git a/apps/server/src/sobol/verifyHistory.ts b/apps/server/src/sobol/verifyHistory.ts
+index 213ddb076ad76551e817108140e9d8434b71250a..0cf291f0a5be1fc1235c65e571716bb2b759a233 100644
+--- a/apps/server/src/sobol/verifyHistory.ts
++++ b/apps/server/src/sobol/verifyHistory.ts
+@@ -30,6 +30,20 @@ export function verifyFile(filename: string, trustedVerifierFingerprints?: Reado
+       expected.tools += subject.tools.size;
+       expected.attempts += subject.attempts.size;
+     }
++    const editions = new Map<string,string>();
++    for (const subject of subjects.values())
++      for (const edit of subject.lineEdits?.values() ?? [])
++        editions.set(JSON.stringify([subject.binding.work_order_id,subject.binding.generation,edit.invocationId]),JSON.stringify(edit));
++    if (db.prepare("SELECT 1 FROM sqlite_schema WHERE name='sobol_scoped_line_edits'").get()) {
++      for (const row of db.prepare("SELECT * FROM sobol_scoped_line_edits").iterate()) {
++        const id=JSON.stringify([row.work_order_id,row.generation,row.invocation_id]);
++        const stored=editions.get(id);
++        if (typeof row.body!=="string" || stored!==row.body || JSON.parse(row.body).source!==row.source_digest)
++          throw new Error("scoped_edit_projection_mismatch");
++        editions.delete(id);
++      }
++    }
++    if (editions.size) throw new Error("missing_scoped_edit_projection");
+     const seen = { bindings: 0, tools: 0, attempts: 0 };
+     for (const row of db
+       .prepare(`SELECT ${fieldsV1.binding.join(",")},semantic_revision FROM sobol_bindings`)
+diff --git a/packages/provider-opencode/src/server/v2/OpenCode2Server.ts b/packages/provider-opencode/src/server/v2/OpenCode2Server.ts
+index 37f5d6917f70a97b47229bd811d87d2f3e9a28e5..5e2de6f73c795c9852872908f3727c442b279eee 100644
+--- a/packages/provider-opencode/src/server/v2/OpenCode2Server.ts
++++ b/packages/provider-opencode/src/server/v2/OpenCode2Server.ts
+@@ -86,6 +86,7 @@ export const serverEnvironment = (
+       child[name!] = join(grant.runtimeHome, part!);
+     if (local && process.env.SOBOL_LOCAL_MODEL === "qwen3-vl-2b-instruct-q4km") {
+       child.SOBOL_LOCAL_MODEL = process.env.SOBOL_LOCAL_MODEL;
++      if (process.env.SOBOL_SCOPED_LINE_EDIT === "1") child.SOBOL_SCOPED_LINE_EDIT = "1";
+       if (process.env.SOBOL_LOCAL_MODEL_WITNESS) child.SOBOL_LOCAL_MODEL_WITNESS = process.env.SOBOL_LOCAL_MODEL_WITNESS;
+     }
+     child.SOBOL_T3_ADMIT_URL = process.env.SOBOL_T3_ADMIT_URL;
+@@ -97,7 +98,7 @@ export const serverEnvironment = (
+     if (grant.intent.planEnabled === true) child.SOBOL_PLAN_PROFILE = "1";
+     return child;
+   }
+-  for (const key of ["SOBOL_LOCAL_MODEL", "SOBOL_LOCAL_MODEL_WITNESS", "SOBOL_T3_ADMIT_URL", "SOBOL_WORKER_TOKEN", "SOBOL_WORK_ORDER_ID", "SOBOL_GENERATION",
++  for (const key of ["SOBOL_LOCAL_MODEL", "SOBOL_LOCAL_MODEL_WITNESS", "SOBOL_SCOPED_LINE_EDIT", "SOBOL_T3_ADMIT_URL", "SOBOL_WORKER_TOKEN", "SOBOL_WORK_ORDER_ID", "SOBOL_GENERATION",
+     "SOBOL_WORKER_CLI", "OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT"]) {
+     if (process.env[key] !== undefined) child[key] = process.env[key];
+   }

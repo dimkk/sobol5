@@ -1,5 +1,6 @@
 """Prepare a bounded home delivery for an existing native provider grant."""
 import argparse
+import base64
 import json
 from pathlib import Path
 import sys
@@ -9,6 +10,47 @@ import portable
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "organization"))
 from grant import issue, protected
+
+
+def anchor_selection(repo, delivery):
+    # The grant and the immutable owner Git store are separate trust inputs. The
+    # ref contains a digest of the reviewed selection, never a private transcript.
+    subject = [delivery["order"], delivery["provider"], delivery["generation"]]
+    name = "refs/sobol/home-deliveries/" + portable.sha(portable.canonical(subject))
+    record = portable.canonical({"format":"sobol.home-selection.v1","scope":subject,
+                                 "selection":portable.sha(portable.canonical(delivery))})
+    oid = repo.run("hash-object", "-w", "--stdin", data=record).decode().strip()
+    try:
+        repo.run("update-ref", name, oid, "0" * len(oid))
+    except ValueError:
+        home.need(repo.run("rev-parse", "--verify", name).decode().strip() == oid, "physical-home-selection-conflict")
+
+
+def detached_owner(view, nodes, order, path):
+    if not any(l.get("rel") == "external-parent" and l.get("external") for k in path for l in nodes[k]["links"]):
+        return None
+    key = "n." + portable.sha(portable.canonical(["detached-home",order["origin"]]))[:38]
+    witness = nodes.get(key)
+    if not witness or witness.get("state") == "detached-home-disabled":
+        return None
+    home.need(witness["kind"]=="knowledge" and witness["parent"]==order["key"] and
+              witness.get("state")=="detached-home" and len(witness["links"])==1 and len(witness["refs"])==1 and
+              witness["refs"][0]["kind"]=="home","invalid-detached-home-evidence")
+    fact = portable.decode(witness["text"].encode("utf8"))
+    link = witness["links"][0]
+    home.need(fact["format"]=="sobol.detached-home.v1" and fact["orderOrigin"]==order["origin"] and
+              link["rel"]=="source-owner" and link.get("external") and isinstance(link.get("source"),str),
+              "invalid-detached-owner")
+    encode = lambda raw: base64.urlsafe_b64encode(raw).decode().rstrip("=")
+    original = "s5."+encode(bytes.fromhex(link["source"]))+"."+encode(link["to"].encode())
+    home.need(fact["ownerInstance"]==original and isinstance(fact["ownerOrigin"],str),"invalid-detached-owner-identity")
+    # This temporary selector view names the historical owner for C1 provenance.
+    # The native branch continues to contain one order, without the external role or its duties.
+    owner = {"key":key,"kind":"matryoshka","id":original,"origin":fact["ownerOrigin"],
+             "refs":witness["refs"],"parent":None}
+    projected = [e for e in view["entities"] if e["key"] not in (key,order["key"])]
+    projected.extend([owner,{**order,"parent":key}])
+    return {**view,"entities":projected},owner,fact["model"]
 
 
 def prepare(view, work_order, provider, generation, model, git_repo, policy, topics):
@@ -22,13 +64,22 @@ def prepare(view, work_order, provider, generation, model, git_repo, policy, top
         path.append(e["key"])
         e = nodes.get(e.get("parent"))
     owner = next((nodes[k] for k in path if nodes[k]["kind"] == "matryoshka"), None)
-    effective = next((nodes[k]["model"] for k in path if nodes[k].get("model")), None) or "inert"
+    effective = next((nodes[k]["model"] for k in path if nodes[k].get("model")), None)
+    if owner is None:
+        detached = detached_owner(view,nodes,order,path)
+        if detached:
+            view,owner,frozen_model = detached
+            effective = effective or frozen_model
+    effective = effective or "inert"
     home.need(owner and effective == model, "native-order-route-mismatch")
-    context = home.resolve(view, owner["key"], portable.Git(git_repo), policy, topics, model=model, order_key=order["key"])
+    repo = portable.Git(git_repo)
+    context = home.resolve(view, owner["key"], repo, policy, topics, model=model, order_key=order["key"])
     home.need(context["location"] == "local", "physical-local-route-required")
     home.need(len(portable.canonical(context)) <= 48 * 1024, "private-launch-delivery-too-large")
-    return {"format":"sobol.home-delivery.v1","order":work_order,"provider":provider,"generation":generation,
-            "owner":owner["key"],"context":context}
+    delivery = {"format":"sobol.home-delivery.v1","order":work_order,"provider":provider,"generation":generation,
+                "owner":owner["key"],"context":context}
+    anchor_selection(repo, delivery)
+    return delivery
 
 
 def main():

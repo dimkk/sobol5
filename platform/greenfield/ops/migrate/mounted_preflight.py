@@ -219,7 +219,7 @@ def inspect(root, manifest, lock, scratch, limit=2<<30):
                 gaps.add("unknown_changing_or_unreadable_database")
     return {"format":"sobol.mounted-preflight.v1","decision":"hold","coverage":"declared-offline-scope",
             "counts":dict(sorted(counts.items())),"configReferenceKinds":roles,"gaps":sorted(gaps),
-            "configValuesRead":False,"servicesStarted":0,"productionActivated":False}
+            "declaredApplicationConfigValuesRead":False,"servicesStarted":0,"productionActivated":False}
 
 
 if __name__=="__main__":

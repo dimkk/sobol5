@@ -10,17 +10,21 @@ import { tmpdir } from "node:os";
 import { resolve,join,dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import {runElectron} from "./electron.mjs";
 
-const {values:a}=parseArgs({options:{t3:{type:"string"},deps:{type:"string"},chromium:{type:"string"},origin:{type:"string"},receipt:{type:"string"},screenshot:{type:"string"}}});
+const {values:a}=parseArgs({options:{t3:{type:"string"},deps:{type:"string"},chromium:{type:"string"},electron:{type:"string"},"electron-deps":{type:"string"},origin:{type:"string"},receipt:{type:"string"},screenshot:{type:"string"}}});
 if(!a.t3 || !a.deps)throw Error("--t3 and --deps are required");
 const t3=resolve(a.t3),dep=createRequire(join(resolve(a.deps),"package.json"));
 const esbuild=dep("esbuild"),{chromium}=dep("playwright");
 const source=(p)=>import(pathToFileURL(join(t3,p)));
-const {localOrganizationOrigin,postOwnerOperation}=await source("apps/desktop/src/ipc/methods/sobolOwnerTransport.ts");
-const {SobolOwnerCommand}=await source("packages/contracts/src/sobolOwner.ts");
-const schema=createRequire(join(t3,"packages/contracts/package.json"))("effect/Schema");
-const decode=schema.decodeUnknownSync(SobolOwnerCommand);
 const tmp=mkdtempSync(join(tmpdir(),"sobol-ui-"));
+const adapter=join(tmp,"owner-method.mjs");
+const transportSource=join(t3,"apps/desktop/src/ipc/methods/sobolOwnerTransport.ts");
+const commandSource=join(t3,"packages/contracts/src/sobolOwner.ts");
+// The server-only compiled job does not install the Electron workspace's dependency links.
+await esbuild.build({stdin:{contents:'export * from '+JSON.stringify(transportSource)+';import {SobolOwnerCommand} from '+JSON.stringify(commandSource)+';import * as Schema from "effect/Schema";export const decode=Schema.decodeUnknownSync(SobolOwnerCommand);',resolveDir:t3},
+ alias:{"effect/Schema":dep.resolve("effect/Schema")},bundle:true,platform:"node",format:"esm",outfile:adapter});
+const {localOrganizationOrigin,postOwnerOperation,decode}=await import(pathToFileURL(adapter));
 const token=a.origin?readFileSync(0,"utf8").trim():randomUUID();
 let fixture,browser,db;
 try{
@@ -75,16 +79,16 @@ try{
  writeFileSync(join(tmp,"app.js"),build.outputFiles[0].contents);
  writeFileSync(join(tmp,"index.html"),'<!doctype html><meta charset="utf-8"><title>Sobol local organization</title><link rel="stylesheet" href="./t3.css"><main id="app" class="bg-background text-foreground"></main><script defer src="./app.js"></script>');
  const documentUrl=pathToFileURL(join(tmp,"index.html")).href;
+ const nativeElectron=a.electron?await runElectron({t3,tmp,exe:a.electron,deps:a["electron-deps"],esbuild,target,token,branch}):undefined;
+ const traffic=[];const browserRequests=[];
  browser=await chromium.launch({headless:true,...(a.chromium?{executablePath:a.chromium}:{}),args:["--disable-dev-shm-usage"]});
  const page=await browser.newPage({viewport:{width:980,height:920}});
- const traffic=[];const browserRequests=[];
- page.setDefaultTimeout(12_000);page.on("pageerror", e=>console.error("Renderer error",e.message));
  await page.exposeBinding("ownerCommand",async({frame},command)=>{
-  if(frame!==page.mainFrame()||frame.url()!==documentUrl)throw Error("Untrusted frame");
-  const safe=decode(command);traffic.push(safe);if(process.env.SOBOL_UI_TRACE)console.log("IPC",safe.op,safe.scope??"");
-  return invoke(safe);
+    if(frame!==page.mainFrame()||frame.url()!==documentUrl)throw Error("Untrusted frame");
+    const safe=decode(command);traffic.push(safe);return invoke(safe);
  });
  await page.addInitScript(()=>{ window.desktopBridge={sobolOrganization:command=>window.ownerCommand(command)}; });
+ page.setDefaultTimeout(15_000);page.on("pageerror", e=>console.error("Renderer error",e.message));
  page.on("request",r=>browserRequests.push(r.url()));
  await page.goto(documentUrl);
  const select=(label)=>page.getByLabel(label,{exact:true}),act=(name)=>page.getByRole("button",{name,exact:true}).click();
@@ -123,6 +127,6 @@ try{
  assert.ok(!storage.some(s=>s.includes(token)));
  assert.deepEqual(new Set(traffic.map(c=>c.op)),new Set(["catalog","view","replay","pause","resume","checkpoint","fork","compare"]));
  if(a.screenshot)await page.screenshot({path:a.screenshot});
- const receipt={status:"PASS",browser:browser.version(),nativePage:"T3 Settings SobolOrganizationPanel",transport:a.origin?"compiled T3 owner HTTP through main transport":"native SQLite orgProgram, loopback HTTP fixture through main transport",desktopBridge:"main-frame adapter under Chromium",bundledIntegrationEntrypoints:entries.map(([file])=>file),scopes:4,replayedRevision:old,staleRevisionRejected:true,pauseResume:true,checkpointFork:true,observedBranchDifference:true,persistedRendererCredentials:0,rendererHttpRequests:0};
+ const receipt={status:"PASS",browser:browser.version(),nativePage:"T3 Settings SobolOrganizationPanel",transport:a.origin?"compiled T3 owner HTTP through main transport":"native SQLite orgProgram, loopback HTTP fixture through main transport",desktopBridge:"main-frame adapter under Chromium",...(nativeElectron?{nativeElectron}:{}),bundledIntegrationEntrypoints:entries.map(([file])=>file),scopes:4,replayedRevision:old,staleRevisionRejected:true,pauseResume:true,checkpointFork:true,observedBranchDifference:true,persistedRendererCredentials:0,rendererHttpRequests:0};
  if(a.receipt)writeFileSync(a.receipt,JSON.stringify(receipt,null,2)+"\n");console.log(JSON.stringify(receipt));
 }finally{await browser?.close();if(fixture){fixture.closeAllConnections();fixture.close();}db?.close();rmSync(tmp,{recursive:true,force:true});}

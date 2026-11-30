@@ -26,3 +26,9 @@ SOBOL_TEST_REVIEW_OPENCODE="$source_dir/opencode" node --test apps/server/src/so
 ```
 
 The test creates temporary verifier keys and a local Git store. Two independent trust roots are involved in production: operator authentication chooses the review target, and the verifier key attests the outcome. This gate checks the evidence binding and the signed decision. Domain-specific graders own the quality of the underlying observations.
+
+## Verified results after a recursive fork
+
+A checkpoint can carry a signed result through several forks before reaching another installation. The receiver imports the exact Git objects, configures the original verifier's public key, and submits `review.reattest` against the imported checkpoint and the intended receiving branch. T3 checks the signed work-order instance and generation, the native plan recorded by that instance, the decision's origin, the accepted artifact and criteria versions, and the Git evidence. The receipt grants that branch permission to promote the exact accepted result. Each independently restored branch or derived fork needs its own receipt before promotion.
+
+New native plan observations also record the stable origin of their work order. This covers an order created in one branch, reviewed in a second, then exported by a third. For older plans missing this field, the receiver can verify a checkpoint exported by the signing branch or a result signed by the order's founding instance. When neither condition holds, use a qualifying historical checkpoint that still identifies the signing branch. The result and its evidence remain visible in the imported history.

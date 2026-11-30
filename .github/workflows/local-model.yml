@@ -10,6 +10,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   produce:
+    outputs:
+      trial_outcome: ${{ steps.trial.outcome }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -21,13 +23,14 @@ jobs:
       - name: Download exact public CPU model and inference runtime
         run: bash platform/greenfield/qualification/local-model/prepare.sh "$RUNNER_TEMP/model"
       - name: Run bounded local inference in a real native repair session
+        id: trial
         run: |
           root="$RUNNER_TEMP/sobol-build"
           tools="$root/tools/node_modules"
           export PATH="$tools/node-linux-x64/bin:$tools/@pnpm/exe.linux-x64:$tools/@oven/bun-linux-x64/bin:$tools/.bin:$PATH"
           python3 platform/greenfield/native-smoke/run.py --t3 "$root/source/t3" --opencode "$root/source/opencode" \
             --t3-bundle --opencode-bin "$root/source/opencode/packages/cli/dist/cli-linux-x64/bin/opencode" \
-            --local-model-dir "$RUNNER_TEMP/model" --repair-output "$RUNNER_TEMP/qwen-product" --receipt "$RUNNER_TEMP/native-openweight.json"
+            --local-model-dir "$RUNNER_TEMP/model" --scoped-line-edit --repair-output "$RUNNER_TEMP/qwen-product" --receipt "$RUNNER_TEMP/native-openweight.json"
       - name: Preserve physical result or incomplete attempt evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -41,6 +44,22 @@ jobs:
           name: local-model-native-receipt
           path: ${{ runner.temp }}/native-openweight.json
           if-no-files-found: warn
+      - name: Test the model change in a separate organization on pinned CPU weights
+        if: ${{ !cancelled() }}
+        run: |
+          root="$RUNNER_TEMP/sobol-build"
+          tools="$root/tools/node_modules"
+          export PATH="$tools/node-linux-x64/bin:$tools/@pnpm/exe.linux-x64:$tools/@oven/bun-linux-x64/bin:$tools/.bin:$PATH"
+          python3 platform/greenfield/native-smoke/run.py --t3 "$root/source/t3" --opencode "$root/source/opencode" \
+            --t3-bundle --opencode-bin "$root/source/opencode/packages/cli/dist/cli-linux-x64/bin/opencode" \
+            --organization-cpu-model-dir "$RUNNER_TEMP/model" --receipt "$RUNNER_TEMP/cpu-model-fork.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() }}
+        with:
+          name: organization-cpu-model-fork
+          path: ${{ runner.temp }}/cpu-model-fork.json
+          if-no-files-found: error
+
   evaluate:
     needs: produce
     if: ${{ always() && !cancelled() }}
@@ -60,8 +79,8 @@ jobs:
           path: ${{ runner.temp }}/proof
       - name: Regrade raw frozen bytes under a new verifier key
         run: |
-          flags=(--expect-open-weight)
-          if [[ "${{ needs.produce.result }}" != success ]]; then
+          flags=(--expect-open-weight --expect-scoped-edit)
+          if [[ "${{ needs.produce.outputs.trial_outcome }}" != success ]]; then
             flags+=(--inspect-incomplete)
           fi
           python3 platform/greenfield/production-repair/grader.py "$RUNNER_TEMP/product" \

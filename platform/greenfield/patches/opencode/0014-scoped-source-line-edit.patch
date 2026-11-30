@@ -1,0 +1,218 @@
+diff --git a/packages/core/src/plugin/sobol-line-edit.ts b/packages/core/src/plugin/sobol-line-edit.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..48f79234ede4fe8638427e53f2bebafd2d5c998e
+--- /dev/null
++++ b/packages/core/src/plugin/sobol-line-edit.ts
+@@ -0,0 +1,39 @@
++// Runs as an argv-only Node program inside the bound worker. No model argument
++// becomes a pathname or source code. The owner grant commits to all input bytes.
++export const workerEdit = String.raw`
++import { constants, closeSync, fchmodSync, fstatSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
++import { createHash, randomUUID } from "node:crypto";
++const [source, oldLine, newLine] = process.argv.slice(1);
++const file = "app.mjs";
++const hash = b => createHash("sha256").update(b).digest("hex");
++if (!/^[a-f0-9]{64}$/.test(source) || [oldLine, newLine].some(s => !s || !s.isWellFormed() || Buffer.byteLength(s) > 300 || s !== s.trim() || /[\u0000-\u001f\u007f\u2028\u2029]/u.test(s)) || oldLine === newLine) throw Error("invalid edit arguments");
++function readCurrent() {
++  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
++  try {
++    const stat = fstatSync(fd);
++    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 128 * 1024) throw Error("unqualified source");
++    const bytes = readFileSync(fd);
++    if (bytes.byteLength !== stat.size || hash(bytes) !== source) throw Error("source changed");
++    return { bytes, stat };
++  } finally { closeSync(fd); }
++}
++const before = readCurrent();
++const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(before.bytes);
++const lines = text.split("\n"), matches = [];
++for (let i = 0; i < lines.length; i++) if (lines[i].trim() === oldLine) matches.push(i);
++if (matches.length !== 1) throw Error("source line changed or is ambiguous");
++const index = matches[0], original = lines[index], offset = original.indexOf(oldLine);
++lines[index] = original.slice(0, offset) + newLine + original.slice(offset + oldLine.length);
++const updated = Buffer.from(lines.join("\n"));
++const tmp = ".sobol-line-" + randomUUID();
++const fd = openSync(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, before.stat.mode & 0o777);
++try {
++  try { writeFileSync(fd, updated); fchmodSync(fd,before.stat.mode & 0o777); fsyncSync(fd); } finally { closeSync(fd); }
++  const current = readCurrent().stat;
++  if (current.dev !== before.stat.dev || current.ino !== before.stat.ino || lstatSync(file).ino !== current.ino) throw Error("source replaced");
++  renameSync(tmp, file);
++  const directory = openSync(".", constants.O_RDONLY | constants.O_DIRECTORY);
++  try { fsyncSync(directory); } finally { closeSync(directory); }
++} finally { rmSync(tmp, { force: true }); }
++console.log(JSON.stringify({ replacedLines: 1, inputSha256: source, outputSha256: hash(updated) }));
++`
+diff --git a/packages/core/src/plugin/sobol-worker.ts b/packages/core/src/plugin/sobol-worker.ts
+index 4c496d3aad5350358075fc33748a81f618d3c729..ef1165c8857bcfb8c55e8da836c9d71057d4eba5 100644
+--- a/packages/core/src/plugin/sobol-worker.ts
++++ b/packages/core/src/plugin/sobol-worker.ts
+@@ -1,5 +1,7 @@
+ export * as SobolWorker from "./sobol-worker.js"
+ 
++import { createHash } from "node:crypto"
++import { workerEdit } from "./sobol-line-edit.js"
+ import { execFile } from "node:child_process"
+ import path from "node:path"
+ import { promisify } from "node:util"
+@@ -15,6 +17,8 @@ const runFile = promisify(execFile)
+ const Input = Schema.Struct({ command: Schema.String })
+ const Receipt = Schema.Struct({
+   allowed: Schema.Literal(true),
++  sourceDigest: Schema.optional(Schema.String),
++  editDigest: Schema.optional(Schema.String),
+   workOrderId: Schema.String,
+   generation: Schema.Number,
+   invocationId: Schema.String,
+@@ -26,6 +30,7 @@ const deny = (message: string) => new Tool.Error({ message })
+ class AdmissionDenied extends Error {}
+ 
+ type Action =
++  | { tool: "replaceLine"; input: { oldLine: string; newLine: string }; contextKey?: string }
+   | { tool: "shell"; input: { command: string }; contextKey?: string }
+   | { tool: "browser_screenshot"; input: { url: string } }
+ 
+@@ -69,7 +74,26 @@ async function admit(sessionID: string, invocationId: string, action: Action, si
+     !/^[a-f0-9]{64}$/.test(grant.workerId)
+   )
+     throw new Error("Invalid Sobol tool admission receipt")
+-  return { cli, workerId: grant.workerId, workOrderId, generation }
++  return { cli, workerId: grant.workerId, workOrderId, generation, sourceDigest: grant.sourceDigest, editDigest: grant.editDigest }
++}
++
++type WorkerBinding = Awaited<ReturnType<typeof admit>>
++function runInWorker(binding: WorkerBinding, command: string[], signal: AbortSignal) {
++  const args = ["-I",binding.cli,"exec",binding.workerId,binding.workOrderId,String(binding.generation),"--",...command]
++  // Only the host worker controller receives these values. The worker supplies its own clean child env.
++  const env = {
++    PATH: "/usr/bin:/bin",
++    HOME: process.env.HOME,
++    XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
++    DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS,
++  }
++  return runFile("/usr/bin/python3", args, {
++    cwd: "/",
++    env,
++    signal,
++    timeout: 120_000,
++    maxBuffer: 1024 * 1024,
++  })
+ }
+ 
+ export const Plugin = define({
+@@ -123,32 +147,7 @@ export const Plugin = define({
+                     { tool: "shell", input: { command }, ...(planEnabled ? { contextKey: context.messageID } : {}) },
+                     signal, turnPrompt,
+                   )
+-                  const args = [
+-                    "-I",
+-                    binding.cli,
+-                    "exec",
+-                    binding.workerId,
+-                    binding.workOrderId,
+-                    String(binding.generation),
+-                    "--",
+-                    "/bin/sh",
+-                    "-c",
+-                    command,
+-                  ]
+-                  // Only the host worker controller receives these values. The worker supplies its own clean child env.
+-                  const env = {
+-                    PATH: "/usr/bin:/bin",
+-                    HOME: process.env.HOME,
+-                    XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR,
+-                    DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS,
+-                  }
+-                  return await runFile("/usr/bin/python3", args, {
+-                    cwd: "/",
+-                    env,
+-                    signal,
+-                    timeout: 120_000,
+-                    maxBuffer: 1024 * 1024,
+-                  })
++                  return await runInWorker(binding, ["/bin/sh","-c",command], signal)
+                 },
+                 catch: (cause) =>
+                   cause instanceof AdmissionDenied
+@@ -168,6 +167,29 @@ export const Plugin = define({
+             execute: ({ oldLine, newLine }, context) => {
+               if ([oldLine, newLine].some((line) => !line.trim() || /[\r\n\0]/.test(line) || Buffer.byteLength(line) > 300))
+                 return Effect.fail(deny("Expected a single bounded source line"))
++              if (process.env.SOBOL_SCOPED_LINE_EDIT === "1") {
++                const input = {oldLine:oldLine.trim(),newLine:newLine.trim()}
++                if (input.oldLine===input.newLine) return Effect.fail(deny("The proposed edit does not change the source line"))
++                return Effect.gen(function* () {
++                  const captured = yield* SobolPlan.Current
++                  const turnPrompt = yield* SobolToolTurn
++                  if (planEnabled && (captured?.sessionID!==context.sessionID || captured.contextKey!==context.messageID))
++                    return yield* deny("No captured work-order revision for this edit")
++                  yield* ctx.permission.assert({sessionID:context.sessionID,agent:context.agent,action:"replaceLine",
++                    resources:["app.mjs"],source:{type:"tool",messageID:context.messageID,id:context.id}})
++                  const result = yield* Effect.tryPromise({
++                    try:async signal=>{
++                      const binding=await admit(context.sessionID,context.id,{tool:"replaceLine",input,
++                        ...(planEnabled ? {contextKey:context.messageID} : {})},signal,turnPrompt)
++                      if (!binding.sourceDigest || !/^[a-f0-9]{64}$/.test(binding.sourceDigest)) throw Error("missing source CAS")
++                      const expected=createHash("sha256").update(JSON.stringify(["replaceLine","app.mjs",binding.sourceDigest,input.oldLine,input.newLine])).digest("hex")
++                      if (binding.editDigest!==expected) throw Error("substituted edit receipt")
++                      return runInWorker(binding,["/usr/local/bin/node","--input-type=module","-e",workerEdit,"--",binding.sourceDigest,input.oldLine,input.newLine],signal)
++                    },catch:()=>deny("Changed source, missing unique line, or unavailable scoped edit grant"),
++                  })
++                  return {content:result.stdout}
++                })
++              }
+               const encoded = [oldLine, newLine].map((line) => Buffer.from(line.trim()).toString("base64url"))
+               return shell.execute({ command: "node /state/sobol-replace.mjs " + encoded.join(" ") }, context)
+             },
+diff --git a/packages/core/test/sobol-line-edit.test.ts b/packages/core/test/sobol-line-edit.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..798f14db93267ba20b04b51840a517df51f79270
+--- /dev/null
++++ b/packages/core/test/sobol-line-edit.test.ts
+@@ -0,0 +1,46 @@
++import { expect, test } from "bun:test"
++import { execFileSync } from "node:child_process"
++import { createHash } from "node:crypto"
++import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
++import { tmpdir } from "node:os"
++import { join } from "node:path"
++import { workerEdit } from "../src/plugin/sobol-line-edit.js"
++
++const sha = (s: string) => createHash("sha256").update(s).digest("hex")
++test("worker requires the full immutable preimage and exactly one qualified line", () => {
++  const dir = mkdtempSync(join(tmpdir(), "sobol-native-line-"))
++  const file = join(dir, "app.mjs")
++  const before = "  const step = 47;\r\nconsole.log(step);\r\n"
++  const run = (hash: string, oldLine: string, newLine: string) =>
++    execFileSync("node", ["--input-type=module", "-e", workerEdit, "--", hash, oldLine, newLine], {
++      cwd: dir,
++      encoding: "utf8",
++      stdio: ["ignore", "pipe", "pipe"],
++    })
++  try {
++    writeFileSync(file, before)
++    const arbitrary = "const step = Math.max(0, limit-left);"
++    expect(() => run(sha(before), "not present", arbitrary)).toThrow()
++    expect(() => run(sha(before), "const step = 47;", "const step = 47;")).toThrow()
++    expect(() => run(sha(before), "const step = 47;", "x\ny")).toThrow()
++    expect(() => run(sha(before), "const step = 47;", "z".repeat(301))).toThrow()
++    const updated = before.replace("const step = 47;", arbitrary)
++    expect(JSON.parse(run(sha(before), "const step = 47;", arbitrary))).toEqual({
++      replacedLines: 1,
++      inputSha256: sha(before),
++      outputSha256: sha(updated),
++    })
++    expect(readFileSync(file, "utf8")).toBe(updated)
++    expect(() => run(sha(before), "const step = 47;", "obsolete reapplication")).toThrow()
++    writeFileSync(file, before + before)
++    expect(() => run(sha(before + before), "const step = 47;", arbitrary)).toThrow()
++    const outside = join(dir, "other")
++    writeFileSync(outside, before)
++    rmSync(file)
++    symlinkSync(outside, file)
++    expect(() => run(sha(before), "const step = 47;", arbitrary)).toThrow()
++    expect(readFileSync(outside, "utf8")).toBe(before)
++  } finally {
++    rmSync(dir, { recursive: true, force: true })
++  }
++})

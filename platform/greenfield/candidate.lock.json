@@ -126,9 +126,21 @@
         {
           "path": "patches/t3/0013-reviewed-home-delivery.patch",
           "sha256": "777d997d6734efeeb9f2e69121b05634a3f4d818ad04bab4748c9870f37da2bc"
+        },
+        {
+          "path": "patches/t3/0013a-anchor-reviewed-selection.patch",
+          "sha256": "85e7f852b56642e1efc2e86f43400c6e4736976faeb1445188a64332b7edbf57"
+        },
+        {
+          "path": "patches/t3/0013b-detached-order-home.patch",
+          "sha256": "0186b20f7037c8603ae9f3e5681785400768551fac50ef2ff86b11a45b984601"
+        },
+        {
+          "path": "patches/t3/0014-scoped-source-line-edit.patch",
+          "sha256": "e05420958793a792a1c35ceeb294aabb1c196be72f30486904e756f1531a412f"
         }
       ],
-      "patchedTree": "01196324ec3ac568e45693b0a5f5840a093a1e6e"
+      "patchedTree": "74d314c4945570615e0b055e81ee4cb3d9d61a7b"
     },
     "opencode": {
       "url": "https://github.com/anomalyco/opencode.git",
@@ -177,9 +189,17 @@
         {
           "path": "patches/opencode/0011-native-turn-attribution.patch",
           "sha256": "4549b9986866bb884bd7cd925e452e26d13cae60dfd88a8f7e71444b35a80a8b"
+        },
+        {
+          "path": "patches/opencode/0014-scoped-source-line-edit.patch",
+          "sha256": "2d344ac102011c25033a558e46d2a1fc52b554727299d20a2a9f00b862340be6"
+        },
+        {
+          "path": "patches/opencode/0014a-scoped-generation-limit.patch",
+          "sha256": "8f8359e632ea146553f97ad0b817d693f7dbf1ee980a8284b5d5ae65c37e6183"
         }
       ],
-      "patchedTree": "5a5778398c1c6166a594e759b027da5b7fcb3d60"
+      "patchedTree": "b414082b25ac4243d5b4f21c875ddadcc369592d"
     }
   }
 }

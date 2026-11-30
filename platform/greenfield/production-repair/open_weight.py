@@ -24,6 +24,42 @@ PINS = {
     "Qwen3VL-2B-Instruct-Q4_K_M.gguf": "089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae",
     "mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf": "f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82",
 }
+CONTEXT_TOKENS = 16384
+GENERATION_LIMITS = {"finite-grant-v1": 512, "scoped-line-cas-v1": 1536}
+
+def wire_output_limit(body, ceiling):
+    # When the SDK omits a per-request limit, llama-server applies --n-predict.
+    require("n_predict" not in body and ("n" not in body or type(body["n"]) is int and body["n"] == 1),
+            "physical generation overrides unsupported")
+    keys = [key for key in ("max_tokens", "max_completion_tokens") if key in body]
+    if not keys:
+        return ceiling
+    require(len(keys) == 1, "ambiguous physical output token limit")
+    limit = body[keys[0]]
+    require(type(limit) is int and 0 < limit <= ceiling, "physical request exceeds its generation profile")
+    return limit
+
+
+def generation_profile(mode):
+    return {"editMode": mode, "contextTokens": CONTEXT_TOKENS, "outputTokens": GENERATION_LIMITS[mode]}
+
+
+def check_usage(mode, profile, attempts, limits, *, legacy=False):
+    expected = generation_profile(mode)
+    if legacy and profile is None:
+        require(mode == "finite-grant-v1" and limits is None, "missing scoped generation profile")
+        limits = [expected["outputTokens"]] * len(attempts)
+    else:
+        require(profile == expected, "unexpected native generation profile")
+    require(isinstance(limits, list) and len(limits) == len(attempts), "physical request limits missing")
+    for (state, inputs, outputs), limit in zip(attempts, limits, strict=True):
+        require(type(limit) is int and 0 < limit <= expected["outputTokens"], "physical output limit differs")
+        if state == "unknown" and inputs is None and outputs is None:
+            continue
+        require(state == "settled" and type(inputs) is int and 0 <= inputs <= CONTEXT_TOKENS
+                and type(outputs) is int and 0 <= outputs <= limit, "metered tokens exceed the physical request limit")
+
+
 CHECK = "node /state/check-candidate.mjs"
 CHECK_SOURCE = """import {spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
@@ -85,8 +121,15 @@ class LocalInference:
     browser_url = URL
     expected_attempts = 11
 
-    def __init__(self, root, output):
+    def __init__(self, root, output, scoped_editor_source=None):
         self.root = root.resolve()
+        self.editor_sha = None
+        if scoped_editor_source:
+            definition=(scoped_editor_source/"packages/core/src/plugin/sobol-line-edit.ts").read_text()
+            script = definition.split("String.raw`",1)[1].rsplit("`",1)[0]
+            self.editor_sha=sha(script.encode())
+        self.edit_mode = "scoped-line-cas-v1" if self.editor_sha else "finite-grant-v1"
+        self.generation = generation_profile(self.edit_mode)
         self.output = output
         self.bodies = []
         self.last_error = None
@@ -105,8 +148,8 @@ class LocalInference:
         binary, model, vision = [str(self.root / name) for name in PINS]
         self.log = tempfile.TemporaryFile()
         args = [binary, "--host", "127.0.0.1", "--port", str(port), "--model", model, "--mmproj", vision,
-                "--alias", MODEL, "--threads", "3", "--threads-batch", "3", "--ctx-size", "16384", "--parallel", "1",
-                "--jinja", "--seed", "4387", "--temp", "0", "--n-predict", "512"]
+                "--alias", MODEL, "--threads", "3", "--threads-batch", "3", "--ctx-size", str(CONTEXT_TOKENS), "--parallel", "1",
+                "--jinja", "--seed", "4387", "--temp", "0", "--n-predict", str(self.generation["outputTokens"])]
         self.start = time.monotonic()
         self.process = subprocess.Popen(args, stdout=self.log, stderr=subprocess.STDOUT,
                                         env={"PATH":os.defpath, "LANG":"C"})
@@ -143,7 +186,7 @@ class LocalInference:
         provider = config["providers"].pop("sobol-fixture")
         provider["name"] = "Pinned CPU Qwen3-VL"
         profile = provider["models"].pop("inert")
-        profile.update(name="Qwen3-VL-2B-Instruct Q4_K_M", modelID=MODEL, limit={"context":16384,"output":512})
+        profile.update(name="Qwen3-VL-2B-Instruct Q4_K_M", modelID=MODEL, limit={"context": CONTEXT_TOKENS, "output": self.generation["outputTokens"]})
         provider["models"][MODEL] = profile
         # The scoped transport discards all provider headers before dispatch.
         provider["settings"]["apiKey"] = "local-loopback-no-credential"
@@ -157,6 +200,11 @@ class LocalInference:
         # distinct coefficients is generated, independently of the grading key.
         lines = [BAD_LINE.replace("+ 2;", f"+ {n};") for n in range(5)]
         worker_probe.cli("exec", *binding, "--", "/bin/sh", "-ec", "cat > /state/check-candidate.mjs", stdin=CHECK_SOURCE)
+        if self.editor_sha:
+            self.input_sha=sha(source.encode())
+            self.grant="@sobol/replaceLine/v1/app.mjs/"+self.input_sha+"/"+sha(BAD_LINE.encode())
+            self.commands.append(self.grant)
+            return
         self.commands += [line_command(old,new) for old in lines for new in lines if old!=new]
         worker_probe.cli("exec", *binding, "--", "/bin/sh", "-ec", "cat > /state/sobol-replace.mjs", stdin=REPLACE)
 
@@ -164,7 +212,7 @@ class LocalInference:
         # All inputs are synthetic. Persist only shape, counts and immutable
         # request digests when the model fails the trial or exhausts its grant.
         result = {"model":MODEL, "pins":PINS, "providerCharge":0, "attemptQuota":self.expected_attempts,
-                  "modelTurns":[], "state":"incomplete"}
+                  "generationProfile":self.generation, "modelTurns":[], "state":"incomplete"}
         def kind(command):
             for name,allowed in (("readSignedVerdict",READ_REPORT),("readSource",READ_SOURCE),("checkProduct",CHECK)):
                 if command==allowed: return name
@@ -172,7 +220,8 @@ class LocalInference:
         entries=control/"worker-entries.jsonl"
         if entries.is_file():
             actions=[json.loads(x) for x in entries.read_text().splitlines()]
-            result["workerActionKinds"]=[kind(row[-1]) if row[0]=="exec" else row[0] for row in actions]
+            result["workerActionKinds"]=[("typedReplaceLine" if len(row)==13 and row[5:8]==["/usr/local/bin/node","--input-type=module","-e"]
+                                          else kind(row[-1])) if row[0]=="exec" else row[0] for row in actions]
         ledger = base / "userdata/statev2.sqlite"
         if ledger.is_file():
             with contextlib.closing(sqlite3.connect(ledger.as_uri()+"?mode=ro",uri=True)) as db:
@@ -186,7 +235,8 @@ class LocalInference:
         if witness.is_file():
             for line in witness.read_text().splitlines():
                 raw = base64.b64decode(json.loads(line)["body"],validate=True)
-                msgs = json.loads(raw)["messages"]
+                body = json.loads(raw)
+                msgs = body["messages"]
                 calls = [call["function"]["name"] for m in msgs if m.get("role")=="assistant"
                          for call in (m.get("tool_calls") or [])]
                 choices=[]
@@ -199,10 +249,11 @@ class LocalInference:
                         if fn["name"]=="replaceLine" and all(isinstance(params.get(k),str) for k in ["oldLine","newLine"]):
                             old,new=params["oldLine"],params["newLine"]
                             choices.append({"tool":"replaceLine","oldMatchesSeed":old.strip()==BAD_LINE,
-                                            "distinct":old.strip()!=new.strip(),"withinGrant":line_command(old,new) in self.commands})
+                                            "distinct":old.strip()!=new.strip(),"withinGrant":(old.strip()==BAD_LINE and old.strip()!=new.strip() and len(new.encode())<=300) if self.editor_sha else line_command(old,new) in self.commands})
                         elif fn["name"]=="shell" and isinstance(params.get("command"),str):
                             choices.append({"tool":"shell","action":kind(params["command"])})
                 result["modelTurns"].append({"bodySha256":sha(raw),"toolHistory":calls,"scopedArguments":choices,
+                      "wireOutputLimit":wire_output_limit(body, self.generation["outputTokens"]),
                       "hasImage":any(isinstance(m.get("content"),list) and any(
                           part.get("type")=="image_url" for part in m["content"]) for m in msgs)})
         self.output.mkdir(parents=True,exist_ok=True)
@@ -220,6 +271,7 @@ class LocalInference:
               JOIN sobol_plan_blobs b ON b.digest=v.digest JOIN orchestration_command_receipts r ON r.command_id=v.native_command_id
               JOIN orchestration_events e ON e.sequence=r.result_sequence WHERE v.work_order_id=? AND v.generation=? ORDER BY revision""")
             reservations=rows("SELECT action_digest FROM sobol_tool_reservations WHERE work_order_id=? AND generation=?")
+            typed=rows("SELECT body FROM sobol_scoped_line_edits WHERE work_order_id=? AND generation=?") if self.editor_sha else []
         require(binding["thread_id"]==projected["threadId"] and binding["run_id"]==projected["runId"], "projected thread differs")
         self.log.flush()
         self.log.seek(0)
@@ -231,6 +283,7 @@ class LocalInference:
                 and sha(p["body"].encode())==p["digest"] for p in plans), "model-authored canonical plan missing")
         self.plan_digest=plans[-1]["digest"]
         physical_images=set()
+        wire_limits=[]
         report=grader.freeze.canonical(self.report).decode()
         seen_context=False
         seen_edit=False
@@ -242,6 +295,7 @@ class LocalInference:
                     and attempt["model"]==MODEL and attempt["pricing_profile"]=="local-open-weight-v1", "physical attempt evidence mismatch")
             body=json.loads(raw)
             require(body["model"]==MODEL, "wrong wire model")
+            wire_limits.append(wire_output_limit(body, self.generation["outputTokens"]))
             msgs=body["messages"]
             tool_text=" ".join(message_text(m) for m in msgs if m["role"]=="tool")
             for m in msgs:
@@ -259,41 +313,59 @@ class LocalInference:
                 seen_edit=True
             if report in tool_text and BAD_LINE in tool_text and physical_images:
                 seen_context=True
+        check_usage(self.edit_mode, self.generation, [(a["state"],a["input_tokens"],a["output_tokens"]) for a in attempts], wire_limits)
         observed=set((control/"mcp-sha256").read_text().splitlines())
         require(seen_edit and observed==physical_images and len(observed)==1,"observed and physical visual input differ")
         entries=[json.loads(r) for r in (control/"worker-entries.jsonl").read_text().splitlines()]
         actions=[]
+        edits=[]
         for entry in entries:
             if entry==["browser",*worker]:
                 actions.append(["browser_screenshot",URL])
+            elif self.editor_sha and len(entry)==13 and entry[:8]==["exec",*worker,"--","/usr/local/bin/node","--input-type=module","-e"]:
+                record, = [json.loads(x["body"]) for x in typed]
+                require(sha(entry[8].encode())==self.editor_sha and entry[9]=="--"
+                        and entry[10:]==[record["source"],record["oldLine"],record["newLine"]]
+                        and record["source"]==self.input_sha and record["grant"]==self.grant,
+                        "scoped edit input differs from the reserved action or locked native executor")
+                action=sha(json.dumps(["replaceLine","app.mjs",*entry[10:]],ensure_ascii=False,separators=(",",":")).encode())
+                require(action==record["action"],"typed edit witness digest differs")
+                edits.append(action)
+                actions.append(["shell",self.grant])
             else:
                 require(entry[:7]==["exec",*worker,"--","/bin/sh","-c"] and len(entry)==8 and entry[-1] in self.commands,"unscoped worker entry")
                 actions.append(["shell",entry[-1]])
-        edits=[x for t,x in actions if t=="shell" and x.startswith("node /state/sobol-replace.mjs ")]
+                if entry[-1].startswith("node /state/sobol-replace.mjs "):
+                    edits.append(sha(entry[-1].encode()))
         require(len(edits)==1 and all(["shell",v] in actions for v in [READ_REPORT,READ_SOURCE]), "expected a single model edit and both reads")
         require(sorted(sha(json.dumps(a,separators=(",",":")).encode()) for a in actions)==sorted(x["action_digest"] for x in reservations),"native tool receipts differ")
         self.proof={"workOrderId":scope[0],"generation":scope[1],"signedFailureInNativeRequest":True,
-                    "scope":"one complete line from 20 allowed integer-coefficient substitutions",
+                    "scope":"one unique line and exact immutable file, free replacement up to 300 bytes" if self.editor_sha else "one complete line from 20 allowed integer-coefficient substitutions",
                     "modelAuthoredRepairProven":True,"operatorInterventionsDuringTurn":0}
         return {"binding":binding,"attempts":attempts,"repair":self.proof,"plan":{"digest":self.plan_digest,"receiptAndEvent":True},
                 "browserImageAtModelBoundary":sorted(physical_images),"workerExecutions":len(entries),
                 "inference":{"model":MODEL,"pins":PINS,"providerCharge":0,"modelAttempts":len(wires),
+                "generationProfile":self.generation,"wireOutputLimits":wire_limits,
                 "runtimePosts":len(wires),"elapsedSeconds":round(time.monotonic()-self.start,2),
                 "totalInputTokens":sum(a["input_tokens"] for a in attempts),"totalOutputTokens":sum(a["output_tokens"] for a in attempts),
-                "appliedActionDigest":sha(edits[0].encode())}}
+                "appliedActionDigest":edits[0], **({"scopedEdit":{**json.loads(typed[0]["body"]),"workerProgramSha256":self.editor_sha}} if self.editor_sha else {}), "editMode":self.edit_mode}}
 
 
 def check_native(manifest,native,before,after,lock):
     repair=native["repair"]
     attempts=native["attempts"]
     info=native["inference"]
+    mode=info.get("editMode","finite-grant-v1")
+    require(mode in GENERATION_LIMITS,"unknown native editing profile")
+    check_usage(mode,info.get("generationProfile"),
+                [(a["state"],a["input_tokens"],a["output_tokens"]) for a in attempts],
+                info.get("wireOutputLimits"),legacy=mode=="finite-grant-v1")
     require(len({a["attempt_id"] for a in attempts})==len(attempts)
             and len({a["endpoint"] for a in attempts})==1
             and all(re.fullmatch(r"http://127\.0\.0\.1:[1-9][0-9]{0,4}/v1/chat/completions",a["endpoint"])
                     and re.fullmatch(r"[0-9a-f]{64}",a["body_digest"])
                     and a["session_id"]==native["binding"]["native_session_id"]
-                    and type(a["input_tokens"]) is int and 0<a["input_tokens"]<=16384
-                    and type(a["output_tokens"]) is int and 0<a["output_tokens"]<=512 for a in attempts)
+                    and a["input_tokens"]>0 and a["output_tokens"]>0 for a in attempts)
             and info["totalInputTokens"]==sum(a["input_tokens"] for a in attempts)
             and info["totalOutputTokens"]==sum(a["output_tokens"] for a in attempts),
             "physical open-weight ledger identity, context or totals differ")
@@ -311,7 +383,7 @@ def check_native(manifest,native,before,after,lock):
             and native["binding"]["criteria_digest"]==grader.freeze.sha(grader.freeze.canonical(CRITERIA)), "native open-weight output tuple differs")
 
 
-def inspect_incomplete(bundle, output, native_path):
+def inspect_incomplete(bundle, output, native_path, expect_scoped_edit=False):
     native=json.loads(native_path.read_bytes())
     require(native.get("scope")=="native-open-weight-tally" and native.get("status")=="FAIL","expected a failed real native receipt")
     bound=native.get("incompleteEvidence",{})
@@ -326,6 +398,11 @@ def inspect_incomplete(bundle, output, native_path):
     require(len(attempts)<=LocalInference.expected_attempts
             and [t["bodySha256"] for t in diagnostic["modelTurns"]]==[a["bodySha256"] for a in attempts],
             "incomplete physical witness differs")
+    mode = "scoped-line-cas-v1" if expect_scoped_edit else "finite-grant-v1"
+    profile = diagnostic.get("generationProfile")
+    check_usage(mode, profile, [(a["state"],a["inputTokens"],a["outputTokens"]) for a in attempts],
+                [t.get("wireOutputLimit") for t in diagnostic["modelTurns"]] if profile is not None else None,
+                legacy=not expect_scoped_edit)
     output.mkdir(parents=True,mode=0o700,exist_ok=False)
     with tempfile.TemporaryDirectory() as tmp:
         key, public=grader.keys(Path(tmp))
@@ -345,5 +422,34 @@ def inspect_incomplete(bundle, output, native_path):
                 "attempts":len(attempts),"inputTokens":sum((r["inputTokens"] or 0) for r in attempts),
                 "outputTokens":sum((r["outputTokens"] or 0) for r in attempts),"providerCharge":0,
                 "changed":manifest["before"]!=manifest["after"],"productDecisions":observations,
-                "nativeReceiptSha256":sha(native_path.read_bytes())}
+                "nativeReceiptSha256":sha(native_path.read_bytes()),"generationProfile":generation_profile(mode)}
         grader.freeze.publish_once(output/"incomplete-review.json",grader.freeze.canonical(report))
+
+
+# ECMAScript String.trim is used by the native leaf; Python's default Unicode
+# whitespace differs on BOM and NEL. Keep the independent byte replay exact.
+JS_SPACE = "\u0009\u000a\u000b\u000c\u000d\u0020\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+
+
+def verify_scoped_source(bundle, manifest, native):
+    info=native["inference"]
+    require(info.get("editMode")=="scoped-line-cas-v1", "required native scoped-line editor missing")
+    edit=info["scopedEdit"]
+    before=grader.snapshot_source(bundle/"store",manifest["before"])
+    after=grader.snapshot_source(bundle/"store",manifest["after"])
+    old,new=edit["oldLine"],edit["newLine"]
+    require(all(isinstance(s,str) and s==s.strip(JS_SPACE) and s and len(s.encode())<=300 and
+                not re.search(r"[\x00-\x1f\x7f\u2028\u2029]",s) for s in [old,new]) and old!=new,
+            "invalid recorded source line edit")
+    source=sha(before.encode())
+    grant="@sobol/replaceLine/v1/app.mjs/"+source+"/"+sha(old.encode())
+    require(edit["source"]==source and edit["grant"]==grant and
+            edit["action"]==info["appliedActionDigest"]==sha(json.dumps(["replaceLine","app.mjs",source,old,new],
+                ensure_ascii=False,separators=(",",":")).encode()), "scoped edit commitment differs")
+    lines=before.split("\n")
+    matches=[i for i,line in enumerate(lines) if line.strip(JS_SPACE)==old]
+    require(len(matches)==1,"scoped line preimage is ambiguous")
+    i=matches[0]
+    offset=lines[i].index(old)
+    lines[i]=lines[i][:offset]+new+lines[i][offset+len(old):]
+    require("\n".join(lines)==after, "frozen result differs from replay of the admitted edit")

@@ -34,3 +34,10 @@ with Path(sys.argv[3]).open("x") as out:
     json.dump({"verdict":"pass","restore":restore,"runtime":probe},out,indent=2,sort_keys=True)
 print(json.dumps({"restore":restore,"runtime":probe},sort_keys=True))
 PY
+
+if [[ ${SOBOL_EXPORT_OFFLINE:-0} == 1 ]]; then
+  mkdir -m 700 "$RUNNER_TEMP/offline-oci"
+  mv -- "$scratch/worker.tar" "$RUNNER_TEMP/offline-oci/worker.oci.tar"
+  cp -- "$receipt" "$RUNNER_TEMP/offline-oci/oci-delivery.json"
+  echo "oci_sha=$archive" >> "$GITHUB_OUTPUT"
+fi

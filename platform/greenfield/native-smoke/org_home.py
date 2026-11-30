@@ -67,7 +67,7 @@ class HomeCase:
 
     def restore(self, do, checkpoint):
         do(op="fork",branch="prepared-home",request="home-cow-fork",checkpoint=checkpoint)
-        child_point=do(op="checkpoint",branch="prepared-home",request="home-fork-point",root="keeper")
+        child_point=do(op="checkpoint",branch="prepared-home",request="home-fork-point",root="work")
         self.imported_checkpoint=child_point["checkpoint"]
         snap = do(op="export",checkpoint=self.imported_checkpoint)
         with tempfile.TemporaryDirectory(dir=self.control) as tmp:
@@ -88,7 +88,7 @@ class HomeCase:
         if self.observed:
             return
         wire=json.dumps(body.get("messages",[]))
-        required=[ACCEPTED,self.home,self.selected["oid"],self.selected["decision"]["oid"],DUTY,"sobol.home-context.v1"]
+        required=[ACCEPTED,self.home,self.selected["oid"],self.selected["decision"]["oid"],DUTY,"sobol.home-context.v1","sourceOwnerAtCheckpoint"]
         if any(s not in wire for s in required) or any(s in wire for s in (HISTORICAL,IRRELEVANT,RAW)):
             raise ValueError("physical restored OpenCode request differs from selected Git evidence")
         self.observed = True

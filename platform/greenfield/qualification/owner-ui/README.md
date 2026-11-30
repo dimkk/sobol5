@@ -18,3 +18,6 @@ node platform/greenfield/qualification/owner-ui/run.mjs \
 ```
 
 The standalone command uses a fresh SQLite file and an isolated loopback HTTP fixture. To test a separately launched disposable T3 candidate, additionally pass `--origin http://127.0.0.1:PORT` and supply its temporary owner bearer on standard input. The runner records which transport was used. It checks four scopes, historical replay, stale revision rejection, pause/resume, a saved checkpoint, independent forking, branch differences and the absence of the credential from renderer storage, form fields and URLs.
+
+
+For an additional check in the pinned Electron 44.10.1 runtime, pass `--electron /absolute/path/to/electron`. A complete T3 checkout supplies its production Clerk preload dependency. A separate installation can be selected using `--electron-deps /absolute/tool/prefix`. The fixture loads the actual T3 preload in a BrowserWindow with context isolation and the real IPC schema, method, T3 trusted main-frame guard and HTTP transport. A second BrowserWindow using the same preload is refused. The window, backend pool and session services are supplied by the isolated fixture. Its evidence is recorded under `nativeElectron`. On isolated Linux test hosts that cannot start Chromium's process sandbox, `SOBOL_ELECTRON_TEST_NO_SANDBOX=1` selects the test runtime's headless fallback.

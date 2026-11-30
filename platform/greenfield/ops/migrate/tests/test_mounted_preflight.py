@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 HERE=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(HERE))
@@ -20,6 +21,7 @@ def exercise():
         def git(*args):
             subprocess.run(["git","-C",work,*args],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         git("init","-q")
+        git("config","remote.origin.url","https://unused.invalid/PRIVATE-GIT-CONFIG-CANARY")
         tracked=work/"file"
         tracked.write_text("old");git("add",".")
         git("-c","user.name=Fixture","-c","user.email=fixture@example.invalid","commit","-qm","initial")
@@ -60,7 +62,13 @@ def exercise():
                       "databases":["current.sqlite","unknown.sqlite"],
                       "configReferences":[{"role":"t3-settings","path":"settings.json"},
                                           {"role":"provider-credential-reference","path":"missing-ref"}]}
-            report=p.inspect(root,manifest,HERE.parents[1]/"candidate.lock.json",scratch)
+            original=p.discover_git.Scan.run
+            def check_output(scan,*args,**kwargs):
+                output=original(scan,*args,**kwargs)
+                assert b"PRIVATE-GIT-CONFIG-CANARY" not in output
+                return output
+            with patch.object(p.discover_git.Scan,"run",check_output):
+                report=p.inspect(root,manifest,HERE.parents[1]/"candidate.lock.json",scratch)
             assert fingerprint()==prev
             assert len(list(scratch.iterdir()))==1
         finally:
@@ -79,7 +87,7 @@ class MountedPreflight(unittest.TestCase):
         for kind in ("Effect","Lease","Authority","Budget"):
             self.assertEqual(stats["unresolved"+kind+"Records"],1)
         self.assertEqual((stats["regularConfigReferences"],stats["missingConfigReferences"]),(1,1))
-        self.assertFalse(report["productionActivated"] or report["configValuesRead"])
+        self.assertFalse(report["productionActivated"] or report["declaredApplicationConfigValuesRead"])
         self.assertIn("unknown_changing_or_unreadable_database",report["gaps"])
         self.assertIn("current_remote_refs_unobserved",report["gaps"])
         self.assertNotIn("DO-NOT-READ",json.dumps(report))

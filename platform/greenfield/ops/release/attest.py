@@ -9,7 +9,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from assess import REGISTRY, SUBJECT_FIELDS, canonical, key_identity, object_record, openssl, regular, require, sha, verify_object
+from assess import REGISTRY, SUBJECT_FIELDS, canonical, key_identity, object_record, openssl, regular, require, sha, verify_subject_inputs
 from freeze import publish_once
 
 
@@ -21,8 +21,7 @@ def sign(dossier, expected, profile, trust_file, trust_anchor, signer, private_k
     require(subject.get("format") == "sobol.release-subject/v1" and subject.get("profile") == profile and
             subject.get("registry") == sha(REGISTRY.read_bytes()) and set(subject.get("inputs",{})) == SUBJECT_FIELDS,
             "unexpected release subject")
-    for digest in set(subject["inputs"].values()):
-        verify_object(dossier, digest)
+    verify_subject_inputs(dossier, subject["inputs"])
     trust = object_record(trust_file, trust_anchor)
     require(trust.get("format") == "sobol.release-trust/v1" and signer not in subject["producerKeys"], "invalid reviewer role")
     authority = trust["reviewers"].get(signer,{})

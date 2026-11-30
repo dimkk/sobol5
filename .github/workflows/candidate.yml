@@ -2,8 +2,15 @@ name: Linux candidate
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, qualification/offline-bundle]
   workflow_dispatch:
+    inputs:
+      offline_bundle:
+        description: Retain the engineering runtime and worker image for independent installation
+        type: boolean
+        default: false
+env:
+  SOBOL_EXPORT_OFFLINE: ${{ ((github.event_name == 'workflow_dispatch' && inputs.offline_bundle) || (github.event_name == 'push' && github.ref == 'refs/heads/qualification/offline-bundle')) && '1' || '0' }}
 permissions:
   contents: read
 jobs:
@@ -22,6 +29,8 @@ jobs:
       - run: python3 platform/greenfield/ops/candidate.py prepare "$RUNNER_TEMP/sobol-source"
       - run: python3 platform/greenfield/ops/candidate.py verify "$RUNNER_TEMP/sobol-source"
   worker:
+    outputs:
+      oci_sha: ${{ steps.oci-test.outputs.oci_sha }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -34,11 +43,21 @@ jobs:
       - name: Exercise shell, shared Node state and two isolated Chromium clients
         run: python3 platform/greenfield/worker/smoke.py
       - name: Recreate the pinned Chromium image in a fresh offline store
+        id: oci-test
         run: bash platform/greenfield/ops/recovery/qualify_worker_image.sh "$RUNNER_TEMP/worker-oci-receipt.json"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: offline-worker-image
           path: ${{ runner.temp }}/worker-oci-receipt.json
+          if-no-files-found: error
+      - name: Deliver the qualified offline Node and Chromium OCI
+        if: ${{ env.SOBOL_EXPORT_OFFLINE == '1' && steps.oci-test.outputs.oci_sha != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: engineering-worker-oci-linux-x64
+          path: ${{ runner.temp }}/offline-oci/
+          compression-level: 0
+          retention-days: 7
           if-no-files-found: error
   opencode:
     runs-on: ubuntu-24.04
@@ -60,10 +79,13 @@ jobs:
       - name: Native tool and permission tests
         run: |
           cd "$RUNNER_TEMP/source/opencode/packages/core"
-          bun test test/sobol-guard.test.ts test/sobol-model-attempt.test.ts test/sobol-plan.test.ts
+          bun test test/sobol-guard.test.ts test/sobol-model-attempt.test.ts test/sobol-plan.test.ts test/sobol-line-edit.test.ts
           bun check -b --no-script --threads=2 -p tsconfig.tests.json
   native:
     outputs:
+      runtime_sha: ${{ steps.offline-test.outputs.runtime_sha }}
+      generation: ${{ steps.offline-test.outputs.generation }}
+      extractor_sha: ${{ steps.offline-test.outputs.extractor_sha }}
       org_manifest: ${{ steps.org-checkpoint.outputs.manifest }}
       product_ready: ${{ steps.product-upload.outcome }}
     runs-on: ubuntu-24.04
@@ -124,8 +146,18 @@ jobs:
             echo "qualified_build=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Install the complete pinned engineering runtime and start both programs offline
+        id: offline-test
         if: ${{ !cancelled() && steps.prerequisites.outputs.qualified_build == 'true' }}
         run: bash platform/greenfield/ops/recovery/qualify_install.sh "$RUNNER_TEMP/sobol-a1" "$RUNNER_TEMP/sobol-a1/offline-install.json"
+      - name: Deliver the qualified engineering runtime
+        if: ${{ !cancelled() && env.SOBOL_EXPORT_OFFLINE == '1' && steps.offline-test.outputs.runtime_sha != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: engineering-runtime-linux-x64
+          path: ${{ runner.temp }}/offline-runtime/
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
       - name: Assemble the exact compiled inputs and check the unsigned release decision
         if: ${{ !cancelled() && steps.prerequisites.outputs.qualified_build == 'true' }}
         run: python3 platform/greenfield/ops/release/qualify_build.py "$RUNNER_TEMP/sobol-a1" "$RUNNER_TEMP/sobol-a1/release-fixture.json"
@@ -162,6 +194,7 @@ jobs:
             ${{ runner.temp }}/sobol-a1/native-org-parallel.json
             ${{ runner.temp }}/sobol-a1/release-fixture.json
             ${{ runner.temp }}/sobol-a1/offline-install.json
+            ${{ runner.temp }}/sobol-a1/runtime-closure.json
             ${{ runner.temp }}/sobol-a1/negative-a1.json
             ${{ runner.temp }}/sobol-a1/build-inventory/
 
@@ -220,4 +253,39 @@ jobs:
         with:
           name: independently-recovered-native-workspace
           path: ${{ runner.temp }}/recovered-worker.json
+          if-no-files-found: error
+
+  independent-offline-install:
+    needs: [native, worker]
+    if: ${{ !cancelled() && needs.native.outputs.runtime_sha != '' && needs.worker.outputs.oci_sha != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: engineering-runtime-linux-x64
+          path: ${{ runner.temp }}/incoming-runtime
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: engineering-worker-oci-linux-x64
+          path: ${{ runner.temp }}/incoming-worker
+      - name: Start the delivered programs on another offline Linux host
+        env:
+          RUNTIME_SHA: ${{ needs.native.outputs.runtime_sha }}
+          GENERATION_SHA: ${{ needs.native.outputs.generation }}
+          OCI_SHA: ${{ needs.worker.outputs.oci_sha }}
+          EXTRACTOR_SHA: ${{ needs.native.outputs.extractor_sha }}
+        run: |
+          bash platform/greenfield/ops/recovery/qualify_delivered.sh \
+            "$RUNNER_TEMP/incoming-runtime/sobol-engineering-linux-x64.tar.gz" \
+            "$RUNNER_TEMP/incoming-worker/worker.oci.tar" "$RUNTIME_SHA" "$GENERATION_SHA" "$OCI_SHA" \
+            "$RUNNER_TEMP/offline-receiver.json" "$EXTRACTOR_SHA"
+      - name: Retain independent shipping evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: engineering-second-linux-host-verdict
+          path: ${{ runner.temp }}/offline-receiver.json
           if-no-files-found: error

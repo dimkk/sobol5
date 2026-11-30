@@ -20,6 +20,7 @@ import org_home
 
 @unittest.skipUnless(os.environ.get("SOBOL_TEST_HOME_RUNTIME") == "1", "requires T3 with its locked runtime dependencies")
 class NativeHomeDelivery(unittest.TestCase):
+    checkpoint_root = "keeper"
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -40,7 +41,7 @@ class NativeHomeDelivery(unittest.TestCase):
                  {"kind":"obligation","key":"private-sibling-duty","parent":"sibling"}]
         for n,entity in enumerate(ordered):
             create("put",branch="base",expected=n,request="seed-"+str(n),entity=entity)
-        cp=create("checkpoint",branch="base",request="cut",root="keeper")
+        cp=create("checkpoint",branch="base",request="cut",root=self.checkpoint_root)
         snap=create("export",checkpoint=cp["checkpoint"])
         snapshot=self.root/"point.json"
         snapshot.write_bytes(portable.canonical(snap))
@@ -71,7 +72,7 @@ class NativeHomeDelivery(unittest.TestCase):
         return json.loads(result.stdout)
 
     def read(self, model="inert-alt"):
-        env={**os.environ,"SOBOL_HOME_ROUTE_POLICY":str(self.case.policy_path),"SOBOL_ORG_GRANTS_DIR":str(self.grants)}
+        env={**os.environ,"SOBOL_ORG_GIT_DIR":str(self.git),"SOBOL_HOME_ROUTE_POLICY":str(self.case.policy_path),"SOBOL_ORG_GRANTS_DIR":str(self.grants)}
         proc=subprocess.run([self.node,str(HERE/"qualification/home/boundary.mjs"),self.t3,self.db],env=env,
                             input=portable.canonical({"model":model,"provider":self.provider}),capture_output=True)
         if proc.returncode:
@@ -93,6 +94,27 @@ class NativeHomeDelivery(unittest.TestCase):
         with self.assertRaises(home.Hold):
             home_launch.prepare(self.view,self.order,self.provider,1,"inert-alt",self.git,restricted,["ledger"])
 
+    def test_coherent_withdrawn_selection_and_lost_anchor_hold(self):
+        selected = self.capsule["context"]["materials"][0]
+        approved = self.capsule["context"]["home"]
+        repo = portable.Git(self.git)
+        issued = next(self.grants.glob("*.json"))
+        original = issued.read_bytes()
+        record = json.loads(original)
+        material = record["homeDelivery"]["context"]["materials"][0]
+        material.update(id="old",text=org_home.HISTORICAL,
+                        oid=repo.run("rev-parse",approved+":materials/old").decode().strip(),
+                        decision=repo.run("rev-parse",approved+":decisions/old").decode().strip())
+        self.assertNotEqual(material["decision"], selected["decision"])
+        issued.write_bytes(portable.canonical(record))
+        self.assertEqual(self.read(), {"status":"hold"})
+        issued.write_bytes(original)
+        self.assertEqual(self.read()["status"], "ready")
+        name=repo.run("for-each-ref","--format=%(refname)","refs/sobol/home-deliveries/").decode().strip()
+        self.assertTrue(name.startswith("refs/sobol/home-deliveries/"))
+        repo.run("update-ref","-d",name)
+        self.assertEqual(self.read(), {"status":"hold"})
+
     def test_changed_scope_and_modified_grant_bytes_hold(self):
         grantfile=next(self.grants.glob("*.json"))
         original=grantfile.read_bytes()
@@ -104,3 +126,47 @@ class NativeHomeDelivery(unittest.TestCase):
         self.command({"op":"put","branch":"child","request":"duty-changed","expected":0,
                       "entity":{"kind":"obligation","key":org_home.DUTY,"state":"completed","parent":"work"}})
         self.assertEqual(self.read(),{"status":"hold"})
+
+
+class DetachedOrderHome(NativeHomeDelivery):
+    checkpoint_root = "work"
+
+    def test_recursive_detachment_keeps_only_own_duties_and_requires_new_authorization(self):
+        self.assertFalse(any(e["key"] in {"keeper","sibling","private-sibling-duty"} for e in self.view["entities"]))
+        witness=next(e for e in self.view["entities"] if e.get("state")=="detached-home")
+        fact=json.loads(witness["text"])
+        self.assertEqual(witness["refs"],[{"kind":"home","oid":self.case.home}])
+        self.assertEqual(fact["orderOrigin"],next(e["origin"] for e in self.view["entities"] if e["key"]=="work"))
+        self.assertEqual(self.capsule["context"]["instance"],fact["ownerInstance"])
+        self.assertIn("sourceOwnerAtCheckpoint",self.read()["prompt"])
+        point=self.command({"op":"checkpoint","branch":"child","request":"cut-again","root":"work"})
+        self.command({"op":"fork","branch":"grandchild","request":"grandoff","checkpoint":point["checkpoint"]})
+        grand=self.command({"op":"view","branch":"grandchild"})
+        next_order=next(e["id"] for e in grand["entities"] if e["key"]=="work")
+        next_capsule=home_launch.prepare(grand,next_order,"another-provider",1,"inert-alt",self.git,self.case.policy,["ledger"])
+        self.assertNotEqual(next_order,self.order)
+        self.assertEqual(next_capsule["context"]["origin"],fact["ownerOrigin"])
+        self.assertNotEqual(next_capsule["order"],self.capsule["order"])
+
+    def test_new_route_and_reassigned_owner_revoke_old_delivery(self):
+        order=next(e for e in self.view["entities"] if e["key"]=="work")
+        links=[{"rel":l["rel"],"to":l["to"],**({"external":l["source"]} if l.get("external") else {})}
+               for l in order["links"]]
+        updated={"key":"work","kind":"order","parent":None,"links":links,"model":"inert"}
+        self.command({"op":"put","branch":"child","request":"new-route","expected":0,"entity":updated})
+        self.assertEqual(self.read(),{"status":"hold"})
+        view=self.command({"op":"view","branch":"child"})
+        with self.assertRaises(home.Hold):
+            home_launch.prepare(view,self.order,"next-provider",1,"inert-alt",self.git,self.case.policy,["ledger"])
+        refused=copy.deepcopy(self.case.policy)
+        refused["routes"]["inert"]["contours"]=["public"]
+        with self.assertRaises(home.Hold):
+            home_launch.prepare(view,self.order,"next-provider",1,"inert",self.git,refused,["ledger"])
+        self.command({"op":"put","branch":"child","request":"new-keeper","expected":1,
+                      "entity":{"key":"replacement","kind":"matryoshka"}})
+        self.command({"op":"put","branch":"child","request":"reassign","expected":2,
+                      "entity":{**updated,"parent":"replacement","links":[]}})
+        point=self.command({"op":"checkpoint","branch":"child","root":"work","request":"recut"})
+        latest=self.command({"op":"export","checkpoint":point["checkpoint"]})
+        self.assertTrue(any(e.get("state")=="detached-home-disabled" for e in latest["entities"]))
+        self.assertFalse(any(r["kind"]=="home" for e in latest["entities"] for r in e["refs"]))

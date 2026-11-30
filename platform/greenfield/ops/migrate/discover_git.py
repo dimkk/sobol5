@@ -224,8 +224,21 @@ class Scan:
             self.contained(at)
             if not stat.S_ISREG(at.lstat().st_mode) or at.stat().st_size > 2 << 20:
                 raise Gap("invalid_or_large_config")
-            for item in self.run(["config", "--no-includes", "--file", str(at), "-z", "--list"]).split(b"\0"):
-                key, _, value = item.partition(b"\n")
+            # Do not retrieve values of remotes, credentials, filters or other
+            # owner settings. Git emits names only; request values only for
+            # the six technical format/status keys interpreted below.
+            prefix = ["config", "--no-includes", "--file", str(at), "-z"]
+            keys = self.run([*prefix, "--name-only", "--list"]).split(b"\0")
+            allowed = {b"core.filemode", b"core.ignorecase", b"core.symlinks", b"extensions.objectformat",
+                       b"extensions.refstorage", b"core.repositoryformatversion"}
+            values = []
+            for key in dict.fromkeys(keys):
+                if key in allowed:
+                    entries = self.run([*prefix, "--get-all", key.decode()]).split(b"\0")[:-1]
+                    values.extend((key, value) for value in entries)
+                else:
+                    values.append((key, b""))
+            for key, value in values:
                 if key in (b"core.filemode", b"core.ignorecase", b"core.symlinks"):
                     if value.lower() in (b"true", b"false"):
                         config[key.decode()] = value.decode().lower()

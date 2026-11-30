@@ -2,6 +2,7 @@
   "name": "sobol-owner-ui-qualification",
   "private": true,
   "dependencies": {
+    "effect": "4.1.6",
     "esbuild": "0.28.2",
     "playwright": "1.60.0",
     "react": "19.3.0",

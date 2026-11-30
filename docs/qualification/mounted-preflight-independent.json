@@ -1,0 +1,1 @@
+{"schema": "sobol.closed-mount-independent-review.v1", "decision": "hold", "unqualifiedDatabases": 2, "unknownTableAndHotJournalHeld": true, "symlinkAndMissingConfigHeld": true, "sourceBytesInodesAndChangeTimesUnaltered": true, "privateValuesOrPathsInReport": false, "scratchLeftovers": 0, "preflightSha256": "0610494244028e96b3590ac84e5482d7f6bd69052612b24907fe6b9495599ea7"}
