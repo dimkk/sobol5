@@ -97,7 +97,8 @@ def save_asset(release_id, path, expected):
 def capture_snapshot():
     checkpoints={i["id"]:i for i in REQUEST.get("artifacts",[])}
     run=api(f"{API}/actions/runs/{RUN}")
-    require(run["head_sha"]==SOURCE and run["name"]=="Linux candidate","unexpected source workflow")
+    expected_workflow = REQUEST.get("workflow", "Linux candidate")
+    require(run["head_sha"]==SOURCE and run["name"]==expected_workflow,"unexpected source workflow")
     pages=api("--paginate","--slurp",f"{API}/actions/runs/{RUN}/artifacts?per_page=100")
     inventory={}
     for page in pages:

@@ -9,7 +9,7 @@ jobs:
   archive:
     if: github.repository == 'dimkk/sobol5' && startsWith(github.ref, 'refs/heads/recovery/h2-retention-')
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 90
     permissions: {actions: read, contents: write}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
