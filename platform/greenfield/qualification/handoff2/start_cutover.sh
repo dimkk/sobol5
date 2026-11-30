@@ -26,7 +26,7 @@ sudo useradd --no-create-home --home-dir "$work/home" --user-group "$user"
 sudo install -d -m 700 -o "$user" -g "$user" "$work/home"
 sudo install -d -m 755 -o "$user" -g "$user" "$work/exchange/out"
 here=$(cd "$(dirname "$0")" && pwd)
-install -m 444 "$here"/{installed.py,native_mcp.py,office_mcp_scenario.py,installed_office.mjs,handoff_host.py,rendezvous.py} "$work/independent/"
+install -m 444 "$here"/{installed.py,native_mcp.py,office_mcp_scenario.py,installed_office.mjs,handoff_host.py,rendezvous.py,execution_scenario.py,office_browser_profile.mjs} "$work/independent/"
 install -m 444 "$here/contracts/mcp-tool-catalog.v1.json" "$work/independent/catalog.json"
 install -m 444 "$here/../owner-ui"/{package.json,package-lock.json} "$work/independent/driver/"
 npm ci --prefix "$work/independent/driver" --ignore-scripts --no-fund --no-audit

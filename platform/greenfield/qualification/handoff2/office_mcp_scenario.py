@@ -243,7 +243,9 @@ def qualify(args, origin, bootstrap, session_id, mcp, catalog, specs, crash_and_
                              {"id": "hash", "description": "Verify document SHA-256",
                               "verification": {"kind": "test", "instruction": "Recompute SHA-256 from frozen bytes."}, "required": True}]}},
                          "assigneeId": None, "parentWorkOrderId": None, "priority": "normal"}}
+        sending = time.monotonic_ns()
         draft = mcp.call(name("workOrder.create"), work)
+        acknowledged = time.monotonic_ns()
         assert draft["status"] == "succeeded" and draft["requestId"] == work["requestId"]
         assert draft == mcp.call(name("workOrder.create"), work), "lost-reply replay produced new work"
         order = draft["resultRef"]["id"]
@@ -254,10 +256,14 @@ def qualify(args, origin, bootstrap, session_id, mcp, catalog, specs, crash_and_
         assert [item["id"] for item in read("workOrders.list", scope)["data"]["items"]] == [order]
         cut = {"mode": "at", "branchId": scope["branchId"], "commitSeq": created["commitSeq"]}
         assert all(e["id"] != order for e in read("organization.get", scope, cut)["data"]["entities"])
-        send(browser, {"orderTitle": title, "orderId": order, "writeSeq": draft["commitSeq"]})
+        send(browser, {"orderTitle": title, "orderId": order, "writeSeq": draft["commitSeq"],
+                       "startedNs": str(sending), "acknowledgedNs": str(acknowledged)})
         observed = receive(browser)
         if browser.wait(timeout=30):
             raise RuntimeError("Installed Chromium did not close normally")
+        args.verified.append({"phase": "installed-office-fanout", **observed["fanout"]})
+        if not observed["fanout"]["observedWithinBudgets"]:
+            raise AssertionError("independent Office clients exceeded observed local commit, reconnect or response-size budget")
         paused = observed["paused"]
         latest = read("branches.list", scope)
         assert latest["readPoint"]["commitSeq"] >= paused["commitSeq"]
@@ -293,9 +299,9 @@ def qualify(args, origin, bootstrap, session_id, mcp, catalog, specs, crash_and_
             change_grant(origin, owner, http, session_id, scope, revoke["policyRevision"], "control.grant", permissions)
             exported = create_export(args, origin, mcp, state, scope, name, read, crash_and_restart, bootstrap)
             args.verified.append(exported)
-    return {"scope": "installed-office-mcp-draft-and-history", "elapsedNs": time.monotonic_ns() - started,
+    return {"scope": "installed-office-mcp-draft-and-history", "testedScope": scope, "elapsedNs": time.monotonic_ns() - started,
             "catalog": sorted(required), "created": created, "grantCommitSeq": grant["commitSeq"],
             "work": {k: draft[k] for k in ("requestId", "operationId", "intentDigest", "commitSeq", "branchRevision")},
             "historicalCut": observed["fixedCut"], "sigkillReceiptRecovered": True, "fork": fork, "paused": paused, "revokedAt": revoke["commitSeq"],
             "forcedWebGlLossReachedTable": initial["forcedWebGlLossReachedTable"],
-            "hostExport": exported if args.transport_out else None}
+            "installedOfficeFanout": observed["fanout"], "hostExport": exported if args.transport_out else None}

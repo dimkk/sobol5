@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { stdin, stdout } from "node:process";
 
@@ -126,11 +126,17 @@ try {
     assert(glAvailable, "installed scene did not use a working WebGL2 context");
     const table = page.getByRole("table");
     await table.waitFor({ state: "visible" });
+    let profile;
+    if (!bootstrapOnly) {
+      const { startOfficeProfile } = await import("./office_browser_profile.mjs");
+      profile = await startOfficeProfile({ browser, context, page, scope, origin, outputDirectory: dirname(screenshotPath) });
+    }
     send({ scope, created, forcedWebGlLossReachedTable: true });
 
     if (!bootstrapOnly) {
       phase = "live-table-observes-mcp-write";
-      const { orderTitle, orderId, writeSeq } = await receive();
+      const { orderTitle, orderId, writeSeq, startedNs, acknowledgedNs } = await receive();
+      await profile.observedExternal({ writeSeq, orderId, startedNs, acknowledgedNs });
       // Keep the tab untouched. An MCP write must appear through its regular live feed.
       await table.getByRole("button", { name: orderTitle, exact: true }).waitFor();
       assert((await table.innerText()).includes(orderId), "Office row identifies a different order");
@@ -159,7 +165,9 @@ try {
       await click("Подтвердить");
       const paused = await receipt();
       assert(paused.commitSeq > writeSeq);
-      send({ paused, fixedCut: created.commitSeq });
+      const fanout = await profile.finish({ pausedSeq: paused.commitSeq });
+      await profile.close();
+      send({ paused, fixedCut: created.commitSeq, fanout });
     }
   }
 } catch (error) {

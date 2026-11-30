@@ -105,10 +105,14 @@ def activate(origin, owner, http, scope, expected, native, pinned_seal):
 
 
 def owner_rpc(args, origin, secret, tag, operation, input_value, denied=None):
+    return public_rpc(args, origin, secret, "sobol.office" + tag, {"operation": operation, "input": input_value}, denied)
+
+
+def public_rpc(args, origin, secret, tag, payload, denied=None):
     with owner_browser(args, origin, secret, rpc_only=True) as browser:
         if receive(browser) != {"ready": True}:
             raise AssertionError("owner browser did not establish a native RPC identity")
-        send(browser, {"tag": "sobol.office" + tag, "payload": {"operation": operation, "input": input_value}})
+        send(browser, {"tag": tag, "payload": payload})
         reply = receive(browser)["exit"]
         send(browser, {"stop": True})
         if browser.wait(timeout=30):
@@ -119,5 +123,5 @@ def owner_rpc(args, origin, secret, tag, operation, input_value, denied=None):
             raise AssertionError("native owner mutation did not receive the required denial")
         return None
     if reply["_tag"] != "Success":
-        raise AssertionError("authorized owner RPC failed for " + operation)
+        raise AssertionError("authorized owner RPC failed for " + tag)
     return reply["value"]

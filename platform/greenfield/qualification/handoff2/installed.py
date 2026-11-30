@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import os
+import re
 import secrets
 import signal
 import sqlite3
@@ -97,7 +98,7 @@ def launch(kit, generation, exercise_provider):
         if session["subject"] != "mcp-client" or not session["token"] or not session["sessionId"]:
             raise RuntimeError("native CLI did not issue an identified MCP client credential")
         yield (origin, secret, session["sessionId"], Mcp(origin, session["token"]),
-               home / "userdata/statev2.sqlite", crash_and_restart, test_standard_turn, lambda: len(witness.request_digests) if witness else 0)
+               home / "userdata/statev2.sqlite", crash_and_restart, test_standard_turn, lambda: len(witness.request_digests) if witness else 0, witness)
 
 
 
@@ -107,14 +108,20 @@ def physical_turn(executable, home, project, env, witness):
     def invoke(arguments):
         return subprocess.run([*executable, *arguments, "--base-dir", home], check=True,
                               cwd=project, env=env, stdout=subprocess.PIPE, text=True, timeout=150)
-    invoke(["project", "add", project])
+    try:
+        project_output = invoke(["project", "add", project]).stdout
+    except subprocess.CalledProcessError:
+        project_output = invoke(["project", "rename", project, "Qualification workspace"]).stdout
+    project_id = re.search(r"\b[0-9a-f]{8}-[0-9a-f-]{27}\b", project_output, re.I)
+    if not project_id:
+        raise AssertionError("native CLI did not identify the installed T3 project")
     answer = json.loads(invoke(["thread", "start", "--provider", "opencode", "--model", witness.selection,
                                 "--wait", "--json", project, witness.prompt]).stdout)
     if answer.get("status") != "completed" or answer.get("reply") != witness.response:
         raise AssertionError("installed T3 did not retain the deterministic provider's exact response")
     if len(witness.request_digests) != 1 or not answer.get("runId") or not answer.get("threadId"):
         raise AssertionError("native turn does not match exactly one physical provider request")
-    return {"seed": 4387, "nativeRun": answer["runId"], "nativeThread": answer["threadId"],
+    return {"seed": 4387, "nativeProject": project_id.group(), "nativeRun": answer["runId"], "nativeThread": answer["threadId"],
             "requestSha256": witness.request_digests[0], "physicalRequests": 1,
             "responseSha256": hashlib.sha256(witness.response.encode()).hexdigest(),
             "providerModel": witness.selection, "scope": "ordinary-T3-thread"}
@@ -125,7 +132,7 @@ def run(args):
         raise ValueError("runtime tar differs from the producing job's digest")
     service = launch(args.kit.resolve(strict=True), args.generation,
                      bool(args.playwright_root and args.catalog and not args.historical_control and not args.transport_in))
-    with service as (origin, secret, session_id, mcp, database, crash_and_restart, standard_turn, provider_count):
+    with service as (origin, secret, session_id, mcp, database, crash_and_restart, standard_turn, provider_count, witness):
         def attempts():
             with contextlib.closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
                 return db.execute("SELECT COUNT(*) FROM sobol_model_attempts").fetchone()[0]
@@ -169,6 +176,12 @@ def run(args):
             raise AssertionError("Control-plane observations issued unexpected inference")
         observation["controlPlaneModelAttempts"] = after - before
         observation["controlPlaneProviderRequests"] = provider_count() - physical_before
+        if witness:
+            from execution_scenario import exercise
+            active_mcp = Mcp(origin, mcp.token)
+            active_mcp.initialize()
+            observation["fundedNativeWorkOrder"] = exercise(args, origin, secret, session_id, active_mcp, specs,
+                    database, standard, witness, observation["testedScope"])
     return {"schema": "sobol.h2.installed-probe.v1", "runtimeSha256": args.runtime_sha256,
             "generation": args.generation, "nativeToolCount": len(catalog), **observation}
 
