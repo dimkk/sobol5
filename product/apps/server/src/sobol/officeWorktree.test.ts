@@ -5,7 +5,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { prepareOfficeWorktree } from "./officeWorktree.ts";
+import { prepareOfficeWorktree, sealOfficeWorktree } from "./officeWorktree.ts";
 
 test("sealed native workspace forks share immutable objects and have separate writable checkouts",async()=>{
   const base=mkdtempSync(join(tmpdir(),"native-work-orders-")),store=join(base,"artifacts.git");
@@ -26,6 +26,14 @@ test("sealed native workspace forks share immutable objects and have separate wr
     await assert.rejects(prepareOfficeWorktree(randomUUID(),escaped,store),/link leaves/);
     const empty=await prepareOfficeWorktree(randomUUID(),null,store);
     assert.equal(execFileSync("git",["-C",empty,"ls-files"],{encoding:"utf8"}),"");
+    mkdirSync(join(one,"results"));writeFileSync(join(one,"results","answer.txt"),"verified receiver bytes\n");
+    const sealed=await sealOfficeWorktree(id,tree,store);
+    assert.notEqual(sealed.tree,tree);assert.equal(sealed.results.length,1);
+    assert.equal(sealed.results[0]!.name,"results/answer.txt");
+    assert.equal(git(["cat-file","blob",sealed.results[0]!.oid]),"verified receiver bytes");
+    assert.equal(git(["rev-parse","refs/sobol/assets/"+sealed.tree]),sealed.tree);
+    const fork=await prepareOfficeWorktree(randomUUID(),sealed.tree,store);
+    assert.equal(readFileSync(join(fork,"results","answer.txt"),"utf8"),"verified receiver bytes\n");
     chmodSync(store,0o755);
     await assert.rejects(prepareOfficeWorktree(randomUUID(),null,store),/Untrusted/);
   }finally{rmSync(base,{recursive:true,force:true});}

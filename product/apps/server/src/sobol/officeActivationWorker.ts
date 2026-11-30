@@ -3,7 +3,8 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
-import { prepareOfficeWorktree } from "./officeWorktree.ts";
+import { attachNativeWorkspace, terminalWorkspace } from "./officeNativeAdmission.ts";
+import { prepareOfficeWorktree, sealOfficeWorktree } from "./officeWorktree.ts";
 import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
@@ -14,6 +15,7 @@ import { nativeSelectionCatalog } from "./nativeModelSelection.ts";
 import { notifyOfficeCommit } from "./officeSignal.ts";
 
 export class OfficeActivationWorker extends Context.Service<OfficeActivationWorker,{
+  seal:(thread:string)=>Effect.Effect<void,unknown>;
   stop:(thread:string,run:string,command:string)=>Effect.Effect<void,unknown>;
   run:(operation:string,willRetry:boolean)=>Effect.Effect<void,unknown>
 }>()("sobol/OfficeActivationWorker") {}
@@ -58,7 +60,14 @@ export const activationWorkerLayer=Layer.effect(OfficeActivationWorker,Effect.ge
     if(active)yield* orchestrator.dispatch({type:"run.interrupt",commandId:CommandId.make(command),
       threadId:ThreadId.make(thread),runId:RunId.make(run),holdQueue:true,reason:"Sobol work-order scope was paused."});
   });
-  return OfficeActivationWorker.of({stop,run:(id,willRetry)=>process(id).pipe(Effect.catch(error=>{
+  const seal = Effect.fn("sobol.sealNativeOrder")(function*(thread:string){
+    const current=yield* tx(terminalWorkspace(thread));
+    if(!current)return;
+    const snapshot=yield* Effect.tryPromise(()=>sealOfficeWorktree(thread,current.tree));
+    yield* tx(attachNativeWorkspace(thread,snapshot));
+    yield* Effect.sync(notifyOfficeCommit);
+  });
+  return OfficeActivationWorker.of({seal,stop,run:(id,willRetry)=>process(id).pipe(Effect.catch(error=>{
     if(willRetry && !(error instanceof OfficeFault))return Effect.fail(error);
     return tx((function*():Program<void>{
       const [a]=yield* rows("SELECT * FROM sobol_control_activations WHERE id=?",id);
