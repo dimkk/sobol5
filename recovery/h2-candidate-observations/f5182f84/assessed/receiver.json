@@ -1,0 +1,32 @@
+{
+  "check": "raise AssertionError(f\"Installed Office phase {message['fault']} failed ({message['errorType']})\")",
+  "completed": [
+    {
+      "nativeProject": "c9a4e78c-20c5-4451-a734-79cacaacd26c",
+      "nativeRun": "run:thread:mcp%3A5c4cadbd-2d71-4395-aa9d-ed9f0f6c459f:ordinal:1",
+      "nativeThread": "mcp:5c4cadbd-2d71-4395-aa9d-ed9f0f6c459f",
+      "phase": "installed-standard-provider",
+      "physicalRequests": 1,
+      "providerModel": "release-witness-provider/release-witness-model",
+      "requestSha256": "b4f5400aa0b7f1ce226c36105585d8a5a7444fe101264eac4b5d43dbbbc4654c",
+      "responseSha256": "386522b780ec4c61abe8b8ae08d3d5918b24eaf44c9b4d5012fdab8ef48a67ee",
+      "scope": "ordinary-T3-thread",
+      "seed": 4387
+    },
+    {
+      "createdCommitSeq": 1,
+      "grantSeq": 2,
+      "oldAccessDenied": true,
+      "phase": "native-owner-and-external-grant"
+    }
+  ],
+  "disposition": "hold",
+  "errorType": "AssertionError",
+  "file": "office_mcp_scenario.py",
+  "generation": "ade640c52154d921bb535fba1a97e9535d719f85f9861d092bb5a79cce477455",
+  "line": 33,
+  "phase": "receive",
+  "reason": "Installed Office phase office-pause-and-receipt failed (TimeoutError)",
+  "runtimeSha256": "bc9ff4b1e67ef8338d664f71241b378430fc9ca433b875c9b3dffb441ccd9a73",
+  "schema": "sobol.h2.receiver-counterexample.v1"
+}
