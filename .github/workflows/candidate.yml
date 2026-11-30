@@ -380,6 +380,13 @@ jobs:
             "$RUNNER_TEMP/incoming-runtime/sobol-engineering-linux-x64.tar.gz" \
             "$RUNNER_TEMP/incoming-worker/worker.oci.tar" "$RUNTIME_SHA" "$GENERATION_SHA" "$OCI_SHA" \
             "$RUNNER_TEMP/offline-receiver.json" "$EXTRACTOR_SHA"
+      - name: Retain the installed native engine's physical requests and admission decisions
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: installed-native-physical
+          path: ${{ runner.temp }}/installed-native-physical.json
+          if-no-files-found: warn
       - name: Retain the installed application's independent receipt
         if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

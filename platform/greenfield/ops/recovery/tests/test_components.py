@@ -67,7 +67,7 @@ class ComponentStage(unittest.TestCase):
                                "settle-failed":attempts*2,"subagent":attempts}.get(name,[])
                     cases.append({"case":name,"posts":[str(i+1)*64 for i in range(n)],"reserves":attempts,"settlements":settled})
                 physical={"productTree":profile["patchedTree"],"patches":profile["patches"],
-                          "physicalAdmission":{"format":"sobol.native-physical-admission.v1","status":"PASS","cases":cases}}
+                          "physicalAdmission":{"format":"sobol.native-physical-admission.v1","status":"PASS","executableSha256":components.digest(self.native),"cases":cases}}
             write(components.NATIVE_RECEIPT, {**physical,"format":"sobol.native-opencode-inference.v1","status":"PASS",
                   "executableSha256":components.digest(self.native),"upstreamCommit":native_src["commit"],
                   "upstreamTree":profile["tree"],"dependencyLockSha256":native_src["dependencyLock"]["sha256"],
@@ -103,6 +103,10 @@ class ComponentStage(unittest.TestCase):
             case["settlements"]=case["settlements"][:1]
             self.files[components.NATIVE_RECEIPT].write_text(json.dumps(report))
             with self.assertRaisesRegex(ValueError, "settle two physical requests"):
+                components.read_evidence(self.files)
+            wrong_native = {**native, "physicalAdmission":{**native["physicalAdmission"], "executableSha256":"0"*64}}
+            self.files[components.NATIVE_RECEIPT].write_text(json.dumps(wrong_native))
+            with self.assertRaisesRegex(ValueError, "native product inference evidence"):
                 components.read_evidence(self.files)
         for change in ({"physicalRequests":0},{"upstreamTree":"0"*40},{"executableSha256":"0"*64}):
             self.files[components.NATIVE_RECEIPT].write_text(json.dumps({**native, **change}))

@@ -1,4 +1,5 @@
 """Exercise signed session admission with the compiled native serve process and a loopback provider."""
+import argparse
 import base64
 import contextlib
 import hashlib
@@ -16,6 +17,7 @@ import urllib.error
 import urllib.request
 
 from native_inference import deterministic_provider
+from recovery import digest
 from runtime_health import port, stop
 
 PROTOCOL = "sobol.native-physical.v1"
@@ -142,7 +144,7 @@ def check(case, child_id=None):
             "settlements": [r["attemptID"] for r in settlements]}
 
 
-def verify(binary):
+def verify(binary, progress=None):
     binary = Path(binary).resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="sobol-native-admission-") as temp, contextlib.ExitStack() as stack:
         area = Path(temp)
@@ -208,6 +210,8 @@ def verify(binary):
             raise AssertionError("compiled native server did not advertise mandatory physical admission")
         observed = []
         for name in CASES:
+            if progress:
+                progress(observed, name)
             case = receiver.case = {"name":name,"workOrderId":"work-"+name,"bearer":secrets.token_hex(32),
                                     "events":[],"posts":[],"toolResult":False}
             model = {"providerID":provider_id,"id":model_id}
@@ -223,8 +227,54 @@ def verify(binary):
             api("/api/experimental/session/"+session+"/wait",{})
             if session!=root: api("/api/experimental/session/"+root+"/wait",{})
             observed.append(check(case,session))
-        return {"format":"sobol.native-physical-admission.v1","status":"PASS","cases":observed}
+        return {"format":"sobol.native-physical-admission.v1","status":"PASS","executableSha256":digest(binary),"cases":observed}
 
 
-if __name__=="__main__":
-    print(json.dumps(verify(sys.argv[1]),sort_keys=True))
+def installed(generation, generation_sha, archive_sha, output):
+    binary = (generation / "bin/opencode").resolve(strict=True)
+    native = json.loads((generation / "components/evidence/native-opencode.json").read_bytes())
+    result = {"format":"sobol.installed-native-physical.v1", "generationSha256":generation_sha,
+              "runtimeTarSha256":archive_sha, "executableSha256":digest(binary), "status":"RUNNING",
+              "cases":[], "activeCase":"readiness"}
+
+    def publish():
+        temporary = output.with_suffix(".tmp")
+        temporary.write_text(json.dumps(result, sort_keys=True) + "\n")
+        temporary.replace(output)
+
+    def progress(completed, active):
+        result.update(cases=list(completed), activeCase=active)
+        publish()
+
+    try:
+        publish()
+        if result["executableSha256"] != native["executableSha256"]:
+            raise ValueError("installed OpenCode digest disagrees with the authenticated generation")
+        campaign = verify(binary, progress)
+        if campaign["executableSha256"] != result["executableSha256"]:
+            raise ValueError("the installed native executable changed during qualification")
+        result.update(status="PASS", cases=campaign["cases"])
+        del result["activeCase"]
+        publish()
+    except BaseException as exc:
+        result.update(status="FAIL", errorType=type(exc).__name__)
+        publish()
+        raise
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("binary", nargs="?", type=Path)
+    parser.add_argument("--installed-generation", type=Path)
+    parser.add_argument("--generation-sha256")
+    parser.add_argument("--runtime-sha256")
+    parser.add_argument("--output", type=Path)
+    args = parser.parse_args()
+    if args.installed_generation:
+        if args.binary or not (args.generation_sha256 and args.runtime_sha256 and args.output):
+            parser.error("an installed receiver requires generation and runtime digests and an output path")
+        installed(args.installed_generation, args.generation_sha256, args.runtime_sha256, args.output)
+    elif args.binary:
+        print(json.dumps(verify(args.binary), sort_keys=True))
+    else:
+        parser.error("supply the native executable or an installed generation")
