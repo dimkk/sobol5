@@ -1,9 +1,10 @@
+import { permittedModelIds, requireFreshPausedFork, type ModelCatalog } from "./officeModels.ts";
 import {createHmac,randomBytes,randomUUID,timingSafeEqual} from "node:crypto";
 import {sobolOperations,sobolOperation,type SobolOperation} from "@t3tools/contracts/sobol-office";
-import {historicalOrgGraph,instanceId,type Graph,type OrgRow} from "./orgTime.ts";
+import {historicalOrgGraph,instanceId,officeEntityModel,type Graph,type OrgRow} from "./orgTime.ts";
 import {authorize,contains,fail,hash,keyOf,OfficeFault,rows,type Actor,type Program,type Scope} from "./officeAuthority.ts";
 
-export const available=new Set<SobolOperation>(["organization.create","workOrder.create","scope.pause",
+export const available=new Set<SobolOperation>(["organization.create","workOrder.create","scope.pause","branch.configure",
   "organization.get","entity.get","operation.get","workOrders.list","branches.list","capabilities.get","events.read"]);
 const epoch=randomUUID(), secret=randomBytes(32);
 type Point={mode:"live"}|{mode:"at";branchId:string;commitSeq:number}|{mode:"time";branchId:string;recordedAt:string};
@@ -41,7 +42,7 @@ function entitySummary(g:Graph,e:Entity,visible:Set<string>){
   return {id:instanceId(g.namespace,e.key),originId:e.origin,kind:e.kind,
     parentId:e.parent&&visible.has(e.parent)?instanceId(g.namespace,e.parent):null,role:f?.role??null,
     title:f?.title??Array.from(e.text||e.key).slice(0,160).join(""),executionState:paused?"paused":"unknown",
-    stateEvidenceRef:null,modelId:e.model??null,runtimeId:null,nativeSessionId:null,activeWorkOrderId:null};
+    stateEvidenceRef:null,modelId:officeEntityModel(g,e.key)??null,runtimeId:null,nativeSessionId:null,activeWorkOrderId:null};
 }
 function orderSummary(g:Graph,e:Entity,visible:Set<string>){
   const f=authored(e);
@@ -51,7 +52,7 @@ function orderSummary(g:Graph,e:Entity,visible:Set<string>){
     parentWorkOrderId:f.parentWorkOrderId??null,status:item.executionState,priority:f.priority,criteriaRef:f.criteriaRef,
     planRef:null,resultRefs:[],acceptanceState:"none"};
 }
-export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:OrgRow,live:Graph,policy:number):Program<unknown>{
+export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:OrgRow,live:Graph,policy:number,catalog:ModelCatalog=new Map()):Program<unknown>{
   const {scope,readPoint,args}=req;
   if(readPoint.mode!=="live"&&readPoint.branchId!==scope.branchId)fail("READ_POINT_MISMATCH","Read point belongs to another branch.");
   const ctx=hash([epoch,actor.principal,actor.epoch,policy,op,scope,readPoint,args,req.page?.limit??50]);
@@ -117,13 +118,22 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
   }
   if(op==="capabilities.get"){
     const ops=[];
+    const disabled=[];
     for(const spec of sobolOperations){
       if(!available.has(spec.operation)||(spec.operation==="organization.create"&&!actor.owner))continue;
-      try{yield* authorize(actor,branch,scope,spec.neededPermission,live);ops.push(spec.operation);}
+      try{
+        yield* authorize(actor,branch,scope,spec.neededPermission,live);
+        if(spec.operation==="branch.configure"){
+          if(scope.rootId!==null || scope.extent!=="subtree")continue;
+          try {yield* requireFreshPausedFork(live);}
+          catch(error){if(!(error instanceof OfficeFault))throw error;disabled.push({operation:spec.operation,reason:error.message});continue;}
+        }
+        ops.push(spec.operation);
+      }
       catch(e){if(!(e instanceof OfficeFault && e.code==="FORBIDDEN")) throw e;}
     }
-    return reply({schemaVersion:"sobol.office-mcp.v1",availableOperations:ops,disabledOperations:[],
-      allowedModelIds:[],nativeFork:"unavailable",serverEpoch:epoch,bindingEpoch:actor.epoch,grantEpoch:policy,policyRevision:policy,responseBudgetBytes:65536});
+    return reply({schemaVersion:"sobol.office-mcp.v1",availableOperations:ops,disabledOperations:disabled,
+      allowedModelIds:yield* permittedModelIds(actor,branch,scope,live,catalog),nativeFork:"unavailable",serverEpoch:epoch,bindingEpoch:actor.epoch,grantEpoch:policy,policyRevision:policy,responseBudgetBytes:65536});
   }
   if(op==="events.read"){
     const commits=yield* rows("SELECT * FROM sobol_control_commits WHERE branch=? AND seq>? AND seq<=? ORDER BY seq",scope.branchId,Number(args.afterCommitSeq??0),cut);

@@ -944,6 +944,36 @@ function* save(
     digest: hash,
   };
 }
+// A reserved native decision is versioned and copied by the existing checkpoint/fork machinery.
+const officeConfigKey = "n." + digest(["sobol.office.branch-config.v1"]).slice(0, 38);
+export type OfficeStrategy = { readonly id: string; readonly digest: string; readonly text: string };
+export function officeConfiguration(g: Graph) {
+  const e = g.nodes.get(officeConfigKey);
+  if (!e) return undefined;
+  if (e.kind !== "decision" || !e.text) fail("invalid branch configuration");
+  const body = obj(JSON.parse(e.text));
+  if (body.format !== "sobol.office.branch-config.v1") fail("invalid branch configuration");
+  const raw = body.strategy == null ? undefined : obj(body.strategy);
+  const strategy: OfficeStrategy | undefined = raw ? {
+    id: word(raw.id, 192), digest: word(raw.digest, 71), text: word(raw.text, 16000),
+  } : undefined;
+  return { modelId: e.model, strategy };
+}
+export function* saveOfficeConfiguration(g: Graph, modelId?: string, strategy?: OfficeStrategy) {
+  const prior = officeConfiguration(g);
+  const model = modelId ?? prior?.modelId;
+  const roots = [...g.nodes.values()].filter(e => e.parent === null && e.key !== officeConfigKey);
+  const parent = g.nodes.get(officeConfigKey)?.parent ?? (roots.length === 1 ? roots[0]!.key : null);
+  return yield* save(g, {
+    key: officeConfigKey, kind: "decision", parent, links: [], refs: [],
+    ...(model ? { model } : {}),
+    text: canonical({ format: "sobol.office.branch-config.v1", strategy: strategy ?? prior?.strategy ?? null }),
+  }, false, true);
+}
+export function officeEntityModel(g: Graph, key: string) {
+  return officeConfiguration(g)?.modelId ?? effectiveModel(g.nodes, key);
+}
+
 // A paused organization can receive new drafts without admitting runtime effects.
 // Existing entities, model selection, budgets, leases and fences cannot be edited here.
 export function* authorOfficeDraft(graph: Graph, entity: Entity) {
@@ -1628,6 +1658,7 @@ export function* recordOrgDecisionProgram(
   return yield* commandsProgram(input, sha(verifiedReceiptDigest));
 }
 export type OrgAdmission = {
+  strategy?: OfficeStrategy;
   tracked: boolean;
   allowed: boolean;
   branch?: string;
@@ -1702,13 +1733,15 @@ export function* orgAdmissionProgram(id: string): Program<OrgAdmission> {
         reason: "workspace-unavailable",
       };
   }
-  const model = effectiveModel(g.nodes, key);
+  const model = officeEntityModel(g, key);
+  const strategy = officeConfiguration(g)?.strategy;
   return {
     tracked: true,
     allowed: true,
     branch,
     key,
     ...(model ? { model } : {}),
+    ...(strategy ? { strategy } : {}),
   };
 }
 // Native communications are inert journal facts. A completed message may arrive after a pause.

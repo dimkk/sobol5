@@ -1,9 +1,14 @@
+import { configureOfficeBranch, permittedModelIds } from "./officeModels.ts";
+import { hash } from "./officeAuthority.ts";
+import { nativeSelectionId } from "./nativeModelSelection.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DatabaseSync } from "node:sqlite";
 import { orgSchema } from "./orgSchema.ts";
 import {
   captureOrgNativeProgram,
+  historicalOrgGraph,
+  officeConfiguration,
   instanceId,
   orgAdmissionProgram,
   orgTransaction,
@@ -536,5 +541,46 @@ test("scoped resume observes uninterrupted local fence across unrelated writes a
     () => cmd("resume", { ...unpause, request: "wrong" }),
     /pause was interrupted/,
   );
+  db.close();
+});
+
+test("only a fresh paused fork can select an inventoried model and retained strategy within its authority", () => {
+  const { db, cmd, sid } = fixture();
+  db.exec("CREATE TABLE sobol_control_lineage(branch TEXT PRIMARY KEY,parent_branch TEXT); CREATE TABLE sobol_control_grants(principal TEXT,branch TEXT,root TEXT,permission TEXT,epoch INTEGER)");
+  const cfg = { instanceId: "custom-provider", model: "vendor/preview/test-7" };
+  const id = nativeSelectionId(cfg), catalog = new Map([[id, cfg]]);
+  const owner = { owner: true, principal: "installation-owner", epoch: 0 };
+  const branch = { creator: owner.principal };
+  const scope = { organizationId: "organization", branchId: "child", rootId: null, extent: "subtree" as const };
+  const graph = () => runOrg(db, null, historicalOrgGraph("child"));
+  cmd("put", { branch: "base", request: "order", expected: 0, entity: { key: "work", kind: "order" } });
+  cmd("put", { branch: "base", request: "policy", expected: 1, entity: { key: "guidance", kind: "instruction", parent: "work", text: "Review the acceptance evidence." } });
+  const { checkpoint } = cmd("checkpoint", { branch: "base", request: "point" });
+  cmd("fork", { branch: "child", request: "fork", checkpoint });
+  const args = { targetBranchId: "child", modelId: id };
+  const configure = (input: typeof args = args) => runOrg(db, null, configureOfficeBranch(owner, branch, scope, graph(), input, catalog));
+  assert.throws(() => configure(), /fresh fork/);
+  db.exec("INSERT INTO sobol_control_lineage VALUES ('child','base')");
+  assert.throws(() => configure(), /must be paused/);
+  cmd("pause", { branch: "child", request: "pause", root: null, scope: "subtree" });
+  assert.throws(() => configure({ ...args, modelId: "invented" }), /unavailable/);
+  assert.throws(() => configure({ ...args, targetBranchId: "base" }), /entire target/);
+  const binding = { owner: false, principal: "binding:test", epoch: 3 };
+  assert.deepEqual(runOrg(db, null, permittedModelIds(binding, branch, scope, graph(), catalog)), []);
+  db.prepare("INSERT INTO sobol_control_grants VALUES(?,?,?,?,?)").run(binding.principal, "child", "", "sobol:model:select:" + id, 3);
+  assert.deepEqual(runOrg(db, null, permittedModelIds(binding, branch, scope, graph(), catalog)), [id]);
+  assert.deepEqual(runOrg(db, null, permittedModelIds({ ...binding, epoch: 4 }, branch, scope, graph(), catalog)), []);
+  const g = graph(), strategy = g.nodes.get("guidance")!;
+  const strategyRef = { id: sid("child", "guidance"), digest: "sha256:" + hash(strategy) };
+  runOrg(db, null, configureOfficeBranch(owner, branch, scope, g, { ...args, strategyRef }, catalog));
+  assert.equal(officeConfiguration(graph())?.modelId, id);
+  assert.equal(officeConfiguration(runOrg(db, null, historicalOrgGraph("base"))), undefined);
+  assert.equal(runOrg(db, null, orgAdmissionProgram(sid("child", "work"))).allowed, false);
+  cmd("resume", { branch: "child", request: "resume", root: null, scope: "subtree" });
+  const admission = runOrg(db, null, orgAdmissionProgram(sid("child", "work")));
+  assert.equal(admission.model, id);
+  assert.equal(admission.strategy?.text, strategy.text);
+  cmd("pause", { branch: "child", request: "again", root: null, scope: "subtree" });
+  assert.throws(() => configure(), /previously activated/);
   db.close();
 });

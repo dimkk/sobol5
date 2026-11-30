@@ -229,15 +229,16 @@ export function portablePrompt(sql: SqlClient.SqlClient, intent: SobolIntent) {
     if (!member.tracked || !member.allowed)
       return yield* Effect.fail("organization_execution_fenced");
     if (!member.branch || !member.key) return yield* Effect.fail("invalid_organization_context");
+    const strategy = member.strategy ? { strategy: member.strategy } : {};
     const provider = yield* Effect.try(() => providerGrant(intent.providerInstanceId));
     const home = yield* execute(sql, orderHome(member.branch, member.key, order, member.model ?? fixtureModel,
       intent.providerInstanceId, intent.generation, provider?.homeDelivery));
     if (home?.format === "sobol.detached-order-context.v1") {
-      return JSON.stringify({schema:"sobol.portable-context.v1",workOrderId:order,detached:home});
+      return JSON.stringify({schema:"sobol.portable-context.v1",workOrderId:order,...strategy,detached:home});
     }
     if (home) {
       return "Reviewed home materials and outstanding duties for the assigned order.\n" +
-        JSON.stringify({schema:"sobol.portable-context.v1",workOrderId:order,home});
+        JSON.stringify({schema:"sobol.portable-context.v1",workOrderId:order,...strategy,home});
     }
     const view = yield* execute(
       sql,
@@ -272,6 +273,7 @@ export function portablePrompt(sql: SqlClient.SqlClient, intent: SobolIntent) {
       branch: member.branch,
       workOrderId: order,
       revision: view.at,
+      ...strategy,
       entities: entries,
     });
     if (Buffer.byteLength(envelope) > 64 * 1024)

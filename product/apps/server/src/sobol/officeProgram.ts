@@ -1,3 +1,4 @@
+import { configureOfficeBranch, type ModelCatalog } from "./officeModels.ts";
 import {createHash,randomUUID} from "node:crypto";
 import {parseSobolInput,parseSobolOutput,canonicalSobolIntent,sobolOperation,type SobolOperation,type SobolInput} from "@t3tools/contracts/sobol-office";
 import {authorOfficeDraft,canonical,historicalOrgGraph,instanceId,orgProgram,type Graph,type OrgRow} from "./orgTime.ts";
@@ -29,7 +30,8 @@ function* bootstrap(actor:Actor,intent:Intent):Program<Change>{
   return {scope:{organizationId:org,branchId:branch,rootId:null,extent:"subtree"},rev:Number(pause.at),
     kind:"organization",id:org,key:org,digest:null,event:"entity.changed",phase:"paused"};
 }
-function* mutate(op:SobolOperation,intent:Intent,g:Graph,scope:Scope):Program<Change>{
+function* mutate(op:SobolOperation,intent:Intent,g:Graph,scope:Scope,actor:Actor,branch:OrgRow,catalog:ModelCatalog):Program<Change>{
+  if(op==="branch.configure")return yield* configureOfficeBranch(actor,branch,scope,g,intent.args as SobolInput<"branch.configure">["args"],catalog);
   const root=keyOf(g,scope.rootId);
   if(op==="scope.pause"){
     const pause=yield* orgProgram({op:"pause",branch:g.branch,root,scope:scope.extent,expected:g.at,request:"control."+randomUUID()});
@@ -76,7 +78,7 @@ function validated(op:SobolOperation,payload:unknown){
   if(Buffer.byteLength(JSON.stringify(result))>65536)fail("PAYLOAD_TOO_LARGE","Response exceeds transport byte budget.");
   return result;
 }
-export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unknown):Program<unknown>{
+export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unknown,catalog:ModelCatalog=new Map()):Program<unknown>{
   const spec=sobolOperation(op);
   if(!spec)fail("INVALID_ARGUMENT","Unknown operation.");
   const parsed=parseSobolInput(op,input),intent=parsed as unknown as Intent,scope=intent.scope;
@@ -91,7 +93,7 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
   else if(op!=="organization.create"||!actor.owner)fail("FORBIDDEN","Installation owner is required.");
   if(spec.kind==="query"){
     let out;
-    try{out=yield* officeRead(actor,op,parsed as unknown as ReadInput,branch!,g!,policy);}
+    try{out=yield* officeRead(actor,op,parsed as unknown as ReadInput,branch!,g!,policy,catalog);}
     catch(e){if(!(e instanceof OfficeFault))throw e;out={schemaVersion,error:errorDetail(e),nextAction:null};}
     return validated(op,out);
   }
@@ -113,7 +115,7 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
     if(current && intent.expected.branchRevision!==current.branchRevision)fail("STALE_REVISION","Branch revision changed.");
     if(current && intent.expected.activationGeneration!==current.activationGeneration)fail("GENERATION_CHANGED","Activation generation changed.");
     if(!available.has(op))fail("UNSUPPORTED_CAPABILITY","No qualified handler for this operation.");
-    result=op==="organization.create"?yield* bootstrap(actor,intent):yield* mutate(op,intent,g!,scope!);
+    result=op==="organization.create"?yield* bootstrap(actor,intent):yield* mutate(op,intent,g!,scope!,actor,branch!,catalog);
   }catch(e){
     if(!(e instanceof OfficeFault))throw e;
     yield* rows("ROLLBACK TO office_transition");fault=e;

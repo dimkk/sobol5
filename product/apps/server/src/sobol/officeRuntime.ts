@@ -1,3 +1,7 @@
+import * as Effect from "effect/Effect";
+import * as Context from "effect/Context";
+import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
+import { nativeSelectionCatalog } from "./nativeModelSelection.ts";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SobolOperation } from "@t3tools/contracts/sobol-office";
 import { execute } from "./orgRuntime.ts";
@@ -6,5 +10,10 @@ import type { OfficeCaller } from "./officeAuthority.ts";
 
 export type { OfficeCaller };
 export function officeRequest(sql:SqlClient.SqlClient, caller:OfficeCaller, operation:SobolOperation, input:unknown) {
-  return sql.withTransaction(execute(sql, officeProgram(caller, operation, input)));
+  return Effect.gen(function* () {
+    const providers = operation === "capabilities.get" || operation === "branch.configure"
+      ? yield* Effect.withFiber(fiber => Context.getOrUndefined(fiber.context, ProviderRegistry)?.getProviders ?? Effect.succeed([]))
+      : [];
+    return yield* sql.withTransaction(execute(sql, officeProgram(caller, operation, input, nativeSelectionCatalog(providers))));
+  });
 }
