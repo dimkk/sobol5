@@ -103,7 +103,7 @@ export async function captureHistoricalReplay({browser,context,origin,scope,stud
     assert(parent?.parentId,"no selected L2 module");
     for(const [root,label] of [[null,"L1"],[parent.id,"L2"],[studyMember,"L3"]])await verifyLevel(root,label);
     const root=scope.rootId;
-    for(const speed of [1,10]){
+    for(const speed of [1,4,10]){
       await page.goto(coordinate(root,at));await stationary(root,at);
       await button("История").click();await page.getByLabel("Скорость").selectOption(String(speed));
       await page.waitForFunction(()=>[...document.querySelectorAll("button")].some(b=>b.textContent==="Воспроизвести выборку"&&!b.disabled));
@@ -124,7 +124,7 @@ export async function captureHistoricalReplay({browser,context,origin,scope,stud
       }
       report.speeds.push({speed,facts});await shot("speed-"+speed);
     }
-    assert.deepEqual(report.speeds[0].facts.map(r=>[r.seq,r.entities]),report.speeds[1].facts.map(r=>[r.seq,r.entities]),"replay speed changed witness or canonical facts");
+    for(const sample of report.speeds.slice(1))assert.deepEqual(report.speeds[0].facts.map(r=>[r.seq,r.entities]),sample.facts.map(r=>[r.seq,r.entities]),"replay speed changed witness or canonical facts");
     report.completed=true;return report;
   }finally{
     await writeFile(join(outputDirectory,"office-historical-replay.json"),JSON.stringify(report,null,2)+"\n");
