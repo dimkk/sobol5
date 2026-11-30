@@ -209,7 +209,7 @@ def qualify(args, origin, bootstrap, session_id, mcp, catalog, specs, crash_and_
                 "args": {"title": title, "description": "Verify the immutable document digest.",
                          "criteria": {"kind": "draft", "draft": {"items": [
                              {"id": "hash", "description": "Verify document SHA-256",
-                              "verification": "independent_check", "required": True}]}},
+                              "verification": {"kind": "test", "instruction": "Recompute SHA-256 from frozen bytes."}, "required": True}]}},
                          "assigneeId": None, "parentWorkOrderId": None, "priority": "normal"}}
         draft = mcp.call(name("workOrder.create"), work)
         assert draft["status"] == "succeeded" and draft["requestId"] == work["requestId"]
