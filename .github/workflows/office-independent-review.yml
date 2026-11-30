@@ -27,13 +27,14 @@ jobs:
           pnpm --filter 't3...' install --frozen-lockfile --reporter=append-only
       - name: Obtain the exact stock T3 activation schema used by the managed review fixture
         env:
+          GH_TOKEN: ${{ github.token }}
           SCHEMA_COMMIT: e8e7792ba57e46f5168e33bef1f9a88731a067d6
         run: |
           if test -f product/apps/server/src/sobol/officeActivationSchema.ts; then
             cp product/apps/server/src/sobol/officeActivationSchema.ts "$RUNNER_TEMP/officeActivationSchema.ts"
           else
-            git fetch --depth=1 origin "$SCHEMA_COMMIT"
-            git show "$SCHEMA_COMMIT:product/apps/server/src/sobol/officeActivationSchema.ts" > "$RUNNER_TEMP/officeActivationSchema.ts"
+            gh api -H 'Accept: application/vnd.github.raw+json' \
+              "repos/$GITHUB_REPOSITORY/contents/product/apps/server/src/sobol/officeActivationSchema.ts?ref=$SCHEMA_COMMIT" > "$RUNNER_TEMP/officeActivationSchema.ts"
           fi
       - name: Exercise native signing, independent admission and historical transfer closure
         working-directory: product/apps/server
