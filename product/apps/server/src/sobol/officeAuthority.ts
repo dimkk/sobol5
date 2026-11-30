@@ -1,7 +1,8 @@
 import { nativeOfficeActor, nativeOwnerProvisioningActor } from "./officeNativeAdmission.ts";
+import {checkDelegatedOrder} from "./delegation.ts";
 import {createHash} from "node:crypto";
 import {hostFenceReason} from "./officeHostGuard.ts";
-import {canonical,instanceId,parseInstanceId,type OrgQuery,type OrgRow,type Graph} from "./orgTime.ts";
+import {canonical,instanceId,orgAdmissionProgram,type OrgQuery,type OrgRow,type Graph} from "./orgTime.ts";
 
 export type OfficeCaller = {channel:"office"|"mcp";sessionId:string}
   | {channel:"mcp";threadId:string;providerInstanceId:string;registryCredentialId:string}
@@ -51,11 +52,11 @@ export function* identify(caller:OfficeCaller, forOwnerProvisioning=false):Progr
     WHERE b.thread_id=? AND p.provider_session_id=? AND b.provider_instance_id=?`,
     caller.threadId,caller.providerSessionId,caller.providerInstanceId);
   if(!b || (!forOwnerProvisioning && (b.native_session_id!==caller.nativeSessionId || b.work_order_id!==caller.workOrderId || b.generation!==caller.generation))) fail("BINDING_STALE","No current native provider binding.");
-  const parsed=parseInstanceId(String(b.work_order_id));
-  if(parsed){
-    const [branch]=yield* rows("SELECT branch FROM sobol_org_branches WHERE namespace=?",parsed.namespace);
-    if(!branch || (yield* hostFenceReason(String(branch.branch))))fail("BINDING_STALE","Provider host authority is fenced");
-  }
+  const workOrder=String(b.work_order_id);
+  const member=yield* orgAdmissionProgram(workOrder);
+  if(member.tracked && (!member.allowed || !member.branch || !member.key ||
+      !(yield* checkDelegatedOrder(member.branch,member.key,workOrder))))
+    fail("BINDING_STALE","Bound work is no longer admitted by the organization or delegation.");
   return {owner:false,write:true,workOrder:String(b.work_order_id),epoch:Number(b.generation),principal:"binding:"+String(b.command_digest)};
 }
 export function keyOf(graph:Graph,id:string|null):string|null{

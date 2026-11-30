@@ -145,12 +145,17 @@ function run(seed,sequence,plan) {
     provision("control.grant",[permission]);
     const entity=tx(officeProgram(caller,"entity.get",readInput));
     observation("boundNativeRead",entity.data.entity.id===child,true);
-    assert.throws(()=>tx(officeProgram({...caller,generation:2},"entity.get",readInput)),/current native provider binding/);
-    assert.throws(()=>tx(officeProgram(caller,"entity.get",{...readInput,scope:other,args:{entityId:other.rootId}})),/Delegated scope or action/);
-    assert.throws(()=>provision("control.grant",["sobol:acceptance:request"]),/Delegated scope or action/);
+    function refusal(operation) {
+      try {operation();} catch(error) { return error.code; }
+      throw new Error("expected authorization to refuse the operation");
+    }
+    const stale=refusal(()=>tx(officeProgram({...caller,generation:2},"entity.get",readInput)));
+    const sibling=refusal(()=>tx(officeProgram(caller,"entity.get",{...readInput,scope:other,args:{entityId:other.rootId}})));
+    const review=refusal(()=>provision("control.grant",["sobol:acceptance:request"]));
     provision("control.revoke",[permission]);
-    assert.throws(()=>tx(officeProgram(caller,"entity.get",readInput)),/Permission is unavailable/);
-    step("effectiveAuthority",{inside:true,sibling:false,ungrantedReview:false,revoked:false,stale:false});
+    const revoked=refusal(()=>tx(officeProgram(caller,"entity.get",readInput)));
+    observation("effectiveAuthority",{stale,sibling,review,revoked},{stale:"BINDING_STALE",sibling:"FORBIDDEN",review:"FORBIDDEN",revoked:"FORBIDDEN"});
+    provision("control.grant",[permission]);
     const wallet=g=>g.nodes.values().filter(n=>n.kind==="budget" && n.state==="funded").map(n=>JSON.parse(n.text).officeBudget).filter(a=>a.branch===g.branch);
     const snapshot=()=>[...wallet(tx(historicalOrgGraph(scope.branchId))),...wallet(tx(historicalOrgGraph(fork.branchId)))];
     const balance=(label,spent,held)=>{
@@ -172,6 +177,13 @@ function run(seed,sequence,plan) {
     tx(chargeOfficeAttempt(child,"generated-attempt","settle",plan.spent,0));
     tx(chargeOfficeAttempt(child,"generated-attempt","settle",plan.spent,0));
     balance("settlementConservation",plan.spent,0);
+    const before=tx(officeProgram(caller,"entity.get",readInput));
+    tx(delegationProgram({op:"delegation.cancel",branch:scope.branchId,request:"cancel-parent",expected:cas(scope).branchRevision,order:key(order)}));
+    const ledger=tx(checkDelegatedOrder(scope.branchId,key(child),child));
+    const read=refusal(()=>tx(officeProgram(caller,"entity.get",readInput)));
+    const regrant=refusal(()=>provision("control.grant",[permission]));
+    observation("parentCancellation",{before:before.data.entity.id===child,ledger,read,regrant},
+      {before:true,ledger:false,read:"BINDING_STALE",regrant:"BINDING_STALE"});
     return {seed,sequence,plan,trace};
   } catch(error) {
     writeFileSync(join(reports,"authority-counterexample.json"),JSON.stringify({seed,sequence,plan,trace,error:String(error),stack:error.stack},null,2)+"\n");throw error;

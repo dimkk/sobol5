@@ -45,17 +45,15 @@ def validate_authority(repo, source, report):
             "overdraft":["rejected","INSUFFICIENT_BUDGET"],
             "grantedAttemptScope":[p["attemptUnits"],["a"*64] if "produce" in p["actions"] else [],True],
             "boundNativeRead":True,
-            "effectiveAuthority":{"inside":True,"sibling":False,"ungrantedReview":False,"revoked":False,"stale":False},
+            "effectiveAuthority":{"stale":"BINDING_STALE","sibling":"FORBIDDEN","review":"FORBIDDEN","revoked":"FORBIDDEN"},
             "allocationConservation":balance(0,0),"reservationConservation":balance(0,p["delegated"]),
-            "settlementConservation":balance(p["spent"],0)}
+            "settlementConservation":balance(p["spent"],0),
+            "parentCancellation":{"before":True,"ledger":False,"read":"BINDING_STALE","regrant":"BINDING_STALE"}}
         require([row["label"] for row in rec["trace"]] == list(expected), "incomplete authority trace")
         for row in rec["trace"]:
             label=row["label"]
-            if label=="effectiveAuthority":
-                actual={k:v for k,v in row.items() if k!="label"}
-            else:
-                actual=row["actual"]
-                require(row["expected"]==expected[label], "producer reference differs from independent oracle")
+            actual=row["actual"]
+            require(row["expected"]==expected[label], "producer reference differs from independent oracle")
             # Python equates booleans with integers; this evidence has distinct typed fields.
             require(json.dumps(actual,sort_keys=True)==json.dumps(expected[label],sort_keys=True), "wrong observed "+label)
         total+=len(expected)
@@ -63,8 +61,8 @@ def validate_authority(repo, source, report):
 
 def reject_incomplete_authority(repo, source, report):
     for alter in (lambda r:r["records"].pop(),
-                  lambda r:r["records"][0]["trace"][8].update(sibling=True),
-                  lambda r:r["records"][0]["trace"][-1]["actual"]["spent"].reverse(),
+                  lambda r:r["records"][0]["trace"][8]["actual"].update(sibling="accepted"),
+                  lambda r:r["records"][0]["trace"][-2]["actual"]["spent"].reverse(),
                   lambda r:r["records"][0]["plan"].update(allocated=0)):
         bad=copy.deepcopy(report)
         alter(bad)
