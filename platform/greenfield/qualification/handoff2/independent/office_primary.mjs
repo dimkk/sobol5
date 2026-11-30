@@ -12,7 +12,7 @@ const reportCodes=new Set(["AssertionError","TimeoutError","Error"]);
 export async function observeOffice({browser,context,page,origin,bootstrap,outputDirectory,ownerRpc}){
   await mkdir(outputDirectory,{recursive:true});
   const evidence={schema:"sobol.h2-office-ui-primary.v1",browser:browser.version(),origin,seed:4387,
-    cases:{},http:[],console:[],websockets:[],shots:[],mutations:[],crashes:[]};
+    cases:{},http:[],console:[],websockets:[],shots:[],mutations:[],crashes:[],moveWire:[]};
   const button=name=>page.getByRole("button",{name,exact:true});
   let activeCase=null;
   function watch(current){
@@ -27,9 +27,51 @@ export async function observeOffice({browser,context,page,origin,bootstrap,outpu
   current.on("websocket",ws=>{const u=new URL(ws.url());evidence.websockets.push({host:u.host,path:u.pathname});});
   }
   watch(page);
+  // This named evaluation is retained as a native Chromium result in the raw trace.
+  // It reads the document independently of the driver's per-view summaries.
+  function sobolOfficeDomWitnessV1(){
+    const inspector=document.querySelector('aside[aria-label="Инспектор"]');
+    const fields=Object.fromEntries([...inspector?.querySelectorAll("dt")??[]].map(el=>[el.textContent,el.nextElementSibling?.textContent]));
+    const space=document.querySelector('[aria-label="Пространство Claw3D"]');
+    const graph=document.querySelector('[aria-label="Организационные связи"]');
+    const table=document.querySelector("main table")??document.querySelector("table");
+    return JSON.stringify({href:location.href,cut:document.querySelector('[data-testid="office-commit"]')?.textContent,
+      inspector:inspector?{id:fields["Идентификатор"],state:fields["Состояние"],title:inspector.querySelector("h2")?.textContent}:null,
+      heading:[...document.querySelectorAll("h1,h2")].map(n=>n.textContent),
+      controls:[...document.querySelectorAll("button")].map(n=>n.textContent).filter(t=>t==="Проверить команду"),
+      pins:space?.querySelector("canvas")?[...space.querySelectorAll("button.so-pin")].map(n=>({id:n.title,title:n.textContent})):null,
+      graph:graph?[...graph.querySelectorAll("li")].map(n=>({title:n.querySelector("button")?.textContent,badge:[...n.querySelectorAll("small")].at(-1)?.textContent})):null,
+      table:table?[...table.querySelectorAll("tbody tr")].map(n=>({id:n.querySelector("td small")?.textContent,title:n.querySelector("td button")?.textContent,state:n.cells[2]?.textContent})):null});
+  }
+  function captureMoveWire(setup){
+    setup.on("websocket",socket=>{
+      if(new URL(socket.url()).pathname!=="/ws")return;
+      const sent=new Map();
+      function packets(data){try{const value=JSON.parse(data.toString());return Array.isArray(value)?value:[value];}catch{return [];}}
+      socket.on("framesent",({payload})=>{
+        for(const p of packets(payload))if(p._tag==="Request"&&p.tag==="sobol.officeCommand"&&p.payload?.operation==="structure.change"&&p.payload?.input?.args?.action==="move"){
+          sent.set(String(p.id),{tag:p.tag,operation:p.payload.operation,input:p.payload.input});
+        }
+      });
+      socket.on("framereceived",({payload})=>{
+        for(const p of packets(payload))if(p._tag==="Exit"&&sent.has(String(p.requestId))){
+          const request=sent.get(String(p.requestId));sent.delete(String(p.requestId));
+          evidence.moveWire.push({path:"/ws",request,exit:p.exit});
+        }
+      });
+    });
+  }
   async function shot(id){
-    const name=id+".png",data=await page.screenshot({path:join(outputDirectory,name),animations:"disabled"});
-    evidence.shots.push({name,sha256:sha(data)});
+    const name=id+".png";
+    await context.tracing.group("sobol-office-stage/"+id);
+    try{
+      await page.evaluate(sobolOfficeDomWitnessV1);
+      const data=await page.screenshot({path:join(outputDirectory,name),animations:"disabled"});
+      const digest=sha(data);
+      await context.tracing.group("sobol-office-png/"+digest);
+      await context.tracing.groupEnd();
+      evidence.shots.push({name,sha256:digest});
+    }finally{await context.tracing.groupEnd();}
   }
   async function check(id,fn){
     const details={};let stage="begin";activeCase=id;
@@ -98,6 +140,7 @@ export async function observeOffice({browser,context,page,origin,bootstrap,outpu
     // Fixture provisioning uses its own stable page. A failed Office renderer
     // must leave later, independently observed browser cases runnable.
     const setupPage=await context.newPage();
+    captureMoveWire(setupPage);
     await setupPage.goto(origin+"/api/auth/session");
     const raw=async(tag,payload)=>{
       const reply=await ownerRpc(setupPage,tag,payload);

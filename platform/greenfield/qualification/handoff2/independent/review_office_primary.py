@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check the recorded process, native Office UI, screenshots and browser trace on a separate host."""
 import argparse
+from copy import deepcopy
 import io
 import json
 from pathlib import Path
@@ -9,7 +10,7 @@ import struct
 import subprocess
 import sys
 import tempfile
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 import zipfile
 import zlib
 
@@ -53,7 +54,28 @@ def check_trace(data,summary):
                 all("resources/"+r["sha1"] in imgs for r in frames),"missing native trace screenshot or actions")
         network=json.loads(archive.read("office-network.json"))
         require(len(network)==summary["network"],"network witness differs")
-        return {r["method"] for r in acts},network
+        after={r["callId"]:r for r in rows if r.get("type")=="after"}
+        stages={}; moves=[]
+        for entry in acts:
+            if entry.get("officeWitness")=="move" and "officeMove" in after.get(entry["callId"],{}):
+                moves.append(after[entry["callId"]]["officeMove"])
+            title=entry.get("title","")
+            if entry["method"]!="tracingGroup" or not title.startswith("sobol-office-stage/"):continue
+            name=title.removeprefix("sobol-office-stage/")+".png"
+            children=[r for r in acts if r.get("parentId")==entry["callId"]]
+            if not children or name in stages:raise ValueError("duplicate or empty stage capture")
+            if "error" in after.get(entry["callId"],{}) or not any(r.get("method")=="screenshot" for r in children):
+                continue
+            # A failed screenshot records an incomplete group and cannot support a PASS.
+            if len(children)<3:continue
+            dom,shot,hashGroup=children
+            require(dom.get("officeWitness")=="dom" and shot["method"]=="screenshot" and dom["pageId"]==shot["pageId"]
+                    and hashGroup["method"]=="tracingGroup" and re.fullmatch(r"sobol-office-png/[0-9a-f]{64}",hashGroup.get("title",""))
+                    and "error" not in after[shot["callId"]] and "officeDom" in after[dom["callId"]]
+                    and dom["startTime"]<=after[dom["callId"]]["endTime"]<=shot["startTime"]<=after[shot["callId"]]["endTime"]<=hashGroup["startTime"]
+                    and after[hashGroup["callId"]]["endTime"]<=after[entry["callId"]]["endTime"],"browser capture sequence differs")
+            stages[name]={"dom":after[dom["callId"]]["officeDom"],"sha256":hashGroup["title"].split("/")[-1]}
+        return {"methods":{r["method"] for r in acts},"stages":stages,"moves":moves},network
 
 
 def inspect_index(folder,index_sha,runtime,generation):
@@ -70,9 +92,10 @@ def inspect_index(folder,index_sha,runtime,generation):
     require(doc.get("schema")=="sobol.h2-office-ui-primary.v1" and set(doc["cases"])==set(MANDATE) and
             doc["seed"]==meta["seed"] and meta["browserExit"]==0,"incomplete browser session")
     trace,wire=check_trace(files["browser.trace.zip"],doc["trace"])
-    require("goto" in trace and "screenshot" in trace,"Playwright did not navigate and capture the real page")
+    require("goto" in trace["methods"] and "screenshot" in trace["methods"],"Playwright did not navigate and capture the real page")
     shots={s["name"]:s["sha256"] for s in doc["shots"]}
     require(len(shots)==len(doc["shots"]) and shots=={n:sha(b) for n,b in files.items() if n.endswith(".png")},"missing or substituted screenshot")
+    require(shots=={n:v["sha256"] for n,v in trace["stages"].items()},"screenshots differ from their recorded native Playwright stages")
     for name in shots:png(files[name])
     require(all(v==0 for v in meta["before"].values()) and
             all(meta["after"][name]==0 for name in ("orchestration_v2_projection_runs","orchestration_v2_projection_provider_turns")),
@@ -85,6 +108,21 @@ def inspect_index(folder,index_sha,runtime,generation):
     for r in doc["console"]:
         require(r["type"]!="pageerror" and re.fullmatch("[0-9a-f]{64}",r["sha256"]),"browser page error or missing console evidence")
     return index,meta,doc,files,trace,shots
+
+
+def stage_dom(name, trace, shots, point=None):
+    require(name in shots and trace["stages"][name]["sha256"]==shots[name],"missing stage-bound screenshot")
+    dom=trace["stages"][name]["dom"]
+    url=urlsplit(dom["href"]); params=parse_qs(url.query)
+    if point:
+        require(point["origin"]==url.scheme+"://"+url.netloc and point["path"]==url.path and
+                all(point[k]==params.get(k,[None])[0] for k in ("branch","cut","root","selected")) and dom["cut"]==point["cut"],
+                "DOM history/location differs from observed screenshot")
+    return dom
+
+
+def rows(records):
+    return sorted(records,key=lambda n:n["id"])
 
 
 def examine(case,meta,doc,trace,shots):
@@ -104,16 +142,28 @@ def examine(case,meta,doc,trace,shots):
         require(len(owners)==1 and owners[0]["command"]=="serve" and owners[0]["entry"]=="components/t3/apps/server/dist/bin.mjs"
                 and all(re.fullmatch(r"[a-f0-9]{64}",owners[0][x]) for x in ("nodeSha256","entrySha256")),"not one native T3 launcher/listener")
         require(d["document"]["path"]=="/office" and d["document"]["status"]==200 and d["document"]["origin"]==doc["origin"]
-                and d["heading"]=="Соболь Office" and d["creationControl"] and "OF-01-launch.png" in shots,"missing visible fresh Office landing")
+                and d["heading"]=="Соболь Office" and d["creationControl"] and "Соболь Office" in stage_dom("OF-01-launch.png",trace,shots)["heading"]
+                and "Проверить команду" in stage_dom("OF-01-launch.png",trace,shots)["controls"],"missing visible fresh Office landing")
         return "pass",7
     fixture=doc["fixture"];scope=fixture["scope"];member=fixture["member"]
     if case=="OF-04":
-        modes=d["modes"];require([m["mode"] for m in modes]==["space","graph","table","space"] and "click" in trace,"missed a native scene transition")
+        modes=d["modes"];require([m["mode"] for m in modes]==["space","graph","table","space"] and "click" in trace["methods"],"missed a native scene transition")
         reference=modes[0]["nodes"]
         require(len(reference)>=2 and len(reference)==len({r["id"] for r in reference}) and
                 all(r["title"] and r["state"] for r in reference) and any(r["id"]==member for r in reference),"incomplete scene identities or states")
-        for m in modes:
-            point=m["entrance"]["point"]
+        for i,m in enumerate(modes):
+            point=m["entrance"]["point"];name=f'OF-04-{i}-{m["mode"]}.png'
+            require(m["image"]==name,"view screenshot refers to a different stage")
+            dom=stage_dom(name,trace,shots,point)
+            require(dom["inspector"]==m["entrance"]["inspector"],"selected inspector differs from browser DOM")
+            if m["mode"]=="table":
+                require(rows(dom["table"])==rows(reference),"node states or identities differ from native table DOM")
+            elif m["mode"]=="graph":
+                require(sorted((n["title"],n["state"]) for n in reference)==sorted((n["title"],n["badge"].rsplit("· ",1)[-1]) for n in dom["graph"]),
+                        "node state differs from native graph badge")
+            else:
+                require(rows(dom["pins"])==rows([{"id":n["id"],"title":n["title"]} for n in reference]),
+                        "node identities differ from native spatial pins")
             require(m["nodes"]==reference and m["entrance"]["inspector"]["id"]==member and m["entrance"]==modes[0]["entrance"]
                     and point==m["exit"] and point["branch"]==scope["branchId"] and point["root"]==fixture["nested"]
                     and point["selected"]==member and point["cut"]==str(fixture["cut"]) and m["image"] in shots,
@@ -124,12 +174,49 @@ def examine(case,meta,doc,trace,shots):
               {"action":"move","entityId":member,"newParentId":fixture["module"]}]
     require(len(matching)==1 and matching[0]["response"]["value"]==move and move["status"]=="succeeded" and move["commitSeq"]>fixture["cut"],
             "missing genuine native structure move")
+    require(len(doc["moveWire"])==1 and len(trace["moves"])==1 and trace["moves"][0]==matching[0]["response"],
+            "native move differs from the browser protocol execution")
+    exchange=doc["moveWire"][0];intent=matching[0]["input"];ref=move["resultRef"]
+    require(exchange=={"path":"/ws","request":{"tag":"sobol.officeCommand","operation":"structure.change","input":intent},"exit":matching[0]["response"]}
+            and ref["id"]==member and ref["scope"]==scope and intent["scope"]==scope and ref["commitSeq"]==move["commitSeq"]
+            and ref["branchRevision"]==move["branchRevision"] and move["branchRevision"]==intent["expected"]["branchRevision"]+1
+            and move["requestId"]==intent["requestId"]==move["audit"]["causationRequestId"] and move["audit"]["operation"]=="structure.change"
+            and move["audit"]["expected"]==intent["expected"] and re.fullmatch(r"sha256:[0-9a-f]{64}",move["intentDigest"])
+            and re.fullmatch(r"[0-9a-f-]{36}",move["operationId"]),"move committed a different entity, request, scope or revision")
+    for frame,label in zip(frames,("before","after","before-again","new-parent"),strict=True):
+        name="OF-11-"+label+".png";require(frame["image"]==name,"membership screenshot refers to a different stage")
+        dom=stage_dom(name,trace,shots,frame["point"])
+        require(rows(frame["nodes"])==rows(dom["table"]),"membership differs from native DOM at the displayed cut")
     require(len(frames)==4 and [f["point"]["root"] for f in frames]==[fixture["nested"]]*3+[fixture["module"]]
             and [f["point"]["cut"] for f in frames]==[str(x) for x in (fixture["cut"],move["commitSeq"],fixture["cut"],move["commitSeq"])]
             and all(f["point"]["branch"]==scope["branchId"] and f["image"] in shots for f in frames),"missing historical/current views")
     ids=[{n["id"] for n in f["nodes"]} for f in frames]
     require([member in group for group in ids]==[True,False,True,True] and frames[0]["nodes"]==frames[2]["nodes"],"wrong historical membership")
     return "pass",12
+
+
+def substitution_controls(meta, doc, trace, shots):
+    result={}
+    for case,kind in (("OF-04","view-image"),("OF-11","membership-image"),
+                      ("OF-04","view-states"),("OF-11","move-result")):
+        if doc["cases"][case]["status"]!="PASS":
+            result[kind]="NOT_RUN";continue
+        require(examine(case,meta,doc,trace,shots)[0]=="pass","original observation did not pass")
+        altered=deepcopy(doc);details=altered["cases"][case]["details"]
+        if kind in ("view-image","membership-image"):
+            for view in details["modes" if case=="OF-04" else "frames"]:view["image"]="OF-01-launch.png"
+        elif kind=="view-states":
+            for view in details["modes"]:
+                for node in view["nodes"]:node["state"]="peer-substitution"
+        else:
+            details["move"]["resultRef"]["id"]="unrelated-member"
+            for mutation in altered["mutations"]:
+                if mutation["op"]=="structure.change" and mutation["input"]["args"]["action"]=="move":
+                    mutation["response"]["value"]["resultRef"]["id"]="unrelated-member"
+        try:examine(case,meta,altered,trace,shots)
+        except ValueError as error:result[kind]={"outcome":"rejected","reason":str(error)}
+        else:raise ValueError("substitution accepted: "+kind)
+    return result
 
 
 def review(args):
@@ -147,6 +234,7 @@ def review(args):
         require(owner["entrySha256"]==subject["inputs"]["t3Executable"] and closure[owner["entry"]][0]==owner["entrySha256"]
                 and closure["bin/node"][0]==owner["nodeSha256"],"listener executable differs from the frozen native toolkit")
     out=args.output;out.mkdir();files["receiver-index.json"]=read_pinned(args.reports/"index.json",args.index)
+    files["substitution-controls.json"]=canonical(substitution_controls(meta,doc,trace,shots))
     contents={};parts={}
     for name,data in files.items():
         # Importers retain bounded content-addressed objects. Preserve complete

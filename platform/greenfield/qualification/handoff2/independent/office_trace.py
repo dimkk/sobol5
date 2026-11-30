@@ -15,6 +15,15 @@ def redact(value):
              "httpcredentials","password","bootstrap","proxy"}}
 
 
+def unpack(value):
+    for key in ("s","n","b"):
+        if key in value:return value[key]
+    if value.get("v") in ("null","undefined"):return None
+    if "a" in value:return [unpack(item) for item in value["a"]]
+    if "o" in value:return {item["k"]:unpack(item["v"]) for item in value["o"]}
+    raise ValueError("unexpected Playwright observation encoding")
+
+
 def main(raw, secrets):
     # Auth cookies are removed structurally. Short preference flags such as "1"
     # carry no session authority and are not textual patterns in trace integers.
@@ -35,7 +44,7 @@ def main(raw, secrets):
                                         "method":req.get("method"),"status":resp.get("status")})
                 continue
             if name.endswith(".trace"):
-                entries=[]
+                entries=[]; witnesses={}
                 for line in data.splitlines():
                     row=redact(json.loads(line))
                     if row.get("type")=="context-options":
@@ -48,9 +57,23 @@ def main(raw, secrets):
                         # Evaluate's arguments hold native setup data. The typed commands and
                         # results have their own receipt. Retain Playwright's action and timing.
                         if "evaluate" in str(row.get("method","")).lower():
-                            row.pop("params",None)
+                            params=row.pop("params",{})
+                            expression=params.get("expression","")
+                            kind=None
+                            if "function sobolOfficeDomWitnessV1(" in expression:kind="dom"
+                            if "new WebSocket(url)" in expression:
+                                param=unpack(params["arg"]["value"])
+                                if (param.get("tag")=="sobol.officeCommand" and param["payload"].get("operation")=="structure.change"
+                                    and param["payload"]["input"]["args"].get("action")=="move"):kind="move"
+                            if kind:
+                                witnesses[row["callId"]]=kind
+                                row["officeWitness"]=kind
                     if row.get("type")=="after" and "result" in row:
-                        row.pop("result")
+                        result=row.pop("result")
+                        kind=witnesses.get(row["callId"])
+                        if kind and "value" in result:
+                            value=unpack(result["value"])
+                            row["officeDom" if kind=="dom" else "officeMove"]=json.loads(value) if kind=="dom" else value
                     entries.append(json.dumps(row,ensure_ascii=False,separators=(",",":")).encode())
                 data=b"\n".join(entries)+b"\n"
                 for key in secrets:
