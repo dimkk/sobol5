@@ -27,6 +27,50 @@ def identity(job,order):
             "attemptId":job["attempt"],"nativeSessionId":job["native_session"]}
 
 
+def continued_repair_ledger(database, order, prior, fixed, keeper, signed, issued, before, after):
+    with contextlib.closing(sqlite3.connect(database.as_uri()+"?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        db.execute("BEGIN")
+        jobs = db.execute("""SELECT j.thread,j.previous_thread,j.repair_marker,j.tree_oid,j.order_id,j.activation,
+                    j.attempt,j.run,j.native_session,p.sealed_tree AS original_tree,
+                    json_extract(j.repair_evidence,'$.report') AS signed_report
+                FROM sobol_control_native_orders j JOIN sobol_control_native_orders p
+                  ON p.thread=j.previous_thread AND p.order_id=j.order_id AND p.settled=1
+                WHERE j.thread=? AND p.thread=? AND j.order_id=? AND j.activation=? AND j.settled=1""",
+                (fixed["thread"],prior["thread"],order,issued["operationId"])).fetchall()
+        physical = db.execute("""SELECT p.attempt,p.turn_attempt,p.work_order_id,p.session_id,p.generation,p.kind,
+                    p.body_digest,c.settlement,j.thread,j.run
+                FROM sobol_control_native_physical p JOIN sobol_control_native_orders j ON j.attempt=p.turn_attempt
+                JOIN sobol_control_charges c ON c.attempt=p.attempt
+                WHERE p.work_order_id=? ORDER BY p.rowid""",(order,)).fetchall()
+        continuations = db.execute("""SELECT k.operation,k.attempt,p.turn_attempt,p.work_order_id,p.session_id,
+                    p.body_digest,p.kind,c.settlement,j.thread,j.run
+                FROM sobol_control_keeper_continuations k JOIN sobol_control_native_physical p ON p.attempt=k.attempt
+                JOIN sobol_control_native_orders j ON j.attempt=p.turn_attempt
+                JOIN sobol_control_charges c ON c.attempt=k.attempt WHERE k.operation=?""",(issued["operationId"],)).fetchall()
+    if len(jobs)!=1 or len(continuations)!=1:
+        raise AssertionError("The signed repair does not have exactly one issued job and guardian continuation")
+    job = dict(jobs[0])
+    raw = job.pop("signed_report")
+    job["signedReportDigest"]="sha256:"+hashlib.sha256(canonical(json.loads(raw))).hexdigest()
+    if (job["tree_oid"]!=job["original_tree"] or not job["tree_oid"] or job["repair_marker"]!=signed["receipt"]["resultRef"]["id"]
+            or job["signedReportDigest"]!=signed["evidenceRef"]["digest"]):
+        raise AssertionError("Native repair lost the signed original return or its sealed producer checkout")
+    old=[p for p in physical if p["thread"]==prior["thread"] and p["turn_attempt"]==prior["attempt"]]
+    new=[p for p in physical if p["thread"]==fixed["thread"] and p["turn_attempt"]==fixed["attempt"]]
+    if (not old or not new or len(old)!=before["spent"] or len(physical)!=after["spent"]
+            or len(old)+len(new)!=len(physical) or any(p["settlement"] is None for p in physical)):
+        raise AssertionError("Canonical itemized physical spending did not carry forward on this exact order")
+    continuation=dict(continuations[0])
+    if (continuation["thread"]!=keeper["threadId"] or continuation["run"]!=keeper["runId"]
+            or continuation["turn_attempt"]!=keeper["attemptId"]
+            or continuation["work_order_id"]!=keeper["workOrderId"] or continuation["session_id"]!=keeper["nativeSessionId"]
+            or continuation["kind"]!="primary" or continuation["settlement"] is None):
+        raise AssertionError("The guardian's continued physical call is not the one consuming this signed resume")
+    return {"issuedNativeJob":job, "guardianContinuation":continuation,
+            "priorPhysicalAttempts":[dict(p) for p in old], "resumedPhysicalAttempts":[dict(p) for p in new]}
+
+
 def blob(git_dir,bytes_,expected=None):
     if expected and hashlib.sha256(bytes_).hexdigest()!=expected:
         raise AssertionError("trusted owner artifact import received different bytes")
@@ -73,7 +117,7 @@ def finalize_signed_review(args, origin, bootstrap, owner, http, database, witne
     evidence = {"phase": "native-signed-review-finalization", "decision": record_args["verdict"],
                 "reviewerWorkOrderId": record_args["reviewWorkOrderId"], "reviewerId": reviewer_id, "workOrderId": finalizer,
                 "signedEvidenceRef": record_args["signedEvidenceRef"], "tupleDigest": pin["inputs"][0]["digest"],
-                "receipt": recorded,"binding": actor.binding, "settlement": actor.settlement, "calls": actor.calls, "grants": actor.grants}
+                "command":payload, "receipt": recorded,"binding": actor.binding, "settlement": actor.settlement, "calls": actor.calls, "grants": actor.grants}
     args.verified.append(evidence)
     return recorded, evidence
 
@@ -181,16 +225,16 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
 
     def request_review(slot, request):
         with keeper_task("Request an independent review of the sealed result",request["criteriaRef"]) as (actor,local):
-            actor.grant(local, ["sobol:acceptance:request"])
+            actor.grant(local, ["sobol:read", "sobol:acceptance:request"])
             payload = {"scope": local, "expected": branch_expected(read, local), "requestId": request_id(), "args": request}
-            result = actor.call("acceptance.request", payload)
+            payload, result = actor.call_fresh("acceptance.request", payload)
             if result["status"] != "succeeded" or result["audit"]["actorRef"] != "native:" + actor.binding["threadId"]:
                 raise AssertionError("the physically bound keeper could not request review for its direct child: " + str(result.get("error")))
             if actor.call("acceptance.request", payload) != result:
                 raise AssertionError("replaying the keeper's request changed the committed review order")
-            actor.revoke(local, ["sobol:acceptance:request"])
+            actor.revoke(local, ["sobol:read", "sobol:acceptance:request"])
         args.verified.append({"phase": "E2E-01.S12" if slot=="a" else "E2E-01.S17", "keeperId": keeper,
-            "issuerWorkOrderId": parent, "keeperWorkOrderId": local["rootId"], "producerWorkOrderId": order, "request": request,
+            "issuerWorkOrderId": parent, "keeperWorkOrderId": local["rootId"], "producerWorkOrderId": order, "request": request, "command":payload,
             "receipt": result, "binding": actor.binding, "settlement": actor.settlement, "calls": actor.calls, "grants": actor.grants})
         return result
 
@@ -199,7 +243,7 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
             inputs["app.mjs"],draft["args"]["criteria"]["draft"],stage,producer,physical,issued_plan,expected,
             read,send,run_order,request_review=lambda request:request_review(slot,request))
     first=review("a",prior,product,plan,"repair")
-    args.verified.append({"phase":"E2E-01.S14",**{k:first["nativeFinalization"][k] for k in ("reviewerId","signedEvidenceRef","tupleDigest","receipt","binding","calls")}})
+    args.verified.append({"phase":"E2E-01.S14",**{k:first["nativeFinalization"][k] for k in ("reviewerId","signedEvidenceRef","tupleDigest","command","receipt","binding","calls")}})
     args.verified.append({"phase":"actual-independent-first-review","receipt":first["receipt"]["operationId"],
                           "record":first["evidenceRef"],"png":first["pngSha256"]})
     changes=[{"id":"fix-increment","text":"Restore one hit per canvas click",
@@ -231,9 +275,10 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
             before=allowance()
             model_id="t3."+hashlib.sha256(canonical(["opencode",prior["model"]])).hexdigest()
             with keeper_task("Resume the signed repair within the builder's original allowance", first["criteriaRef"]) as (actor,local):
-                actor.grant(local,["sobol:control","sobol:model:select:"+model_id])
-                issued=actor.call("scope.resume",{"scope":target,"expected":branch_expected(read,target),"requestId":request_id(),
-                    "args":{"reason":"Resume the independently returned work with the original model and remaining allowance"}})
+                actor.grant(local,["sobol:read","sobol:control","sobol:model:select:"+model_id])
+                payload={"scope":target,"expected":branch_expected(read,target),"requestId":request_id(),
+                    "args":{"reason":"Resume the independently returned work with the original model and remaining allowance"}}
+                payload,issued=actor.call_fresh("scope.resume",payload,guard_scope=local)
                 if issued["status"] not in {"accepted","running","succeeded"} or issued["audit"]["actorRef"]!="native:"+actor.binding["threadId"]:
                     raise AssertionError("the live keeper could not resume its returned delegated work: "+str(issued.get("error")))
                 approvals={cmd:[] for cmd in (REPORT,READ,EDIT)}
@@ -249,7 +294,8 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
                     fixed["attempt"]==prior["attempt"] or not fixed["native_session"]):
                 raise AssertionError("the keeper renewed the child's allowance or lost its independent physical continuation")
             args.verified.append({"phase":"E2E-01.S15","keeperId":keeper,"keeperWorkOrderId":local["rootId"],"producerWorkOrderId":order,
-                "receipt":issued,"signedEvidenceRef":first["evidenceRef"],"signedReturnId":first["receipt"]["resultRef"]["id"],
+                "command":payload,"receipt":issued,"signedEvidenceRef":first["evidenceRef"],"signedReturnId":first["receipt"]["resultRef"]["id"],
+                "nativeLedger":continued_repair_ledger(database,order,prior,fixed,{**actor.binding,"workOrderId":local["rootId"]},first,issued,before,after),
                 "keeperBinding":actor.binding,"calls":actor.calls,"grants":actor.grants,"settlement":actor.settlement,
                 "priorProducer":identity(prior,order),"continuedProducer":identity(fixed,order),"before":before,"after":after})
         finally:
@@ -278,7 +324,7 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
         "worker":witness_result,"requests":trace,"physicalRequestSha256":[event["bodySha256"] for event in measured],
         "artifact":after["ref"],"accepted":bool(accepted),"grading":after["observed"]})
     final=review("b",fixed,after,second_plan,"accepted")
-    args.verified.append({"phase":"E2E-01.S19",**{k:final["nativeFinalization"][k] for k in ("reviewerId","signedEvidenceRef","tupleDigest","receipt","binding","calls")}})
+    args.verified.append({"phase":"E2E-01.S19",**{k:final["nativeFinalization"][k] for k in ("reviewerId","signedEvidenceRef","tupleDigest","command","receipt","binding","calls")}})
     fixed_cut={"mode":"at","branchId":scope["branchId"],"commitSeq":final["receipt"]["commitSeq"]}
     surface.prepare("S20","organization.get",scope)
     fixed_result=surface.invoke("S20","organization.get",{"scope":scope,"readPoint":fixed_cut,
