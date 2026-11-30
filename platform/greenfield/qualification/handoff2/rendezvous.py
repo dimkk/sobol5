@@ -114,7 +114,8 @@ def owner_rpc(args, origin, secret, tag, operation, input_value, denied=None):
         if browser.wait(timeout=30):
             raise AssertionError("owner RPC browser did not shut down normally")
     if denied:
-        if reply["_tag"] != "Failure" or denied not in json.dumps(reply.get("cause")):
+        error = reply.get("cause") if reply["_tag"] == "Failure" else (reply.get("value") or {}).get("error")
+        if not error or denied not in json.dumps(error):
             raise AssertionError("native owner mutation did not receive the required denial")
         return None
     if reply["_tag"] != "Success":

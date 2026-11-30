@@ -39,13 +39,18 @@ def launch(kit, generation, exercise_provider):
     import runtime_health as runner
     with tempfile.TemporaryDirectory(prefix="h2-receiver-") as temporary, contextlib.ExitStack() as stack:
         state = Path(temporary)
-        home, project, env = runner.config(runtime, state)
+        if (runtime / "bin/opencode-fixture").is_file():
+            home, project, env = runner.config(runtime, state, opencode=runtime / "bin/opencode", engineering=False)
+        else:
+            home, project, env = runner.config(runtime, state)
         witness = None
         if exercise_provider:
             from native_inference import deterministic_provider
             witness = stack.enter_context(deterministic_provider("4387"))
             settings_file = home / "userdata/settings.json"
             settings = json.loads(settings_file.read_bytes())
+            if settings["providerInstances"]["opencode"]["config"]["binaryPath"] != str(runtime / "bin/opencode"):
+                raise AssertionError("ordinary T3 selected a different packaged OpenCode executable")
             controls = {"OPENCODE_CONFIG_CONTENT": json.dumps(witness.config),
                         "OPENCODE_DISABLE_MODELS_FETCH": "1", "OPENCODE_DISABLE_AUTOUPDATE": "1",
                         "OPENCODE_DISABLE_FFF": "1"}
