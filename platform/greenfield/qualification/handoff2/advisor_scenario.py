@@ -209,7 +209,7 @@ class NativeOfficeActor:
 
 
 @contextlib.contextmanager
-def native_office_actor(args, origin, bootstrap, database, witness, current_scope, role="advisor", *, assignment=None):
+def native_office_actor(args, origin, bootstrap, database, witness, current_scope, role="advisor", *, assignment=None, physical_witness=None):
     """Open a paid native order or use assignment={scope,workOrderId,start}; start returns its activation receipt.
 
     Grants are always resolved by the installed owner service. A string role
@@ -254,7 +254,10 @@ def native_office_actor(args, origin, bootstrap, database, witness, current_scop
     actor.scope, actor.workspace_scope = {**scope,"rootId":order}, scope
     if order in witness.routes:
         raise ValueError("the real native order already has an active witness")
-    witness.routes[order] = actor.answer
+    if physical_witness is not None and (physical_witness.work_order != order or physical_witness.provider is not witness
+                                         or physical_witness.database != database):
+        raise ValueError("physical receiver belongs to a different work order or installation")
+    witness.routes[order] = physical_witness.receive(actor.answer) if physical_witness is not None else actor.answer
     try:
         activation = start()
         if not actor.ready.wait(100):
