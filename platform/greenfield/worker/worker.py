@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import platform
-import pwd
 import re
 import shutil
 import subprocess
@@ -39,12 +38,8 @@ class Blocked(Exception):
 
 
 def engine_env():
-    env = {k: os.environ[k] for k in ("HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
-           if k in os.environ} | {"PATH": PATH, "LANG": "C"}
-    if os.environ.get("SOBOL_WORKER_ACCOUNT_STORE") == "1":
-        # T3 has a private service HOME. Podman uses the receiving account's store.
-        env["HOME"] = pwd.getpwuid(os.getuid()).pw_dir
-    return env
+    return {k: os.environ[k] for k in ("HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
+            if k in os.environ} | {"PATH": PATH, "LANG": "C"}
 
 
 def engine(*args, check=True, timeout=40):
