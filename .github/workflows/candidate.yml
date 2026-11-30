@@ -26,3 +26,24 @@ jobs:
         run: python3 platform/greenfield/worker/worker.py doctor
       - name: Exercise shell, shared Node state and two isolated Chromium clients
         run: python3 platform/greenfield/worker/smoke.py
+  opencode:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: python3 platform/greenfield/ops/candidate.py prepare "$RUNNER_TEMP/source"
+      - name: Install the pinned Bun executable
+        run: |
+          npm install --prefix "$RUNNER_TEMP/bun" --ignore-scripts @oven/bun-linux-x64@1.4.4
+          echo "$RUNNER_TEMP/bun/node_modules/@oven/bun-linux-x64/bin" >> "$GITHUB_PATH"
+      - name: Install the locked native dependencies
+        run: |
+          cd "$RUNNER_TEMP/source/opencode"
+          test "$(bun --version)" = "1.4.4"
+          bun install --frozen-lockfile
+      - name: Native tool and permission tests
+        run: |
+          cd "$RUNNER_TEMP/source/opencode/packages/core"
+          bun test test/sobol-guard.test.ts

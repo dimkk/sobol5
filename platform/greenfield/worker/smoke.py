@@ -23,8 +23,10 @@ CLI = [sys.executable, str(HERE / "worker.py")]
 
 
 def run(*args, **kwargs):
-    return subprocess.run([*CLI, *args], capture_output=True, text=True, timeout=660,
-                          check=True, **kwargs).stdout.strip()
+    result = subprocess.run([*CLI, *args], capture_output=True, text=True, timeout=660, **kwargs)
+    if result.returncode:
+        raise RuntimeError(f"worker {args[0]} failed ({result.returncode}): {result.stderr.strip()}")
+    return result.stdout.strip()
 
 
 def line(p, timeout=35):
