@@ -15,6 +15,16 @@ export function finalizerInput(prompt:unknown){
   return isRecord(input) && input.path===reviewFinalizationPath?input:null;
 }
 
+export function* designatedFinalizer(order:string,prompt:unknown):Program<boolean>{
+  const input=finalizerInput(prompt);
+  if(!input || typeof input.oid!=="string" || typeof input.digest!=="string")return false;
+  const [imported]=yield* rows(`SELECT 1 FROM sobol_control_input_imports WHERE json_extract(response,'$.workOrderId')=?
+    AND json_extract(response,'$.purpose')='review-finalization' AND json_extract(response,'$.reviewInputPath')=? AND EXISTS(SELECT 1 FROM json_each(response,'$.inputs') f
+    WHERE json_extract(f.value,'$.path')=? AND json_extract(f.value,'$.oid')=? AND json_extract(f.value,'$.digest')=?) LIMIT 1`,
+    order,reviewFinalizationPath,reviewFinalizationPath,input.oid,input.digest);
+  return !!imported;
+}
+
 export function* finalizerEscrow(order:string):Program<boolean>{
   if(!(yield* rows("SELECT 1 FROM sqlite_schema WHERE name='sobol_delegation_grants'")).length)return false;
   const [grant]=yield* rows("SELECT actions,state FROM sobol_delegation_grants WHERE work_order=?",order);
@@ -29,11 +39,7 @@ export function* pinnedFinalizerIdentity(actor:Actor,g:Graph,scope:Scope,args:So
     WHERE j.thread=? AND j.order_id=? AND a.branch=? AND j.attempt IS NOT NULL AND j.settled=0`,actor.finalizationThread,actor.workOrder,g.branch);
   const input=finalizerInput(job?.prompt);
   if(!input || typeof input.oid!=="string" || typeof input.digest!=="string")fail("EVIDENCE_INVALID","Finalization lacks an immutable designated input.");
-  const [imported]=yield* rows(`SELECT 1 FROM sobol_control_input_imports WHERE json_extract(response,'$.workOrderId')=?
-    AND json_extract(response,'$.reviewInputPath')=? AND EXISTS(SELECT 1 FROM json_each(response,'$.inputs') f
-    WHERE json_extract(f.value,'$.path')=? AND json_extract(f.value,'$.oid')=? AND json_extract(f.value,'$.digest')=?) LIMIT 1`,
-    actor.workOrder,reviewFinalizationPath,reviewFinalizationPath,input.oid,input.digest);
-  if(!imported)fail("EVIDENCE_INVALID","The owner did not import this finalization tuple for the live order.");
+  if(!(yield* designatedFinalizer(actor.workOrder,job?.prompt)))fail("EVIDENCE_INVALID","The owner did not designate this terminal tuple for the live order.");
   const bytes=reviewObjectBytes(input.oid,32768);
   if(input.digest!=="sha256:"+createHash("sha256").update(bytes).digest("hex") ||
      !bytes.equals(Buffer.from(canonical({format:"sobol.review-finalization.v1",args}))))

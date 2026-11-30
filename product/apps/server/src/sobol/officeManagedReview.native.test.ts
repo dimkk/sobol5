@@ -22,7 +22,7 @@ import {historicalOrgGraph,parseInstanceId} from "./orgTime.ts";
 import {execute,organizationCommand} from "./orgRuntime.ts";
 import {officeRequest} from "./officeRuntime.ts";
 import {provisionProgram} from "./officeProvision.ts";
-import {reviewFinalizationPath} from "./officeReviewFinalizer.ts";
+import {designatedFinalizer,reviewFinalizationPath} from "./officeReviewFinalizer.ts";
 import {submitReview} from "./review.ts";
 import {canonical,shaBytes} from "./reviewProof.ts";
 
@@ -131,8 +131,11 @@ test(`native managed submission requires terminal producer + reviewer T3 project
         const finalScope={...scope,rootId:String(finalizer.id)};
         const sealed=canonical({format:"sobol.review-finalization.v1",args:recordArgs});
         const pinned={path:reviewFinalizationPath,oid:blob(sealed),digest:"sha256:"+shaBytes(sealed)};
+        const imported={workOrderId:finalizer.id,reviewInputPath:reviewFinalizationPath,inputs:[pinned]};
+        yield* sql.unsafe("INSERT INTO sobol_control_input_imports VALUES('ordinary-same-name','old-digest',?)",[JSON.stringify(imported)]);
+        assert.equal(yield* execute(sql,designatedFinalizer(String(finalizer.id),JSON.stringify({reviewInput:pinned}))),false);
         yield* sql.unsafe("INSERT INTO sobol_control_input_imports VALUES('finalizer-import','digest',?)",
-          [JSON.stringify({workOrderId:finalizer.id,reviewInputPath:reviewFinalizationPath,inputs:[pinned]})]);
+          [JSON.stringify({...imported,purpose:"review-finalization"})]);
         yield* org({op:"delegation.fund",branch,order:"finalize",expected:yield* at(),request:"fund-finalizer",units:4,actions:[]});
         yield* sql.unsafe("UPDATE sobol_control_branches SET generation=1 WHERE branch='main'");
         yield* sql.unsafe("ALTER TABLE orchestration_v2_projection_provider_threads ADD COLUMN provider_session_id TEXT");
