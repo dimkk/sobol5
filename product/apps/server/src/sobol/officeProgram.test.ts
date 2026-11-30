@@ -33,7 +33,8 @@ import {officeSchema} from "./officeSchema.ts";
 import {observeOfficeFrames,readOfficeFrame} from "./officeStream.ts";
 import {notifyOfficeCommit} from "./officeSignal.ts";
 import {officeProgram} from "./officeProgram.ts";
-import {type OfficeCaller} from "./officeAuthority.ts";
+import {bootstrapPermitSchema,provisionBootstrap} from "./officeBootstrapPermit.ts";
+import {hash,type OfficeCaller} from "./officeAuthority.ts";
 import {historicalOrgGraph,instanceId,officeFileKey,recordNativeOrderWorkspace,captureOrgNativeProgram,orgAdmissionProgram,orgTransaction,recordOrgDecisionProgram,runOrg} from "./orgTime.ts";
 
 const owner:OfficeCaller={channel:"office",sessionId:"owner"};
@@ -862,4 +863,57 @@ test("a bound module keeper delegates from its own order with a narrowed escrow 
     }
 
   } finally { db.close(); }
+});
+
+test("MC-28 owner bootstrap permit is for one registered writable client and one canonical intent",()=>{
+  const db=install();
+  try {
+    for(const q of bootstrapPermitSchema)db.exec(q);
+    for(const [id,scope] of [["delegate","orchestration:operate"],["other","orchestration:operate"],["observer","orchestration:read"]])
+      db.prepare("INSERT INTO auth_sessions VALUES(?, 'mcp-client', ?, '2100-01-01',NULL)").run(id,JSON.stringify([scope]));
+    const caller={channel:"mcp" as const,sessionId:"delegate"};
+    const first=create("Isolated paused instance");
+    const invoke=(input=first,subject:OfficeCaller=caller)=>call(db,subject,"organization.create",input);
+    const grant=(input=first,subject="delegate",session="owner",op="control.approveBootstrap")=>{
+      db.exec("BEGIN IMMEDIATE");
+      try { const out=runOrg(db,null,provisionBootstrap(session,{op,targetSessionId:subject,input}));
+        db.exec("COMMIT");return out; }
+      catch(e){db.exec("ROLLBACK");throw e;}
+    };
+    assert.throws(()=>invoke(),/approval/);
+    assert.throws(()=>grant(first,"delegate","paired"),/owner approval/);
+    assert.throws(()=>grant(first,"owner"),/native MCP client/);
+    assert.throws(()=>grant(first,"observer"),/native MCP client/);
+    assert.throws(()=>grant({...first,expected:{policyRevision:999}}),/policy changed/);
+    const granted=grant();
+    assert.deepEqual(grant(),granted);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sobol_control_branches").get()?.n,0);
+    assert.throws(()=>invoke(first,{channel:"mcp",sessionId:"other"}),/current approval/);
+    assert.throws(()=>invoke(first,{channel:"office",sessionId:"delegate"}),/current approval/);
+    assert.throws(()=>invoke({...first,args:{...first.args,name:"Substitute"}}),/intent differs/);
+    assert.throws(()=>grant(first,"other"),/different recipient/);
+    const cancelled=create("Denied after revocation");
+    grant(cancelled);grant(cancelled,"delegate","owner","control.revokeBootstrap");
+    assert.throws(()=>invoke(cancelled),/current approval/);
+    const ended=create("Denied after credential revocation");
+    grant(ended,"other");db.prepare("UPDATE auth_sessions SET revoked_at='2026-11-30' WHERE session_id='other'").run();
+    assert.throws(()=>invoke(ended,{channel:"mcp",sessionId:"other"}),/expired or revoked/);
+    const allowed=invoke();
+    assert.equal(allowed.status,"succeeded");assert.equal(allowed.audit.channel,"mcp");
+    assert.equal(allowed.audit.actorRef,"session:"+hash("delegate"));
+    assert.deepEqual(invoke(),allowed);
+    assert.deepEqual(invoke(first,owner),allowed);
+    assert.equal(db.prepare("SELECT creator FROM sobol_control_branches WHERE branch=?").get(allowed.resultRef.scope.branchId)?.creator,"installation-owner");
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sobol_control_branches").get()?.n,1);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sobol_control_grants").get()?.n,0);
+    const graph=runOrg(db,null,historicalOrgGraph(allowed.resultRef.scope.branchId));
+    assert.equal(graph.fences.size,1);
+    assert.equal([...graph.nodes.values()].filter(n=>n.kind==="budget").length,0);
+    assert.throws(()=>call(db,caller,"organization.get",live(allowed.resultRef.scope)),/Permission is unavailable/);
+    assert.throws(()=>invoke(create("Second unapproved organization")),/approval/);
+    assert.throws(()=>db.prepare("UPDATE sobol_control_bootstrap_permits SET operation=NULL WHERE request=?").run(first.requestId),/immutable/);
+    grant(first,"delegate","owner","control.revokeBootstrap");
+    assert.throws(()=>invoke(),/current approval/);
+    assert.deepEqual(invoke(first,owner),allowed);
+  } finally {db.close();}
 });

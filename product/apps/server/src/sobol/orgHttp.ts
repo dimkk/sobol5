@@ -1,3 +1,4 @@
+import {provisionBootstrap} from "./officeBootstrapPermit.ts";
 import { stageOfficeInput } from "./officeStageInput.ts";
 import * as Context from "effect/Context";
 import {ProviderRegistry} from "../provider/ProviderRegistry.ts";
@@ -72,6 +73,8 @@ export const layer = HttpRouter.add(
           ? sql.withTransaction(execute(sql,ownerCutover(sessionId,body)))
           : isRecord(body) && body.op==="control.delegationProfile"
           ? sql.withTransaction(execute(sql,provisionDelegation(sessionId,body)))
+          : isRecord(body) && (body.op==="control.approveBootstrap" || body.op==="control.revokeBootstrap")
+          ? sql.withTransaction(execute(sql,provisionBootstrap(sessionId,body)))
           : isRecord(body) && body.op==="control.fund"
           ? sql.withTransaction(execute(sql,openOfficeBudget(sessionId,body)))
           : isRecord(body) && (body.op === "control.grant" || body.op === "control.revoke")
