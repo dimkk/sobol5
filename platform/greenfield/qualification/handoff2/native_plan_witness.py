@@ -92,7 +92,8 @@ def match_office(read, scope, order, witness, *, database, physical):
     with closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db:
         db.row_factory=sqlite3.Row
         rows=db.execute("""SELECT v.thread,v.context,v.call_id,v.order_id,v.revision,v.digest,v.graph_key,
-            e.rev AS graph_revision,e.value AS graph_value,j.attempt AS turn_attempt,j.run AS run_id,
+            e.rev AS graph_revision,e.value AS graph_value,b.body AS graph_body,j.order_key,j.native_session,
+            j.attempt AS turn_attempt,j.run AS run_id,
             source.attempt AS preceding_attempt,following.attempt AS following_attempt,t.context AS following_context
             FROM sobol_control_plan_versions v JOIN sobol_control_native_orders j ON j.thread=v.thread
             JOIN sobol_control_activations a ON a.id=j.activation
@@ -102,11 +103,21 @@ def match_office(read, scope, order, witness, *, database, physical):
             JOIN sobol_control_native_plan_posts t ON t.thread=j.thread AND t.attempt=following.attempt
             JOIN sobol_control_plan_snapshots snap ON snap.thread=t.thread AND snap.context=t.context
             JOIN sobol_org_events e ON e.branch=a.branch AND e.kind='put' AND e.subject=v.graph_key
+            JOIN sobol_org_versions b ON b.digest=e.value
             WHERE source.kind='primary' AND source.body_digest=? AND following.body_digest=?
                AND v.order_id=? AND v.call_id=? AND v.revision=? AND snap.revision=v.revision AND snap.digest=v.digest""",
             (posts[prior["ordinal"]], posts[entry["ordinal"]], order,entry["planAck"]["callId"], witness["revision"])).fetchall()
     if len(rows)!=1 or rows[0]["digest"]!=witness["planRef"].removeprefix("sha256:"):
         raise AssertionError("native plan record is not the one joining its originating and acknowledging physical POSTs")
-    entry["planAck"].update({"native":dict(rows[0]),"precedingBodySha256":posts[prior["ordinal"]],
+    issued = dict(rows[0])
+    entity = json.loads(issued["graph_body"])
+    committed = json.loads(entity["text"])
+    if (hashlib.sha256(issued["graph_body"].encode()).hexdigest() != issued["graph_value"]
+            or entity["key"] != issued["graph_key"] or entity["parent"] != issued["order_key"]
+            or entity["kind"] != "plan" or entity["state"] != "committed"
+            or committed["revision"] != issued["revision"] or committed["sha256"] != issued["digest"]
+            or committed["plan"] != {"steps": witness["steps"]}):
+        raise AssertionError("The immutable graph entity at that commit is not the issued native plan")
+    entry["planAck"].update({"native":issued,"precedingBodySha256":posts[prior["ordinal"]],
                              "followingBodySha256":posts[entry["ordinal"]]})
     return public
