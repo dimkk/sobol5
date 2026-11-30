@@ -1,0 +1,25 @@
+{
+  "schema": "sobol.h2.installed-exclusive-host-observation.v1",
+  "candidate": "5737e9ddd0a807805f3f10b715b422e6693dfc0d",
+  "runtimeSha256": "b4be6186d03d2409c85b90a3d12bfd154ebcc37b6d69342121825a0fc512086e",
+  "generation": "f0b470b21d915982f192b479fc9cec9f6d33eb85fcc91bb7b2b5ccbc91ac4a02",
+  "candidateQualificationSource": "dae19784849030fff070020e47677e2746da6a56",
+  "cases": {
+    "activated-source": {
+      "evidence": "activated-source.json.gz",
+      "sha256": "9e3d797fe41c340f04cec08452b807c5852b1c08b52a2e3a5b51325f747809ab",
+      "rawSha256": "89273fde43ea6492b7e2f6c7ac1e3cb74a5e556dda03b47bacde6635a9a87193"
+    },
+    "other-reservation": {
+      "evidence": "other-reservation.json.gz",
+      "sha256": "78030f365c384a9c550b7173032708e87b3a89e52c0684ad1fdf21a1fe2df0db",
+      "rawSha256": "4d4693c07b08d7b9beb00bb745fa350c88006b7c56aeffd81d48473991feca9a"
+    },
+    "unrelated-receiver": {
+      "evidence": "unrelated-receiver.json.gz",
+      "sha256": "e7acccea04b67dad65f1fad66f8966282934bf885436a1938ee7eb0185da3b3c",
+      "rawSha256": "1f3d661fa351ddb3aa81ca3af15dd8bdde73f8d7ffaf765bad5ad5ff9022c209"
+    }
+  },
+  "scope": "Small disposable paused test organizations, zero physical model requests. After real retirement, target activation and a second donor SIGKILL, the original external MCP and owner resume were refused. A third actual receiver restored the very same signed parcel but could not activate from the original seal. A separate source, with two real receiver reservations, returned HTTP 409 on an attempt to change its retirement target. All hosts used one kernel. Full E2E-03 with external effects and distinct-host production-equivalent authority remains HOLD."
+}
