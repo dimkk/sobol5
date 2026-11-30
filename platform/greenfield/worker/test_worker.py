@@ -18,6 +18,7 @@ class Admission(unittest.TestCase):
                 "ReadonlyRootfs": True, "Privileged": False, "NetworkMode": "none",
                 "PidMode": "private", "IpcMode": "private", "UsernsMode": "private",
                 "SecurityOpt": ["no-new-privileges"], "Devices": [],
+                "IDMappings": {"UidMap": ["0:1:65536"], "GidMap": ["0:1:65536"]},
                 "Tmpfs": {"/tmp": "rw,nodev,nosuid,noexec"},
             },
             "Mounts": [{"Destination": path, "Name": self.name + suffix, "Type": "volume",
@@ -33,7 +34,7 @@ class Admission(unittest.TestCase):
         for group, field, value in [
             ("HostConfig", "PidMode", "container:other"), ("HostConfig", "NetworkMode", "host"),
             ("HostConfig", "IpcMode", ""), ("HostConfig", "UsernsMode", "ns:/unknown"),
-            ("HostConfig", "SecurityOpt", []), ("HostConfig", "Privileged", True),
+            ("HostConfig", "SecurityOpt", []), ("HostConfig", "Privileged", True), ("HostConfig", "IDMappings", {}),
             ("HostConfig", "ReadonlyRootfs", False), ("HostConfig", "Devices", ["extra"]),
             ("HostConfig", "Tmpfs", {"/tmp": "rw", "/extra": "rw"}), ("Config", "User", "0"),
             ("Config", "Labels", {}), (None, "BoundingCaps", ["CAP_SYS_ADMIN"]),
