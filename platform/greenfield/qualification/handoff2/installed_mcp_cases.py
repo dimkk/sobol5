@@ -3,6 +3,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
+import copy
 import gzip
 import hashlib
 import json
@@ -11,11 +12,13 @@ import re
 import sqlite3
 import subprocess
 import threading
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from installed import digest, launch
 from native_mcp import Mcp, ProtocolFailure
 from office_mcp_scenario import administrative_token, change_grant
+from resource_scenario import address, descriptor
 
 HERE = Path(__file__).resolve().parent
 CONTRACTS = HERE / "contracts"
@@ -44,7 +47,7 @@ class Evidence:
         self.subject = {"generation": args.generation, "runtimeSha256": args.runtime_sha256}
         self.pins = {str(path.relative_to(HERE)): digest(path) for path in [
             HERE / "MCP_ACCEPTANCE.md", HERE / "native_mcp.py", HERE / "installed.py",
-            HERE / "office_mcp_scenario.py", HERE / "mcp_receiver_owner.mjs", Path(__file__).resolve(),
+            HERE / "office_mcp_scenario.py", HERE / "resource_scenario.py", HERE / "mcp_receiver_owner.mjs", Path(__file__).resolve(),
             CONTRACTS / "mcp-tools.v1.json", CONTRACTS / "mcp-tool-catalog.v1.json",
             CONTRACTS / "fixtures/requests.valid.json"]}
         self.lock = threading.Lock()
@@ -107,6 +110,16 @@ def denied(record, client, name, payload, code):
     raise AssertionError("denied action succeeded: " + name)
 
 
+def schema_denied(record, client, name, payload):
+    try:
+        native_call(record, client, name, payload)
+    except ProtocolFailure as exc:
+        require(re.search(r"SCHEMA_INVALID|INVALID_ARGUMENT|invalid (input|tool arguments)|additional properties|excess propert", str(exc), re.I),
+                "expected native schema validation: " + str(exc)[:350])
+        return
+    raise AssertionError("invalid closed-schema payload succeeded")
+
+
 def db_rows(record, path, sql, values=()):
     with contextlib.closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
         rows = db.execute(sql, values).fetchall()
@@ -128,7 +141,8 @@ def qualify(args, evidence):
     name = lambda op: book[op]["mcpName"]
     require(set(schemas) == {r["mcpName"] for r in book.values()} and len(schemas) == 36,
             "frozen Sobol operations and per-tool schemas differ")
-    with launch(args.kit, args.generation, False) as (origin, secret, session_id, client, db, *_):
+    with launch(args.kit, args.generation, True) as (origin, secret, session_id, client, db,
+                                                      restart, standard_turn, provider_count, witness):
         token = administrative_token(origin, secret, client.http)
         with evidence.attempt("MC-01") as record:
             for version in specs["transport"]["mcpProtocolVersionsObserved"]:
@@ -306,6 +320,104 @@ def qualify(args, evidence):
                             for row in read(record, "workOrders.list")["data"]["items"]) == 1,
                     "transport cancellation changed a committed domain intent")
 
+        with evidence.attempt("MC-06") as record:
+            import runtime_health
+            home = db.parent.parent
+            argv = runtime_health.t3_args(args.kit / "generation", home, home, urlsplit(origin).port)[:2]
+            issued = subprocess.run([*argv, "auth", "session", "issue", "--subject", "mcp-client",
+                                     "--scope", "orchestration:read", "--scope", "orchestration:operate",
+                                     "--json", "--base-dir", home], check=True, stdout=subprocess.PIPE, timeout=30)
+            identity = json.loads(issued.stdout)
+            require(identity["sessionId"] != session_id, "second native session reused the granted identity")
+            record("native.cli.issue", subject=identity["subject"], distinctSession=True)
+            outsider = Mcp(origin, identity["token"])
+            outsider.initialize()
+            valid = snapshot(scope)
+            native_call(record, client, name("organization.get"), valid)
+            denied(record, outsider, name("organization.get"), valid, "FORBIDDEN")
+            for extra in [{"actor": {"principalId": "installation-owner"}}, {"role": "owner"},
+                          {"grants": ["sobol:read"]}, {"sessionId": session_id}]:
+                schema_denied(record, outsider, name("organization.get"), {**valid, **extra})
+            denied(record, outsider, name("organization.get"), valid, "FORBIDDEN")
+
+        with evidence.attempt("MC-12") as record:
+            require(witness is not None and provider_count() == 0, "expected a fresh independent model witness")
+            # The positive control proves the counter sees a real physical model request.
+            control = captured(record, "receiver.standard-native-turn", {"modelBoundary": "loopback-deterministic"},
+                               standard_turn)
+            require(control["physicalRequests"] == provider_count() == 1, "model witness positive control failed")
+            def measure():
+                tables = ["sobol_org_events", "sobol_org_branches", "sobol_org_versions", "sobol_org_receipts",
+                          "sobol_control_commits", "sobol_model_attempts", "sobol_tool_reservations",
+                          "sobol_control_declared_effects", "orchestration_v2_effect_outbox",
+                          "orchestration_v2_projection_run_attempts", "orchestration_v2_projection_runtime_requests",
+                          "orchestration_v2_projection_turn_items"]
+                with contextlib.closing(sqlite3.connect(db.as_uri() + "?mode=ro", uri=True)) as conn:
+                    conn.execute("BEGIN")
+                    observations = {}
+                    for table in tables:
+                        cells = [canonical(list(row)) for row in conn.execute("SELECT * FROM " + table)]
+                        rows = sorted(hashlib.sha256(cell).hexdigest() for cell in cells)
+                        observations[table] = {"rows": len(rows), "rowDigests": rows}
+                state = {"tables": observations, "physicalModelRequests": provider_count(),
+                         "physicalRequestDigests": list(witness.request_digests)}
+                record("receiver.replay-witness", **state)
+                return state
+            prior = measure()
+            live = read(record, "organization.get")
+            at = {"mode": "at", "branchId": scope["branchId"], "commitSeq": live["readPoint"]["commitSeq"]}
+            for op in ("organization.get", "branches.list", "resources.get", "workOrders.list", "events.read"):
+                params = {"afterCommitSeq": 0} if op == "events.read" else {}
+                first = read(record, op, params, at)
+                require(read(record, op, params, at) == first, op + " changed during read-only replay")
+            require(read(record, "organization.get")["data"] == live["data"], "canonical live state changed")
+            require(measure() == prior, "read-only replay changed canonical state, model, tools or outbox evidence")
+
+        with evidence.attempt("MC-13", partial="Legacy ordinal-only native events and retained timestamp gaps are not present in this fresh organization.") as record:
+            before_creation = {"mode": "time", "branchId": scope["branchId"],
+                               "recordedAt": "1970-01-01T00:00:00.000Z", "resolution": "at_or_before"}
+            denied(record, client, name("organization.get"), snapshot(scope, point=before_creation),
+                   "HISTORY_TIME_UNAVAILABLE")
+            events = read(record, "events.read", {"afterCommitSeq": 0})
+            require(events["data"]["events"] and all(e["observation"] == "domain" and
+                    e["sourceOccurredAt"] is None for e in events["data"]["events"]),
+                    "fresh control history synthesized a native event or timestamp")
+
+        with evidence.attempt("MC-18") as record:
+            probe = Mcp(origin, client.token)
+            welcome = captured(record, "mcp.initialize", {"protocolVersion": LEGACY}, probe.initialize)
+            require(welcome["protocolVersion"] == LEGACY and
+                    welcome["capabilities"]["resources"]["subscribe"] is False,
+                    "this installed legacy profile did not advertise absent push")
+            uri = address(descriptor(scope, "state", None))
+            try:
+                captured(record, "mcp.resources/subscribe", {"uri": uri},
+                         lambda: probe.post("resources/subscribe", {"uri": uri}))
+            except ProtocolFailure as exc:
+                require(re.search(r"not supported|unavailable|not found|not enabled|does not support|unsupported", str(exc), re.I),
+                        "subscription was refused for a reason unrelated to capability")
+            else:
+                raise AssertionError("legacy subscription unexpectedly succeeded")
+            record("receiver.push-profile", protocol=LEGACY, capability=False, push="NOT_QUALIFIED", pollRequests=0)
+
+        with evidence.attempt("MC-27") as record:
+            good = new_work(record)
+            native_call(record, client, name("organization.get"), snapshot(scope))
+            schema_denied(record, client, name("organization.get"), {**snapshot(scope), "extra": "unexpected"})
+            overlong = {**good, "args": {**good["args"], "description": "x" * 4097}}
+            schema_denied(record, client, name("workOrder.create"), overlong)
+            for value in (0.5, 9007199254740992):
+                budget = copy.deepcopy(fixtures["budget.allocate"])
+                budget.update(scope=scope, requestId=str(uuid4()), expected=good["expected"])
+                budget["args"].update(sourceScope=scope, targetScope=other_scope,
+                                      targetExpected=good["expected"])
+                budget["args"]["amount"]["money"]["minorUnits"] = value
+                schema_denied(record, client, name("budget.allocate"), budget)
+            denied(record, client, name("organization.get"), snapshot(scope, point={
+                "mode": "at", "branchId": other_scope["branchId"], "commitSeq": initial["commitSeq"]}),
+                "READ_POINT_MISMATCH")
+            require(read(record, "organization.get")["readPoint"]["branchRevision"] == good["expected"]["branchRevision"],
+                    "rejected malformed parameters changed branch state")
         with evidence.attempt("MC-08", partial="Provider binding generation and subscription termination require a live provider and stream.") as record:
             native_call(record, client, name("organization.get"), snapshot(scope))
             branch = next(row for row in read(record, "branches.list")["data"]["items"] if row["id"] == scope["branchId"])

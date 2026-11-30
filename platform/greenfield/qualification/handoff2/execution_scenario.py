@@ -66,7 +66,7 @@ def observe_settlement(database, order, activation, until, approval=None):
     raise TimeoutError("native attempt did not reach matching terminal run, attempt and Sobol budget settlement")
 
 
-def seed_topology(fixture, scope, mcp, protocol, read):
+def seed_topology(fixture, scope, mcp, protocol, read, *, owner_write=None):
     nodes = fixture["organization"]["nodes"]
     edges = fixture["organization"]["dependencies"]
     root = read("organization.get", scope)["data"]
@@ -75,7 +75,10 @@ def seed_topology(fixture, scope, mcp, protocol, read):
     ids = {"org": org["id"], "advisor": root["advisorId"]}
     receipts = []
     def mutate(op, arguments):
-        receipt = mcp.call(protocol(op), {"scope": scope, "requestId": request_id(), "expected": branch_expected(read, scope), "args": arguments})
+        payload = {"scope": scope, "requestId": request_id(), "expected": branch_expected(read, scope), "args": arguments}
+        receipt = owner_write(op, payload) if owner_write else mcp.call(protocol(op), payload)
+        if owner_write and receipt["audit"]["actorRef"] != "installation-owner":
+            raise AssertionError("frozen topology mutation lacks the installed owner identity")
         if receipt["status"] != "succeeded":
             raise AssertionError("native topology action did not commit " + op)
         receipts.append(receipt["commitSeq"])
@@ -203,7 +206,20 @@ def output_artifact(args, database, order, scope, thread, read, expected, *, rep
     return {"ref":ref,"workspaceTree":tree,"artifactOid":oid,"observed":observed}
 
 
-def delegate_fixture_work(args, origin, bootstrap, database, witness, scope, ids, draft, opening, read, owner_op, owner, http):
+def stage_fixture_assets(origin, owner, http, scope, order, files, read):
+    command = {"op": "control.stageInput", "requestId": request_id(), "scope": scope,
+               "expected": branch_expected(read, scope), "workOrderId": order, "reviewInputPath": "app.mjs",
+               "files": [{"path": path, "contentBase64": base64.b64encode(body).decode(), "executable": False}
+                         for path, body in files.items()]}
+    receipt = owner_command(origin, owner, http, command)
+    receipt_digests = {i["path"]: i["digest"] for i in receipt["inputs"]}
+    expected = {p: "sha256:" + hashlib.sha256(blob).hexdigest() for p, blob in files.items()}
+    if receipt["workOrderId"] != order or receipt_digests != expected or owner_command(origin, owner, http, command) != receipt:
+        raise AssertionError("installed asset import lost the exact order, bytes or replay receipt")
+    return receipt
+
+
+def delegate_fixture_work(args, origin, bootstrap, database, witness, scope, ids, draft, opening, read, owner_op, owner, http, files):
     from advisor_scenario import native_office_actor
     from signed_scenario import instance_key
 
@@ -223,6 +239,9 @@ def delegate_fixture_work(args, origin, bootstrap, database, witness, scope, ids
     prior = next(item for item in summary if item["id"] == parent)
     if prior["assigneeId"] != ids["keeper_product"]:
         raise AssertionError("the issuer's order was not assigned to the frozen module keeper")
+    parent_input = stage_fixture_assets(origin, owner, http, parent_scope, parent, files, read)
+    args.verified.append({"phase": "E2E-01.S07", "ownerReceipt": work, "keeperId": ids["keeper_product"],
+                          "parentOrderId": parent, "criteriaRef": prior["criteriaRef"], "stagedInput": parent_input})
     def amount(units):
         return {"money": {"currency": "XTS", "minorUnits": units}, "tokens": units, "wallTimeMs": None}
     owner_mutation("budget.allocate", scope, {"sourceScope": scope, "sourceBudgetId": opening["budgetId"],
@@ -239,13 +258,11 @@ def delegate_fixture_work(args, origin, bootstrap, database, witness, scope, ids
                   "order": instance_key(parent), "units": 24, "actions": actions})
     profile = owner_command(origin, owner, http, {"op": "control.delegationProfile", "branchId": scope["branchId"],
                   "parentWorkOrderId": parent, "expectedPolicyRevision": branch_expected(read, scope)["policyRevision"],
-                  "requestId": request_id(), "attemptUnits": 12, "actionClasses": {"produce": actions}})
-    args.verified.append({"phase": "E2E-01.S07", "ownerReceipt": work, "keeperId": ids["keeper_product"],
-                          "parentOrderId": parent, "delegationProfile": profile})
+                  "requestId": request_id(), "attemptUnits": 12, "actionClasses": {"read": [], "produce": actions}})
     args_for_child = {"title": "Build the shared tally", "description": draft["args"]["description"],
                       "assigneeId": ids["builder"], "parentWorkOrderId": parent, "criteriaRef": prior["criteriaRef"],
                       "bounds": {"targetScope": {**scope, "rootId": ids["builder"]},
-                                 "budget": amount(20000), "allowedActionClasses": ["produce"]}}
+                                 "budget": amount(20000), "allowedActionClasses": ["read", "produce"]}}
     assignment = {"scope": scope, "workOrderId": parent,
                   "start": lambda: owner_mutation("scope.resume", scope, {"reason": "Admit the funded keeper only"})}
     with native_office_actor(args, origin, bootstrap, database, witness, scope, "keeper", assignment=assignment) as actor:
@@ -277,7 +294,8 @@ def delegate_fixture_work(args, origin, bootstrap, database, witness, scope, ids
     owner_mutation("scope.pause", child_scope, {"reason": "Stage the bounded producer's frozen inputs before its first native run"})
     receipt = {"phase": "E2E-01.S08", "workOrderId": order, "parentOrderId": parent, "keeperBinding": actor.binding,
                "settlement": actor.settlement, "delegation": child, "calls": actor.calls, "grants": actor.grants,
-               "childEnvelope": child_grant, "parentEnvelope": parent_grant, "childMoneyLimit": 20000}
+               "childEnvelope": child_grant, "parentEnvelope": parent_grant, "childMoneyLimit": 20000,
+               "delegationProfile": profile, "inputTree": parent_input["tree"]}
     args.verified.append(receipt)
     return child_scope, receipt
 
@@ -315,7 +333,8 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
     change_grant(origin, owner, http, session_id, scope, owner_cap["policyRevision"], "control.grant", [*allowed, "sobol:model:select:" + model_id])
     if model_id not in read("capabilities.get", scope)["data"]["allowedModelIds"]:
         raise AssertionError("scoped native MCP did not receive its separately authorized registered selection")
-    ids, topology = seed_topology(fixture, scope, mcp, here, read)
+    ids, topology = seed_topology(fixture, scope, mcp, here, read,
+                                  owner_write=lambda op, payload: owner_op("Command", op, payload))
     args.verified.append({"phase":"frozen-native-fixture-topology", **topology})
     opening = owner_command(origin, owner, http, {"op": "control.fund", "requestId": request_id(), "scope": scope,
              "expected": branch_expected(read, scope), "authorizationRef": {"id": "deterministic-4387", "digest": definition["digest"]},
@@ -327,8 +346,9 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
                          "description": "Two independent clients score 1 and 2 and both see 2 after a Node restart.",
                          "verification": {"kind": "test", "instruction": "Click both canvases, restart Node, then verify both totals and distinct stable identities."},
                          "required": True}]}}, "assigneeId": ids["keeper_product"], "parentWorkOrderId": None, "priority": "normal"}}
+    files = frozen_seed(args)
     child_scope, delegation = delegate_fixture_work(args, origin, bootstrap, database, witness, scope, ids, draft,
-                                                 opening, read, owner_op, owner, http)
+                                                 opening, read, owner_op, owner, http, files)
     order = child_scope["rootId"]
     steps = [{"id":"appearance","text":"Adjust the tally appearance",
               "verify":"Capture both rendered clients; independent grading checks pointer behavior."}]
@@ -337,15 +357,9 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
     plan = read("plan.get",scope,arguments={"workOrderId":order})["data"]
     if plan_write["status"]!="succeeded" or plan["steps"]!=steps or plan["planVersion"]!=1:
         raise AssertionError("native plan marker is not the committed first version")
-    files = frozen_seed(args)
-    control = {"op":"control.stageInput","requestId":request_id(),"scope":child_scope,
-               "expected":branch_expected(read,child_scope),"workOrderId":order,"reviewInputPath":"app.mjs",
-               "files":[{"path":path,"contentBase64":base64.b64encode(body).decode(),"executable":False}
-                        for path,body in files.items()]}
-    staged = owner_command(origin,owner,http,control)
-    if owner_command(origin,owner,http,control) != staged or {x["path"]:x["digest"] for x in staged["inputs"]} != {
-            path:"sha256:" + hashlib.sha256(body).hexdigest() for path,body in files.items()}:
-        raise AssertionError("native installation did not seal the exact frozen input idempotently")
+    staged = stage_fixture_assets(origin, owner, http, child_scope, order, files, read)
+    if staged["tree"] != delegation["inputTree"]:
+        raise AssertionError("builder received a different frozen input tree than its issuing keeper")
     args.verified.append({"phase":"immutable-native-work-input","tree":staged["tree"],
                           "blobDigests":{x["path"]:x["digest"] for x in staged["inputs"]}})
     handler, script = producer_script(plan)

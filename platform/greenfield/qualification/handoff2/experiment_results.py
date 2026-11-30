@@ -30,14 +30,14 @@ def build_result(args, origin, secret, database, witness, scope, order, plan, ac
     return settled, artifact
 
 
-def grade_result(args, origin, owner, http, database, witness, scope, order, reviewer, slot,
+def grade_result(args, origin, secret, owner, http, database, witness, scope, order, reviewer, slot,
                  input_bytes, criteria, stage, plan, settled, artifact, read, write):
     def run_reviewer(subject):
         local = {**scope, "rootId": subject, "extent": "self"}
         write("scope.pause", local, {"reason": "Bind the named independent reviewer to its own native session"})
         activation = write("scope.resume", local, {"reason": "Check the frozen branch build with the existing allowance"})
         return observe_settlement(database, subject, activation["operationId"], time.monotonic()+120)
-    return review_frozen_result(args, origin, owner, http, database, witness, scope, order, slot, reviewer,
+    return review_frozen_result(args, origin, secret, owner, http, database, witness, scope, order, slot, reviewer,
         input_bytes, criteria, stage, settled, artifact, plan, "accepted", read, write, run_reviewer)
 
 

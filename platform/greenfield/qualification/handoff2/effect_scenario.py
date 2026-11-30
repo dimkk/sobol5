@@ -65,14 +65,17 @@ def lost_ack_witness():
 def source_order(args, origin, secret, session_id, mcp, state, specs, standard, witness, open_witness, previous):
     """Submit the declared external action through the ordinary native worker and wait for its outcome."""
     from execution_scenario import approve_bounded_command, observe_settlement
-    from handoff_host import branch_expected
+    from handoff_host import branch_expected, public_snapshot
     from native_mcp import NoRedirect
     from office_mcp_scenario import administrative_token, change_grant, owner_command, request_id
     from rendezvous import owner_rpc, public_rpc
     import base64
     catalog={spec["operation"]:spec for spec in specs}
-    def read(op,scope,point=None,arguments=None):
-        return mcp.call(catalog[op]["mcpName"],{"scope":scope,"args":arguments or {},"readPoint":point or {"mode":"live"}})
+    def read(op,scope,point=None,arguments=None,page=None):
+        query={"scope":scope,"args":arguments or {},"readPoint":point or {"mode":"live"}}
+        if page:
+            query["page"]=page
+        return mcp.call(catalog[op]["mcpName"],query)
     def write(op,scope,arguments):
         return mcp.call(catalog[op]["mcpName"],{"scope":scope,"args":arguments,
             "requestId":request_id(),"expected":branch_expected(read,scope)})
@@ -154,9 +157,11 @@ def source_order(args, origin, secret, session_id, mcp, state, specs, standard, 
         digest=hashlib.sha256(descriptor_bytes).hexdigest()
         if portable["inputs"][0]["digest"]!="sha256:"+digest:
             raise AssertionError("source failed to seal the pending obligation's actual workspace")
-        point=read("organization.get",scope)
-        pending=next(e for e in point["data"]["entities"] if e["id"]==obligation and e["kind"]=="order")
-        effects=[e for e in point["data"]["entities"] if e["kind"]=="effect"]
+        live=read("organization.get",scope)["readPoint"]
+        cut={"mode":"at","branchId":scope["branchId"],"commitSeq":live["commitSeq"]}
+        entities=public_snapshot(read,scope,cut)
+        pending=next(e for e in entities if e["id"]==obligation and e["kind"]=="order")
+        effects=[e for e in entities if e["kind"]=="effect" and e["parentId"]==order]
         if len(effects)!=1 or not effects[0]["originId"]:
             raise AssertionError("native projection has no single historical external obligation")
         # The sealed native effect (including the invocation's immutable evidence)
@@ -170,7 +175,7 @@ def source_order(args, origin, secret, session_id, mcp, state, specs, standard, 
         witness.routes.pop(order,None)
 
 
-def reconcile_receiver(args,origin,secret,owner,http,target,read,record):
+def reconcile_receiver(args,origin,secret,owner,http,target,read,record,restored_entities):
     from office_mcp_scenario import owner_command,request_id
     from rendezvous import await_signal,owner_rpc,signal,status
     from handoff_host import branch_expected
@@ -178,7 +183,7 @@ def reconcile_receiver(args,origin,secret,owner,http,target,read,record):
     fence=status(origin,owner,http,target)
     if fence["phase"]!="restore-awaiting-cutover":
         raise AssertionError("witness entered an executing receiver")
-    entity=next(row for row in read("organization.get",target)["data"]["entities"] if row["originId"]==source["effectOrigin"])
+    entity=next(row for row in restored_entities if row["originId"]==source["effectOrigin"])
     query={"scope":target,"readPoint":{"mode":"live"},"args":{"kinds":["decision_request"],"minimumSeverity":"critical"}}
     issue=next(row for row in owner_rpc(args,origin,secret,"Query","attention.list",query)["data"]["items"]
                if row["subjectId"]==entity["id"])
@@ -205,7 +210,8 @@ def reconcile_receiver(args,origin,secret,owner,http,target,read,record):
     left=owner_rpc(args,origin,secret,"Query","attention.list",query)["data"]["items"]
     if any(r["subjectId"]==entity["id"] and r["id"]==issue["id"] for r in left):
         raise AssertionError("acknowledged receiver reconciliation left the original decision open")
-    return {"phase":"independent-restored-effect-reconciliation","commitSeq":receipt["commitSeq"],"nativeEffect":entity["id"],
+    return {"phase":"independent-restored-effect-reconciliation","scenarioId":"E2E-03","stepId":"S18","surface":"api",
+            "coverage":"partial","receipt":receipt,"commitSeq":receipt["commitSeq"],"nativeEffect":entity["id"],
             "operationId":physical["operationId"],"evidenceRef":verified["evidenceRef"],"uniqueEffects":1}
 
 

@@ -122,7 +122,8 @@ def review(frozen, expected_subject, expected_manifest, catalog_path, receipt, d
     if mutations is not None:
         collect_review(mutations, mutation_review_sha, mutation_trust_sha, expected_subject, scope["source"],
                        {f"MUT-{number:02d}" for number in range(1, 12)}, trust, spec)
-    mandates = {"graph": {"PROP-01", "PROP-02"}, "delivery": {"LIFE-06"},
+    mandates = {"graph": {"PROP-01", "PROP-02", "PROP-03", "PROP-04"}, "delivery": {"LIFE-06"},
+                "lifecycle": {"LIFE-02", "LIFE-03", "LIFE-04"},
                 "mcp": {"MC-01", "MC-04", "MC-05", "MC-25", "MC-28"}}
     for family, directory, review_sha, trust_sha in packages:
         require(family in mandates, "unassigned reviewer scope")

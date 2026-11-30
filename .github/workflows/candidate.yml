@@ -640,8 +640,21 @@ jobs:
       generation: ${{ needs.native.outputs.generation }}
       extractor: ${{ needs.native.outputs.extractor_sha }}
 
+  handoff2-lifecycle-review:
+    needs: [handoff2-release-subject, native]
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/h2-installed-lifecycle.yml
+    with:
+      source: ${{ github.event.pull_request.head.sha || github.sha }}
+      subject: ${{ needs.handoff2-release-subject.outputs.subject }}
+      manifest: ${{ needs.handoff2-release-subject.outputs.manifest }}
+      runtime_sha: ${{ needs.native.outputs.runtime_sha }}
+      generation: ${{ needs.native.outputs.generation }}
+
   handoff2-release-assessment:
-    needs: [handoff2-release-subject, independent-offline-install, handoff2-mutation-review, handoff2-graph-review, handoff2-delivery-review, handoff2-mcp-review]
+    needs: [handoff2-release-subject, independent-offline-install, handoff2-mutation-review, handoff2-graph-review, handoff2-delivery-review, handoff2-mcp-review, handoff2-lifecycle-review]
     if: ${{ !cancelled() && needs.handoff2-release-subject.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -686,11 +699,19 @@ jobs:
         with:
           name: ${{ needs.handoff2-mcp-review.outputs.review_artifact }}
           path: ${{ runner.temp }}/mcp-receipts
+      - if: ${{ needs.handoff2-lifecycle-review.result == 'success' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.handoff2-lifecycle-review.outputs.review_artifact }}
+          path: ${{ runner.temp }}/lifecycle-receipts
       - name: Verify the frozen subject and assess the available signed observations
         env:
           SUBJECT: ${{ needs.handoff2-release-subject.outputs.subject }}
           MANIFEST: ${{ needs.handoff2-release-subject.outputs.manifest }}
           RECEIVER: ${{ needs.independent-offline-install.result }}
+          LIFECYCLE: ${{ needs.handoff2-lifecycle-review.result }}
+          LIFECYCLE_REVIEW: ${{ needs.handoff2-lifecycle-review.outputs.review_sha256 }}
+          LIFECYCLE_TRUST: ${{ needs.handoff2-lifecycle-review.outputs.trust_sha256 }}
           MCP_REVIEW: ${{ needs.handoff2-mcp-review.outputs.review_sha256 }}
           MCP_TRUST: ${{ needs.handoff2-mcp-review.outputs.trust_sha256 }}
           GRAPH: ${{ needs.handoff2-graph-review.result }}
@@ -713,6 +734,9 @@ jobs:
           fi
           if [[ "$MUTATIONS" == success ]]; then
             args+=(--mutations "$RUNNER_TEMP/mutation-receipts" --mutation-review-sha "$REVIEW_SHA" --mutation-trust-sha "$TRUST_SHA")
+          fi
+          if [[ "$LIFECYCLE" == success ]]; then
+            args+=(--review lifecycle "$RUNNER_TEMP/lifecycle-receipts" "$LIFECYCLE_REVIEW" "$LIFECYCLE_TRUST")
           fi
           if [[ -n "$MCP_REVIEW" ]]; then
             args+=(--review mcp "$RUNNER_TEMP/mcp-receipts" "$MCP_REVIEW" "$MCP_TRUST")

@@ -3,9 +3,15 @@ on:
   pull_request:
     paths:
       - '.github/workflows/h2-graph-release-review.yml'
-      - 'platform/greenfield/qualification/handoff2/independent/generated-graph.mjs'
+      - 'platform/greenfield/qualification/handoff2/independent/generated-*.mjs'
+      - 'platform/greenfield/qualification/handoff2/independent/authority_observations.py'
+      - 'platform/greenfield/qualification/handoff2/independent/provenance_observations.py'
+      - 'product/apps/server/src/sobol/officeAcceptance.native.test.ts'
       - 'platform/greenfield/qualification/handoff2/independent/review_graph_properties.py'
       - 'platform/greenfield/qualification/handoff2/fixtures/generated-campaign.v1.json'
+      - 'product/apps/server/src/sobol/officeAuthority.ts'
+      - 'product/apps/server/src/sobol/officeDelegation.ts'
+      - 'product/apps/server/src/sobol/officeProvision.ts'
       - 'product/apps/server/src/sobol/orgTime.ts'
       - 'product/apps/server/src/sobol/orgSchema.ts'
   workflow_call:
@@ -23,7 +29,7 @@ permissions:
 jobs:
   observe:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 40
     outputs:
       digest: ${{ steps.observe.outputs.digest }}
       artifact: ${{ steps.observe.outputs.artifact }}
@@ -36,19 +42,15 @@ jobs:
           ref: ${{ env.SOURCE }}
           persist-credentials: false
           sparse-checkout: |
+            .github/actions/prepare-review-runtime
             platform/greenfield
-            product/apps/server/src/sobol
-            product/packages/contracts
-            product/packages/shared
-      - name: Install the pinned native Node and resolve the workspace contracts
+            product
+      - name: Verify the complete pinned runtime and install its locked native dependencies
+        uses: ./.github/actions/prepare-review-runtime
+      - name: Match the review checkout and resolve its native workspace packages
         run: |
           test "$(git rev-parse HEAD)" = "$SOURCE"
-          mkdir -p "$RUNNER_TEMP/h2-tools" product/node_modules/@t3tools
-          cp platform/greenfield/ops/demo-tools/package*.json "$RUNNER_TEMP/h2-tools/"
-          npm ci --prefix "$RUNNER_TEMP/h2-tools" --include=optional --ignore-scripts --no-audit --no-fund
-          bindir="$RUNNER_TEMP/h2-tools/node_modules/node-linux-x64/bin"
-          test "$("$bindir/node" --version)" = v26.13.1
-          echo "$bindir" >> "$GITHUB_PATH"
+          mkdir -p product/node_modules/@t3tools
           ln -s ../../packages/contracts product/node_modules/@t3tools/contracts
           ln -s ../../packages/shared product/node_modules/@t3tools/shared
       - id: observe
@@ -57,6 +59,8 @@ jobs:
           reports="$RUNNER_TEMP/graph"
           qual="platform/greenfield/qualification/handoff2/independent"
           node "$qual/generated-graph.mjs" "$GITHUB_WORKSPACE" "$reports"
+          node "$qual/generated-authority.mjs" "$GITHUB_WORKSPACE" "$reports"
+          python3 -B "$qual/provenance_observations.py" --node "$(command -v node)" --repo "$GITHUB_WORKSPACE" --prepared "$RUNNER_TEMP/source/t3" --reports "$reports"
           python3 -B "$qual/review_graph_properties.py" observe --node "$(command -v node)" --repo "$GITHUB_WORKSPACE" --reports "$reports" | tee "$RUNNER_TEMP/anchors.json"
           jq -er '"digest=" + .observation' "$RUNNER_TEMP/anchors.json" >> "$GITHUB_OUTPUT"
           echo "artifact=h2-graph-observations-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"

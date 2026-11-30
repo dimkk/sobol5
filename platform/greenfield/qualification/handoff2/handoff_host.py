@@ -268,7 +268,7 @@ def accept_export(args, origin, secret, session_id, mcp, state, specs):
         from signed_scenario import reattest_receiver
         rechecked=reattest_receiver(args,origin,secret,owner,http,target,state,read,record)
         args.verified.append(rechecked)
-        reconciled = reconcile_receiver(args,origin,secret,owner,http,target,read,record)
+        reconciled = reconcile_receiver(args,origin,secret,owner,http,target,read,record,entities)
         args.verified.append(reconciled)
         activated = rendezvous.activate(origin, owner, http, target, branch_expected(read, target), native, pins["sealDigest"])
         args.verified.append({"phase": "receiver-authorized-paused", "sealDigest": activated["sealDigest"]})
@@ -331,7 +331,7 @@ def restore(args, origin, secret, session_id, mcp, state, specs, directory, reco
                                state / "artifacts.git", state / "manifests", json.dumps(destination)],
                               check=check, capture_output=True, text=True, timeout=75)
     bundle = directory / "portable.json"
-    branches_before = read("branches.list", destination)["data"]["items"]
+    branches_before = {row["id"] for row in read("branches.list", destination)["data"]["items"]}
     manifests_before = {p.name for p in (state / "manifests").iterdir()}
     # A one-byte-different archive must be rejected even though the evidence file arrived intact.
     with tempfile.TemporaryDirectory() as tmp:
@@ -359,11 +359,22 @@ def restore(args, origin, secret, session_id, mcp, state, specs, directory, reco
             rejected = stage(damaged, False, incomplete_digest)
             if rejected.returncode != 2 or "bundle is missing a required Git object" not in rejected.stderr:
                 raise AssertionError("receiver did not reject the incomplete transitive Git closure")
-            args.verified.append({"phase":"incomplete-closure-refused","bundleSha256":incomplete_digest,
-                                  "removedGitObject":transitive["oid"],"objectType":transitive["type"]})
+            invalid_ref = {"id":"manifest-" + incomplete_digest,"digest":"sha256:" + incomplete_digest}
+            invalid = {"requestId":request_id(),"scope":destination,"expected":branch_expected(read,destination),
+                       "args":{"manifestRef":invalid_ref,"expectedManifestDigest":invalid_ref["digest"],
+                               "name":"Invalid incomplete closure 9001","initialState":"paused"}}
+            assert_denied(mcp, name("state.restore"), invalid, "MANIFEST_INVALID")
+            denied = rendezvous.owner_rpc(args, origin, secret, "Query", "operation.get", {
+                "scope":destination,"readPoint":{"mode":"live"},"args":{"requestId":invalid["requestId"]}})["data"]["receipt"]
+            if denied["status"] != "rejected" or denied["error"]["code"] != "MANIFEST_INVALID" or denied["resultRef"] is not None:
+                raise AssertionError("native writer failed to retain the rejected incomplete restore")
     if ({p.name for p in (state/"manifests").iterdir()} != manifests_before or
-            read("branches.list", destination)["data"]["items"] != branches_before):
+            {row["id"] for row in read("branches.list", destination)["data"]["items"]} != branches_before):
         raise AssertionError("rejected transfer published a manifest, recipient ticket or target branch")
+    if args.rendezvous:
+        args.verified.append({"phase":"incomplete-closure-refused","scenarioId":"E2E-03","stepId":"S14","surface":"mcp",
+                              "coverage":"operation_and_assertions","receipt":denied,"publishedInvalidTargets":0,
+                              "bundleSha256":incomplete_digest,"removedGitObject":transitive["oid"],"objectType":transitive["type"]})
     approved = json.loads(stage(bundle, True).stdout)
     reference = approved["manifestRef"]
     if reference["digest"] != "sha256:" + record["bundleSha256"]:
@@ -396,7 +407,8 @@ def restore(args, origin, secret, session_id, mcp, state, specs, directory, reco
     actual_graph = portable_relations(restored["entities"], rendered=True)
     if actual_graph != expected_graph:
         raise AssertionError("restored organization changed a frozen origin, parent, link or object reference")
-    args.verified.append({"phase": "restored-native-semantic-graph", "entities": len(actual_graph),
+    args.verified.append({"phase": "restored-native-semantic-graph", "scenarioId":"E2E-03", "stepId":"S15", "surface":"mcp",
+                          "coverage":"partial", "receipt":received, "entities": len(actual_graph),
                           "links": sum(len(row["links"]) for row in actual_graph.values()),
                           "objectReferences": sum(len(row["refs"]) for row in actual_graph.values()),
                           "graphSha256": hashlib.sha256(canonical(actual_graph)).hexdigest(),

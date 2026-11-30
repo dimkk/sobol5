@@ -682,11 +682,12 @@ test("a bound module keeper delegates from its own order with a narrowed escrow 
     const amount=(n:number)=>({money:{minorUnits:n,currency:"XTS"},tokens:n,wallTimeMs:null});
     tx(openOfficeBudget("owner",{op:"control.fund",scope:parentScope,requestId:randomUUID(),expected:cas(),
       authorizationRef:{id:"owner-budget",digest:"sha256:"+"e".repeat(64)},amount:amount(100),tariff:{inputTokenMinorUnits:1,outputTokenMinorUnits:1}}));
-    orgTransaction(db,{op:"resume",branch:scope.branchId,scope:"subtree",root:null,request:"owner-live",expected:cas().branchRevision});
     const action="a".repeat(64);
     tx(delegationProgram({op:"delegation.fund",branch:scope.branchId,request:"owner-native-root",expected:cas().branchRevision,order:key(parent),units:16,actions:[action]}));
     tx(provisionDelegation("owner",{op:"control.delegationProfile",branchId:scope.branchId,requestId:randomUUID(),
       expectedPolicyRevision:cas().policyRevision,parentWorkOrderId:parent,attemptUnits:12,actionClasses:{produce:[action]}}));
+    assert.equal(runOrg(db,null,orgAdmissionProgram(parent)).allowed,false);
+    orgTransaction(db,{op:"resume",branch:scope.branchId,scope:"subtree",root:null,request:"owner-live",expected:cas().branchRevision});
     db.prepare("INSERT INTO sobol_bindings VALUES ('binding',1,?,'native','thread','pt','run','attempt','engine')").run(parent);
     const selector={threadId:"thread",providerSessionId:"ps",providerInstanceId:"engine"};
     const actor:OfficeCaller={channel:"mcp",...selector,nativeSessionId:"native",generation:1,workOrderId:parent};
@@ -718,6 +719,11 @@ test("a bound module keeper delegates from its own order with a narrowed escrow 
     db.prepare("INSERT INTO projection_projects VALUES ('project','/workspace',?,NULL,NULL)").run(JSON.stringify(selection));
     const catalog=new Map([[nativeSelectionId(selection),selection]]);
     const childScope={...scope,rootId:child};
+    const plan=(version:number|null)=>call(db,owner,"plan.set",{scope:childScope,expected:cas(),requestId:randomUUID(),args:{
+      workOrderId:child,basedOnPlanVersion:version,steps:[{id:"build",text:"Build the tally",verify:"Grade two real browser clients"}]}});
+    assert.equal(plan(null).status,"succeeded");
+    const pinned=call(db,owner,"workOrder.assign",{scope,expected:cas(),requestId:randomUUID(),args:{workOrderId:child,assigneeId:other}});
+    assert.equal(pinned.error.code,"FORBIDDEN");
     const pause=call(db,owner,"scope.pause",{scope:childScope,expected:cas(),requestId:randomUUID(),args:{reason:"Prepare only the delegated child"}});
     assert.equal(pause.status,"succeeded");
     const issued=JSON.parse(JSON.stringify(tx(officeProgram(owner,"scope.resume",{scope:childScope,expected:cas(),
@@ -737,6 +743,7 @@ test("a bound module keeper delegates from its own order with a narrowed escrow 
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sobol_control_charges WHERE attempt=?").get(turn.attemptId)?.n,0);
     guardian(keeper);
     assert.equal(tx(admitOfficeNativeTurn(turn)),true);
+    assert.equal(plan(1).error.code,"BINDING_STALE");
     db.prepare("INSERT INTO orchestration_v2_projection_threads VALUES (?,?,NULL,NULL)").run(turn.threadId,turn.providerThreadId);
     db.prepare("INSERT INTO orchestration_v2_projection_runs VALUES (?,?,'running',?)").run(turn.runId,turn.threadId,JSON.stringify({activeAttemptId:turn.attemptId}));
     db.prepare("INSERT INTO orchestration_v2_projection_run_attempts VALUES (?,?,?,?,'running')").run(turn.runId,turn.attemptId,turn.threadId,turn.providerThreadId);
