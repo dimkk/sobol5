@@ -1,8 +1,10 @@
 """Installed H2 historical research and bounded parallel-branch experiment (seed 8017)."""
 import base64
+from contextlib import closing
 import hashlib
 import json
 import re
+import sqlite3
 from pathlib import Path
 import subprocess
 import time
@@ -11,6 +13,7 @@ import urllib.request
 
 from advisor_scenario import native_office_actor
 from branch_barrier import overlap_and_pause
+from effect_scenario import lost_ack_witness
 from execution_scenario import approve_bounded_command, output_artifact, producer_script, seed_topology
 from experiment_results import build_result, compare_and_transfer, grade_result
 from handoff_host import branch_expected,canonical,public_snapshot,verify_inactive_branch
@@ -26,6 +29,11 @@ def amount(n):
 
 
 def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,standard,specs):
+    with lost_ack_witness(scenario="E2E-02") as external:
+        return _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,standard,specs,external)
+
+
+def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,standard,specs,external):
     http=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
     owner=administrative_token(origin,secret,http)
     def provision(command):
@@ -131,6 +139,14 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
     advisor_self={**scope,"rootId":advisor_order,"extent":"self"}
     write("scope.pause",advisor_self,{"reason":"Start the advisor only after the owner completes the read-only replay"})
     write("scope.pause",{**scope,"rootId":product_work,"extent":"self"},{"reason":"Keep the factual neighboring work pending"})
+    declared=external["declaration"]
+    effect_bytes=canonical({"version":1,**declared,"target":external["endpoint"],"method":"POST","maxDeliveries":1})
+    effect_input=provision({"op":"control.stageInput","scope":product_scope,"workOrderId":product_work,
+        "requestId":request_id(),"expected":branch_expected(read,product_scope),"declaredEffects":[declared],
+        "files":[{"path":"effect-intent.json","contentBase64":base64.b64encode(effect_bytes).decode(),"executable":False}]})
+    if (effect_input["declaredEffects"]!=[declared] or effect_input["workOrderId"]!=product_work or
+        [item["digest"] for item in effect_input["inputs"]]!=["sha256:"+hashlib.sha256(effect_bytes).hexdigest()]):
+        raise AssertionError("the declared external replay witness is not bound to the paused product work")
     allocate_root({**scope,"rootId":advisor_order},20000)
     allocate_root({**scope,"rootId":keeper_order},4000)
     primary=draft(study,"Investigate the shared tally",ids["researcher_a"],"Study the retained application and its frozen behavior.")
@@ -189,11 +205,18 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
     args.verified.append({"phase":"neighbor-advanced-after-research-cut","scenarioId":"E2E-02","stepId":"S03",
                           "surface":"mcp_native","coverage":"operation_and_assertions","keeper":keeper.settlement,"receipt":updated})
     history={"scope":study,"studyMember":ids["researcher_a"],"at":point["commitSeq"],"expectedNodes":source_data}
-    before_replay=len(witness.request_digests)
+    def exposed_routes():
+        # Includes rejected physical traffic, which does not enter request_digests.
+        return [{key:record[key] for key in ("providerId","port","ordinal","sha256")} for record in witness.received]
+    before_replay=exposed_routes()
+    effect_before=external["inspect"]()
     with owner_browser(args,origin,secret,historical=history) as view:
         replay=receive(view)["replay"]
-        if view.wait(timeout=40) or not replay.get("completed") or len(witness.request_digests)!=before_replay:
+        if view.wait(timeout=40) or not replay.get("completed") or exposed_routes()!=before_replay:
             raise AssertionError("replaying the historical research cut produced side effects or failed factual UI checks")
+    effect_after=external["inspect"]()
+    if effect_before!=effect_after or effect_before["deliveries"] or effect_before["uniqueEffects"]:
+        raise AssertionError("the declared independent external ledger changed while replaying a fixed cut")
     l1=next(level for level in replay["levels"] if level["label"]=="L1" and level["root"] is None)
     l1_shot=next(shot for shot in replay["shots"] if shot["name"]=="replay-L1-3d")
     if replay["at"]!=point["commitSeq"] or not l1["draws"] or not l1["rooms"]:
@@ -201,7 +224,10 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
     args.verified.append({"phase":"physical-fixed-research-selection","scenarioId":"E2E-02","stepId":"S04",
                           "surface":"office","coverage":"operation_and_assertions","readPoint":point,"level":l1,"screenshot":l1_shot})
     args.verified.append({"phase":"physical-fixed-research-replay","scenarioId":"E2E-02","stepId":"S05","surface":"office",
-                          "coverage":"partial","physicalRequestDelta":len(witness.request_digests)-before_replay,"report":replay})
+                          "coverage":"partial","physicalRequestDelta":len(exposed_routes())-len(before_replay),
+                          "physicalRoutesBefore":before_replay,"physicalRoutesAfter":exposed_routes(),
+                          "externalDeclaration":{"operation":declared,"workOrderId":product_work,"intentSha256":hashlib.sha256(effect_bytes).hexdigest(),
+                                                 "stageInput":effect_input},"externalBefore":effect_before,"externalAfter":effect_after,"report":replay})
     def begin_advisor():
         return write("scope.resume",advisor_self,{"reason":"Start this funded advisor after the observable product mutation and replay"})
     with native_office_actor(args,origin,secret,database,witness,scope,"advisor",
@@ -319,7 +345,7 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
         alternate_wire=PhysicalRequestWitness(database,alternate,witness,[])
         race=overlap_and_pause(witness,database,primary,alternate,
               lambda:domain("Command","scope.resume",source_start),lambda:actor.call("scope.resume",alternate_start),
-              prepare_obligation_and_pause,paused,handler,approve_main,main_wire,alternate_wire)
+              prepare_obligation_and_pause,paused,handler,approve_main,main_wire,alternate_wire,args.verified.append)
         args.verified.append(race)
         if len(build_calls)!=2 or "outcomeSha256" not in build_calls[-1] or not follow:
             raise AssertionError("main build or the funded child obligation was not observed across the pause")
@@ -362,6 +388,24 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
         surface.prepare("S20","result.transfer",study)
         if surface.variant=="mcp":
             grant_surface(child,["sobol:history:read","sobol:evidence:read"])
+        # Granting a separate reviewer or the transport observer changes the global policy stamp.
+        # Refresh this live advisor only when both of its original read rights still exist.
+        permission=by_op["compare"]["neededPermission"]
+        with closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db:
+            db.execute("BEGIN")
+            binding=db.execute("""SELECT j.mcp_policy,k.policy,a.generation+1 FROM sobol_control_native_orders j
+                JOIN sobol_control_activations a ON a.id=j.activation JOIN sobol_control_authority k ON k.singleton=1
+                WHERE j.thread=? AND j.order_id=? AND j.settled=0""",(actor.binding["threadId"],advisor_order)).fetchone()
+            held=set() if not binding else set(db.execute("""SELECT branch,root FROM sobol_control_grants
+                WHERE principal=? AND epoch=? AND permission=?""",("native:"+actor.binding["threadId"],binding[2],permission)))
+        if not binding or not {(study["branchId"],instance_key(study["rootId"])),(child["branchId"],"")}.issubset(held):
+            raise AssertionError("the advisor lost an explicitly named comparison right before the fixed reads")
+        if binding[0]!=binding[1]:
+            refreshed=actor.grant(study,[permission])
+            if refreshed["policyRevision"]!=binding[1]:
+                raise AssertionError("revalidating the advisor unexpectedly minted a new permission")
+            args.verified.append({"phase":"existing-advisor-policy-revalidated","scope":study,"permission":permission,
+                                  "policyRevision":binding[1],"receipt":refreshed})
         accepted=compare_and_transfer(args,origin,secret,actor,mcp,by_op,study,child,accepted_main,accepted_child,read,
             lambda op,target,arguments:variant_write("S20",op,target,arguments))
         args.verified.append({"phase":"independent-accepted-branch-results",**accepted})
