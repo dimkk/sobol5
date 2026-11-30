@@ -141,7 +141,15 @@ def restore_snapshot(root,anchor,destination):
     with tarfile.open(root/"product-snapshots"/anchor/"state.tar","r:") as tf:
         # Created only from validated private state. The reader independently
         # rejects unsupported names and link escapes before making any active selection.
-        tf.extractall(destination,filter="data")
+        def private_state_filter(member, path):
+            checked=tarfile.data_filter(member,path)
+            if checked is None or checked.issym() or checked.islnk():
+                return checked
+            # data_filter deliberately leaves directory modes to the umask.
+            # T3's Git, manifest and credential directories require their
+            # original private permissions, including after a machine restart.
+            return checked.replace(mode=member.mode & 0o777)
+        tf.extractall(destination,filter=private_state_filter)
     for _ in entries(destination):
         pass
     image=destination/DB
