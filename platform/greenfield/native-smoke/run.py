@@ -5,6 +5,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import shlex
@@ -279,12 +280,22 @@ def check(args):
 
 
 def safe_error(data):
-    # Whitelist known diagnostic categories: SDK errors may embed prompts, auth headers, or pairing URLs.
     text = data.decode(errors="replace")
-    return next((marker for marker in ("EEXIST", "ENOENT", "EACCES", "Cannot find module", "Module not found", "ERR_SQLITE_ERROR", "ERR_DLOPEN_FAILED", "ERR_UNKNOWN_BUILTIN_MODULE", "SQLITE_BUSY", "ERR_MODULE_NOT_FOUND", "ERR_UNKNOWN_FILE_EXTENSION",
-                 "T3 run ended with failed", "T3 native turn timed out", "completed T3 projection lacks",
-                 "HTTP 401", "HTTP 403", "HTTP 404", "HTTP 500", "ECONNREFUSED") if marker in text),
-                "see native runtime on a private runner")
+    # Native errors may carry auth URLs. Keep only a short relevant error line; strip encoded data and credentials.
+    for line in text.splitlines():
+        for term in ("Cannot find", "Module not found", "Error:", "TypeError:", "ReferenceError:",
+                     "ERR_MODULE_NOT_FOUND", "ERR_SQLITE", "SQLITE_BUSY", "EACCES", "ENOENT"):
+            if term not in line or len(line) > 1500 or " at " in line:
+                continue
+            message = line[line.index(term):]
+            message = re.sub(r"https?://[^\s)]+", "<url>", message)
+            message = re.sub(r"(?i)(bearer |(?:token|secret|password|key)[\w _\-]*[=:]\s*)[^\s,}]+",
+                             r"\1<redacted>", message)
+            message = re.sub(r"[a-zA-Z0-9_+/=-]{24,}", "<redacted>", message)
+            return message[:320]
+    return next((m for m in ("T3 run ended with failed", "T3 native turn timed out", "HTTP 401", "HTTP 403",
+                            "HTTP 404", "HTTP 500", "ECONNREFUSED", "ERR_DLOPEN_FAILED") if m in text),
+                "no classified native error")
 
 
 def main():
