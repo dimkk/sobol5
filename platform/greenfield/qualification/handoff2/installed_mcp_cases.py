@@ -160,7 +160,7 @@ def qualify(args, evidence):
                          standard_turn, issue_client, control)
         if args.branch_only:
             from mcp_receiver_branches import qualify as branch_cases
-            branch_cases(evidence, owner, client, session_id, origin, token, scope, book, db, witness, restart, fixtures)
+            branch_cases(evidence, owner, client, session_id, origin, token, scope, book, db, witness, restart, fixtures, standard_turn)
             return
         if args.browser_only:
             browser_probes()

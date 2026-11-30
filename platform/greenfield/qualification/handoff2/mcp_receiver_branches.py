@@ -4,11 +4,12 @@ import json
 import threading
 from uuid import uuid4
 
+from native_mcp import Mcp
 from mcp_receiver_evidence import canonical, captured, db_rows, denied, native_call, require, snapshot
 from office_mcp_scenario import change_grant, owner_command
 
 
-def qualify(evidence, owner, client, session_id, origin, token, source, book, db, witness, restart, fixtures):
+def qualify(evidence, owner, client, session_id, origin, token, source, book, db, witness, restart, fixtures, standard_turn):
     def name(op):
         return book[op]["mcpName"]
 
@@ -104,6 +105,9 @@ def qualify(evidence, owner, client, session_id, origin, token, source, book, db
         funds_stale = command(record, source, {**split, "targetExpected": chart(record, child)})
         denied(record, client, name("budget.allocate"), funds_stale, "STALE_REVISION")
         balances()
+        control = captured(record, "native.t3-registered-project-control", {"model": witness.selection}, standard_turn)
+        require(control.get("nativeProject") and control.get("physicalRequests") == 1,
+                "the installed workspace did not register its native project with a real ordinary turn")
         draft = command(record, child, {
             **fixtures["workOrder.create"]["args"], "title": "Observe reserved funds",
             "description": witness.prompt, "assigneeId": None, "parentWorkOrderId": None})
@@ -144,10 +148,12 @@ def qualify(evidence, owner, client, session_id, origin, token, source, book, db
             require(activated["status"] in ("accepted", "running", "succeeded") and arrived.wait(60),
                     "funded child did not physically contact the loopback witness")
             require(len(observed) == 1, "unexpected model requests before the process cut")
-            record("loopback.model-request-pending", ordinal=observed[0], sha256=witness.request_digests[observed[0]-1])
+            record("loopback.model-request-pending", physicalRequestOrdinal=observed[0], sha256=witness.request_digests[observed[0]-1])
             held = assert_held()
             restart()
             record("native.runtime-restarted-before-model-response", producerResponseReleased=release.is_set())
+            client = Mcp(origin, client.token)
+            captured(record, "mcp.reinitialize-after-restart", {"sameIssuedClient": True}, client.initialize)
             require(assert_held() == held and len(observed) == 1,
                     "process recovery released or duplicated an unknown physical obligation")
         finally:
