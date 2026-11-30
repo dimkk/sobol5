@@ -1,0 +1,117 @@
+{
+  "schema": "sobol.h2.historical-display-development-comparison.v1",
+  "scenarioId": "E2E-02",
+  "scope": "development comparison on released #84 with two private forward-checked managed adapter changes; frozen three-world release gate remains open",
+  "source": "5737e9ddd0a807805f3f10b715b422e6693dfc0d",
+  "runtimeSha256": "b4be6186d03d2409c85b90a3d12bfd154ebcc37b6d69342121825a0fc512086e",
+  "generation": "f0b470b21d915982f192b479fc9cec9f6d33eb85fcc91bb7b2b5ccbc91ac4a02",
+  "seed": 8017,
+  "researchCommitSeq": 46,
+  "precedingKeeperPhysicalRequests": 2,
+  "physicalAttemptsDuringReplay": 0,
+  "rawReportSha256": "047f15bf2a6044311c574be5a2535978719fab5ae3a6fd0a7cf20ad684cd0aa6",
+  "levels": [
+    {
+      "label": "L1",
+      "rooms": 5,
+      "webgl2": true,
+      "positiveInstancedDraws": 4
+    },
+    {
+      "label": "L2",
+      "rooms": 4,
+      "webgl2": true,
+      "positiveInstancedDraws": 3
+    },
+    {
+      "label": "L3",
+      "rooms": 1,
+      "webgl2": true,
+      "positiveInstancedDraws": 3
+    }
+  ],
+  "completedGraphTableAndReturn": [
+    {
+      "level": "L1",
+      "edges": 5,
+      "tableRows": 35
+    },
+    {
+      "level": "L2",
+      "edges": 4,
+      "tableRows": 14
+    }
+  ],
+  "screenshots": [
+    {
+      "file": "replay-L1-3d.png",
+      "sha256": "9b181b479dbfcf4b6169b38aec866df7f30df82f5ae01e6ff1baa61dbc615c96",
+      "bytes": 352239,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "file": "replay-L1-graph.png",
+      "sha256": "a130ab8b87f279f0fa1a8e16400a9bddd319c594bd4c715cbf8a9247e93d2d16",
+      "bytes": 348162,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "file": "replay-L1-table.png",
+      "sha256": "2d781c8c40a07e907183bbbafcd21fb393f4feb8f9db61c1fdec5ff68f8ed73e",
+      "bytes": 370694,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "file": "replay-L2-3d.png",
+      "sha256": "e4d8117c4e098c01a86b214f0be2e87ae0e7b05fbe395dd8a50ee18bf47f9ebe",
+      "bytes": 347889,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "file": "replay-L2-graph.png",
+      "sha256": "b019cf22fd0fb42dccc0249332652d0cfdfb3eec1562f1b12afde86325b8f013",
+      "bytes": 337994,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "file": "replay-L2-table.png",
+      "sha256": "786c89e22352f9a62171931df7520e58b8665d5c53dc31e5f1371c322c4b6ef3",
+      "bytes": 368667,
+      "dimensions": [
+        1440,
+        900
+      ]
+    },
+    {
+      "file": "replay-L3-3d.png",
+      "sha256": "c9b8fdcce70315f6598cc4bab335e20dfd3600b1820fe49d1efdc68bb75c7e8a",
+      "bytes": 337125,
+      "dimensions": [
+        1440,
+        900
+      ]
+    }
+  ],
+  "partialTerminal": {
+    "activeCheck": "L3.graph",
+    "failure": "Chromium Page crashed restoring L3 graph route",
+    "completeRepetitions": 0,
+    "playbackSpeedsObserved": [],
+    "effectLedgerSampled": false
+  }
+}

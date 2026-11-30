@@ -1,0 +1,19 @@
+[
+  {
+    "mode": "visual",
+    "nativeLaunchAttempted": false,
+    "reportedParameters": {
+      "nodes": 500,
+      "soakMinutes": 120
+    },
+    "zeroObservations": true,
+    "refusal": "archive SHA-256 mismatch before startup"
+  },
+  {
+    "mode": "pressure",
+    "nativeLaunchAttempted": false,
+    "reportedParameters": null,
+    "zeroObservations": true,
+    "refusal": "archive SHA-256 mismatch before startup"
+  }
+]
