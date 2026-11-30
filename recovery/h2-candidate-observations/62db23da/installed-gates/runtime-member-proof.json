@@ -1,0 +1,12 @@
+{
+  "generation": "d689b6e2fe91d3863b5f315dc437805ee69559a6e832e7fab32e0a360cf79ae4",
+  "originalArtifact": 15406291753,
+  "retainedMemberSha256": {
+    "generation/components/evidence/native-opencode.json": "34d8713388d1893a5e6975db1bb6a7d7a90c239dd40ba23139bec8183e43abae"
+  },
+  "source": "62db23da2d4f693f819a1cc91d42d3e0b3286a02",
+  "tarGzBytes": 530949152,
+  "tarGzSha256": "a3316a5be17ce6135a0abecab85ea29ea42c5e5ab3ad1a3c9fca54fa413b4346",
+  "zipBytes": 530975279,
+  "zipSha256": "a26772c9bb49091b3e47bb552bb753aca4d0d6e6da34806ce2591126e66160b6"
+}
