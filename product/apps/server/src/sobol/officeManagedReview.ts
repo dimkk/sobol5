@@ -45,9 +45,11 @@ function* sourceContext(g:Graph,order:Entity,item:Entity,criterion:Entity,job:Or
     return invalid("Issued T3 criteria no longer match the immutable review request.");
   if(!isRecord(pl)||!Number.isSafeInteger(pl.revision)||!Array.isArray(pl.steps)||!pl.steps.length||pl.digest!=="sha256:"+hash({steps:pl.steps}))
     return invalid("The issued T3 prompt has no immutable plan version.");
-  const plan=[...g.nodes.values()].find(e=>e.kind==="plan"&&e.parent===order.key&&fields(e).version===pl.revision&&
+  const issued=yield* historicalOrgGraph(g.branch,Number(job.issued_revision));
+  const plan=[...issued.nodes.values()].find(e=>e.kind==="plan"&&e.parent===order.key&&fields(e).version===pl.revision&&
     graphJson(fields(e).steps)===graphJson(pl.steps));
-  if(!plan)return invalid("The issued plan is outside the producer's retained graph.");
+  if(!plan||pl.planRef!==undefined&&(!isRecord(pl.planRef)||pl.planRef.id!==instanceId(issued.namespace,plan.key)||pl.planRef.digest!=="sha256:"+hash(plan)))
+    return invalid("The issued plan is outside the producer's retention point.");
   if(!isRecord(input)||typeof input.path!=="string"||typeof input.oid!=="string"||typeof input.digest!=="string")
     return invalid("Choose one admitted immutable input for independent review.");
   const [imports]=yield* rows(`SELECT response FROM sobol_control_input_imports WHERE json_extract(response,'$.workOrderId')=?
@@ -65,8 +67,8 @@ export function* officeReviewerContext(g:Graph,orderKey:string){
   const [request]=yield* rows("SELECT * FROM sobol_office_review_requests WHERE review_origin=?",reviewer.origin!);
   if(!request)return null;
   const order=origin(g,request.producer_origin,"order"),item=origin(g,request.artifact_origin,"artifact"),criteria=origin(g,request.criteria_origin,"criteria");
-  const jobs=yield* rows(`SELECT j.* FROM sobol_control_native_results r JOIN sobol_control_native_orders j USING(thread)
-    WHERE j.order_id=? AND r.artifact_key=? AND r.oid=? AND j.sealed_tree IS NOT NULL ORDER BY j.rowid DESC`,instanceId(g.namespace,order.key),item.key,item.refs.find(r=>r.kind==="artifact")?.oid??"");
+  const jobs=yield* rows(`SELECT j.*,a.revision AS issued_revision FROM sobol_control_native_results r JOIN sobol_control_native_orders j USING(thread)
+    JOIN sobol_control_activations a ON a.id=j.activation WHERE j.order_id=? AND r.artifact_key=? AND r.oid=? AND j.sealed_tree IS NOT NULL ORDER BY j.rowid DESC`,instanceId(g.namespace,order.key),item.key,item.refs.find(r=>r.kind==="artifact")?.oid??"");
   if(!jobs[0])return invalid("No sealed managed producing thread for the requested independent review.");
   const context=yield* sourceContext(g,order,item,criteria,jobs[0]);
   if(context.artifact.digest!==request.artifact_digest||context.criteria.digest!==request.criteria_digest||context.criteria.revision!==request.criteria_revision)

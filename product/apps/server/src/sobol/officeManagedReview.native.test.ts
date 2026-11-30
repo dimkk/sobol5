@@ -82,7 +82,7 @@ test("native managed submission requires terminal producer + reviewer T3 project
       const tree=execFileSync("git",["--git-dir",git,"mktree"],{input:""}).toString().trim();
       const prompt=JSON.stringify({workOrderId:order.id,workspaceTree:tree,reviewInput:asset,criteria:{...ref,draft:criteria},plan});
       yield* sql.unsafe(`INSERT INTO sobol_control_activations(id,branch,org,root,extent,request,caller,principal,policy,generation,revision,status)
-        VALUES('a','main',?,'org','subtree','request','{}','installation-owner',1,0,1,'running')`,[root.id]);
+        VALUES('a','main',?,'org','subtree','request','{}','installation-owner',1,0,?,'running')`,[root.id,yield* at()]);
       for(const [thread,orderId,key,payload,suffix] of [["thread",String(order.id),"produce",prompt,""],["threadR",review,reviewKey,"{}","R"]] as const){
         yield* sql.unsafe(`INSERT INTO sobol_control_native_orders(thread,activation,order_id,order_key,project,model_id,workspace_key,tree_oid,sealed_tree,instance,model,title,prompt,
           create_id,dispatch_id,message,run,attempt,provider_thread,provider_session,native_session,prepared,submitted,settled)
