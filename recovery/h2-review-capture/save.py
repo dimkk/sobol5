@@ -19,14 +19,12 @@ def require(ok, text):
         raise ValueError(text)
 
 
-def api(path, *, data=None, accept=None):
+def api(path, *, data=None, raw=False):
     command = ["gh", "api"]
-    if accept:
-        command.extend(["-H", "Accept: " + accept])
     if data is not None:
         command.extend(["--method", "POST", "--input", "-"])
     body = subprocess.check_output([*command, API+"/"+path], input=None if data is None else json.dumps(data).encode())
-    return body if accept == "application/octet-stream" else json.loads(body)
+    return body if raw else json.loads(body)
 
 
 def sha(data):
@@ -45,7 +43,7 @@ def main():
     require(artifact["workflow_run"]["id"] == request["run"] and artifact["workflow_run"]["head_sha"] == request["harness"]
             and artifact["digest"] == "sha256:"+request["zip"] and artifact["name"] == request["name"]
             and not artifact["expired"] and 0 < artifact["size_in_bytes"] <= 8<<20, "unexpected Actions archive")
-    blob = api("actions/artifacts/"+ident+"/zip", accept="application/octet-stream")
+    blob = api("actions/artifacts/"+ident+"/zip", raw=True)
     require(sha(blob) == request["zip"] and len(blob) == artifact["size_in_bytes"], "wrong ZIP bytes")
     pairs = {}
     with zipfile.ZipFile(io.BytesIO(blob)) as z:
