@@ -2,7 +2,7 @@ name: Linux candidate
 on:
   pull_request:
   push:
-    branches: [main, qualification/offline-bundle]
+    branches: [main, qualification/offline-bundle, qualification/h2-product-build]
   workflow_dispatch:
     inputs:
       offline_bundle:
@@ -10,7 +10,7 @@ on:
         type: boolean
         default: false
 env:
-  SOBOL_EXPORT_OFFLINE: ${{ ((github.event_name == 'pull_request' && github.head_ref == 'work/h2-product-integration' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && inputs.offline_bundle) || (github.event_name == 'push' && github.ref == 'refs/heads/qualification/offline-bundle')) && '1' || '0' }}
+  SOBOL_EXPORT_OFFLINE: ${{ ((github.event_name == 'pull_request' && github.head_ref == 'work/h2-product-integration' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && inputs.offline_bundle) || (github.event_name == 'push' && (github.ref == 'refs/heads/qualification/offline-bundle' || github.ref == 'refs/heads/qualification/h2-product-build'))) && '1' || '0' }}
 permissions:
   contents: read
 jobs:
