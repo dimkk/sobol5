@@ -1,0 +1,134 @@
+diff --git a/packages/core/src/codemode/tool.ts b/packages/core/src/codemode/tool.ts
+index 95787256c2fcf56ee99d1a1b56d9b34af547acfe..b1625f7769123971acc89de18972192d80855ed5 100644
+--- a/packages/core/src/codemode/tool.ts
++++ b/packages/core/src/codemode/tool.ts
+@@ -15,6 +15,7 @@ import { Identifier } from "@opencode/schema/identifier"
+ import { TextBoundary } from "@opencode/util/text-boundary"
+ import { CallID } from "@opencode/schema/tool"
+ import { Clock, Context, Effect, Option, Ref, Schema, Scope, Semaphore } from "effect"
++import { linkOfficeResume } from "../session/native-physical.js"
+ import { toSessionError } from "../session/to-session-error.js"
+ import { definition, normalizedName } from "../tool/runtime.js"
+ import { Environment } from "../environment/index.js"
+@@ -250,6 +251,7 @@ export const create = (
+                   )
+                   // The name the program called, so a namespaced tool that happens to be named edit or write records nothing.
+                   const executed = yield* CodeModeDiffs.around(diffs, name, input, call)
++                  linkOfficeResume(context.sessionID, id, context.id)
+                   const content = resultContent(executed)
+                   const outputFileParts = outputFiles(content)
+                   if (outputFileParts.length > 0)
+diff --git a/packages/core/src/session/native-physical.ts b/packages/core/src/session/native-physical.ts
+index dc9dc0665228fae5a10fe10a0ad7801479e76a23..a947e39ab490fc1d32643059f8fe12b6d316c26c 100644
+--- a/packages/core/src/session/native-physical.ts
++++ b/packages/core/src/session/native-physical.ts
+@@ -1,3 +1,4 @@
++import { isDeepStrictEqual } from "node:util"
+ import { createHash, createPublicKey, randomUUID, verify } from "node:crypto"
+ import { closeSync, constants, fstatSync, openSync, readFileSync, writeFileSync } from "node:fs"
+ import { isAbsolute, join } from "node:path"
+@@ -52,7 +53,8 @@ export function marker(rootSession: string): Marker {
+   return value
+ }
+ 
+-type CompletedOfficeCall = { turn: string; call: string; operation: string; expires: number }
++type ParentResume = { parent: string; operation: string; receipt: string }
++type CompletedOfficeCall = { turn: string; call: string; parent?: string; operation: string; receipt: string; expires: number }
+ const completedOfficeCalls = new Map<string, CompletedOfficeCall>()
+ const object = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value)
+ const uuid = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value)
+@@ -71,7 +73,13 @@ export function rememberOfficeResume(session: string, server: string, tool: stri
+   if (grant.mode !== "managed" || grant.officeMcpServer !== server) return
+   const now = Date.now()
+   for (const [id, entry] of completedOfficeCalls) if (entry.expires <= now) completedOfficeCalls.delete(id)
+-  completedOfficeCalls.set(session, {turn:grant.turnAttempt, call, operation:receipt.operationId, expires:now + 600000})
++  completedOfficeCalls.set(session, {turn:grant.turnAttempt, call, operation:receipt.operationId, receipt:JSON.stringify(receipt), expires:now + 600000})
++}
++
++// Code Mode assigns a fresh native child call ID and returns one model-visible parent call.
++export function linkOfficeResume(session: string, child: string, parent: string) {
++  const entry = completedOfficeCalls.get(session)
++  if (entry && entry.call === child && !entry.parent && parent && child !== parent) entry.parent = parent
+ }
+ 
+ export function nativeResultIds(last: unknown): string[] {
+@@ -85,8 +93,47 @@ export function takeOfficeResume(grant: Managed, session: string, kind: string,
+   const completed = completedOfficeCalls.get(session)
+   if (!completed) return
+   completedOfficeCalls.delete(session)
+-  if (completed.expires > Date.now() && completed.turn === grant.turnAttempt && resultIds.includes(completed.call))
+-    return [completed.operation]
++  if (completed.expires <= Date.now() || completed.turn !== grant.turnAttempt) return
++  if (completed.parent) {
++    if (resultIds.includes(completed.parent))
++      return {parent:completed.parent, operation:completed.operation, receipt:completed.receipt}
++    return
++  }
++  if (resultIds.includes(completed.call)) return [completed.operation]
++}
++
++// The exception must reach the provider as the original successful result of the same execute call.
++// Supported wire formats carry both the issuer's tool call and its immediately following response.
++function deliveredResume(path: string, wire: Uint8Array, delivery: ParentResume) {
++  let body: unknown
++  try { body = JSON.parse(new TextDecoder().decode(wire)) } catch { return false }
++  if (!object(body)) return false
++  const exact = (content: unknown) => {
++    if (Array.isArray(content) && content.length === 1 && object(content[0]) && content[0].type === "text")
++      content = content[0].text
++    if (typeof content !== "string" || content.length > 65536) return false
++    try { return isDeepStrictEqual(JSON.parse(content), JSON.parse(delivery.receipt)) } catch { return false }
++  }
++  if (Array.isArray(body.messages)) {
++    const issuer = body.messages.at(-2), reply = body.messages.at(-1)
++    if (!object(issuer) || issuer.role !== "assistant" || !object(reply)) return false
++    if (path.endsWith("/chat/completions") && reply.role === "tool" && reply.tool_call_id === delivery.parent && Array.isArray(issuer.tool_calls)) {
++      const calls = issuer.tool_calls.filter(call => object(call) && call.id === delivery.parent)
++      return calls.length === 1 && object(calls[0].function) && calls[0].function.name === "execute" && exact(reply.content)
++    }
++    if (path.endsWith("/messages") && reply.role === "user" && Array.isArray(issuer.content) && Array.isArray(reply.content) && reply.content.length === 1) {
++      const calls = issuer.content.filter(call => object(call) && call.type === "tool_use" && call.id === delivery.parent)
++      const part = reply.content[0]
++      return calls.length === 1 && calls[0].name === "execute" && object(part) && part.type === "tool_result" &&
++        part.tool_use_id === delivery.parent && part.is_error !== true && exact(part.content)
++    }
++  }
++  if (path.endsWith("/responses") && Array.isArray(body.input)) {
++    const issuer = body.input.at(-2), reply = body.input.at(-1)
++    return object(issuer) && issuer.type === "function_call" && issuer.name === "execute" && issuer.call_id === delivery.parent &&
++      object(reply) && reply.type === "function_call_output" && reply.call_id === delivery.parent && exact(reply.output)
++  }
++  return false
+ }
+ 
+ export type Usage = {readonly inputTokens?: number; readonly outputTokens?: number}
+@@ -108,7 +155,7 @@ async function acknowledge(scope: Managed, attempt: Attempt, kind: "reserve"|"se
+       Object.entries(expected).some(([k,v])=>ack[k]!==v)) return stop(kind+" acknowledgement differs")
+ }
+ 
+-export function physical(scope: Managed, sessionID:string, model:string, requestKind:string, input:number, output:number, completedOfficeOperations?: string[], planContext?: import("./managed-plan.js").Stamp) {
++export function physical(scope: Managed, sessionID:string, model:string, requestKind:string, input:number, output:number, delivery?: string[] | ParentResume, planContext?: import("./managed-plan.js").Stamp) {
+   if (model!==scope.model || !positive(input) || !positive(output)) return stop("unbounded or different model")
+   // The process deadline covers body consumption. An ambiguous result retains its durable reservation.
+   const wall=Math.min(scope.maxWallMs ?? 600000,600000)
+@@ -116,6 +163,7 @@ export function physical(scope: Managed, sessionID:string, model:string, request
+   const logicalIDs=new Map<string,string>()
+   let current: Attempt | undefined
+   let sending=false
++  let nestedAttempted=false
+   return {
+     async send(request:Request): Promise<Response> {
+       if (refused.has(scope.turnAttempt) || sending || current) return stop("turn awaiting reconciliation")
+@@ -126,6 +174,12 @@ export function physical(scope: Managed, sessionID:string, model:string, request
+       try {
+         const wire=new Uint8Array(await request.arrayBuffer())
+         if (!wire.byteLength) return stop("empty physical request")
++        if (delivery && !Array.isArray(delivery)) {
++          if (nestedAttempted) return stop("the nested Office resume already had a physical attempt")
++          nestedAttempted = true
++          if (!deliveredResume(url.pathname, wire, delivery)) return stop("the next primary request did not deliver the nested Office resume")
++        }
++        const completedOfficeOperations = Array.isArray(delivery) ? delivery : delivery ? [delivery.operation] : undefined
+         const bodyDigest=digest(wire)
+         const logicalID=logicalIDs.get(bodyDigest) ?? randomUUID()
+         logicalIDs.set(bodyDigest,logicalID)

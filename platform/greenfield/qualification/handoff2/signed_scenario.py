@@ -288,9 +288,15 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
                     after["spent"]-before["spent"]!=len(repair_plan["requests"]) or before["available"]-after["available"]!=len(repair_plan["requests"]) or
                     fixed["attempt"]==prior["attempt"] or not fixed["native_session"]):
                 raise AssertionError("the keeper renewed the child's allowance or lost its independent physical continuation")
+            repair_ledger = continued_repair_ledger(database,order,prior,fixed,{**actor.binding,"workOrderId":local["rootId"]},
+                                             first,issued,before,after)
+            deliveries = [call for call in actor.calls if "scopeResumeDelivery" in call]
+            if (len(deliveries) != 1 or deliveries[0]["physicalRequestSha256"] != repair_ledger["guardianContinuation"]["body_digest"]
+                    or json.loads(deliveries[0]["scopeResumeDelivery"]["result"]["content"]) != issued):
+                raise AssertionError("guardian's receiving HTTP request differs from the one-off native reserve")
             args.verified.append({"phase":"E2E-01.S15","keeperId":keeper,"keeperWorkOrderId":local["rootId"],"producerWorkOrderId":order,
                 "command":payload,"receipt":issued,"signedEvidenceRef":first["evidenceRef"],"signedReturnId":first["receipt"]["resultRef"]["id"],
-                "nativeLedger":continued_repair_ledger(database,order,prior,fixed,{**actor.binding,"workOrderId":local["rootId"]},first,issued,before,after),
+                "nativeLedger":repair_ledger,
                 "keeperBinding":actor.binding,"calls":actor.calls,"grants":actor.grants,"settlement":actor.settlement,
                 "priorProducer":identity(prior,order),"continuedProducer":identity(fixed,order),"before":before,"after":after})
         finally:

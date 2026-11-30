@@ -18,9 +18,11 @@ from execution_scenario import approve_bounded_command, output_artifact, produce
 from experiment_results import build_result, compare_and_transfer, grade_result
 from handoff_host import branch_expected,canonical,public_snapshot,verify_inactive_branch
 from native_mcp import NoRedirect
+from physical_request_witness import PhysicalRequestWitness
 from office_mcp_scenario import administrative_token,change_grant,owner_browser,owner_command,receive,request_id
 from rendezvous import owner_rpc, use_owner_rpc_channel
 from scenario_surface import ScenarioSurface
+from scoped_office_call import applied_request
 from signed_scenario import instance_key
 
 
@@ -180,7 +182,8 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
         "researchAllocation":wallet,"scopedPlan":authored,"frozenWorkspaceTree":staged["tree"]})
     def begin_keeper():
         return write("scope.resume",keeper_self,{"reason":"Start the isolated product guardian while funded research remains paused"})
-    with native_office_actor(args,origin,secret,database,witness,product_scope,"coordinator",
+    keeper_wire=PhysicalRequestWitness(database,keeper_order,witness,[])
+    with native_office_actor(args,origin,secret,database,witness,product_scope,"coordinator",physical_witness=keeper_wire,
             assignment={"scope":product_scope,"workOrderId":keeper_order,"start":begin_keeper}) as keeper:
         key=request_id()
         defined=provision({"op":"put","branch":scope["branchId"],"request":request_id(),
@@ -196,7 +199,7 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
         args.verified.append({"phase":"research-portable-checkpoint","scenarioId":"E2E-02","stepId":"S02",
                               "surface":surface.variant,"coverage":"operation_and_assertions","readPoint":point,"receipt":checkpoint})
         source_data=members(study,point)
-        before_neighbor=read("entity.get",product_scope,point,{"entityId":product_work})["data"]
+        before_neighbor=read("entity.get",product_scope,point,{"entityId":product_work})
         keeper_grant=keeper.grant(keeper_scope,[by_op[k]["neededPermission"] for k in ("capabilities.get","workOrder.update")])
         args.verified.append({"phase":"keeper-neighbor-grant-committed","scenarioId":"E2E-02","stepId":"S03",
                               "surface":"api","coverage":"partial","keeperWorkOrder":keeper_order,
@@ -211,11 +214,29 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
         if updated["status"]!="succeeded" or updated["commitSeq"]<=point["commitSeq"]:
             code=(updated.get("error") or {}).get("code") or "NO_NEWER_COMMIT"
             raise AssertionError(f"native guardian workOrder.update did not advance the neighboring module ({code})")
-    if (read("entity.get",product_scope,point,{"entityId":product_work})["data"]!=before_neighbor or
-            read("entity.get",product_scope,arguments={"entityId":product_work})["data"]["entity"]["title"]!=new_title):
+    fixed_neighbor=read("entity.get",product_scope,point,{"entityId":product_work})
+    live_neighbor=read("entity.get",product_scope,arguments={"entityId":product_work})
+    if (fixed_neighbor["data"]!=before_neighbor["data"] or fixed_neighbor["readPoint"]!=before_neighbor["readPoint"] or
+            before_neighbor["data"]["entity"]["title"]==new_title or
+            live_neighbor["data"]["entity"]["title"]!=new_title):
         raise AssertionError("the neighboring module did not diverge from its immutable historical projection")
+    physical=keeper_wire.verify(fixture,request_count=2,expected_model=witness.selection,
+                                expected_instance=witness.instance_id)
+    with keeper_wire.reader() as db:
+        durable=db.execute("SELECT receipt FROM sobol_control_commits WHERE request=? AND operation='workOrder.update'",
+                           (update["requestId"],)).fetchall()
+        if len(durable)!=1 or json.loads(durable[0]["receipt"])!=updated:
+            raise AssertionError("the keeper's delivered tool receipt differs from its sole native publication")
+        actual_rows=db.execute("SELECT attempt FROM sobol_control_native_physical WHERE turn_attempt=? AND work_order_id=?",
+                               (keeper.binding["attemptId"],keeper_order)).fetchall()
+    paid={event["committedReserves"][0]["attempt"] for event in physical}
+    if {row["attempt"] for row in actual_rows}!=paid or len(actual_rows)!=len(physical):
+        raise AssertionError("the native keeper paid for physical traffic outside the two observed requests")
     args.verified.append({"phase":"neighbor-advanced-after-research-cut","scenarioId":"E2E-02","stepId":"S03",
-                          "surface":"mcp_native","coverage":"operation_and_assertions","keeper":keeper.settlement,"receipt":updated})
+                          "surface":"mcp_native","coverage":"operation_and_assertions","keeper":keeper.settlement,
+                          "issuedNativeActor":"native:"+keeper.binding["threadId"],"request":update,"receipt":updated,
+                          "durableReceipt":json.loads(durable[0]["receipt"]),"fixedBefore":before_neighbor,
+                          "fixedAfter":fixed_neighbor,"liveAfter":live_neighbor,"physicalRequests":physical})
     history={"scope":study,"studyMember":ids["researcher_a"],"at":point["commitSeq"],"expectedNodes":source_data}
     def exposed_routes():
         # Includes rejected physical traffic, which does not enter request_digests.
@@ -260,9 +281,15 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
                               "observation":actor.calls[-1]})
         intent=envelope(study,{"checkpointRef":ref,"name":"experiment/model-b","initialState":"paused","continuation":"portable"})
         source_before=members(study)
-        actor.call("branch.fork",intent,discard_result=True)
+        discarded=actor.discard_fork_at_model(intent)
+        fault={"phase":"fork-response-already-delivered-to-model","scenarioId":"E2E-02","stepId":"S07",
+               "surface":"harness","coverage":"partial","fault":"F-07","requiredBoundary":"transparent_transport_fault",
+               "actualBoundary":"model","transportResponseLost":False,"disposition":"REQUIRED_FAULT_MISSING",
+               "requestId":intent["requestId"],"modelToolCall":discarded}
+        args.verified.append(fault)
         known=actor.call("operation.get",query(study,arguments={"requestId":intent["requestId"]}))["data"]["receipt"]
-        recovered=actor.call("branch.fork",intent)
+        actual_fork=applied_request("branch.fork",intent,known,fresh=True,thread_id=actor.binding["threadId"])
+        recovered=actor.call("branch.fork",actual_fork)
         if known!=recovered or recovered["status"]!="succeeded":
             raise AssertionError("the advisor could not recover the same committed branch receipt")
         child=recovered["resultRef"]["scope"]
@@ -271,7 +298,7 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
                 members(study)!=source_before):
             raise AssertionError("retry created another branch or mutated the source")
         args.verified.append({"phase":"advisor-recovers-committed-fork","scenarioId":"E2E-02","stepId":"S09",
-                              "surface":"mcp_native","coverage":"operation_and_assertions","queried":known,"retried":recovered,
+                              "surface":"mcp_native","coverage":"partial","request":actual_fork,"queried":known,"retried":recovered,
                               "recoveredBranches":1,"nativeCalls":actor.calls[-2:]})
         if read("resources.get",child)["data"]["groups"]:
             raise AssertionError("the newly forked research scope inherited active funds")
@@ -353,7 +380,6 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
         def approve_main(row):
             if build_calls and not main_approvals:
                 approve_bounded_command(args,origin,secret,row,"mkdir -p results && cp app.mjs results/app.mjs",main_approvals)
-        from physical_request_witness import PhysicalRequestWitness
         main_wire=PhysicalRequestWitness(database,primary,witness,[])
         alternate_wire=PhysicalRequestWitness(database,alternate,witness,[])
         race=overlap_and_pause(witness,database,primary,alternate,
@@ -429,5 +455,5 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
                               "workOrder":follow,"nativeRun":next_job["run"],"nativeAttempt":next_job["attempt"],
                               "workspaceTree":child_good["tree"],"resources":final_cost})
     return {"phase":"physical-scoped-advisor-experiment","seed":8017,"advisorSettlement":actor.settlement,
-            "advisorCommands":actor.calls,"checkpoint":ref,"twoPhysicalBranches":race,"resumedAttempt":next_job["attempt"],
+            "advisorCommands":actor.calls,"forkResponseFault":fault,"checkpoint":ref,"twoPhysicalBranches":race,"resumedAttempt":next_job["attempt"],
             "acceptedBranchResults":accepted}
