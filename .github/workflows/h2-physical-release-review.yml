@@ -143,6 +143,8 @@ jobs:
         with:
           name: h2-physical-race-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/physical
+      - name: Calibrate response decoding and digest rejection against the live loopback receiver
+        run: python3 -B platform/greenfield/qualification/handoff2/independent/test_physical_observations.py
       - id: sign
         env:
           SOURCE: ${{ inputs.source }}

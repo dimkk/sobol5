@@ -1,0 +1,70 @@
+{
+  "format": "sobol.model02.installed.pause.v1",
+  "harnessSource": "117e6d83955253eb4320af08394128f224e1d919",
+  "generation": "9eb3ce1cdbed4725cbde268484427e62b0e320f823360169cb0d08aa4eda95b5",
+  "archiveSha256": "59f7729ca8b8d253837a217fcc601dbba001f1181939d9d6ee886310740c8015",
+  "deliverySha256": "c05312f0425f69c47024ed7307a59e6aed17f2c6e874cbac7bc59416c2953529",
+  "stockElf": "66489b515d7c36f8de8ed8e8ab2e3d3ab51e596e9988e8ef1af683d5b1b91c44",
+  "node": "d931c649850ffa7155b8ceffb400dc916ef325866e509cc52ae36e33e8fbb9a9",
+  "fixtureSha256": "0bbcc3818b6ac024926ec29b757cb053c9d4f8b29eaf413bcfa41f2336af9ca2",
+  "observerSha256": "d1b5c004249704bcd9ec0a48e330e760e3dd2d9bcca92d640a49bee6d31b5834",
+  "cases": [
+    {
+      "mode": "continue",
+      "scope": {
+        "organizationId": "321efa8c-24ea-4188-bfca-dd4174714b86",
+        "branchId": "a9cdea74-5ae5-46bb-bc36-16cbf9030818",
+        "rootId": null,
+        "extent": "subtree"
+      },
+      "bootstrapCommit": 1,
+      "wire": [
+        {
+          "phase": "installed-wire-reservation",
+          "ordinal": 2,
+          "bodySha256": "70403f3ac1f06e19d4499a2d34caaca441dbf3c8267b2806cc1f2162495f38bb",
+          "committedReserves": []
+        }
+      ],
+      "boundaries": [
+        {
+          "phase": "submit",
+          "ns": 22234130829039
+        }
+      ],
+      "budget": "s5.HHmhl7K2GT-DyUVQ9hA97Q.ZjZmMGU1NjAtYTY3Zi00MGZiLTk2NjItOGNkZWRhMDI2OTVl",
+      "workOrder": "s5.HHmhl7K2GT-DyUVQ9hA97Q.YjA5ZGYzZWUtN2Q5My00ZTQwLTg3ZDMtMWY0NDIzZGNkZjJm",
+      "activationId": "ede72846-050c-4aa4-b8cd-cac1f3ff13bb",
+      "lastJournal": {
+        "turns": [
+          {
+            "thread": "12bf86cd-969d-47ba-b8d3-2ce8795a5139",
+            "run": "run:thread:12bf86cd-969d-47ba-b8d3-2ce8795a5139:ordinal:1",
+            "attempt": "run-attempt:run:run%3Athread%3A12bf86cd-969d-47ba-b8d3-2ce8795a5139%3Aordinal%3A1:attempt:1",
+            "native_session": "ses_dd29a5126ffe7v6rtjPAdrm2Ra",
+            "activation": "running",
+            "runStatus": "running",
+            "attemptStatus": "running"
+          }
+        ],
+        "attempts": []
+      },
+      "providerBodyDigests": [
+        "70403f3ac1f06e19d4499a2d34caaca441dbf3c8267b2806cc1f2162495f38bb"
+      ]
+    }
+  ],
+  "status": "failed",
+  "ordinary": {
+    "seed": 4387,
+    "nativeProject": "2de30749-754a-4ac9-86fb-d979dbc03f57",
+    "nativeRun": "run:thread:mcp%3Aa08d24fa-ce68-4d27-9ef6-cdb2b6721622:ordinal:1",
+    "nativeThread": "mcp:a08d24fa-ce68-4d27-9ef6-cdb2b6721622",
+    "requestSha256": "b0ca2fb7327b60125e81b59322f282252465569180decdfa1114c81f6939a65b",
+    "physicalRequests": 1,
+    "responseSha256": "386522b780ec4c61abe8b8ae08d3d5918b24eaf44c9b4d5012fdab8ef48a67ee",
+    "providerModel": "release-witness-provider/release-witness-model",
+    "scope": "ordinary-T3-thread"
+  },
+  "error": "ValueError: ['provider received bytes without one actual earlier wallet hold']"
+}

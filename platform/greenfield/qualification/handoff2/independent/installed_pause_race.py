@@ -83,7 +83,7 @@ def observe_case(args, env, mode, policy, fixture):
              "amount":{"money":{"currency":fixture["pricing"]["currency"],"minorUnits":fixture["pricing"]["rootBudgetMinorUnits"]},"tokens":100000,"wallTimeMs":None},
              "tariff":{"inputTokenMinorUnits":rates["inputMinorUnits"],"outputTokenMinorUnits":rates["outputMinorUnits"]}})
     observations["budget"] = wallet["budgetId"]
-    work = write("workOrder.create",scope,{"title":"Inspect files "+mode,"description":"List the visible fixture inventory once.",
+    work = write("workOrder.create",scope,{"title":"Inspect files "+mode,"description":provider.prompt+" List the visible fixture inventory once.",
                  "criteria":{"kind":"draft","draft":{"items":[{"id":"inventory","description":"Read the inventory.",
                    "verification":{"kind":"test","instruction":"Check that a file listing was returned."},"required":True}]}},
                  "assigneeId":read("organization.get",scope)["data"]["advisorId"],"priority":"normal","parentWorkOrderId":None})
