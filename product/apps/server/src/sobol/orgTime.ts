@@ -982,7 +982,11 @@ export function* authorOfficeDraft(graph: Graph, entity: Entity) {
       || entity.links.some(link => link.rel !== "assigned" || link.external
         || graph.nodes.get(link.to)?.kind !== "matryoshka"))
     fail("invalid new office draft");
-  return yield* save(graph, parseEntity(entity), false, true);
+  const saved=yield* save(graph,parseEntity(entity),false,true);
+  if(entity.kind!=="order")return saved;
+  const current=yield* historicalOrgGraph(graph.branch,saved.at);
+  const at=yield* recordNativeWorkState(current,entity.key,"pending");
+  return {...saved,at};
 }
 // Author-only definitions are recognized by their versioned payload. This
 // path cannot edit native observations, review decisions, model selections,
@@ -1153,6 +1157,29 @@ function* retainOrganizationPoint(g: Graph, p: Point): Program<Reply> {
     );
   }
   return { branch: p.branch, at: p.at, checkpoint, entities: body.entities.length, nativeCoverage: p.nativeCoverage };
+}
+
+// This reserved decision travels through the existing event/checkpoint/restore
+// graph. A restored machine has no source provider credentials or native job
+// rows. Only an explicitly unissued inherited order can be started there.
+const lifecycleKey=(order:string)=>"n."+digest(["sobol.office.work-lifecycle.v1",order]).slice(0,38);
+export function nativeWorkState(g:Graph,order:string):"pending"|"admitted"|"terminal"|undefined{
+  const node=g.nodes.get(lifecycleKey(order));
+  if(!node)return undefined;
+  if(node.kind!=="decision" || node.parent!==order || !node.text)fail("invalid native work lifecycle");
+  const record=obj(JSON.parse(node.text));
+  if(record.format!=="sobol.office.work-lifecycle.v1" || record.orderOrigin!==g.nodes.get(order)?.origin ||
+     !["pending","admitted","terminal"].includes(String(record.state)))fail("invalid native work lifecycle");
+  return record.state as "pending"|"admitted"|"terminal";
+}
+export function* recordNativeWorkState(g:Graph,order:string,state:"pending"|"admitted"|"terminal",attempt?:string,tree?:string){
+  const source=g.nodes.get(order);
+  if(source?.kind!=="order" || !source.origin)fail("missing native work lifecycle owner");
+  const body={format:"sobol.office.work-lifecycle.v1",orderOrigin:source.origin,state,
+    ...(attempt?{attemptDigest:digest(attempt)}:{}),...(tree?{sealedTree:tree}:{})};
+  const saved=yield* save(g,{key:lifecycleKey(order),kind:"decision",parent:order,links:[],refs:[],state,
+    text:canonical(body)},false,true);
+  return saved.at;
 }
 
 // Called inside the native attempt writer, or after its terminal workspace was

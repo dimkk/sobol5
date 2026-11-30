@@ -15,8 +15,8 @@ import { officeHostSchema } from "./officeHostSchema.ts";
 import { commitStageInput, parseStageInput } from "./officeInputProgram.ts";
 import { openOfficeBudget } from "./officeBudget.ts";
 import { officeProgram } from "./officeProgram.ts";
-import { historicalOrgGraph, orgAdmissionProgram, runOrg } from "./orgTime.ts";
-import { releasePreparedActivation } from "./officeActivation.ts";
+import { historicalOrgGraph, nativeWorkState, recordNativeWorkState, retainHistoricalOfficePoint, orgAdmissionProgram, orgProgram, runOrg } from "./orgTime.ts";
+import { eligibleUnboundOrder, releasePreparedActivation } from "./officeActivation.ts";
 import { admitOfficeNativeTurn, nativeOfficeActor, settleOfficeNativeUsage, attachNativeWorkspace } from "./officeNativeAdmission.ts";
 import { nativeSelectionId } from "./nativeModelSelection.ts";
 import type { Program } from "./officeAuthority.ts";
@@ -200,4 +200,30 @@ test("owner-scoped input import binds the exact paused order and preserves a ret
     const g=f.tx(historicalOrgGraph(f.scope.branchId));
     assert.ok([...g.nodes.values()].some(e=>e.kind==="artifact"&&e.state==="input"&&e.refs[0]?.oid===snapshot.results[0]!.oid));
   }finally{f.db.close();}
+});
+
+test("a cold host only issues explicitly pending inherited orders",()=>{
+  const f=fixture(),other=fixture();
+  try{
+    const source=f.scope.branchId;
+    const g=()=>f.tx(historicalOrgGraph(source));
+    const first=[...g().nodes.values()].find(n=>n.kind==="order")!;
+    assert.equal(nativeWorkState(g(),first.key),"pending");
+    const second=f.request("workOrder.create",{scope:f.scope,requestId:randomUUID(),
+      expected:{branchRevision:g().at,activationGeneration:0,policyRevision:1},args:{
+        title:"Independent follow-up",description:"Read retained obligations",priority:"normal",assigneeId:null,parentWorkOrderId:null,
+        criteria:{kind:"draft",draft:{items:[{id:"verify",description:"Verify retained state",verification:{kind:"test",instruction:"Read the retained record."},required:true}]}}}});
+    assert.equal(second.status,"succeeded");
+    f.tx(recordNativeWorkState(g(),first.key,"admitted","old-attempt"));
+    f.tx(recordNativeWorkState(g(),first.key,"terminal","old-attempt","f".repeat(40)));
+    const point=f.tx(retainHistoricalOfficePoint(g(),null,"subtree"));
+    const bundle=f.tx(orgProgram({op:"export",checkpoint:point.checkpoint}));
+    other.tx(orgProgram({op:"restore",branch:"separate-host",request:"restore-without-source-row",snapshot:bundle}));
+    const cold=other.tx(historicalOrgGraph("separate-host"));
+    const orders=[...cold.nodes.values()].filter(n=>n.kind==="order");
+    assert.equal(other.db.prepare("SELECT count(*) n FROM sobol_control_native_orders").get()?.n,0);
+    assert.equal(orders.filter(n=>eligibleUnboundOrder(cold,n)).length,1);
+    assert.equal(nativeWorkState(cold,first.key),"terminal");assert.equal(eligibleUnboundOrder(cold,cold.nodes.get(first.key)!),false);
+    assert.equal(orders.filter(n=>eligibleUnboundOrder(cold,n))[0]!.origin,second.resultRef.id);
+  }finally{f.db.close();other.db.close();}
 });

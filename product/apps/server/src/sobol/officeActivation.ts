@@ -2,7 +2,7 @@ import { observeNativeOrder } from "./officeOrderHistory.ts";
 import { assertOfficeHostCanRun } from "./officeHostAuthority.ts";
 import { randomUUID } from "node:crypto";
 import { sobolOperation } from "@t3tools/contracts/sobol-office";
-import { historicalOrgGraph, instanceId, officeConfiguration, officeEntityModel, orgAdmissionProgram, orgProgram, type Graph, type OrgRow } from "./orgTime.ts";
+import { historicalOrgGraph, instanceId, officeConfiguration, officeEntityModel, orgAdmissionProgram, orgProgram, nativeWorkState, type Graph, type OrgRow } from "./orgTime.ts";
 import { authorize, contains, fail, hash, identify, keyOf, rows, type Actor, type OfficeCaller, type Program, type Scope } from "./officeAuthority.ts";
 import { nativeSelectionId } from "./nativeModelSelection.ts";
 import { permittedModelIds, type ModelCatalog } from "./officeModels.ts";
@@ -18,6 +18,9 @@ export const activationScope = (a: OrgRow, g: Graph): Scope => ({
   organizationId: String(a.org), branchId: g.branch, rootId: a.root === null ? null : instanceId(g.namespace,String(a.root)),
   extent: a.extent === "self" ? "self" : "subtree",
 });
+
+export const eligibleUnboundOrder=(g:Graph,e:Entity)=>
+  e.origin===instanceId(g.namespace,e.key) || nativeWorkState(g,e.key)==="pending";
 
 export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{requestId:string}, actor:Actor,
     operationId:string, policy:number, context:ActivationContext) {
@@ -48,6 +51,9 @@ export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{request
     // launch for this exact work order cannot be issued again by another request.
     const [prior] = yield* rows(`SELECT j.thread,j.settled,j.sealed_tree FROM sobol_control_native_orders j JOIN sobol_control_activations a ON a.id=j.activation
       WHERE j.order_id=? AND (a.status NOT IN ('failed','cancelled') OR j.attempt IS NOT NULL) ORDER BY a.rowid DESC LIMIT 1`,physical);
+    // A restored/forked machine has no authority to re-issue its parent's
+    // attempts. Its portable graph positively identifies still-unissued work.
+    if(!prior && !eligibleUnboundOrder(g,e))continue;
     let repair:RepairEvidence|null=null;
     if(prior?.settled && prior?.sealed_tree){
       repair=context.repair?yield* context.repair(g,e.key,String(prior.thread)):null;
