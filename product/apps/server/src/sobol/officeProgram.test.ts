@@ -334,7 +334,7 @@ test("stream survives a native write between snapshot and catch-up, resumes once
     const delta=(await frames.next()).value;
     assert.equal(delta?.kind,"events");if(delta?.kind!=="events")throw Error("Missing stream delta");
     assert.equal(delta.events.length,1);assert.equal(delta.events[0]!.type,"workOrder.changed");
-    await frames.return();
+    await frames.return(undefined);
     const resume={scope,afterCommitSeq:delta.deliveredThroughCommitSeq,cursor:delta.cursor,grantEpoch:delta.grantEpoch,
       bindingEpoch:delta.bindingEpoch,serverEpoch:delta.serverEpoch};
     const frame=runOrg(db,null,readOfficeFrame(owner,resume,resume.afterCommitSeq,undefined));
@@ -506,5 +506,30 @@ test("every frozen Office and native MCP operation reaches its registered handle
     assert.equal(paused.status,"succeeded");
     assert.equal(runOrg(db,null,orgAdmissionProgram(task.resultRef.id)).reason,"paused");
     assert.equal(call(db,owner,"entity.get",live(scope,{entityId:task.resultRef.id})).data.entity.executionState,"paused");
+  }finally{db.close();}
+});
+
+test("a scoped MCP observer sees another principal's committed work without its private receipt or sibling details",()=>{
+  const db=install();
+  try{
+    db.prepare("UPDATE auth_sessions SET subject=?,scopes=? WHERE session_id='paired'").run("mcp-client",'["orchestration:read"]');
+    const c=call(db,owner,"organization.create",create()),scope=c.resultRef.scope;
+    const org=call(db,owner,"organization.get",live(scope)).data;
+    const own={...scope,rootId:org.advisorId},reader:OfficeCaller={channel:"mcp",sessionId:"paired"};
+    db.exec("BEGIN IMMEDIATE");
+    const grant=runOrg(db,null,provisionProgram("owner",{op:"control.grant",requestId:randomUUID(),scope:own,
+      expected:{policyRevision:1},target:{sessionId:"paired"},permissions:["sobol:history:read","sobol:read"]})) as {policyRevision:number;commitSeq:number};
+    db.exec("COMMIT");
+    const input=draft(scope,c.branchRevision);
+    const visible=call(db,owner,"workOrder.create",{...input,expected:{...input.expected,policyRevision:grant.policyRevision},args:{...input.args,assigneeId:org.advisorId}});
+    const hidden=call(db,owner,"workOrder.create",{...input,requestId:randomUUID(),expected:{...input.expected,
+      branchRevision:visible.branchRevision,policyRevision:grant.policyRevision}});
+    const feed=call(db,reader,"events.read",live(own,{afterCommitSeq:grant.commitSeq}));
+    assert.equal(feed.data.deliveredThroughCommitSeq,hidden.commitSeq);
+    assert.deepEqual(feed.data.events.map((e:{commitSeq:number})=>e.commitSeq),[visible.commitSeq]);
+    const event=feed.data.events[0];
+    assert.equal(event.subjectId,visible.resultRef.id);assert.equal(event.audit.actorRef,null);
+    assert.equal(event.causationRequestId,null);assert.deepEqual(event.changedRefs,[]);
+    assert.equal(call(db,reader,"operation.get",live(own,{operationId:visible.operationId})).error.code,"NOT_FOUND");
   }finally{db.close();}
 });
