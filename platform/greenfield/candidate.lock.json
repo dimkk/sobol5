@@ -22,8 +22,13 @@
         {
           "path": "patches/t3/0002-sobol-model-admission.patch",
           "sha256": "aa19409b01f925179788941de2fd7d982c0420a16796dca8f3c8e27a3dc2bda3"
+        },
+        {
+          "path": "patches/t3/0003-sobol-semantic-history.patch",
+          "sha256": "4468affca193dc00d0e8f4c148ebea61b20c70ddf650d37ac4bc025ff4683990"
         }
-      ]
+      ],
+      "patchedTree": "aec52886fdf6a5b471ccd5ebe16bc1b31bf85f06"
     },
     "opencode": {
       "url": "https://github.com/anomalyco/opencode.git",
