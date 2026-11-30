@@ -1,0 +1,45 @@
+{
+  "cases": {
+    "api": {
+      "evidence": "api.json.gz",
+      "observations": 6,
+      "sha256": "6581b25db11a85824a3d89ab2744c53c1b89ed9ba009fa096b8c95be652afb77",
+      "steps": [
+        "S08",
+        "S09",
+        "S14",
+        "S15",
+        "S22"
+      ]
+    },
+    "mcp": {
+      "evidence": "mcp.json.gz",
+      "observations": 6,
+      "sha256": "a6a786cee9edcbfeabf5b86de376f4e02b2833f036947c7c0dfcf12cf63cda6b",
+      "steps": [
+        "S08",
+        "S09",
+        "S14",
+        "S15",
+        "S22"
+      ]
+    },
+    "office": {
+      "evidence": "office.json.gz",
+      "observations": 6,
+      "sha256": "3074809bdfda9a7da4db7e6f5f319708a92d43fc30e191a5ba32e609c2408e38",
+      "steps": [
+        "S08",
+        "S09",
+        "S14",
+        "S15",
+        "S22"
+      ]
+    }
+  },
+  "generation": "9eb3ce1cdbed4725cbde268484427e62b0e320f823360169cb0d08aa4eda95b5",
+  "runtimeSha256": "59f7729ca8b8d253837a217fcc601dbba001f1181939d9d6ee886310740c8015",
+  "schema": "sobol.h2.cutover-scoped-control-evidence.v1",
+  "scope": "Historical single-host controls; three clean independent installations. Each captures checkpoint, export, corrupt-manifest rejection and retained refusal, successful restore, original request lookup. Not full cross-host E2E-03.",
+  "sourceSha": "10a3b9b3f0e401ea8000680b245389da206618ef"
+}
