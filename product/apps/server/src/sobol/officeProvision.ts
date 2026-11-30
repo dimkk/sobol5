@@ -1,7 +1,8 @@
+import { refreshNativeMcpPolicy } from "./officeNativeAdmission.ts";
 import {publishNative} from "./officeNativeHistory.ts";
 import {randomUUID} from "node:crypto";
 import {sobolOperations} from "@t3tools/contracts/sobol-office";
-import {authorize,contains,fail,hash,identify,keyOf,rows,type Program,type Scope,type OfficeCaller} from "./officeAuthority.ts";
+import {authorize,boundPermission,contains,fail,hash,identify,keyOf,rows,type Program,type Scope,type OfficeCaller} from "./officeAuthority.ts";
 import {historicalOrgGraph} from "./orgTime.ts";
 import {isRecord} from "./intent.ts";
 
@@ -9,12 +10,14 @@ function exact(obj:unknown,keys:string[]):obj is Record<string,unknown>{
   return isRecord(obj) && Object.keys(obj).length===keys.length && keys.every(k=>Object.hasOwn(obj,k));
 }
 const id=(value:unknown):value is string=>typeof value==="string" && /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,191}$/.test(value);
+const selectionPrefix="sobol:model:select:";
+const selectionPermission=(p:string)=>/^sobol:model:select:t3\.[a-f0-9]{64}$/.test(p);
 const known=new Set<string>(sobolOperations.filter(r=>r.operation!=="organization.create").map(r=>r.neededPermission));
 
 // Native owner provisioning is deliberately outside the model tool catalog.
 // The existing admin ingress authenticates its peer. The writer then checks
 // both live native session records, the explicit scope and the current policy.
-export function* provisionProgram(sessionId:string,cmd:unknown):Program<unknown>{
+export function* provisionProgram(sessionId:string,cmd:unknown,registeredModels:ReadonlySet<string>=new Set()):Program<unknown>{
   if(!exact(cmd,["op","requestId","scope","expected","target","permissions"]) ||
      !["control.grant","control.revoke"].includes(String(cmd.op)) ||
      typeof cmd.requestId!=="string" || !/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(cmd.requestId)
@@ -23,7 +26,7 @@ export function* provisionProgram(sessionId:string,cmd:unknown):Program<unknown>
      || !id(cmd.scope.branchId)||!id(cmd.scope.organizationId)||(cmd.scope.rootId!==null&&!id(cmd.scope.rootId))
      || cmd.scope.extent!=="subtree" || !Array.isArray(cmd.permissions) || !cmd.permissions.length
      || cmd.permissions.length>36 || new Set(cmd.permissions).size!==cmd.permissions.length
-     || !cmd.permissions.every(p=>typeof p==="string"&&known.has(p)))fail("INVALID_ARGUMENT","Invalid explicit provision request.");
+     || !cmd.permissions.every(p=>typeof p==="string"&&(known.has(p)||selectionPermission(p))))fail("INVALID_ARGUMENT","Invalid explicit provision request.");
   const scope=cmd.scope as Scope, selector=cmd.target;
   let target:OfficeCaller;
   if(exact(selector,["sessionId"])&&id(selector.sessionId))target={channel:"mcp",sessionId:selector.sessionId};
@@ -55,6 +58,11 @@ export function* provisionProgram(sessionId:string,cmd:unknown):Program<unknown>
   if(cmd.op==="control.grant"&&!recipient.write&&cmd.permissions.some(p=>!p.endsWith(":read")))
     fail("FORBIDDEN","The native session is read-only.");
   for(const permission of cmd.permissions){
+    if(cmd.op==="control.grant"){
+      if(selectionPermission(permission)&&!registeredModels.has(permission.slice(selectionPrefix.length)))
+        fail("MODEL_NOT_ALLOWED","The selected native model is unavailable in the current catalog.");
+      yield* boundPermission(recipient,permission);
+    }
     const args=[recipient.principal,scope.branchId,root??"",permission,recipient.epoch] as const;
     if(cmd.op==="control.grant")
       yield* rows("INSERT INTO sobol_control_grants (principal,branch,root,permission,epoch) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING",...args);
@@ -62,6 +70,7 @@ export function* provisionProgram(sessionId:string,cmd:unknown):Program<unknown>
   }
   const [after]=yield* rows("SELECT policy FROM sobol_control_authority WHERE singleton=1");
   const policyRevision=Number(after!.policy),operationId=randomUUID(),recordedAt=new Date().toISOString();
+  if("providerSessionId" in target)yield* refreshNativeMcpPolicy(target.threadId,target.providerInstanceId,target.providerSessionId,recipient,policyRevision);
   const actual={branchRevision:g.at,policyRevision,activationGeneration:Number(branch.generation)};
   const [c]=yield* rows(`INSERT INTO sobol_control_commits
     (branch,rev,generation,policy,recorded,principal,request,operation_id,digest,operation,subject,event_type)

@@ -1,8 +1,9 @@
+import { sobolOperation } from "@t3tools/contracts/sobol-office";
 import { observeNativeOrder } from "./officeOrderHistory.ts";
 import { assertOfficeHostCanRun } from "./officeHostAuthority.ts";
 import { historicalOrgGraph, orgAdmissionProgram, officeFileKey, recordNativeOrderWorkspace } from "./orgTime.ts";
-import { assertActivationAuthority, failPendingActivation, recordActivation } from "./officeActivation.ts";
-import { fail, rows, type Actor, type Program } from "./officeAuthority.ts";
+import { activationScope, type ActivationEvidence, assertRepairCurrent, assertActivationAuthority, failPendingActivation, recordActivation } from "./officeActivation.ts";
+import { authorize, fail, identify, rows, type Actor, type Program } from "./officeAuthority.ts";
 import { chargeOfficeAttempt } from "./officeBudget.ts";
 import { nativeSelectionId } from "./nativeModelSelection.ts";
 import type { SobolTurn } from "./intent.ts";
@@ -12,7 +13,7 @@ const tableInstalled = function*(): Program<boolean> {
   return !!installed;
 };
 
-export function* admitOfficeNativeTurn(turn:SobolTurn):Program<boolean> {
+export function* admitOfficeNativeTurn(turn:SobolTurn,repairEvidence?:ActivationEvidence["repair"]):Program<boolean> {
   if (!(yield* tableInstalled())) return false;
   const [job]=yield* rows(`SELECT * FROM sobol_control_native_orders
     WHERE thread=? OR provider_thread=? OR (instance=? AND native_session=?) LIMIT 1`,
@@ -25,6 +26,7 @@ export function* admitOfficeNativeTurn(turn:SobolTurn):Program<boolean> {
       nativeSelectionId({instanceId:turn.providerInstanceId,model:turn.model!})!==job.model_id)
     fail("BINDING_STALE","This native turn has no current issued work-order grant.");
   const g=yield* historicalOrgGraph(String(a.branch));
+  yield* assertRepairCurrent(g,job,repairEvidence);
   const authority=yield* assertActivationAuthority(a,g);
   const member=yield* orgAdmissionProgram(String(job.order_id));
   if (!member.allowed || member.key!==job.order_key || (member.model && member.model!==job.model_id) ||
@@ -40,9 +42,9 @@ export function* admitOfficeNativeTurn(turn:SobolTurn):Program<boolean> {
     if(key===null&&!roots.has(""))fail("MODEL_NOT_ALLOWED","The model grant has expired.");
   }
   yield* chargeOfficeAttempt(String(job.order_id),turn.attemptId,"reserve");
-  const bound=yield* rows(`UPDATE sobol_control_native_orders SET run=?,attempt=?,provider_thread=?,provider_session=?,native_session=?,credential_id=?,credential_digest=?
+  const bound=yield* rows(`UPDATE sobol_control_native_orders SET run=?,attempt=?,provider_thread=?,provider_session=?,native_session=?,credential_id=?,credential_digest=?,mcp_policy=?
     WHERE thread=? AND attempt IS NULL RETURNING thread`, turn.runId,turn.attemptId,turn.providerThreadId,turn.t3ProviderSessionId,
-    turn.sessionID,turn.mcpCredentialId,turn.mcpFingerprint!,turn.threadId);
+    turn.sessionID,turn.mcpCredentialId,turn.mcpFingerprint!,Number(a.policy),turn.threadId);
   if(!bound.length)fail("BINDING_STALE","The native work order was already admitted.");
   yield* recordNativeOrderWorkspace(yield* historicalOrgGraph(g.branch),String(job.order_key),String(job.workspace_key));
   yield* observeNativeOrder(turn.threadId,"running");
@@ -54,12 +56,12 @@ export function* admitOfficeNativeTurn(turn:SobolTurn):Program<boolean> {
 // A standard T3 managed MCP credential is issued by its in-process registry.
 // The registry ID, projected provider-session ID and strong engine session are
 // independent identities. Only the final T3 writer records them together.
-export function* nativeOfficeActor(thread:string,instance:string,credential:string):Program<Actor|undefined>{
+export function* nativeOfficeActor(thread:string,instance:string,credential:string,ownerProvision=false):Program<Actor|undefined>{
   if(!(yield* tableInstalled()))return undefined;
-  const [bound]=yield* rows(`SELECT j.thread,j.order_id,a.generation,a.branch FROM sobol_control_native_orders j
+  const [bound]=yield* rows(`SELECT j.thread,j.order_id,j.order_key,j.model_id,a.generation,a.branch,a.org,a.root,a.extent,a.caller,a.principal FROM sobol_control_native_orders j
     JOIN sobol_control_activations a ON a.id=j.activation AND a.status IN ('ready','running')
     JOIN sobol_control_branches b ON b.branch=a.branch AND b.generation=a.generation+1
-    JOIN sobol_control_authority k ON k.singleton=1 AND k.policy=a.policy
+    JOIN sobol_control_authority k ON k.singleton=1 AND (?=1 OR k.policy=j.mcp_policy)
     JOIN orchestration_v2_projection_threads t ON t.thread_id=j.thread AND t.active_provider_thread_id=j.provider_thread
        AND t.deleted_at IS NULL AND t.archived_at IS NULL
     JOIN orchestration_v2_projection_runs r ON r.run_id=j.run AND r.thread_id=t.thread_id AND r.status='running'
@@ -71,16 +73,33 @@ export function* nativeOfficeActor(thread:string,instance:string,credential:stri
        AND json_extract(p.payload_json,'$.providerInstanceId')=j.instance
        AND json_extract(p.payload_json,'$.nativeThreadRef.strength')='strong'
        AND json_extract(p.payload_json,'$.nativeThreadRef.nativeId')=j.native_session
-    WHERE j.thread=? AND j.instance=? AND j.credential_id=?`,thread,instance,credential);
+    WHERE j.thread=? AND j.instance=? AND j.credential_id=?`,ownerProvision?1:0,thread,instance,credential);
   if(!bound || !(yield* orgAdmissionProgram(String(bound.order_id))).allowed)return undefined;
   yield* assertOfficeHostCanRun(String(bound.branch));
+  if(ownerProvision){
+    // The owner may update this one still-live target after another policy
+    // change. The original issuing authority must still cover this exact scope.
+    const g=yield* historicalOrgGraph(String(bound.branch));
+    const [branch]=yield* rows("SELECT * FROM sobol_control_branches WHERE branch=?",g.branch);
+    const issuer=yield* identify(JSON.parse(String(bound.caller)));
+    if(!branch||!issuer.write||issuer.principal!==bound.principal)return undefined;
+    yield* authorize(issuer,branch,activationScope(bound,g),sobolOperation("scope.resume")!.neededPermission,g);
+    if(!issuer.owner)yield* authorize(issuer,branch,{...activationScope(bound,g),rootId:String(bound.order_id),extent:"self"},"sobol:model:select:"+String(bound.model_id),g);
+  }
   return {owner:false,write:true,principal:"native:"+String(bound.thread),epoch:Number(bound.generation)+1,workOrder:String(bound.order_id)};
 }
 
 export function* nativeOwnerProvisioningActor(thread:string,instance:string,providerSession:string):Program<Actor|undefined>{
   if(!(yield* tableInstalled()))return undefined;
   const [job]=yield* rows("SELECT credential_id FROM sobol_control_native_orders WHERE thread=? AND instance=? AND provider_session=? AND credential_id IS NOT NULL",thread,instance,providerSession);
-  return job ? yield* nativeOfficeActor(thread,instance,String(job.credential_id)) : undefined;
+  return job ? yield* nativeOfficeActor(thread,instance,String(job.credential_id),true) : undefined;
+}
+
+export function* refreshNativeMcpPolicy(thread:string,instance:string,providerSession:string,recipient:Actor,newPolicy:number):Program<void>{
+  if(recipient.principal!=="native:"+thread || !(yield* tableInstalled()))return;
+  const live=yield* nativeOwnerProvisioningActor(thread,instance,providerSession);
+  if(!live || live.workOrder!==recipient.workOrder || live.epoch!==recipient.epoch)fail("BINDING_STALE","The selected native grant target changed.");
+  yield* rows("UPDATE sobol_control_native_orders SET mcp_policy=? WHERE thread=? AND instance=? AND provider_session=?",newPolicy,thread,instance,providerSession);
 }
 
 export function* settleOfficeNativeUsage(thread:string):Program<{operation:string;thread:string}|undefined>{

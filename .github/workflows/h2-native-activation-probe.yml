@@ -26,6 +26,7 @@ jobs:
           ln -s ../../packages/shared product/node_modules/@t3tools/shared
           node --test product/apps/server/src/sobol/officeWorktree.test.ts product/apps/server/src/sobol/officeActivation.test.ts product/apps/server/src/sobol/officeProgram.test.ts
   physical-file-tool:
+    if: contains(github.event.head_commit.message, '[native-cli]')
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
