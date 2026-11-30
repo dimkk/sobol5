@@ -318,7 +318,7 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
         reviewed = repair_and_review(args,origin,bootstrap,database,mcp,here,read,witness,scope,order,ids,files,
                                      staged,settled,product,plan,draft,session_id,[*allowed,"sobol:model:select:"+model_id])
         args.verified.append(reviewed)
-    return {"phase": "funded-organizational-native-work-order", "seed": 4387, "signedRepair":reviewed,
+    return {"phase": "funded-organizational-native-work-order", "organizationScope":scope, "seed": 4387, "signedRepair":reviewed,
             "workOrderId": order, "runtimeId": settled["thread"], "runId": settled["run"],
             "attemptId": settled["attempt"], "nativeSessionId": settled["native_session"],
             "providerSessionId": settled["provider_session"], "modelId": model_id,

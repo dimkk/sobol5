@@ -54,7 +54,10 @@ def launch(kit, generation, exercise_provider, *, route_provider=True):
                 if len(matches) > 1:
                     raise ValueError("fixture capsule named multiple actively routed work orders")
                 return matches[0](request, ordinal) if matches else None
-            fixture = deterministic_provider("4387", reply_to_request=respond) if route_provider else deterministic_provider("4387")
+            fixture_options = {"reply_to_request": respond} if route_provider else {}
+            if route_provider and "alternate_model" in __import__("inspect").signature(deterministic_provider).parameters:
+                fixture_options["alternate_model"] = "inert-alt"
+            fixture = deterministic_provider("4387", **fixture_options)
             witness = stack.enter_context(fixture)
             witness.routes = routes
             settings_file = home / "userdata/settings.json"
@@ -171,6 +174,16 @@ def run(args):
             specs = json.loads(args.catalog.read_bytes())
             specs = specs if isinstance(specs, list) else specs["operations"]
             state = database.parents[2]
+            if args.branch_experiment:
+                from experiment_scenario import exercise_experiment
+                standard = standard_turn()
+                args.verified.append({"phase":"installed-standard-provider",**standard})
+                observation=exercise_experiment(args,origin,secret,session_id,mcp,database,witness,standard,specs)
+                args.verified.append(observation)
+                if not observation.get("acceptedBranchResults"):
+                    raise AssertionError("complete independent branch-result and transfer witnesses are required")
+                return {"schema":"sobol.h2.installed-experiment.v1","runtimeSha256":args.runtime_sha256,
+                        "generation":args.generation,"verified":args.verified}
             if args.transport_in:
                 if not args.rendezvous and (not args.manifest_sha256 or not args.signer_sha256):
                     raise ValueError("recovery needs independent manifest and signer digest inputs")
@@ -194,34 +207,13 @@ def run(args):
         after = attempts()
         authorized_recovery = observation.get("resumedWork")
         if authorized_recovery:
-            if provider_count() != physical_before + 1:
+            if provider_count() != physical_before + authorized_recovery["physicalRequests"]:
                 raise AssertionError("restore, replay or reconciliation dispatched unauthorized inference")
-            observation["restoredPhysicalInferenceRequests"] = 1
+            observation["restoredPhysicalInferenceRequests"] = authorized_recovery["physicalRequests"]
         elif before != after or physical_before != provider_count():
             raise AssertionError("Control-plane observations issued unexpected inference")
         observation["controlPlaneModelAttempts"] = 0 if not authorized_recovery else observation["checkedIdleModelAttempts"]
         observation["controlPlaneProviderRequests"] = 0
-        if args.transport_out:
-            from handoff_host import create_export
-            source_mcp = Mcp(origin,mcp.token)
-            source_mcp.initialize()
-            names = {row["operation"]: row["mcpName"] for row in specs}
-            def read_source(op,scope,point=None):
-                return source_mcp.call(names[op],{"scope":scope,"args":{},"readPoint":point or {"mode":"live"}})
-            with contextlib.ExitStack() as source_lifetime:
-                export_scope = observation["testedScope"]
-                if args.rendezvous:
-                    from effect_scenario import lost_ack_witness, source_order
-                    external = source_lifetime.enter_context(lost_ack_witness())
-                    export_scope,args.external_effect = source_order(args,origin,secret,session_id,source_mcp,state,specs,
-                                               standard,witness,external,export_scope)
-                    args.verified.append({"phase":"actual-external-effect-with-lost-reply",**args.external_effect})
-                exported = create_export(args,origin,source_mcp,state,export_scope,names.__getitem__,read_source,
-                                         crash_and_restart,secret)
-                if args.rendezvous and external["attest"]()!=args.external_effect["physical"]:
-                    raise AssertionError("another external delivery reached the original witness during recovery")
-                args.verified.append(exported)
-                observation["hostExport"]=exported
         if witness and not args.transport_in:
             from execution_scenario import exercise
             from provider_mcp_scenario import exercise_bound_provider
@@ -232,6 +224,10 @@ def run(args):
                         specs, database, standard, witness, observation["testedScope"]),
                 "agentNativeMcp": lambda: exercise_bound_provider(args, origin, secret, database, witness, observation["testedScope"]),
             }
+            if not args.rendezvous:
+                from resource_scenario import exercise_seeded_resources
+                probes["independentResourceFamilies"] = lambda: exercise_seeded_resources(
+                    args, origin, secret, session_id, active_mcp, observation["testedScope"])[1]
             failed = []
             for phase, probe in probes.items():
                 try:
@@ -247,6 +243,32 @@ def run(args):
                     failed.append(phase)
             if failed:
                 raise AssertionError("installed native scenarios failed: " + ", ".join(failed))
+        if args.transport_out:
+            from handoff_host import create_export
+            source_mcp = Mcp(origin,mcp.token)
+            source_mcp.initialize()
+            names = {row["operation"]: row["mcpName"] for row in specs}
+            def read_source(op,scope,point=None):
+                return source_mcp.call(names[op],{"scope":scope,"args":{},"readPoint":point or {"mode":"live"}})
+            with contextlib.ExitStack() as source_lifetime:
+                export_scope = observation["testedScope"]
+                if args.rendezvous:
+                    from effect_scenario import lost_ack_witness, source_order
+                    external = source_lifetime.enter_context(lost_ack_witness())
+                    export_scope,args.external_effect = source_order(args,origin,secret,session_id,source_mcp,state,specs,
+                                               standard,witness,external,observation["fundedNativeWorkOrder"]["organizationScope"])
+                    signed=observation["fundedNativeWorkOrder"]["signedRepair"]["final"]
+                    args.accepted_source={"artifactRef":signed["artifactRef"],"acceptanceRef":signed["receipt"]["resultRef"],
+                                          "criteriaRef":signed["criteriaRef"],"originProducer":signed["producer"]["workOrderId"],
+                                          "nativeVerifierSha256":signed["verifierSha256"],"proofRef":signed["evidenceRef"],
+                                          "nativeCommand":signed["nativeCommand"],"binding":signed["binding"]}
+                    args.verified.append({"phase":"actual-external-effect-with-lost-reply",**args.external_effect})
+                exported = create_export(args,origin,source_mcp,state,export_scope,names.__getitem__,read_source,
+                                         crash_and_restart,secret)
+                if args.rendezvous and external["attest"]()!=args.external_effect["physical"]:
+                    raise AssertionError("another external delivery reached the original witness during recovery")
+                args.verified.append(exported)
+                observation["hostExport"]=exported
     return {"schema": "sobol.h2.installed-probe.v1", "runtimeSha256": args.runtime_sha256,
             "generation": args.generation, "nativeToolCount": len(catalog), **observation}
 
@@ -262,6 +284,7 @@ def main():
     parser.add_argument("--playwright-root", type=Path)
     parser.add_argument("--catalog", type=Path, help="independent frozen Handoff 2 operation catalog")
     transport = parser.add_mutually_exclusive_group()
+    transport.add_argument("--branch-experiment", action="store_true")
     transport.add_argument("--transport-out", type=Path)
     transport.add_argument("--transport-in", type=Path)
     parser.add_argument("--rendezvous", type=Path, help="public receipt exchange directory for two simultaneously running hosts")
