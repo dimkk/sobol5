@@ -1,0 +1,98 @@
+{
+  "disposition": "hold",
+  "localFixture": "legacy initial tariff format",
+  "scenarios": [
+    {
+      "S02": {
+        "observed": true,
+        "operation": "checkpoint.create",
+        "requestSha256": "46590e25e85936c6b57958c98b48e024bf7084c9a050595dbf5057a62eeee793",
+        "responseSha256": "2c63d0574e00b9e11b55fa3508a245d9a56be2817984c480d4ceda53a7d25e7c",
+        "visibleReceipt": null
+      },
+      "S03": {
+        "callableManagedToolObserved": false,
+        "grantCommitted": true,
+        "physicalModelAttemptObserved": true
+      },
+      "nativeAuditChannel": "office",
+      "sourceReceiptSha256": "a183010694094679b21f432b447f8f3519e7ddf687efa311ef15f2ba741917bb",
+      "variant": "api",
+      "world": {
+        "bootSha256": "f2ec531f9336d128493fb059fd9b837e5bc063f7d70f962f448a377e2156f761",
+        "fixtureSha256": "6457b72e566020b640bcc9c7f60c422e0b3dfeed5b8d8b1878ffed2d4b2ec9b6",
+        "generation": "9eb3ce1cdbed4725cbde268484427e62b0e320f823360169cb0d08aa4eda95b5",
+        "installationSha256": "122393a98b033818f8176e0a33f316dbaefea887c6424da09e5aa82b4a028861",
+        "phase": "scenario-variant-world",
+        "role": "experiment",
+        "runtimeSha256": "59f7729ca8b8d253837a217fcc601dbba001f1181939d9d6ee886310740c8015",
+        "scenarioId": "E2E-02",
+        "schema": "sobol.h2.scenario-variant-world.v1",
+        "variant": "api"
+      },
+      "worldSha256": "d41f95ba83857479b55bcc7df801be99fe124a89f6bd1594d1c4df8539bf34b6"
+    },
+    {
+      "S02": {
+        "observed": true,
+        "operation": "checkpoint.create",
+        "requestSha256": "d172213109cfa4f61dcc440f384bc502d9d12cc8a3f4428793d3358d77de95a3",
+        "responseSha256": "0bcbc2cf761f74463d7ce0ecbdbddaeeaae218cf218b6a55f7ae2f0f0c5c1f41",
+        "visibleReceipt": null
+      },
+      "S03": {
+        "callableManagedToolObserved": false,
+        "grantCommitted": true,
+        "physicalModelAttemptObserved": true
+      },
+      "nativeAuditChannel": "mcp",
+      "sourceReceiptSha256": "e3fe61aab2d5c85006a41d3730cab61dc60634c6039d8a8d043f3b00a88b3797",
+      "variant": "mcp",
+      "world": {
+        "bootSha256": "f2ec531f9336d128493fb059fd9b837e5bc063f7d70f962f448a377e2156f761",
+        "fixtureSha256": "6457b72e566020b640bcc9c7f60c422e0b3dfeed5b8d8b1878ffed2d4b2ec9b6",
+        "generation": "9eb3ce1cdbed4725cbde268484427e62b0e320f823360169cb0d08aa4eda95b5",
+        "installationSha256": "83e59b76585bf432232494f4d7f7f872f6cefd179f9daeaf81dc8f25e8665af0",
+        "phase": "scenario-variant-world",
+        "role": "experiment",
+        "runtimeSha256": "59f7729ca8b8d253837a217fcc601dbba001f1181939d9d6ee886310740c8015",
+        "scenarioId": "E2E-02",
+        "schema": "sobol.h2.scenario-variant-world.v1",
+        "variant": "mcp"
+      },
+      "worldSha256": "5656a75bac69f661ebd4d70be7e2a64b6e2095449a1d57d5d3103fef1c3dd70c"
+    },
+    {
+      "S02": {
+        "observed": true,
+        "operation": "checkpoint.create",
+        "requestSha256": "02cde55bffadf95a2649e2b11f48273471521ef1c30e20778412b3cf598e357b",
+        "responseSha256": "df03457f06b04ce9239006ad6d1575587df1a8a3e30263d815bc1f6e1be21ff2",
+        "visibleReceipt": true
+      },
+      "S03": {
+        "callableManagedToolObserved": false,
+        "grantCommitted": true,
+        "physicalModelAttemptObserved": true
+      },
+      "nativeAuditChannel": "office",
+      "sourceReceiptSha256": "d7fc7478282bde25a31b4bb1503528d73dfdeb4b3203c9722d947e89713642e5",
+      "variant": "office",
+      "world": {
+        "bootSha256": "f2ec531f9336d128493fb059fd9b837e5bc063f7d70f962f448a377e2156f761",
+        "fixtureSha256": "6457b72e566020b640bcc9c7f60c422e0b3dfeed5b8d8b1878ffed2d4b2ec9b6",
+        "generation": "9eb3ce1cdbed4725cbde268484427e62b0e320f823360169cb0d08aa4eda95b5",
+        "installationSha256": "c2187d18c772763e5a1e330af529bdf87a20819edbc512b12c41c9b42cf865f8",
+        "phase": "scenario-variant-world",
+        "role": "experiment",
+        "runtimeSha256": "59f7729ca8b8d253837a217fcc601dbba001f1181939d9d6ee886310740c8015",
+        "scenarioId": "E2E-02",
+        "schema": "sobol.h2.scenario-variant-world.v1",
+        "variant": "office"
+      },
+      "worldSha256": "9922df7a123c25bbda617a7df287d1392501b5dc76b0cdc6658ec7b997508681"
+    }
+  ],
+  "schema": "sobol.h2.installed-variant-partial-metrics.v1",
+  "source": "10a3b9b3f0e401ea8000680b245389da206618ef"
+}

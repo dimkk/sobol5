@@ -1,0 +1,57 @@
+{
+  "baselineDisposition": "hold",
+  "controls": [
+    {
+      "control": "copied-installation",
+      "observedRefusal": "variants reuse an installation",
+      "variant": "mcp"
+    },
+    {
+      "control": "different-runtime",
+      "observedRefusal": "worlds use different installations of the product or different frozen inputs",
+      "variant": "office"
+    },
+    {
+      "control": "different-canonical-bytes",
+      "observedRefusal": "canonical input or result differs from its stated operation or digest",
+      "variant": "api"
+    },
+    {
+      "control": "resealed-input-digest",
+      "observedRefusal": "installed writer acknowledged a different command intent",
+      "variant": "mcp"
+    },
+    {
+      "control": "substituted-owner-identity",
+      "observedRefusal": "missing authorized client identity",
+      "variant": "mcp"
+    },
+    {
+      "control": "other-world-native-receipt",
+      "observedRefusal": "installed writer acknowledged a different command intent",
+      "variant": "office"
+    },
+    {
+      "control": "ui-without-visible-receipt",
+      "observedRefusal": "missing physical UI acknowledgement",
+      "variant": "office"
+    },
+    {
+      "control": "ui-with-other-request",
+      "observedRefusal": "missing physical UI acknowledgement",
+      "variant": "office"
+    },
+    {
+      "control": "duplicate-step",
+      "observedRefusal": "duplicate owner step",
+      "variant": "api"
+    }
+  ],
+  "fixtureSha256": "6457b72e566020b640bcc9c7f60c422e0b3dfeed5b8d8b1878ffed2d4b2ec9b6",
+  "schema": "sobol.h2.e2e02.surface-parity-controls.v1",
+  "sourceReceipts": {
+    "api": "a183010694094679b21f432b447f8f3519e7ddf687efa311ef15f2ba741917bb",
+    "mcp": "e3fe61aab2d5c85006a41d3730cab61dc60634c6039d8a8d043f3b00a88b3797",
+    "office": "d7fc7478282bde25a31b4bb1503528d73dfdeb4b3203c9722d947e89713642e5"
+  }
+}
