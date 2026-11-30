@@ -84,7 +84,8 @@ it("compares known interrupted usage against each paid physical token dimension"
   partialUsage(db,{inputTokens:3,outputTokens:1,cachedInputTokens:2,reasoningTokens:1,
     otherUsage:{inputTokens:2,outputTokens:2},hasSubagents:true});
   partialUsage(db,{usageStatus:"unavailable"});
-  partialUsage(db,{inputTokens:300,outputTokens:40,localCommand:true});
+  partialUsage(db,{inputTokens:300,outputTokens:40,localCommand:true,hasSubagents:true,
+    otherUsage:{inputTokens:3,outputTokens:1}});
   assert.equal(run(db,interruptedPhysicalTokens("worker")),12);
 });
 
@@ -97,6 +98,8 @@ const counterexamples:Record<string,(db:DatabaseSync)=>void>={
   "cache-only lower bound exceeding paid input":db=>partialUsage(db,{cachedInputTokens:2,cacheCreationTokens:1}),
   "explicit total smaller than reasoning subset":db=>partialUsage(db,{outputTokens:1,reasoningTokens:2}),
   "invalid subordinate partial format":db=>partialUsage(db,{otherUsage:{inputTokens:1}}),
+  "local command with separately measured unpaid subordinate work":db=>partialUsage(db,{
+    inputTokens:0,outputTokens:0,localCommand:true,hasSubagents:true,otherUsage:{inputTokens:34,outputTokens:10}}),
   "invalid local command discriminator":db=>partialUsage(db,{localCommand:"true",inputTokens:3}),
   "malformed provider JSON":db=>db.exec("UPDATE orchestration_v2_projection_provider_turns SET payload_json='{'"),
   "unknown partial scope":db=>partialUsage(db,{usageScope:"unknown"}),

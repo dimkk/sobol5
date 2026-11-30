@@ -22,7 +22,9 @@ function partialModelTokens(payload:unknown):{input:number;output:number}|null {
     }
     if (otherUsage!==undefined && (!otherUsage || !tokenCount(otherUsage.inputTokens) ||
         !tokenCount(otherUsage.outputTokens))) return null;
-    if (usage.localCommand) return {input:0,output:0};
+    // Local command counters describe its result. Separately reported provider
+    // work still represents physical model requests, including subagents.
+    if (usage.localCommand) return {input:otherUsage?.inputTokens??0,output:otherUsage?.outputTokens??0};
     const cache=(cacheCreationTokens??0)+(cachedInputTokens??0);
     const reasoning=reasoningTokens??0;
     if ((inputTokens!==undefined && inputTokens<cache) ||
