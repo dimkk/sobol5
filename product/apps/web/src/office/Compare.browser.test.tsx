@@ -191,7 +191,7 @@ for(const valid of [true,false]) it("resolves the frozen receipt without retypin
   await expect.element(ui.getByRole("textbox",{name:"Отпечаток решения"})).toHaveValue(decisionDigest);
   await ui.getByRole("button",{name:"Проверить решение"}).click();
   if(!valid){
-    await expect.element(ui.getByRole("alert")).toHaveTextContent(/независимую приёмку/);
+    await expect.element(ui.getByRole("alert")).toHaveTextContent("Решение не подтверждает независимую приёмку выбранной версии результата и критериев.");
     expect(commands).not.toHaveBeenCalled();
     return;
   }

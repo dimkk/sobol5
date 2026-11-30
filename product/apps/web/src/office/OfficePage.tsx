@@ -333,9 +333,8 @@ function Board({
   const selected = visibleSelection ?? selection?.entity;
   const level = organizationLevel(all, scope.rootId),
     people = visibleMembers(all, scope.rootId, snapshot?.data.advisorId ?? null);
-  const list = people.filter((e) =>
-    (e.title + " " + e.id).toLowerCase().includes(filter.toLowerCase()),
-  );
+  const matches = (e:Entity) => (e.title+" "+e.id).toLowerCase().includes(filter.toLowerCase());
+  const list=people.filter(matches), tableRows=all.filter(matches);
   const setSelected = (id: string) => open(organization, { ...location, selected: id });
   const expected = canOperate ? page?.liveExpected ?? null : null;
   function record(r: Receipt) {
@@ -493,7 +492,7 @@ function Board({
                         </tr>
                       </thead>
                       <tbody>
-                        {list.map((e) => (
+                        {tableRows.map((e) => (
                           <tr key={e.id} aria-selected={location.selected === e.id}>
                             <td>
                               <button onClick={() => setSelected(e.id)}>{e.title}</button>
@@ -506,7 +505,7 @@ function Board({
                       </tbody>
                     </table>
                   )}
-                  {list.length === 0 && <p>В этой выборке нет сущностей.</p>}
+                  {(view==="table"?tableRows:list).length === 0 && <p>В этой выборке нет сущностей.</p>}
                   {page.more && (
                     <button onClick={() => setLimit((n) => n + 200)}>Показать ещё</button>
                   )}
@@ -514,7 +513,7 @@ function Board({
                 {selection?.error && <p role="alert">{selection.error}</p>}
                 {selected && (
                   <div>
-                    {selected.kind === "matryoshka" && (
+                    {(selected.kind === "matryoshka" || selected.kind==="organization" && selected.parentId!==null) && (
                       <button
                         onClick={() =>
                           open(organization, {

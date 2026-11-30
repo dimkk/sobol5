@@ -114,7 +114,7 @@ export function Compare({
         ),
       });
     } catch (e) {
-      fail(String(e));
+      fail(e instanceof Error?e.message:String(e));
     } finally {
       setBusy(false);
     }
@@ -341,7 +341,7 @@ export function AcceptedTransfer({
       }
       approve({ id, digest, reviewer: d.reviewerIdentityRef });
     } catch (e) {
-      fail(String(e));
+      fail(e instanceof Error?e.message:String(e));
     } finally {
       setBusy(false);
     }

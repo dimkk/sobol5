@@ -12,14 +12,8 @@ export function visibleMembers(
 ) {
   const people = entities.filter((e) => e.kind === "matryoshka" || e.kind === "organization");
   if (root) return people.filter((e) => e.id === root || e.parentId === root);
-  const orgRoots = new Set(people.filter((e) => e.kind === "organization").map((e) => e.id));
-  return people.filter(
-    (e) =>
-      e.id === advisorId ||
-      e.kind === "organization" ||
-      e.parentId === null ||
-      e.parentId === advisorId ||
-      orgRoots.has(e.parentId ?? "") ||
-      !people.some((parent) => parent.id === e.parentId),
-  );
+  const present = new Set(people.map(e=>e.id));
+  const roots = new Set(people.filter(e=>e.kind==="organization"&&e.parentId===null).map(e=>e.id));
+  return people.filter(e=>e.id===advisorId || e.parentId===null || e.parentId===advisorId ||
+    roots.has(e.parentId??"") || !present.has(e.parentId));
 }
