@@ -55,7 +55,11 @@ finish() {
     if [[ -s $work/reviewer/$slot.pub ]]; then
       cp -- "$work/reviewer/$slot.pub" "$work/public/reviewer-$slot.pub"
     fi
-    for name in observed.json tally.png; do
+    if [[ -f $work/reviewer/$slot.mjs && ! -L $work/reviewer/$slot.mjs ]]; then
+      mkdir -p "$work/public/grading-$slot"
+      cp -- "$work/reviewer/$slot.mjs" "$work/public/grading-$slot/artifact.mjs"
+    fi
+    for name in input.json signed-body.json verdict.json observed.json tally.png; do
       source="$work/reviewer/grading-$slot/$name"
       if [[ -s "$source" ]]; then
         mkdir -p "$work/public/grading-$slot"
