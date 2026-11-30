@@ -14,12 +14,12 @@ import urllib.request
 from advisor_scenario import native_office_actor
 from branch_barrier import overlap_and_pause
 from effect_scenario import lost_ack_witness
-from execution_scenario import approve_bounded_command, output_artifact, producer_script, seed_topology
+from execution_scenario import approve_bounded_command, output_artifact, producer_script
 from experiment_results import build_result, compare_and_transfer, grade_result
 from handoff_host import branch_expected,canonical,public_snapshot,verify_inactive_branch
 from native_mcp import NoRedirect
 from office_mcp_scenario import administrative_token,change_grant,owner_browser,owner_command,receive,request_id
-from rendezvous import owner_rpc
+from rendezvous import owner_rpc, use_owner_rpc_channel
 from scenario_surface import ScenarioSurface
 from signed_scenario import instance_key
 
@@ -28,12 +28,15 @@ def amount(n):
     return {"money":{"currency":"XTS","minorUnits":n},"tokens":n,"wallTimeMs":None}
 
 
-def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,standard,specs):
-    with lost_ack_witness(scenario="E2E-02") as external:
-        return _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,standard,specs,external)
+def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,standard,specs,*,installation,providers):
+    from repair_scenario import seed_organization_through_s10
+    seed=seed_organization_through_s10(args,origin,secret,session_id,mcp,specs,database,standard,witness,
+                                       installation=installation,providers=providers,seed=8017)
+    with use_owner_rpc_channel(args,origin,secret), lost_ack_witness(scenario="E2E-02") as external:
+        return _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,specs,external,seed)
 
 
-def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,standard,specs,external):
+def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,specs,external,seed):
     http=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
     owner=administrative_token(origin,secret,http)
     def provision(command):
@@ -60,7 +63,6 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stan
     args.verified.append({"phase":"registered-experiment-routes",
                           "primary":primary_profile,"alternate":alternate_profile})
     by_op={row["operation"]:row for row in specs}
-    by_tool={row["mcpName"]:row for row in specs}
     def domain(kind,op,payload):
         return owner_rpc(args,origin,secret,kind,op,payload)
     def read(op,scope,point=None,arguments=None,page=None):
@@ -91,39 +93,36 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stan
         if out.get("status") not in {"succeeded","accepted","running"}:
             raise AssertionError(f"{step} did not commit the owner operation via {surface.variant}")
         return out
-    class OwnerWriter:
-        def call(self,tool,payload):
-            return domain("Command",by_tool[tool]["operation"],payload)
     criteria={"items":[{"id":"separate","description":"Retain the verified two-client tally.",
                "verification":{"kind":"test","instruction":"Verify two independent clients after a Node restart."},"required":True}]}
     def draft(scope,title,who,description,parent=None):
         return write("workOrder.create",scope,{"title":title,"description":witness.prompt+" "+description,
                "priority":"normal","assigneeId":who,"parentWorkOrderId":parent,"criteria":{"kind":"draft","draft":criteria}})["resultRef"]["id"]
     fixture=json.loads(Path(__file__).with_name("organization.fixture.v1.json").read_bytes())
-    opened=domain("Command","organization.create",{"requestId":request_id(),"expected":{"policyRevision":1},
-           "args":{"name":fixture["organization"]["name"],"initialState":"paused","advisorDefinitionRef":{
-               "id":"research-8017","digest":"sha256:"+hashlib.sha256(canonical(fixture["authorityProfiles"]["advisor"])).hexdigest()}}})
-    scope=opened["resultRef"]["scope"]
-    ids,nodes=seed_topology(fixture,scope,OwnerWriter(),lambda op:by_op[op]["mcpName"],read)
-    args.verified.append({"phase":"research-fixture-native-owner",**nodes})
+    scope=seed["organizationScope"]
+    ids=seed["aliases"]
+    activation=seed["activation"]
+    if (seed["seed"]!=8017 or activation["binding"]["order_id"]!=seed["workOrderId"]
+            or activation["binding"]["activation"]!=activation["receipt"]["operationId"]
+            or activation["receipt"]["phase"]!="running" or not activation["binding"]["native_session"]
+            or set(record["alias"] for record in fixture["organization"]["nodes"])-ids.keys()):
+        raise AssertionError("experiment setup did not reach S10 with the actual funded scoped producer and original topology")
+    args.verified.append({"phase":"research-fixture-native-owner",**seed["topology"]})
     cap=read("capabilities.get",scope)["data"]
     if any(model not in cap["allowedModelIds"] for model in selections):
         raise AssertionError("T3 did not advertise the two installed deterministic experiment selections")
-    # Use a real registered standard OpenCode instance with its local model catalog.
-    from rendezvous import public_rpc
-    public_rpc(args,origin,secret,"projects.mutate",{"type":"project.update","commandId":request_id(),
-            "projectId":standard["nativeProject"],"defaultModelSelection":{"instanceId":primary_instance,"model":witness.selection}})
     study={**scope,"rootId":ids["research"]}
     advisor_order=draft(scope,"Coordinate authorized research fork",ids["advisor"],"Only use the specifically issued Office permissions.")
     pricing=fixture["pricing"]
     def tariff(alias):
         rates=pricing["ratesPerToken"][alias]
         return {"inputTokenMinorUnits":rates["inputMinorUnits"],"outputTokenMinorUnits":rates["outputMinorUnits"]}
-    price_card={**tariff("inert"),"modelRates":{selections[0]:tariff("inert"),selections[1]:tariff("inert-alt")}}
-    original=provision({"op":"control.fund","scope":scope,"expected":branch_expected(read,scope),
-           "requestId":request_id(),"amount":amount(pricing["rootBudgetMinorUnits"]),"tariff":price_card,
-           "authorizationRef":{"id":"seed-8017","digest":"sha256:"+hashlib.sha256(b"authorized 8017").hexdigest()}})
-    root_revision=original["budgetRevision"]
+    budget=seed["openingBudget"]
+    original=budget["opening"]
+    root_revision=budget["availableRevision"]
+    if (budget["id"]!=original["budgetId"] or budget["current"]["modelRates"]!={
+            selections[0]:tariff("inert"),selections[1]:tariff("inert-alt")} or budget["current"]["source"] is not None):
+        raise AssertionError("the original bounded seed wallet did not retain both approved model prices")
     def allocate_root(target,units):
         nonlocal root_revision
         allocated=write("budget.allocate",scope,{"sourceScope":scope,"targetScope":target,"sourceBudgetId":original["budgetId"],
@@ -137,6 +136,8 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stan
     product_work=draft(keeper_scope,"Advance the neighboring product module",None,
                        "Retain the pending product obligation while research is replayed.",parent=keeper_order)
     advisor_self={**scope,"rootId":advisor_order,"extent":"self"}
+    keeper_self={**scope,"rootId":keeper_order,"extent":"self"}
+    write("scope.pause",keeper_self,{"reason":"Keep this factual update isolated from the seeded product worker"})
     write("scope.pause",advisor_self,{"reason":"Start the advisor only after the owner completes the read-only replay"})
     write("scope.pause",{**scope,"rootId":product_work,"extent":"self"},{"reason":"Keep the factual neighboring work pending"})
     declared=external["declaration"]
@@ -170,8 +171,15 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stan
         raise AssertionError("scoped research allowances changed the single opening authorization")
     args.verified.append({"phase":"seed-8017-scoped-funding","opening":original["budgetId"],"commitSeq":funded["readPoint"]["commitSeq"],
                           "currency":pricing["currency"],"totalLimits":total,"researchAllowance":wallet["resultRef"]["id"]})
+    args.verified.append({"phase":"existing-seed-with-funded-research","scenarioId":"E2E-02","stepId":"S01",
+        "surface":"harness","coverage":"operation_and_assertions","recipe":"E2E-01-through-S10","seed":seed["seed"],
+        "nestedStepsSha256":hashlib.sha256(canonical(seed["steps"])).hexdigest(),"organization":scope,
+        "workOrderId":seed["workOrderId"],"activation":activation,"keeperDelegation":seed["keeperDelegation"],
+        "researchWorkOrder":primary,"reviewers":[ids["reviewer_a"],ids["reviewer_b"]],
+        "openingAuthorization":original,"openingBudgetRevision":budget["availableRevision"],
+        "researchAllocation":wallet,"scopedPlan":authored,"frozenWorkspaceTree":staged["tree"]})
     def begin_keeper():
-        return write("scope.resume",scope,{"reason":"Start the product guardian while the funded research remains paused"})
+        return write("scope.resume",keeper_self,{"reason":"Start the isolated product guardian while funded research remains paused"})
     with native_office_actor(args,origin,secret,database,witness,product_scope,"coordinator",
             assignment={"scope":product_scope,"workOrderId":keeper_order,"start":begin_keeper}) as keeper:
         key=request_id()
