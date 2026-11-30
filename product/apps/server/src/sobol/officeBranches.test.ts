@@ -5,6 +5,10 @@ import { test } from "node:test";
 import { parseSobolOutput, type SobolOperation } from "@t3tools/contracts/sobol-office";
 import { officeBranchSchema } from "./officeBranchSchema.ts";
 import { nativeHistorySchema } from "./officeNativeHistory.ts";
+import {chargeOfficeAttempt,openOfficeBudget} from "./officeBudget.ts";
+import {officeBudgetSchema} from "./officeBudgetSchema.ts";
+import {provisionProgram} from "./officeProvision.ts";
+import {type OfficeCaller,type Program,type Scope} from "./officeAuthority.ts";
 import { officeSchema } from "./officeSchema.ts";
 import { orgSchema } from "./orgSchema.ts";
 import { runOrg } from "./orgTime.ts";
@@ -89,4 +93,84 @@ test("a fixed cut forks into a paused unfunded branch, and a lost acknowledgemen
     assert.equal(stale.status,"rejected");
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sobol_control_lineage").get()?.n,1);
   } finally { db.close(); }
+});
+
+test("two fixed cuts charge only their own post-fork usage and keep current resource authority separate",()=>{
+  const db=new DatabaseSync(":memory:");
+  try{
+    db.exec("PRAGMA foreign_keys=ON");
+    for(const ddl of [...orgSchema,...officeSchema,...officeBranchSchema,...nativeHistorySchema,...officeBudgetSchema])db.exec(ddl);
+    db.exec(`CREATE TABLE auth_sessions(session_id TEXT PRIMARY KEY,subject TEXT,scopes TEXT,expires_at TEXT,revoked_at TEXT);
+      INSERT INTO auth_sessions VALUES('owner','desktop-bootstrap','["access:write"]','2100-01-01',NULL),
+      ('reader','mcp-client','["orchestration:read"]','2100-01-01',NULL)`);
+    const owner:OfficeCaller={channel:"office",sessionId:"owner"},reader:OfficeCaller={channel:"mcp",sessionId:"reader"};
+    const tx=<T>(program:Program<T>):T=>{
+      db.exec("BEGIN IMMEDIATE");
+      try{const result=runOrg(db,null,program);db.exec("COMMIT");return result;}
+      catch(error){db.exec("ROLLBACK");throw error;}
+    };
+    const call=(op:SobolOperation,input:unknown,actor=owner as OfficeCaller)=>JSON.parse(JSON.stringify(tx(officeProgram(actor,op,input))));
+    const org=call("organization.create",{requestId:randomUUID(),expected:{policyRevision:1},
+      args:{name:"Laboratory",advisorDefinitionRef:{id:"advisor",digest:"sha256:"+"a".repeat(64)},initialState:"paused"}});
+    const scope:Scope=org.resultRef.scope;
+    const live=(s:Scope)=>({scope:s,readPoint:{mode:"live"},args:{}});
+    const cas=(s:Scope)=>{
+      const b=call("branches.list",live(s));
+      const v=b.data.items.find((row:{id:string})=>row.id===s.branchId);
+      return {policyRevision:v.policyRevision,branchRevision:b.readPoint.branchRevision,activationGeneration:v.activationGeneration};
+    };
+    const command=(op:SobolOperation,s:Scope,args:unknown)=>{
+      const out=call(op,{requestId:randomUUID(),scope:s,expected:cas(s),args});
+      assert.equal(out.status,"succeeded",JSON.stringify(out.error));return out;
+    };
+    const draft={title:"Same workload",description:"Retain the original inputs.",criteria:{kind:"draft",draft:{items:[{
+      id:"text",description:"Matches source",verification:{kind:"test",instruction:"Compare exact bytes"},required:true}]}},
+      assigneeId:null,parentWorkOrderId:null,priority:"normal"};
+    const order=command("workOrder.create",scope,draft);
+    const fund=JSON.parse(JSON.stringify(tx(openOfficeBudget("owner",{op:"control.fund",scope,expected:cas(scope),requestId:randomUUID(),
+      authorizationRef:{id:"original-envelope",digest:"sha256:"+"1".repeat(64)},amount:{money:{currency:"XTS",minorUnits:100},tokens:200,wallTimeMs:null},
+      tariff:{inputTokenMinorUnits:1,outputTokenMinorUnits:2}}))));
+    const charge=(orderId:string,attempt:string,input:number,output:number)=>{
+      tx(chargeOfficeAttempt(orderId,attempt,"reserve"));tx(chargeOfficeAttempt(orderId,attempt,"settle",input,output));
+    };
+    charge(order.resultRef.id,"before",3,2); // 7 money, 5 tokens
+    const cut=(s:Scope)=>({mode:"at",branchId:s.branchId,commitSeq:call("organization.get",live(s)).readPoint.commitSeq});
+    const from=cut(scope);
+    const cp=command("checkpoint.create",scope,{fromReadPoint:from,continuation:"portable",closureRequired:true,label:"After baseline"});
+    const child=command("branch.fork",scope,{checkpointRef:{id:cp.resultRef.id,digest:cp.resultRef.digest},name:"Alternative",initialState:"paused",continuation:"portable"});
+    const childScope:Scope=child.resultRef.scope,firstChild=cut(childScope);
+    const compare=(l:ReturnType<typeof cut>,r:ReturnType<typeof cut>,actor=owner as OfficeCaller)=>call("compare",
+      {scope,readPoint:l,args:{left:{scope,readPoint:l},right:{scope:childScope,readPoint:r},dimensions:["cost","performance"]}},actor).data;
+    const unfunded=compare(from,firstChild);
+    assert.equal(unfunded.commonAncestorMetrics.spent.minorUnits,7);
+    assert.equal(unfunded.rightMetrics.spent.minorUnits,7);
+    assert.equal(unfunded.rightMetrics.reserved.minorUnits,0);assert.equal(unfunded.rightIncrementalMetrics.spent.minorUnits,0);
+    assert.equal(unfunded.rightMetrics.elapsedMs,null);
+    command("budget.allocate",scope,{sourceScope:scope,sourceBudgetId:fund.budgetId,sourceBudgetRevision:3,targetScope:childScope,
+      targetExpected:cas(childScope),amount:{money:{currency:"XTS",minorUnits:50},tokens:50,wallTimeMs:null}});
+    const childOrder=call("workOrders.list",live(childScope)).data.items[0].id;
+    charge(childOrder,"child",4,1);charge(order.resultRef.id,"parent",5,3);
+    command("workOrder.update",childScope,{workOrderId:childOrder,title:"Changed input for branch"});
+    const l=cut(scope),r=cut(childScope),measured=compare(l,r);
+    assert.deepEqual([measured.commonAncestorMetrics.spent.minorUnits,measured.leftMetrics.spent.minorUnits,measured.rightMetrics.spent.minorUnits,
+      measured.leftIncrementalMetrics.spent.minorUnits,measured.rightIncrementalMetrics.spent.minorUnits],[7,18,13,11,6]);
+    assert.deepEqual([measured.commonAncestorMetrics.tokens,measured.leftMetrics.tokens,measured.rightMetrics.tokens,
+      measured.leftIncrementalMetrics.tokens,measured.rightIncrementalMetrics.tokens],[5,13,10,8,5]);
+    assert.equal(measured.comparability.status,"not_comparable");
+    assert.equal(compare(from,firstChild).rightMetrics.spent.minorUnits,7);
+    let policy=1;
+    const grant=(op:string,s:Scope,permissions:string[])=>{
+      const result=tx(provisionProgram("owner",{op,requestId:randomUUID(),scope:s,expected:{policyRevision:policy},target:{sessionId:"reader"},permissions}));
+      policy=JSON.parse(JSON.stringify(result)).policyRevision;
+    };
+    grant("control.grant",scope,["sobol:history:read","sobol:resources:read"]);
+    grant("control.grant",childScope,["sobol:history:read"]);
+    const privateCut=compare(l,r,reader);
+    assert.equal(privateCut.leftMetrics.spent.minorUnits,18);assert.equal(privateCut.rightMetrics.coverage,"unavailable");
+    assert.equal(privateCut.commonAncestorMetrics.spent,null);
+    grant("control.grant",childScope,["sobol:resources:read"]);
+    assert.equal(compare(l,r,reader).rightIncrementalMetrics.spent.minorUnits,6);
+    grant("control.revoke",scope,["sobol:resources:read"]);
+    assert.equal(compare(l,r,reader).leftMetrics.spent,null);
+  }finally{db.close();}
 });
