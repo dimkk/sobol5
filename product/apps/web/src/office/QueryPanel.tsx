@@ -18,7 +18,7 @@ export function QueryPanel({op,call,scope,snapshot}:{op:SobolOperation;call:Call
     setPending(true);setError("");
     const seq=next&&fixed?fixed.seq:snapshot.readPoint.commitSeq, queryArgs=next&&fixed?fixed.args:args;
     try{
-      const tool=schema && op;
+      const tool=op;
       const req={scope,readPoint:{mode:"at",branchId:scope.branchId,commitSeq:seq},args:queryArgs,...(next&&cursor?{page:{cursor,limit:50}}:{})};
       const response=await call(tool,parseSobolInput(tool,req));
       if("error" in response && response.error)throw Error(response.error.code+" · "+response.error.detail);

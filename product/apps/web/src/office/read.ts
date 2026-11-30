@@ -11,7 +11,7 @@ export async function loadPage(call:Call,scope:Scope,cut:number|undefined,limit:
   if(!active())throw Error("Scope changed");
   if(previous && previous.snapshot.readPoint.commitSeq===snap.readPoint.commitSeq &&
     previous.capabilities.serverEpoch===cap.serverEpoch && previous.capabilities.bindingEpoch===cap.bindingEpoch &&
-    previous.capabilities.grantEpoch===cap.grantEpoch && previous.capabilities.policyRevision===cap.policyRevision &&
+    previous.capabilities.grantEpoch===cap.grantEpoch && previous.capabilities.policyRevision===cap.policyRevision && JSON.stringify(previous.capabilities.availableOperations)===JSON.stringify(cap.availableOperations) &&
     limit===previous.limit)return previous;
   const fixed={mode:"at" as const,branchId:scope.branchId,commitSeq:snap.readPoint.commitSeq};
   const entities=[...snap.data.entities];
