@@ -1,5 +1,7 @@
 """Inert, OpenAI-compatible endpoint for the native A1 check."""
+import base64
 import hashlib
+import struct
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -9,17 +11,21 @@ COMMAND = "touch " + MARKER
 CALL_ID = "sobol_denied_shell"
 BUILD_ID = "sobol_allowed_build"
 BUILD_CMD = "node build.mjs"
+BROWSER_ID = "sobol_observe_build"
 FINAL = "SOBOL_NATIVE_OK"
 
 
 class LocalModel(ThreadingHTTPServer):
-    def __init__(self, build=False):
+    def __init__(self, build=False, browser_url=None):
         super().__init__(("127.0.0.1", 0), Handler)
         self.bodies = []
+        self.browser_url = browser_url
+        self.image = None
+        self.last_error = None
         self.denial = False
         self.build = build
         self.build_returned = False
-        self.expected_attempts = 3 if build else 2
+        self.expected_attempts = (3 if build else 2) + int(bool(browser_url))
         self.lock = threading.Lock()
 
     @property
@@ -44,16 +50,37 @@ class LocalModel(ThreadingHTTPServer):
         if not any("SOBOL_A1_FIXTURE" in json.dumps(m) for m in messages):
             raise ValueError("unexpected auxiliary request")
         allowed = [m for m in messages if m.get("role") == "tool" and m.get("tool_call_id") == BUILD_ID]
+        tool = "shell"
         if self.build and not allowed:
-            call_id, command = BUILD_ID, BUILD_CMD
+            call_id, params = BUILD_ID, {"command": BUILD_CMD}
         else:
             if self.build:
                 if "SOBOL_BUILD_OK" not in json.dumps(allowed[-1].get("content")):
                     raise ValueError("approved build output missing from native tool result")
                 self.build_returned = True
-            call_id, command = CALL_ID, COMMAND
+            observed = any(m.get("role") == "tool" and m.get("tool_call_id") == BROWSER_ID for m in messages)
+            if self.browser_url and not observed:
+                tool, call_id, params = "browser_screenshot", BROWSER_ID, {"url": self.browser_url}
+                if tool not in available:
+                    raise ValueError("native screenshot tool not advertised")
+            else:
+                if self.browser_url:
+                    images = [x["image_url"]["url"] for m in messages
+                              if m.get("role") == "user" and isinstance(m.get("content"), list)
+                              for x in m["content"] if x.get("type") == "image_url"]
+                    if len(images) != 1 or not images[0].startswith("data:image/png;base64,"):
+                        raise ValueError("screenshot missing from physical model input")
+                    png = base64.b64decode(images[0].split(",", 1)[1], validate=True)
+                    if not png.startswith(b"\x89PNG\r\n\x1a\n") or png[12:16] != b"IHDR" or len(png) < 100:
+                        raise ValueError("invalid physical PNG input")
+                    width, height = struct.unpack(">II", png[16:24])
+                    if not (width > 64 and height > 64):
+                        raise ValueError("implausible screenshot dimensions")
+                    self.image = {"sha256": hashlib.sha256(png).hexdigest(), "bytes": len(png),
+                                  "width": width, "height": height}
+                call_id, params = CALL_ID, {"command": COMMAND}
         return {"tool_calls": [{"index": 0, "id": call_id, "type": "function", "function": {
-            "name": "shell", "arguments": json.dumps({"command": command})
+            "name": tool, "arguments": json.dumps(params)
         }}]}, "tool_calls"
 
 
@@ -76,6 +103,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("unexpected additional physical request")
                 delta, finish = self.server.reply(json.loads(raw))
         except (KeyError, TypeError, ValueError) as error:
+            self.server.last_error = str(error)
             self.send_error(400, str(error))
             return
         self.send_response(200)

@@ -2,9 +2,9 @@
 import contextlib
 import hashlib
 import json
-import os
 from pathlib import Path
 import subprocess
+import selectors
 import sys
 
 WORKER_DIR = Path(__file__).resolve().parent.parent / "worker"
@@ -12,6 +12,18 @@ sys.path.insert(0, str(WORKER_DIR))
 import worker
 
 APP = "export function answer() { return 6 * 7; }\n"
+BROWSER_URL = "http://127.0.0.1:41073/"
+PAGE = """import {createServer} from 'node:http';
+import {existsSync} from 'node:fs';
+const server = createServer(async (_, res) => {
+  if (!existsSync('./dist/answer.mjs')) { res.writeHead(503); res.end('pending'); return; }
+  const {answer} = await import('./dist/answer.mjs');
+  res.writeHead(200, {'content-type':'text/html'});
+  res.end('<body style="background:#183b48;color:white;font:32px sans-serif"><h1>Sobol native build</h1>' +
+          '<p>Observed answer: ' + answer() + '</p></body>');
+});
+server.listen(41073,'127.0.0.1',() => console.log('READY'));
+"""
 BUILD = """import {mkdirSync, readFileSync, writeFileSync} from 'node:fs';
 mkdirSync('dist', {recursive:true});
 writeFileSync('dist/answer.mjs', readFileSync('source.mjs'));
@@ -26,7 +38,7 @@ def cli(*args, stdin=None, timeout=70):
 
 
 @contextlib.contextmanager
-def retained(order):
+def retained(order, browser=False):
     image = cli("prepare", timeout=500)
     worker_id = cli("start", order, "1", image)
     binding = (worker_id, order, "1")
@@ -34,7 +46,25 @@ def retained(order):
         # Copy only fixture sources. No host directory is mounted into the work volume.
         for name, data in (("source.mjs", APP), ("build.mjs", BUILD)):
             cli("exec", *binding, "--", "sh", "-c", 'cat > "$1"', "stage", name, stdin=data)
-        yield binding
+        if browser:
+            cli("exec", *binding, "--", "sh", "-c", 'cat > page.mjs', stdin=PAGE)
+            cmd = ["/usr/bin/python3", "-I", str(WORKER_DIR / "worker.py"), "exec", *binding, "--", "node", "page.mjs"]
+            app = subprocess.Popen(cmd, env=worker.engine_env(), stdout=subprocess.PIPE, text=True)
+            try:
+                with selectors.DefaultSelector() as selector:
+                    selector.register(app.stdout, selectors.EVENT_READ)
+                    if not selector.select(30) or app.stdout.readline().strip() != "READY":
+                        raise ValueError("observation fixture did not listen in the retained worker")
+                yield binding
+            finally:
+                app.terminate()
+                try:
+                    app.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    app.kill()
+                    app.wait()
+        else:
+            yield binding
     finally:
         cli("retire", *binding)
         name, labels = worker.binding(order, "1")
@@ -46,16 +76,14 @@ def retained(order):
 
 
 def entry(control, audit):
-    # Preserve the controller's rootless-engine identity while T3 and OpenCode use a fresh HOME.
-    # Every invocation is recorded before the standard worker receives its original argv.
+    # Only this trusted host shim has the rootless engine identity. T3 and OpenCode keep a private HOME.
     path = control / "worker-entry.py"
-    path.write_text(
-        "import json, os, sys\n"
-        + "with open(" + repr(str(audit)) + ", 'a') as out:\n"
-        + "    out.write(json.dumps(sys.argv[1:]) + '\\n')\n"
-        + "os.execve('/usr/bin/python3', ['/usr/bin/python3','-I',"
-        + repr(str(WORKER_DIR / "worker.py")) + ", *sys.argv[1:]], "
-        + repr(worker.engine_env()) + ")\n")
+    cfg = control / "witness.json"
+    cfg.write_text(json.dumps({"env": worker.engine_env(), "worker": str(WORKER_DIR / "worker.py"),
+                               "audit": str(audit), "images": str(control / "mcp-sha256")}))
+    witness = Path(__file__).resolve().with_name("mcp_witness.py")
+    path.write_text("import os,sys\n" + "os.execv('/usr/bin/python3', ['/usr/bin/python3','-I',"
+                    + repr(str(witness)) + ", " + repr(str(cfg)) + ", *sys.argv[1:]])\n")
     return path
 
 
