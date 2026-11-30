@@ -18,6 +18,10 @@ export function dispatchOfficeRpc(
 
 // SQL exceptions and parse traces can contain confidential input.
 export function officeTransportFailure(failure: unknown): string {
+  if (typeof failure === "object" && failure !== null && "_tag" in failure &&
+      failure._tag === "UnknownError" && "cause" in failure && failure.cause !== failure) {
+    return officeTransportFailure(failure.cause);
+  }
   const code = typeof failure === "string" ? failure
     : typeof failure === "object" && failure !== null && "code" in failure ? failure.code : null;
   switch (code) {

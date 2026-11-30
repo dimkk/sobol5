@@ -263,7 +263,8 @@ import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import { requiredScopeForDeviceList, rpcAuthorizationError } from "./auth/RpcAuthorization.ts";
 import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
-import { dispatchOfficeRpc } from "./sobol/officeIngress.ts";
+import { dispatchOfficeRpc, officeTransportFailure } from "./sobol/officeIngress.ts";
+import { officeObserve } from "./sobol/officeRuntime.ts";
 import { RpcInstrumentation, rpcInstrumentationLayer } from "./observability/RpcInstrumentation.ts";
 import * as ProcessDiagnostics from "./diagnostics/ProcessDiagnostics.ts";
 import * as ProcessResourceMonitor from "./diagnostics/ProcessResourceMonitor.ts";
@@ -2049,6 +2050,10 @@ export const layerWsRpc = (
       });
 
       const handlers = ServerWsRpcGroup.of({
+        [WS_METHODS.sobolOfficeObserve]: (input) =>
+          officeObserve(sql, { channel: "office", sessionId: currentSessionId }, input).pipe(
+            Stream.mapError(officeTransportFailure),
+          ),
         [WS_METHODS.sobolOfficeQuery]: (input) => dispatchOfficeRpc(sql, currentSessionId, "query", input),
         [WS_METHODS.sobolOfficeCommand]: (input) => dispatchOfficeRpc(sql, currentSessionId, "mutation", input),
         [WS_METHODS.issuesList]: (input) => issues.list(input),
