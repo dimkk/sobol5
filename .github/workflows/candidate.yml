@@ -1,6 +1,8 @@
 name: Linux candidate
 on:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -58,78 +60,8 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-      - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
-        with:
-          node-version: '26.13.1'
-          package-manager-cache: false
-      - name: Prepare isolated source trees
-        run: python3 platform/greenfield/ops/candidate.py prepare "$RUNNER_TEMP/source"
-      - name: Install exact toolchains
-        run: |
-          npm install --prefix "$RUNNER_TEMP/tools" --ignore-scripts pnpm@12.14.0 @oven/bun-linux-x64@1.4.4
-          echo "$RUNNER_TEMP/tools/node_modules/.bin" >> "$GITHUB_PATH"
-          echo "$RUNNER_TEMP/tools/node_modules/@oven/bun-linux-x64/bin" >> "$GITHUB_PATH"
-      - name: Install T3 server dependencies
-        run: |
-          cd "$RUNNER_TEMP/source/t3"
-          test "$(node --version)" = "v26.13.1"
-          test "$(pnpm --version)" = "12.14.0"
-          pnpm --filter 't3...' install --frozen-lockfile --reporter=append-only
-      - name: Native T3 SQLite binding and reservation tests
-        run: |
-          cd "$RUNNER_TEMP/source/t3"
-          node --test apps/server/src/sobol/admission.test.ts apps/server/src/sobol/semanticHistory.test.ts apps/server/src/sobol/plan.test.ts
-          pnpm --filter t3 exec vp test run --config ../../vite.config.ts src/orchestration-v2/ProjectionMaintenance.test.ts -t 'retains Sobol history'
-          pnpm --filter t3 exec vp test run --config ../../vite.config.ts src/sobol/modelAdmission.test.ts
-      - name: Install OpenCode dependencies
-        run: |
-          cd "$RUNNER_TEMP/source/opencode"
-          bun install --frozen-lockfile
-      - name: Exercise the native plan tool against the T3 HTTP listener and SQLite
-        run: bash platform/greenfield/production-plugin/test-plan.sh "$RUNNER_TEMP/source/t3" "$RUNNER_TEMP/source/opencode"
-      - name: Exercise the denied action through the source runtimes
-        id: negative
-        continue-on-error: true
-        run: |
-          python3 platform/greenfield/native-smoke/run.py --negative-only --t3 "$RUNNER_TEMP/source/t3" \
-            --opencode "$RUNNER_TEMP/source/opencode" --receipt "$RUNNER_TEMP/negative-a1.json"
-      - name: Build the T3 server bundle and headless OpenCode CLI
-        id: build
-        run: |
-          cd "$RUNNER_TEMP/source/t3"
-          pnpm --filter t3 run build:bundle
-          cd "$RUNNER_TEMP/source/opencode/packages/cli"
-          OPENCODE_CHANNEL=sobol OPENCODE_VERSION=2.4.3 bun run script/build.ts --single --skip-install --skip-web-ui
-          sha256sum "$RUNNER_TEMP/source/t3/apps/server/dist/bin.mjs" dist/cli-linux-x64/bin/opencode
-      - name: Run a compiled native Build turn with recordPlan and the loopback model
-        id: plan_turn
-        continue-on-error: true
-        run: |
-          python3 platform/greenfield/native-smoke/run.py --negative-only --record-plan --t3 "$RUNNER_TEMP/source/t3" \
-            --opencode "$RUNNER_TEMP/source/opencode" --t3-bundle \
-            --opencode-bin "$RUNNER_TEMP/source/opencode/packages/cli/dist/cli-linux-x64/bin/opencode" --receipt "$RUNNER_TEMP/native-a2-plan.json"
-      - name: Native loopback session
-        id: native_smoke
-        run: |
-          python3 platform/greenfield/native-smoke/run.py --t3 "$RUNNER_TEMP/source/t3" \
-            --opencode "$RUNNER_TEMP/source/opencode" --t3-bundle --observe \
-            --opencode-bin "$RUNNER_TEMP/source/opencode/packages/cli/dist/cli-linux-x64/bin/opencode" --receipt "$RUNNER_TEMP/native-a1.json"
-      - name: Check the compiled plan receipt
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: |
-          test -f "$RUNNER_TEMP/native-a2-plan.json" && cat "$RUNNER_TEMP/native-a2-plan.json"
-          test "${{ steps.plan_turn.outcome }}" = "success"
-      - name: Read back native receipt
-        if: always()
-        run: test ! -f "$RUNNER_TEMP/native-a1.json" || cat "$RUNNER_TEMP/native-a1.json"
-      - name: Require the negative control receipt
-        if: always()
-        run: |
-          test -f "$RUNNER_TEMP/negative-a1.json" && cat "$RUNNER_TEMP/negative-a1.json"
-          test "${{ steps.negative.outcome }}" = "success"
-      - name: Inventory compiled files and installed build inputs
-        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.native_smoke.outcome == 'success' }}
-        run: bash platform/greenfield/ops/build-inventory.sh "$RUNNER_TEMP/source" "$RUNNER_TEMP/build-inventory"
+      - name: Reproduce the candidate from a clean checkout
+        run: bash platform/greenfield/ops/demo.sh "$RUNNER_TEMP/sobol-a1"
       - name: Preserve qualification receipts
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -137,8 +69,8 @@ jobs:
           name: candidate-receipts
           retention-days: 14
           path: |
-            ${{ runner.temp }}/source/source-receipt.json
-            ${{ runner.temp }}/native-a2-plan.json
-            ${{ runner.temp }}/native-a1.json
-            ${{ runner.temp }}/negative-a1.json
-            ${{ runner.temp }}/build-inventory/
+            ${{ runner.temp }}/sobol-a1/source/source-receipt.json
+            ${{ runner.temp }}/sobol-a1/native-a1.json
+            ${{ runner.temp }}/sobol-a1/native-a2-plan.json
+            ${{ runner.temp }}/sobol-a1/negative-a1.json
+            ${{ runner.temp }}/sobol-a1/build-inventory/
