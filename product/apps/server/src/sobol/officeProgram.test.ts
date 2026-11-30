@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import {createHash,randomUUID} from "node:crypto";
-import {mkdtempSync,rmSync} from "node:fs";
+import {mkdtempSync,readFileSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {DatabaseSync} from "node:sqlite";
 import {test} from "node:test";
-import type {SobolOperation} from "@t3tools/contracts/sobol-office";
+import {sobolOperations,sobolOperationForTool,type SobolOperation} from "@t3tools/contracts/sobol-office";
 import {orgSchema} from "./orgSchema.ts";
 import {nativeHistorySchema} from "./officeNativeHistory.ts";
 import {delegationProgram,delegationSchema} from "./delegation.ts";
@@ -17,6 +17,8 @@ import {officeBudgetSchema} from "./officeBudgetSchema.ts";
 import {chargeOfficeAttempt,openOfficeBudget} from "./officeBudget.ts";
 import {nativeSelectionId} from "./nativeModelSelection.ts";
 import {provisionProgram} from "./officeProvision.ts";
+import {officeAcceptanceSchema} from "./officeAcceptanceSchema.ts";
+import {officeActivationSchema} from "./officeActivationSchema.ts";
 import {officeSchema} from "./officeSchema.ts";
 import {observeOfficeFrames,readOfficeFrame} from "./officeStream.ts";
 import {notifyOfficeCommit} from "./officeSignal.ts";
@@ -332,7 +334,7 @@ test("stream survives a native write between snapshot and catch-up, resumes once
     const delta=(await frames.next()).value;
     assert.equal(delta?.kind,"events");if(delta?.kind!=="events")throw Error("Missing stream delta");
     assert.equal(delta.events.length,1);assert.equal(delta.events[0]!.type,"workOrder.changed");
-    await frames.return();
+    await frames.return(undefined);
     const resume={scope,afterCommitSeq:delta.deliveredThroughCommitSeq,cursor:delta.cursor,grantEpoch:delta.grantEpoch,
       bindingEpoch:delta.bindingEpoch,serverEpoch:delta.serverEpoch};
     const frame=runOrg(db,null,readOfficeFrame(owner,resume,resume.afterCommitSeq,undefined));
@@ -441,5 +443,93 @@ test("an Office self read projects the exact captured native plan, stable steps 
     const old=call(db,owner,"plan.get",{scope:self,readPoint:{mode:"at",branchId:scope.branchId,commitSeq:initial.readPoint.commitSeq},args:{workOrderId:work}});
     assert.deepEqual(old.data,initial.data);
     assert.deepEqual(call(db,owner,"workOrders.list",live(self)).data.items[0].planRef,changed.data.planRef);
+  }finally{db.close();}
+});
+
+test("every frozen Office and native MCP operation reaches its registered handler with a canonical request",()=>{
+  const root=new URL("../../../../../",import.meta.url);
+  const records=JSON.parse(readFileSync(new URL("platform/greenfield/qualification/handoff2/contracts/fixtures/requests.valid.json",root),"utf8")) as {
+    payload:{operation:SobolOperation;input:Record<string,unknown>}
+  }[];
+  const golden=new Map(records.map(r=>[r.payload.operation,r.payload.input]));
+  assert.equal(golden.size,36);
+  const db=install();
+  try{
+    for(const statement of [...officeActivationSchema,...officeAcceptanceSchema])db.exec(statement);
+    const c=call(db,owner,"organization.create",create()),scope=c.resultRef.scope;
+    const order=call(db,owner,"workOrder.create",draft(scope,c.branchRevision)).resultRef.id;
+    const cut=call(db,owner,"organization.get",live(scope)).readPoint;
+    const fixed={mode:"at",branchId:scope.branchId,commitSeq:cut.commitSeq};
+    const caps=call(db,owner,"capabilities.get",live(scope)).data;
+    assert.deepEqual(new Set([...caps.availableOperations,...caps.disabledOperations.map((x:{operation:string})=>x.operation)]),new Set(golden.keys()));
+    for(const spec of sobolOperations){
+      const op=spec.operation;
+      assert.equal(sobolOperationForTool(spec.mcpName),op);
+      // Give each probe the same actual SQLite revision and authority.
+      db.exec("SAVEPOINT route_probe");
+      try{
+        const example=golden.get(op)!;
+        const input=JSON.parse(JSON.stringify(example).replaceAll("org-demo",scope.organizationId).replaceAll("branch-main",scope.branchId));
+        if(op!=="organization.create")input.scope=scope;
+        if(spec.kind==="query"){
+          input.readPoint=op==="compare"?fixed:{mode:"live"};
+          if(op==="compare")input.args={left:{scope,readPoint:fixed},right:{scope,readPoint:fixed},dimensions:["structure"]};
+          if(op==="entity.get")input.args={entityId:order};
+          if(op==="plan.get")input.args={workOrderId:order};
+          if(op==="events.read")input.args={afterCommitSeq:0};
+          if(op==="operation.get")input.args={operationId:c.operationId};
+        }else{
+          input.requestId=randomUUID();
+          input.expected=op==="organization.create"?{policyRevision:1}:{policyRevision:1,branchRevision:cut.branchRevision,activationGeneration:0};
+          if(op==="workOrder.create")input.args=draft(scope,cut.branchRevision).args;
+          if(op==="budget.allocate"||op==="budget.adjust")input.args.sourceScope=scope;
+          if(op==="checkpoint.create")input.args.fromReadPoint=fixed;
+          if(op==="branch.configure")input.args.targetBranchId=scope.branchId;
+          if(op==="workOrder.delegate")input.args.bounds.targetScope={...input.args.bounds.targetScope,branchId:scope.branchId,organizationId:scope.organizationId};
+          if(op==="result.transfer"){
+            input.args.source.scope={...input.args.source.scope,branchId:"comparison-source"};
+            input.args.source.readPoint={...input.args.source.readPoint,branchId:"comparison-source"};
+          }
+        }
+        const result=runOrg(db,null,officeProgram(owner,op,input)) as {error?:{code:string;detail:string}|null;data?:unknown;status?:string};
+        assert.doesNotMatch(result.error?.detail??"",/No qualified handler|Unknown operation/i,op);
+        if(spec.kind==="query" && op!=="acceptance.get"&&op!=="artifact.get")assert.ok(result.data,op+": "+JSON.stringify(result.error));
+        else assert.ok(result.data||result.status||result.error,op);
+      }finally{db.exec("ROLLBACK TO route_probe");db.exec("RELEASE route_probe");}
+    }
+    const [member]=call(db,owner,"organization.get",live(scope)).data.entities.filter((e:{kind:string})=>e.kind==="matryoshka");
+    const task=call(db,owner,"workOrder.create",{...draft(scope,cut.branchRevision),args:{...draft(scope,cut.branchRevision).args,assigneeId:member.id}});
+    orgTransaction(db,{op:"resume",branch:scope.branchId,root:null,scope:"subtree",expected:task.branchRevision,request:"office-qualification-release"});
+    const after=call(db,owner,"branches.list",live(scope)),branch=after.data.items.find((row:{id:string})=>row.id===scope.branchId);
+    const paused=call(db,owner,"scope.pause",{scope:{...scope,rootId:member.id,extent:"self"},requestId:randomUUID(),
+      expected:{branchRevision:after.readPoint.branchRevision,activationGeneration:branch.activationGeneration,policyRevision:branch.policyRevision},args:{reason:"Pause this worker"}});
+    assert.equal(paused.status,"succeeded");
+    assert.equal(runOrg(db,null,orgAdmissionProgram(task.resultRef.id)).reason,"paused");
+    assert.equal(call(db,owner,"entity.get",live(scope,{entityId:task.resultRef.id})).data.entity.executionState,"paused");
+  }finally{db.close();}
+});
+
+test("a scoped MCP observer sees another principal's committed work without its private receipt or sibling details",()=>{
+  const db=install();
+  try{
+    db.prepare("UPDATE auth_sessions SET subject=?,scopes=? WHERE session_id='paired'").run("mcp-client",'["orchestration:read"]');
+    const c=call(db,owner,"organization.create",create()),scope=c.resultRef.scope;
+    const org=call(db,owner,"organization.get",live(scope)).data;
+    const own={...scope,rootId:org.advisorId},reader:OfficeCaller={channel:"mcp",sessionId:"paired"};
+    db.exec("BEGIN IMMEDIATE");
+    const grant=runOrg(db,null,provisionProgram("owner",{op:"control.grant",requestId:randomUUID(),scope:own,
+      expected:{policyRevision:1},target:{sessionId:"paired"},permissions:["sobol:history:read","sobol:read"]})) as {policyRevision:number;commitSeq:number};
+    db.exec("COMMIT");
+    const input=draft(scope,c.branchRevision);
+    const visible=call(db,owner,"workOrder.create",{...input,expected:{...input.expected,policyRevision:grant.policyRevision},args:{...input.args,assigneeId:org.advisorId}});
+    const hidden=call(db,owner,"workOrder.create",{...input,requestId:randomUUID(),expected:{...input.expected,
+      branchRevision:visible.branchRevision,policyRevision:grant.policyRevision}});
+    const feed=call(db,reader,"events.read",live(own,{afterCommitSeq:grant.commitSeq}));
+    assert.equal(feed.data.deliveredThroughCommitSeq,hidden.commitSeq);
+    assert.deepEqual(feed.data.events.map((e:{commitSeq:number})=>e.commitSeq),[visible.commitSeq]);
+    const event=feed.data.events[0];
+    assert.equal(event.subjectId,visible.resultRef.id);assert.equal(event.audit.actorRef,null);
+    assert.equal(event.causationRequestId,null);assert.deepEqual(event.changedRefs,[]);
+    assert.equal(call(db,reader,"operation.get",live(own,{operationId:visible.operationId})).error.code,"NOT_FOUND");
   }finally{db.close();}
 });

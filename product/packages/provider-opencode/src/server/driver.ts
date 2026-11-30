@@ -402,6 +402,15 @@ export const OpenCodeDriver: ProviderDriver<
         OpenCode2Client.OpenCode2Client,
         yield* OpenCode2Client.make.pipe(Effect.provideService(HttpClient.HttpClient, httpClient)),
       ),
+      Effect.mapError(
+        (cause) =>
+          new ProviderDriverError({
+            driver: DRIVER_KIND,
+            instanceId,
+            detail: "Failed to initialize the managed OpenCode server.",
+            cause,
+          }),
+      ),
     );
     const orchestrationAdapter = selectOpenCodeRuntimeAdapter({
       probe: runtimeProbe,
