@@ -28,6 +28,9 @@ if (op === "send") {
   assert.equal(anchor(), process.env.SOBOL_EXPECT_REVIEW_PACKAGE, "separately retained package anchor disagrees");
   mkdirSync(last, { mode: 0o700 });
   const { receiveReview } = await import(pathToFileURL(join(t3, "apps/server/src/sobol/reviewReattestChecks.ts")));
+  // The receiving T3 resolves grants and pins from its independently populated bare store.
+  // The source service and its environment do not exist on this runner.
+  process.env.SOBOL_ORG_GIT_DIR = join(resolve(last), "receiver.git");
   const result = await receiveReview(resolve(wire), transport, resolve(last));
   console.log(JSON.stringify(result));
 } else {

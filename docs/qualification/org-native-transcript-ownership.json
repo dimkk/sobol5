@@ -1,0 +1,34 @@
+{
+  "counts": {
+    "boundItemOwnershipMatchedBothOrders": true,
+    "eventsCommitted": 19,
+    "graphRowsAfterProjectionDeletion": true,
+    "lateAndCorrectedSharingSource": true,
+    "messages": 7,
+    "neighborMessages": 0,
+    "neighborProviderThreadExcluded": true,
+    "observedNativeMessageEvents": 15,
+    "portablePromptExcluded": true,
+    "privateBlobs": 6,
+    "providerBatch": true,
+    "repeatedFinalIdempotent": true,
+    "scopedOmissions": 1
+  },
+  "limits": [
+    "Pruning the source projection validates retained graph and blob authority. End-to-end physical-provider turn and cross-runner copy are separate trials.",
+    "The provider and user identities here are synthetic."
+  ],
+  "nativeSourceCommit": "f1cfc990999d199effbc2bcab693d5f47e1adcdd",
+  "package": "0010+0010a",
+  "patchSha256": "ac82ffe2537afc83c704d5d048dae6071d3e7c0380b5eb947f657f227aa89eb6",
+  "profile": "Real T3 EventSink, EventStore, ProjectionStore, SQLite migrations and Git object store on a local machine",
+  "proof": {
+    "nativeRun": "c034a176cc0ddcf166547baf75870586cf38e5d5485c72b06e1ef5df943e39e1",
+    "ownershipProbe": "8711de66c0f87d95feba7a709aa5e629e7d6f34672d207eb638ec3464e565d6b",
+    "ownershipRun": "5ececee0b0f51e27d0441e1d3019e2d36694090c01397f2293e690ce89bfeca6",
+    "reviewerProbe": "1260b283aff646dbd6dbcae4816066996cafaba9f8f30dcf90c894849e0e63ca"
+  },
+  "result": "pass",
+  "schema": "sobol.org-independent-acceptance/v1",
+  "supplementPatchSha256": "9316a2794168f4ab9603bc5fa586bbf783e26c1b44ef6fd9dde77c1e0097f082"
+}

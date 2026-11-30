@@ -106,9 +106,13 @@
         {
           "path": "patches/t3/0011-native-turn-continuation.patch",
           "sha256": "11f0ad4371059193f1b18995658e10395bb2f9810c88869659d4af81af6437c2"
+        },
+        {
+          "path": "patches/t3/0011a-scoped-native-resume.patch",
+          "sha256": "143be8253789caa17fb20395ee7289f744e7f1cb1dd8ed9e7c65bc6382e0813b"
         }
       ],
-      "patchedTree": "647817c95e33edba5fffcd2d236c6d9234596cc9"
+      "patchedTree": "5e0f4341c68e84baeea084a591179488e7be0d14"
     },
     "opencode": {
       "url": "https://github.com/anomalyco/opencode.git",

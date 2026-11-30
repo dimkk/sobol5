@@ -43,6 +43,7 @@ jobs:
           if-no-files-found: warn
   evaluate:
     needs: produce
+    if: ${{ always() && !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -59,8 +60,12 @@ jobs:
           path: ${{ runner.temp }}/proof
       - name: Regrade raw frozen bytes under a new verifier key
         run: |
+          flags=(--expect-open-weight)
+          if [[ "${{ needs.produce.result }}" != success ]]; then
+            flags+=(--inspect-incomplete)
+          fi
           python3 platform/greenfield/production-repair/grader.py "$RUNNER_TEMP/product" \
-            "$RUNNER_TEMP/verified" "$RUNNER_TEMP/proof/native-openweight.json"
+            "$RUNNER_TEMP/verified" "$RUNNER_TEMP/proof/native-openweight.json" "${flags[@]}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: local-model-independent-verdicts

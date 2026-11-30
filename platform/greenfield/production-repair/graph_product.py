@@ -200,6 +200,28 @@ class Product:
         require(self.reviewed.wait(180), "independent repair notice did not complete")
         if self.review_error:
             raise self.review_error
+        # The native turn has terminated and this isolated T3 has a single
+        # owner launch intent. Revoke that generation before first freezing
+        # bytes for grading; a new turn cannot rebind it. SQLite admission
+        # also requires an active native run for this exact binding.
+        with contextlib.closing(sqlite3.connect(self.database.as_uri() + "?mode=ro", uri=True)) as db:
+            row = db.execute(
+                """SELECT r.status FROM sobol_bindings b JOIN orchestration_v2_projection_runs r
+                ON r.run_id=b.run_id AND r.thread_id=b.thread_id
+                WHERE b.work_order_id=? AND b.generation=1""",
+                (self.order,),
+            ).fetchone()
+        require(row == ("completed",), "producer execution still active at publication")
+        (self.control / "work-order.json").rename(self.control / "terminated-work-order.json")
+
+    def finish(self, binding, after, receipt, model):
+        blob = self.blob((self.output / "store" / (after + ".json")).read_bytes())
+        self.put("release", "artifact", "work", refs=[{"kind": "artifact", "oid": blob}])
+        revision, digest = self.plan()
+        require(digest == receipt["body"]["binding"]["plan"], "verifier plan differs from actual native plan")
+        self.submit("accepted", "release", blob, receipt, revision)
+        # The stopped workspace and signed result are published together. Seal
+        # the organization scope only after its immutable decisions exist.
         self.sealed = seal(
             lambda cmd: self.call(**cmd),
             self.repo,
@@ -212,14 +234,7 @@ class Product:
             self.revision(),
             "seal-workspace",
         )
-
-    def finish(self, binding, after, receipt, model):
         require(after == self.sealed["frozenDigest"], "host-sealed and graded workers differ")
-        blob = self.blob((self.output / "store" / (after + ".json")).read_bytes())
-        self.put("release", "artifact", "work", refs=[{"kind": "artifact", "oid": blob}])
-        revision, digest = self.plan()
-        require(digest == receipt["body"]["binding"]["plan"], "verifier plan differs from actual native plan")
-        self.submit("accepted", "release", blob, receipt, revision)
         final = self.call(
             op="checkpoint", branch="producer", root="advisor", scope="subtree", request="accepted-checkpoint"
         )

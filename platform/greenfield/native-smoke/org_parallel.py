@@ -89,9 +89,13 @@ class Pair:
     def continue_sealed(self, node, rpc, origin, cwd, env, bearer, base, git_dir, project, child, model, binding):
         from org_branch import request
         from seal import resume
-        do=lambda cmd:request(origin,bearer,cmd)
-        at=do({"op":"view","branch":"alt"})["at"]
-        resumed=resume(do,git_dir,self.control/"seals","alt","work","native-seal",at)
+        def do(cmd):
+            if cmd["op"]=="resume":
+                other=request(origin,bearer,{"op":"view","branch":"alt"})
+                request(origin,bearer,{"op":"put","branch":"alt","request":"independent-order-before-resume","expected":other["at"],
+                                       "entity":{"kind":"order","key":"sibling-order","state":"working"}})
+            return request(origin,bearer,cmd)
+        resumed=resume(do,git_dir,self.control/"seals","alt","work","native-seal")
         if resumed.get("paused") is not False:
             raise ValueError("native order remained paused")
         model.expected_attempts+=1

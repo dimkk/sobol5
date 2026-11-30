@@ -140,12 +140,14 @@ def check_native(manifest, native, before, after, lock):
         raise ValueError("bundle differs from the separate compiled-native receipt or checked-out source lock")
 
 
-def replay(bundle, output, native_path, require_graph=False):
+def replay(bundle, output, native_path, require_graph=False, expect_open_weight=False):
     import tempfile
     manifest = json.loads((bundle / "manifest.json").read_bytes())
     before, after = [json.loads((bundle / (name + ".json")).read_bytes())["body"] for name in ("before", "after")]
     native = json.loads(native_path.read_bytes())
     real = native.get("scope") == "native-open-weight-tally"
+    if expect_open_weight and not real:
+        raise ValueError("the required native open-weight execution receipt is missing")
     if real:
         from open_weight import check_native as check_real
         check_real(manifest, native, before, after, freeze.sha((PACKAGE / "candidate.lock.json").read_bytes()))
@@ -185,6 +187,14 @@ if __name__ == "__main__":
     parser.add_argument("bundle", type=Path)
     parser.add_argument("new_output", type=Path)
     parser.add_argument("native_receipt", type=Path, help="receipt from the separate native job output")
+    parser.add_argument("--inspect-incomplete", action="store_true", help="regrade frozen bytes of a failed real run; emits a diagnostic verdict only")
+    parser.add_argument("--expect-open-weight", action="store_true", help="accept only pinned real CPU-model physical evidence")
     parser.add_argument("--require-graph", action="store_true", help="require the graph-owned product, fork and verified transfer evidence")
     args = parser.parse_args()
-    replay(args.bundle, args.new_output, args.native_receipt, args.require_graph)
+    if args.inspect_incomplete:
+        if not args.expect_open_weight or args.require_graph:
+            parser.error("--inspect-incomplete requires --expect-open-weight and a failed product run")
+        from open_weight import inspect_incomplete
+        inspect_incomplete(args.bundle, args.new_output, args.native_receipt)
+    else:
+        replay(args.bundle, args.new_output, args.native_receipt, args.require_graph, args.expect_open_weight)

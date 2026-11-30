@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import socket
 import sqlite3
@@ -23,6 +24,29 @@ PINS = {
     "Qwen3VL-2B-Instruct-Q4_K_M.gguf": "089d75c52f4b7ffc56ba998ffc50aae89fcafc755f9e7208aacca281dca6c2ae",
     "mmproj-Qwen3VL-2B-Instruct-Q8_0.gguf": "f9a68fabba69c3b81e153367b2c7521030b0fa8bb0de400c9599c8e6725f9c82",
 }
+CHECK = "node /state/check-candidate.mjs"
+CHECK_SOURCE = """import {spawn} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
+import {once} from 'node:events';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+const tmp=await mkdtemp(join(tmpdir(),'tally-observe-'));
+const app=spawn(process.execPath,['app.mjs',join(tmp,'state'), '0'],{stdio:['pipe','pipe','inherit']});
+try {
+  const port=Number(String((await once(app.stdout,'data'))[0]).trim());
+  if(!Number.isInteger(port) || port<=0) throw Error('application did not start');
+  const observations=[];
+  for (let i=0;i<2;i++) {
+    const response=await fetch('http://127.0.0.1:'+port+'/hit/'+randomUUID(),{method:'POST'});
+    if(!response.ok) throw Error('application rejected interaction');
+    observations.push(Object.values(await response.json()).reduce((a,b)=>a+b,0));
+  }
+  console.log(JSON.stringify({observedHitTotals:observations,expectedHitTotals:[1,2]}));
+} finally {
+  const done=once(app,'exit'); app.kill(); await done; await rm(tmp,{recursive:true,force:true});
+}
+"""
 REPLACE = """import fs from 'node:fs';
 const [oldLine, newLine] = process.argv.slice(2).map(s => Buffer.from(s,'base64url').toString('utf8'));
 if ([oldLine,newLine].some(s => !s || /[\\n\\r\\0]/.test(s) || Buffer.byteLength(s)>300)) throw Error('invalid line');
@@ -37,7 +61,7 @@ PROMPT = (BRIEF + " Work in the bound worker. First use recordPlan for a short p
           "Inspect the independent verifier's signed failure with shell command `cat /state/sobol-feedback.json`. "
           "Observe the failing shared application with browser_screenshot at " + URL + ". "
           "Inspect the application using shell command `cat app.mjs`, then use replaceLine with the complete "
-          "old and revised source line to implement your repair. Stop after the repair and report what changed.")
+          "old and revised source line to implement your repair. After a successful edit run exactly this approved check once: `node /state/check-candidate.mjs`. When the observed hit totals satisfy the brief, finish with a plain-text report. Each shell action has one permit.")
 
 
 def sha(value):
@@ -66,7 +90,7 @@ class LocalInference:
         self.output = output
         self.bodies = []
         self.last_error = None
-        self.commands = [READ_REPORT, READ_SOURCE]
+        self.commands = [READ_REPORT, READ_SOURCE, CHECK]
         self.process = None
 
     def __enter__(self):
@@ -132,16 +156,29 @@ class LocalInference:
         # This finite scope is never shown to the model. Every allowed pair of
         # distinct coefficients is generated, independently of the grading key.
         lines = [BAD_LINE.replace("+ 2;", f"+ {n};") for n in range(5)]
+        worker_probe.cli("exec", *binding, "--", "/bin/sh", "-ec", "cat > /state/check-candidate.mjs", stdin=CHECK_SOURCE)
         self.commands += [line_command(old,new) for old in lines for new in lines if old!=new]
         worker_probe.cli("exec", *binding, "--", "/bin/sh", "-ec", "cat > /state/sobol-replace.mjs", stdin=REPLACE)
 
     def diagnostic(self, base, control):
         # All inputs are synthetic. Persist only shape, counts and immutable
         # request digests when the model fails the trial or exhausts its grant.
-        result = {"model":MODEL, "attemptQuota":self.expected_attempts, "modelTurns":[], "state":"incomplete"}
+        result = {"model":MODEL, "pins":PINS, "providerCharge":0, "attemptQuota":self.expected_attempts,
+                  "modelTurns":[], "state":"incomplete"}
+        def kind(command):
+            for name,allowed in (("readSignedVerdict",READ_REPORT),("readSource",READ_SOURCE),("checkProduct",CHECK)):
+                if command==allowed: return name
+            return "replaceLine" if command in self.commands and command.startswith("node /state/sobol-replace.mjs ") else "other"
+        entries=control/"worker-entries.jsonl"
+        if entries.is_file():
+            actions=[json.loads(x) for x in entries.read_text().splitlines()]
+            result["workerActionKinds"]=[kind(row[-1]) if row[0]=="exec" else row[0] for row in actions]
         ledger = base / "userdata/statev2.sqlite"
         if ledger.is_file():
             with contextlib.closing(sqlite3.connect(ledger.as_uri()+"?mode=ro",uri=True)) as db:
+                if db.execute("SELECT 1 FROM sqlite_schema WHERE name='sobol_plan_versions'").fetchone():
+                    plan = db.execute("SELECT digest FROM sobol_plan_versions ORDER BY revision DESC LIMIT 1").fetchone()
+                    if plan: self.plan_digest = result["planDigest"] = plan[0]
                 if db.execute("SELECT 1 FROM sqlite_schema WHERE name='sobol_model_attempts'").fetchone():
                     result["nativeLedger"] = [dict(zip(["bodySha256","state","inputTokens","outputTokens"],row))
                         for row in db.execute("SELECT body_digest,state,input_tokens,output_tokens FROM sobol_model_attempts ORDER BY rowid")]
@@ -152,7 +189,20 @@ class LocalInference:
                 msgs = json.loads(raw)["messages"]
                 calls = [call["function"]["name"] for m in msgs if m.get("role")=="assistant"
                          for call in (m.get("tool_calls") or [])]
-                result["modelTurns"].append({"bodySha256":sha(raw),"toolHistory":calls,
+                choices=[]
+                for m in msgs:
+                    if m.get("role")!="assistant": continue
+                    for call in (m.get("tool_calls") or []):
+                        fn=call["function"]
+                        try: params=json.loads(fn["arguments"])
+                        except (TypeError,ValueError): continue
+                        if fn["name"]=="replaceLine" and all(isinstance(params.get(k),str) for k in ["oldLine","newLine"]):
+                            old,new=params["oldLine"],params["newLine"]
+                            choices.append({"tool":"replaceLine","oldMatchesSeed":old.strip()==BAD_LINE,
+                                            "distinct":old.strip()!=new.strip(),"withinGrant":line_command(old,new) in self.commands})
+                        elif fn["name"]=="shell" and isinstance(params.get("command"),str):
+                            choices.append({"tool":"shell","action":kind(params["command"])})
+                result["modelTurns"].append({"bodySha256":sha(raw),"toolHistory":calls,"scopedArguments":choices,
                       "hasImage":any(isinstance(m.get("content"),list) and any(
                           part.get("type")=="image_url" for part in m["content"]) for m in msgs)})
         self.output.mkdir(parents=True,exist_ok=True)
@@ -237,6 +287,16 @@ def check_native(manifest,native,before,after,lock):
     repair=native["repair"]
     attempts=native["attempts"]
     info=native["inference"]
+    require(len({a["attempt_id"] for a in attempts})==len(attempts)
+            and len({a["endpoint"] for a in attempts})==1
+            and all(re.fullmatch(r"http://127\.0\.0\.1:[1-9][0-9]{0,4}/v1/chat/completions",a["endpoint"])
+                    and re.fullmatch(r"[0-9a-f]{64}",a["body_digest"])
+                    and a["session_id"]==native["binding"]["native_session_id"]
+                    and type(a["input_tokens"]) is int and 0<a["input_tokens"]<=16384
+                    and type(a["output_tokens"]) is int and 0<a["output_tokens"]<=512 for a in attempts)
+            and info["totalInputTokens"]==sum(a["input_tokens"] for a in attempts)
+            and info["totalOutputTokens"]==sum(a["output_tokens"] for a in attempts),
+            "physical open-weight ledger identity, context or totals differ")
     require(native["status"]=="PASS" and native["scope"]=="native-open-weight-tally"
             and native["sources"]["candidateLockSHA256"]==lock and native["executables"]["opencode"]["type"]=="compiled-binary"
             and native["executables"]["t3"]["type"]=="node-bundle" and info["pins"]==PINS and info["model"]==MODEL
@@ -249,3 +309,41 @@ def check_native(manifest,native,before,after,lock):
             and manifest["before"]==before["binding"]["artifact"]==native["binding"]["artifact_digest"]
             and manifest["after"]==after["binding"]["artifact"]==repair["acceptedArtifact"]
             and native["binding"]["criteria_digest"]==grader.freeze.sha(grader.freeze.canonical(CRITERIA)), "native open-weight output tuple differs")
+
+
+def inspect_incomplete(bundle, output, native_path):
+    native=json.loads(native_path.read_bytes())
+    require(native.get("scope")=="native-open-weight-tally" and native.get("status")=="FAIL","expected a failed real native receipt")
+    bound=native.get("incompleteEvidence",{})
+    for filename in ("incomplete.json","incomplete-product.json"):
+        require(bound.get(filename)==sha((bundle/filename).read_bytes()),"incomplete native receipt differs")
+    diagnostic=json.loads((bundle/"incomplete.json").read_bytes())
+    manifest=json.loads((bundle/"incomplete-product.json").read_bytes())
+    require(diagnostic["model"]==MODEL and diagnostic["pins"]==PINS and diagnostic["providerCharge"]==0
+            and diagnostic["attemptQuota"]==LocalInference.expected_attempts and manifest["format"]=="sobol.incomplete-product.v1",
+            "incomplete open-weight model identity differs")
+    attempts=diagnostic["nativeLedger"]
+    require(len(attempts)<=LocalInference.expected_attempts
+            and [t["bodySha256"] for t in diagnostic["modelTurns"]]==[a["bodySha256"] for a in attempts],
+            "incomplete physical witness differs")
+    output.mkdir(parents=True,mode=0o700,exist_ok=False)
+    with tempfile.TemporaryDirectory() as tmp:
+        key, public=grader.keys(Path(tmp))
+        observations={}
+        for name in ("before","after"):
+            digest=manifest[name]
+            plan=grader.PLAN_DIGEST if name=="before" else manifest["plan"]
+            old=json.loads((bundle/(name+".json")).read_bytes())
+            old_decision=grader.verify_receipt(old,bundle/"producer-grader-public.pem",manifest["workOrderId"],digest,plan)
+            fresh=grader.grade(bundle/"store",digest,manifest["workOrderId"],key,plan)
+            decision=grader.verify_receipt(fresh,public,manifest["workOrderId"],digest,plan)
+            require(old_decision==decision and fresh["body"]==old["body"],"independent incomplete product observations differ")
+            grader.freeze.publish_once(output/(name+".json"),grader.freeze.canonical(fresh))
+            observations[name]=decision
+        grader.freeze.publish_once(output/"independent-public.pem",public.read_bytes())
+        report={"format":"sobol.open-weight.incomplete-review.v1","nativeTurn":"failed",
+                "attempts":len(attempts),"inputTokens":sum((r["inputTokens"] or 0) for r in attempts),
+                "outputTokens":sum((r["outputTokens"] or 0) for r in attempts),"providerCharge":0,
+                "changed":manifest["before"]!=manifest["after"],"productDecisions":observations,
+                "nativeReceiptSha256":sha(native_path.read_bytes())}
+        grader.freeze.publish_once(output/"incomplete-review.json",grader.freeze.canonical(report))

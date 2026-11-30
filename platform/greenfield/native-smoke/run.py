@@ -382,6 +382,9 @@ def check(args):
                 require(rpc.returncode == 0, "T3 RPC failed (fixture requests received: " +
                         str(len(model.bodies)) + "); " + str(model.last_error or safe_error(rpc.stderr)))
                 if args.local_model_dir:
+                    # A closed candidate can still fail the independent product check after the
+                    # T3 runtime exits. Preserve its physical record until acceptance is published.
+                    model.diagnostic(base, control)
                     proof = model.evidence(base, control, intent, json.loads(snapshot.read_text()), binding)
                     proof["sources"] = provenance
                     proof["executables"] = {"t3":{"type":"node-bundle","entrySHA256":file_hash(t3_entry)},
@@ -514,6 +517,9 @@ def main():
         result["status"] = "PASS"
     except (worker_probe.worker.Blocked, RuntimeError, OSError, sqlite3.Error, IndexError, KeyError, ValueError, subprocess.SubprocessError) as e:
         result.update(status="FAIL", reason=str(e))
+        if args.local_model_dir and args.repair_output:
+            result["incompleteEvidence"] = {name:file_hash(args.repair_output/name)
+                for name in ("incomplete.json","incomplete-product.json") if (args.repair_output/name).is_file()}
     args.receipt.parent.mkdir(parents=True, exist_ok=True)
     args.receipt.write_text(json.dumps(result, indent=2) + "\n")
     print(result["status"], result.get("reason", result["scope"]))

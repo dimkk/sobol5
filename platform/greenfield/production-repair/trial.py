@@ -110,6 +110,7 @@ def prepare(model, order, organization=None):
             model.stage(binding, source)
         # Leave the observed failing tally in the producer's private state. Its
         # next native screenshot sees the result of a real interaction.
+        failure=None
         with grader.server(binding):
             with smoke.child([*smoke.CLI, "browser", *binding]) as process:
                 client = smoke.MCP(process)
@@ -118,19 +119,28 @@ def prepare(model, order, organization=None):
                 client.call("browser_mouse_click_xy", x=40, y=40)
                 if grader.read(client, 1)[1] != 2:
                     raise ValueError("producer cannot reproduce the independently reported defect")
-            yield binding
+            try:
+                yield binding
+            except Exception as error:
+                if not hasattr(model,"diagnostic"): raise
+                failure=error
         # Native turn and T3 process have exited before the stopped-volume fence.
-        if organization:
+        if organization and not failure:
             organization.before_freeze(binding)
         after = freeze.freeze_worker(*binding, out / "store")
-        if after == model.before:
-            raise ValueError("native edit did not change the frozen candidate")
         receipt = grade(after, getattr(model, "plan_digest", grader.PLAN_DIGEST))
         freeze.publish_once(out / "after.json", freeze.canonical(receipt))
-        if grader.verify_receipt(receipt, public, order, after, getattr(model, "plan_digest", grader.PLAN_DIGEST)) != "accepted":
-            raise ValueError("independent verifier rejected the edited tally")
+        verdict=grader.verify_receipt(receipt, public, order, after, getattr(model, "plan_digest", grader.PLAN_DIGEST))
+        if failure or after==model.before or verdict!="accepted":
+            freeze.publish_once(out/"incomplete-product.json",freeze.canonical({
+                "format":"sobol.incomplete-product.v1","workOrderId":order,"before":model.before,"after":after,
+                "afterDecision":verdict,"plan":getattr(model,"plan_digest",grader.PLAN_DIGEST),"changed":after!=model.before}))
+            if failure: raise failure
+            raise ValueError("independent verifier rejected the unmodified or incorrectly edited tally")
         freeze.publish_once(out / "manifest.json", freeze.canonical({
             "format": "sobol.repair-trial.v1", "workOrderId": order, "before": model.before, "after": after}))
         model.proof.update({"acceptedArtifact": after, "before": model.report["body"], "after": receipt["body"]})
         if organization:
             organization.finish(binding, after, receipt, model)
+        if hasattr(model, "diagnostic"):
+            (out / "incomplete.json").unlink(missing_ok=True)
