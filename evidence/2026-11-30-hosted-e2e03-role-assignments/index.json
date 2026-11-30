@@ -1,0 +1,28 @@
+{
+  "schema": "sobol.h2.hosted-assignment-controls.v1",
+  "sourceSha": "5cdf2d444db88645fa2dd8d6cee9859f34c90d57",
+  "workflowRun": 46479095110,
+  "attempt": 1,
+  "scope": "Numeric hosted receiver/donor assignments and measured kernel boot SHA256 only. No installed product or E2E scenario executed in this control workflow.",
+  "actualRoles": 1,
+  "completePairs": [],
+  "requiredRoles": 6,
+  "productVerdict": "HOLD",
+  "cases": {
+    "official-actions-metadata": {
+      "evidence": "official-actions-metadata.json.gz",
+      "sha256": "e26479db15717b6241b59139d0d15861f768351fcaa1c57d11e96ddb70cbb4c4",
+      "rawSha256": "3b6396eeae9a46126fee1b7871b2a4142a4ba5f285cb3c43cd78a8b1899f0d75"
+    },
+    "runner-assignment-receiver-mcp-1": {
+      "evidence": "runner-assignment-receiver-mcp-1.json.gz",
+      "sha256": "c5b3be31b68ce0ed42b65ee1166a821bd2aad50e308a59610cdc38eb0f90a9af",
+      "rawSha256": "70ecd8fda673e143a2e4d0326ec44f95d66f6685dc01412fd2ce2d0d95636148"
+    },
+    "native-assignment-regrade": {
+      "evidence": "native-assignment-regrade.json.gz",
+      "sha256": "b2029ebe0beba673ff97d9e4a7abbf00d8538fff3247c54e8cabc95ee1dae46a",
+      "rawSha256": "4c4be9713be8225fbf539b284c11817c6d3c4d743e2610cce374cf07ad13bbb4"
+    }
+  }
+}
