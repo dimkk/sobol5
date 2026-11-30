@@ -2,6 +2,7 @@
 import base64
 import contextlib
 import errno
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -182,6 +183,56 @@ def drill(root, owner_tools=None):
         return result
 
 
+def check_office_assets(root, listen):
+    """Read the frozen web entry, Office and scene bytes from the installed T3."""
+    prefix = Path(T3).parent / "client"
+    client = root / "components" / prefix
+    manifest = json.loads((client / ".vite/manifest.json").read_bytes())
+    require("index.html" in manifest, "Vite web entry is missing")
+    seen, pending = set(), ["index.html"]
+    while pending:
+        key = pending.pop()
+        if key in seen:
+            continue
+        seen.add(key)
+        require(key in manifest, "asset manifest points to a missing chunk")
+        entry = manifest[key]
+        pending.extend(entry.get("imports", []))
+        pending.extend(entry.get("dynamicImports", []))
+
+    chunks = ["index.html", "src/office/OfficePage.tsx", "src/office/Space.tsx"]
+    outputs = json.loads((root / "components/subject.json").read_bytes())["qualifiedOutputs"]
+    routes = {"/office": "index.html"}
+    for key in chunks:
+        require(key in seen, f"web entry cannot reach {key}")
+        entry = manifest[key]
+        if key != "index.html":
+            require(entry.get("isDynamicEntry"), f"{key} is missing its lazy bundle")
+        for name in [entry["file"], *entry.get("css", []), *entry.get("assets", [])]:
+            require((prefix / name).as_posix() in outputs, "web asset is outside the tested inventory")
+            routes["/" + urllib.parse.quote(name)] = name
+
+    # Redirects and Vite's successful SPA fallback can both hide a missing asset.
+    class DirectOnly(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), DirectOnly())
+    received = {}
+    for route, name in routes.items():
+        request = urllib.request.Request(f"http://127.0.0.1:{listen}{route}",
+                                         headers={"Accept-Encoding": "identity"})
+        with opener.open(request, timeout=15) as response:
+            require(response.status == 200, "installed T3 did not serve the Office resources")
+            fingerprint = hashlib.sha256()
+            for block in iter(lambda: response.read(65536), b""):
+                fingerprint.update(block)
+        actual = fingerprint.hexdigest()
+        require(actual == outputs[(prefix / name).as_posix()], f"served bytes differ for {name}")
+        received[route] = actual
+    return received
+
+
 def _fresh_drill(root, owner_tools=None):
     with tempfile.TemporaryDirectory(prefix="sobol-installed-health-") as tmp, contextlib.ExitStack() as stack:
         state = Path(tmp)
@@ -249,6 +300,8 @@ def _fresh_drill(root, owner_tools=None):
                     "new native fact was lost during failed recovery")
             retained_fact = True
         owner = check_owner_tools(owner_tools,f"http://127.0.0.1:{t3port}",answer["access_token"],state) if owner_tools else None
-        return {"deliveredOwnerCommands":owner,"t3Authenticated":True,"sobolTables":sorted(required),"openCodeServerInfo":info["version"],
+        lock = json.loads((root / "components/evidence/candidate.lock.json").read_bytes())
+        web = check_office_assets(root, t3port) if lock["sources"]["t3"].get("workspacePath") else None
+        return {"officeAssetDigests":web, "deliveredOwnerCommands":owner,"t3Authenticated":True,"sobolTables":sorted(required),"openCodeServerInfo":info["version"],
                 "newNativeFactRetained":retained_fact,
                 "modelAttempts":0,"sourceCheckoutRequired":False}

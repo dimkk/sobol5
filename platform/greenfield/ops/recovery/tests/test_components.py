@@ -38,8 +38,8 @@ class ComponentStage(unittest.TestCase):
         lock = json.loads(self.files["candidate.lock.json"].read_bytes())
         observed, sealed = {}, {}
         for key, value in lock["sources"].items():
-            observed[key] = {"commit": value["commit"], "patchedTree": "a" * 40, "dependencyLockSHA256": value["dependencyLock"]["sha256"]}
-            sealed[key] = {"commit": value["commit"], "patchedTree": "a" * 40, "dependencyLockSha256": value["dependencyLock"]["sha256"]}
+            observed[key] = {"commit": value["commit"], "patchedTree": value["patchedTree"], "dependencyLockSHA256": value["dependencyLock"]["sha256"]}
+            sealed[key] = {"commit": value["commit"], "patchedTree": value["patchedTree"], "dependencyLockSha256": value["dependencyLock"]["sha256"]}
         write("source-receipt.json", {"candidateLockSha256": lock_hash, "sources": sealed})
         write("build-inputs.cdx.json", {"bomFormat": "CycloneDX", "components": [{"name": "fixture"}]})
         write("native-a1.json", {"status": "PASS", "scope": "native-a1-retained-worker", "workspaceMarkerCreated": False,

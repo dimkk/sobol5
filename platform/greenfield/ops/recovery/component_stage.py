@@ -32,7 +32,7 @@ def source_evidence(demo, package):
 def outputs(evidence):
     files = {}
     for line in evidence["build-output.sha256"].read_text().splitlines():
-        match = re.fullmatch(r"([a-f0-9]{64})  ([\w+./@-]+)", line)
+        match = re.fullmatch(r"([a-f0-9]{64})  ([^\\\x00-\x1f\x7f]+)", line)
         require(match is not None, "unsupported output inventory")
         expected, raw = match.groups()
         path = PurePosixPath(raw)
@@ -55,7 +55,7 @@ def read_evidence(evidence):
         actual = smoke["sources"][name]
         sealed = src["sources"][name]
         require(actual["commit"] == sealed["commit"] == lock["sources"][name]["commit"] and
-                actual["patchedTree"] == sealed["patchedTree"] and
+                actual["patchedTree"] == sealed["patchedTree"] == lock["sources"][name]["patchedTree"] and
                 actual["dependencyLockSHA256"] == sealed["dependencyLockSha256"] == lock["sources"][name]["dependencyLock"]["sha256"],
                 "revision or dependency lock differs from the qualified input")
     require(smoke["status"] == "PASS" and smoke["scope"] == "native-a1-retained-worker" and

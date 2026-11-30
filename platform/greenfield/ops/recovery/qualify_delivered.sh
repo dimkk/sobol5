@@ -62,6 +62,7 @@ get=lambda name:json.loads((w/name).read_bytes())
 health,extracted,oci=get("health.json"),get("extracted.json"),get("oci.json")
 assert health["anchor"]==extracted["generation"] and health["health"]["t3Authenticated"]
 assert health["health"]["deliveredOwnerCommands"]["restoreRetryMatched"] is True
+assert health["health"]["officeAssetDigests"]["/office"]
 assert health["health"]["newNativeFactRetained"] is True and health["health"]["modelAttempts"]==0
 with output.open("x") as destination:
     json.dump({"format":"sobol.second-linux-host-install.v1","verdict":"pass","checkoutBuilt":False,

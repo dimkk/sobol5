@@ -10,7 +10,7 @@ on:
         type: boolean
         default: false
 env:
-  SOBOL_EXPORT_OFFLINE: ${{ ((github.event_name == 'workflow_dispatch' && inputs.offline_bundle) || (github.event_name == 'push' && github.ref == 'refs/heads/qualification/offline-bundle')) && '1' || '0' }}
+  SOBOL_EXPORT_OFFLINE: ${{ ((github.event_name == 'pull_request' && github.head_ref == 'work/h2-product-integration' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && inputs.offline_bundle) || (github.event_name == 'push' && github.ref == 'refs/heads/qualification/offline-bundle')) && '1' || '0' }}
 permissions:
   contents: read
 jobs:
@@ -22,6 +22,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s platform/greenfield/tests -v
+      - run: python3 -m unittest discover -s platform/greenfield/ops/recovery/tests -p 'test_office_delivery.py' -v
       - run: python3 -m venv "$RUNNER_TEMP/source-checks"
       - run: "$RUNNER_TEMP/source-checks/bin/pip install --disable-pip-version-check --only-binary=:all: -r platform/greenfield/ops/migrate/legacy/passport-requirements.txt"
       - run: "$RUNNER_TEMP/source-checks/bin/python -m unittest discover -s platform/greenfield/ops/migrate/tests -v"
@@ -97,7 +98,7 @@ jobs:
       audit_input: ${{ steps.audit.outputs.input }}
       audit_reviewer: ${{ steps.audit.outputs.reviewer }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
