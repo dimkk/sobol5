@@ -1,0 +1,201 @@
+{
+  "archiveBytes": 530857356,
+  "candidateTarSha256": "59f7729ca8b8d253837a217fcc601dbba001f1181939d9d6ee886310740c8015",
+  "catalogs": [
+    {
+      "inventory": [
+        {
+          "auth": "unknown",
+          "availability": null,
+          "enabled": true,
+          "id": "opencode",
+          "installed": false,
+          "models": [],
+          "retained": null,
+          "status": "warning"
+        },
+        {
+          "auth": "unknown",
+          "availability": null,
+          "enabled": true,
+          "id": "opencode_alt",
+          "installed": false,
+          "models": [],
+          "retained": null,
+          "status": "warning"
+        }
+      ],
+      "topKeys": []
+    },
+    {
+      "inventory": [
+        {
+          "auth": "authenticated",
+          "availability": null,
+          "enabled": true,
+          "id": "opencode",
+          "installed": true,
+          "models": [
+            "release-witness-provider/release-witness-model"
+          ],
+          "retained": null,
+          "status": "ready"
+        },
+        {
+          "auth": "authenticated",
+          "availability": null,
+          "enabled": true,
+          "id": "opencode_alt",
+          "installed": true,
+          "models": [
+            "release-witness-provider-secondary/release-witness-model-secondary"
+          ],
+          "retained": null,
+          "status": "ready"
+        }
+      ],
+      "topKeys": []
+    },
+    {
+      "inventory": [
+        {
+          "auth": "authenticated",
+          "availability": null,
+          "enabled": true,
+          "id": "opencode",
+          "installed": true,
+          "models": [
+            "release-witness-provider/release-witness-model"
+          ],
+          "retained": null,
+          "status": "ready"
+        },
+        {
+          "auth": "authenticated",
+          "availability": null,
+          "enabled": true,
+          "id": "opencode_alt",
+          "installed": true,
+          "models": [
+            "release-witness-provider-secondary/release-witness-model-secondary"
+          ],
+          "retained": null,
+          "status": "ready"
+        }
+      ],
+      "topKeys": []
+    }
+  ],
+  "fixtureRevision": "738eb11b1e2bcde558e8e340910566203032a4d5",
+  "fixtureSha256": "321c6abd86029ee96dbe91373ea8e760e8754e76310f7c61aa4588a893338480",
+  "instances": [
+    {
+      "cliExit": 0,
+      "driver": "opencode",
+      "endpoint": "http://127.0.0.1:36245/v1",
+      "exactReply": true,
+      "instanceId": "opencode",
+      "observedPosts": 1,
+      "observedRecords": [
+        {
+          "acceptedOrdinal": 1,
+          "ordinal": 1,
+          "port": 36245,
+          "providerId": "release-witness-provider",
+          "sha256": "68af620f88af602921d338947910eaef24ed67fdebef83d152a625b0ce4f0119"
+        }
+      ],
+      "opaqueId": "t3.eacf47d01e0e630cd8e2473d84d97793c45ee0d9a28c2326daeb018d55f12ba8",
+      "runId": "run:thread:mcp%3A4b4f3217-9aee-48a1-9f0c-a048bf883055:ordinal:1",
+      "safeError": [],
+      "selection": "release-witness-provider/release-witness-model",
+      "status": "completed",
+      "threadId": "mcp:4b4f3217-9aee-48a1-9f0c-a048bf883055"
+    },
+    {
+      "cliExit": 0,
+      "driver": "opencode",
+      "endpoint": "http://127.0.0.1:54527/v1",
+      "exactReply": true,
+      "instanceId": "opencode_alt",
+      "observedPosts": 1,
+      "observedRecords": [
+        {
+          "acceptedOrdinal": 2,
+          "ordinal": 2,
+          "port": 54527,
+          "providerId": "release-witness-provider-secondary",
+          "sha256": "eced01db02f5a6ac33c82392b3c7e2b970b74a16944a0db5c913a9bc461e72c2"
+        }
+      ],
+      "opaqueId": "t3.30c94dac2b12ace4920c8ca0b7d1933ff20f542d1983814e8fd505359284f2b5",
+      "runId": "run:thread:mcp%3A44611e40-db63-40ff-9fe6-af456cf2e47a:ordinal:1",
+      "safeError": [],
+      "selection": "release-witness-provider-secondary/release-witness-model-secondary",
+      "status": "completed",
+      "threadId": "mcp:44611e40-db63-40ff-9fe6-af456cf2e47a"
+    }
+  ],
+  "kit": "9eb3ce1cdbed4725cbde268484427e62b0e320f823360169cb0d08aa4eda95b5",
+  "office": {
+    "branchId": "2256e018-a73f-4388-ad62-fb4e84b4ada8",
+    "crossedAllowed": [],
+    "crossedRefusal": {
+      "code": "MODEL_NOT_ALLOWED",
+      "status": 409
+    },
+    "grant": {
+      "permissions": [
+        "sobol:model:select:t3.eacf47d01e0e630cd8e2473d84d97793c45ee0d9a28c2326daeb018d55f12ba8",
+        "sobol:model:select:t3.30c94dac2b12ace4920c8ca0b7d1933ff20f542d1983814e8fd505359284f2b5"
+      ],
+      "policyRevision": 3,
+      "requestId": "a0ca869b-c79b-41ef-a9a2-be3a5cb44d2c"
+    },
+    "nativeAllowedMatches": [
+      "t3.eacf47d01e0e630cd8e2473d84d97793c45ee0d9a28c2326daeb018d55f12ba8",
+      "t3.30c94dac2b12ace4920c8ca0b7d1933ff20f542d1983814e8fd505359284f2b5"
+    ],
+    "organizationId": "5e6c6c76-81e7-438a-b982-158355c94a15",
+    "policyRevision": 1
+  },
+  "orchestration_v2_projection_provider_threads": {
+    "identities": [
+      {
+        "providerInstanceId": "opencode",
+        "threadId": "mcp:4b4f3217-9aee-48a1-9f0c-a048bf883055"
+      },
+      {
+        "providerInstanceId": "opencode_alt",
+        "threadId": "mcp:44611e40-db63-40ff-9fe6-af456cf2e47a"
+      }
+    ],
+    "rowCount": 2
+  },
+  "orchestration_v2_projection_provider_turns": {
+    "rowCount": 2
+  },
+  "orchestration_v2_projection_run_attempts": {
+    "rowCount": 2
+  },
+  "orchestration_v2_projection_runs": {
+    "rowCount": 2
+  },
+  "postCount": 2,
+  "preStartCount": 0,
+  "projectCliCode": 0,
+  "started": [
+    {
+      "baseUrl": "http://127.0.0.1:36245/v1",
+      "model": "release-witness-model",
+      "port": 36245,
+      "providerId": "release-witness-provider"
+    },
+    {
+      "baseUrl": "http://127.0.0.1:54527/v1",
+      "model": "release-witness-model-secondary",
+      "port": 54527,
+      "providerId": "release-witness-provider-secondary"
+    }
+  ]
+}
