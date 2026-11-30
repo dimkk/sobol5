@@ -721,6 +721,9 @@ jobs:
 
   handoff2-mcp-branches-review:
     needs: [handoff2-release-subject, native]
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/h2-installed-mcp-branches.yml
     with:
       source: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -732,6 +735,9 @@ jobs:
 
   handoff2-mcp-scale-review:
     needs: [handoff2-release-subject, native]
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/h2-installed-mcp-branches.yml
     with:
       group: scale
