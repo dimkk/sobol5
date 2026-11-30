@@ -1,0 +1,90 @@
+name: Independent native contract review
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/h2-native-contract-review.yml'
+      - 'platform/greenfield/qualification/handoff2/independent/*contracts*'
+      - 'product/packages/contracts/src/sobol-office/**'
+  workflow_call:
+    inputs:
+      source: {type: string, required: true}
+      subject: {type: string, required: true}
+      manifest: {type: string, required: true}
+    outputs:
+      review_sha256: {value: '${{ jobs.sign.outputs.review }}'}
+      trust_sha256: {value: '${{ jobs.sign.outputs.trust }}'}
+      review_artifact: {value: '${{ jobs.sign.outputs.artifact }}'}
+permissions:
+  contents: read
+jobs:
+  observe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      digest: ${{ steps.observe.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.source || github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            platform/greenfield
+            product/packages/contracts
+      - name: Install the candidate's pinned Node and exercise each public domain parser
+        id: observe
+        run: |
+          cp -R platform/greenfield/ops/demo-tools "$RUNNER_TEMP/tools"
+          npm ci --prefix "$RUNNER_TEMP/tools" --include=optional --ignore-scripts --no-audit --no-fund
+          qual=platform/greenfield/qualification/handoff2/independent
+          "$RUNNER_TEMP/tools/node_modules/node-linux-x64/bin/node" "$qual/observe_contracts.mjs" . > "$RUNNER_TEMP/observed.json"
+          python3 -B "$qual/review_contracts.py" . "$RUNNER_TEMP/observed.json" control
+          echo "digest=$(sha256sum "$RUNNER_TEMP/observed.json" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: h2-contract-observations
+          path: ${{ runner.temp }}/observed.json
+          retention-days: 30
+          if-no-files-found: error
+  sign:
+    needs: observe
+    if: ${{ inputs.subject != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      review: ${{ steps.sign.outputs.review }}
+      trust: ${{ steps.sign.outputs.trust }}
+      artifact: ${{ steps.sign.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.source }}
+          persist-credentials: false
+          sparse-checkout: platform/greenfield
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: h2-release-subject
+          path: ${{ runner.temp }}/subject
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: h2-contract-observations
+          path: ${{ runner.temp }}/observations
+      - name: Independently verify raw values, typed refusals, source and shipped Node, then sign CON-01
+        id: sign
+        env:
+          DIGEST: ${{ needs.observe.outputs.digest }}
+          SUBJECT: ${{ inputs.subject }}
+          MANIFEST: ${{ inputs.manifest }}
+        run: |
+          mkdir "$RUNNER_TEMP/frozen"
+          python3 -m tarfile --filter data -e "$RUNNER_TEMP/subject/h2-release-subject.tar" "$RUNNER_TEMP/frozen"
+          python3 -B platform/greenfield/qualification/handoff2/independent/review_contracts.py . \
+            "$RUNNER_TEMP/observations/observed.json" sign "$RUNNER_TEMP/frozen" "$RUNNER_TEMP/review" \
+            "$DIGEST" "$SUBJECT" "$MANIFEST" > "$RUNNER_TEMP/result.json"
+          jq -er '"review="+.review,"trust="+.trust' "$RUNNER_TEMP/result.json" >> "$GITHUB_OUTPUT"
+          echo artifact=h2-native-contract-receipt >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: h2-native-contract-receipt
+          path: ${{ runner.temp }}/review/
+          retention-days: 30
+          if-no-files-found: error
