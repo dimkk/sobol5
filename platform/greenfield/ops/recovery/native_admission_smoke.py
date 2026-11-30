@@ -16,7 +16,7 @@ import time
 import urllib.error
 import urllib.request
 
-from native_inference import deterministic_provider
+import native_inference
 from recovery import digest
 from runtime_health import port, stop
 
@@ -190,7 +190,17 @@ def check(case, child_id=None):
     return public_case(case)
 
 
-def verify(binary, progress=None):
+def fixture_record(seed):
+    if seed is None:
+        seed = secrets.token_hex(16)
+    if not isinstance(seed,str) or len(seed) != 32 or any(c not in "0123456789abcdef" for c in seed):
+        raise ValueError("fixture seed must have exactly 32 lowercase hexadecimal digits")
+    return {"fixtureSeed":seed,"fixtureSha256":digest(Path(native_inference.__file__).resolve()),
+            "harnessSha256":digest(Path(__file__).resolve()),"caseOrder":list(CASES)}
+
+
+def verify(binary, progress=None, fixture_seed=None):
+    fixture = fixture_record(fixture_seed)
     binary = Path(binary).resolve(strict=True)
     with tempfile.TemporaryDirectory(prefix="sobol-native-admission-") as temp, contextlib.ExitStack() as stack:
         area = Path(temp)
@@ -213,7 +223,7 @@ def verify(binary, progress=None):
                 raise AssertionError("native model was not offered the real filesystem tool")
             case["toolResult"] = any(m.get("role")=="tool" for m in request.get("messages", []))
             return None
-        provider = stack.enter_context(deterministic_provider(secrets.token_hex(16), reply_to_request=respond))
+        provider = stack.enter_context(native_inference.deterministic_provider(fixture["fixtureSeed"], reply_to_request=respond))
         provider_id, model_id = provider.selection.split("/", 1)
         config = provider.config["providers"][provider_id]
         receiver.downstream = config["settings"]["baseURL"]
@@ -277,15 +287,15 @@ def verify(binary, progress=None):
             case["waitCompleted"] = True
             receiver.observe()
             observed.append(check(case,session))
-        return {"format":"sobol.native-physical-admission.v1","status":"PASS","executableSha256":digest(binary),"cases":observed}
+        return {"format":"sobol.native-physical-admission.v1","status":"PASS","executableSha256":digest(binary),"cases":observed,**fixture}
 
 
-def installed(generation, generation_sha, archive_sha, output):
+def installed(generation, generation_sha, archive_sha, output, fixture_seed=None):
     binary = (generation / "bin/opencode").resolve(strict=True)
     native = json.loads((generation / "components/evidence/native-opencode.json").read_bytes())
     result = {"format":"sobol.installed-native-physical.v1", "generationSha256":generation_sha,
               "runtimeTarSha256":archive_sha, "executableSha256":digest(binary), "status":"RUNNING",
-              "cases":[], "activeCase":"readiness"}
+              "cases":[], "activeCase":"readiness", **fixture_record(fixture_seed)}
 
     def publish():
         temporary = output.with_suffix(".tmp")
@@ -303,7 +313,7 @@ def installed(generation, generation_sha, archive_sha, output):
         publish()
         if result["executableSha256"] != native["executableSha256"]:
             raise ValueError("installed OpenCode digest disagrees with the authenticated generation")
-        campaign = verify(binary, progress)
+        campaign = verify(binary, progress, result["fixtureSeed"])
         if campaign["executableSha256"] != result["executableSha256"]:
             raise ValueError("the installed native executable changed during qualification")
         result.update(status="PASS", cases=campaign["cases"])
@@ -322,12 +332,13 @@ if __name__ == "__main__":
     parser.add_argument("--generation-sha256")
     parser.add_argument("--runtime-sha256")
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--fixture-seed", help="repeat a recorded 32-character hexadecimal receiver challenge seed")
     args = parser.parse_args()
     if args.installed_generation:
         if args.binary or not (args.generation_sha256 and args.runtime_sha256 and args.output):
             parser.error("an installed receiver requires generation and runtime digests and an output path")
-        installed(args.installed_generation, args.generation_sha256, args.runtime_sha256, args.output)
+        installed(args.installed_generation, args.generation_sha256, args.runtime_sha256, args.output, args.fixture_seed)
     elif args.binary:
-        print(json.dumps(verify(args.binary), sort_keys=True))
+        print(json.dumps(verify(args.binary, fixture_seed=args.fixture_seed), sort_keys=True))
     else:
         parser.error("supply the native executable or an installed generation")
