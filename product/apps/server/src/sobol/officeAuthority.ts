@@ -16,7 +16,7 @@ export class OfficeFault extends Error {
 export function fail(code:string,detail:string):never{throw new OfficeFault(code,detail);}
 export const hash=(value:unknown)=>createHash("sha256").update(canonical(value)).digest("hex");
 export function* rows(sql:string,...params:(string|number|null)[]):Program<OrgRow[]>{return yield {sql,params};}
-export function* identify(caller:OfficeCaller, forOwnerProvisioning=false):Program<Actor>{
+export function* identify(caller:OfficeCaller, forOwnerProvisioning=false, pendingResume?:string):Program<Actor>{
   if ("sessionId" in caller) {
     const [row]=yield* rows(`SELECT subject,scopes FROM auth_sessions WHERE session_id=?
       AND revoked_at IS NULL AND julianday(expires_at)>julianday('now')`,caller.sessionId);
@@ -27,7 +27,7 @@ export function* identify(caller:OfficeCaller, forOwnerProvisioning=false):Progr
     return {owner,epoch:0,write:owner||scopes.includes("orchestration:operate"),principal:owner?"installation-owner":"session:"+hash(caller.sessionId)};
   }
   if ("registryCredentialId" in caller) {
-    const actor = yield* nativeOfficeActor(caller.threadId,caller.providerInstanceId,caller.registryCredentialId);
+    const actor = yield* nativeOfficeActor(caller.threadId,caller.providerInstanceId,caller.registryCredentialId,false,pendingResume);
     return actor ?? fail("BINDING_STALE","No active managed work order for this T3 credential.");
   }
   if (forOwnerProvisioning) {

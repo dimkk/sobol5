@@ -1,6 +1,8 @@
-import {designatedFinalizer,finalizerEscrow,reviewFinalizationPath} from "./officeReviewFinalizer.ts";
+import {officeRepairEvidence} from "./officeRepairEvidence.ts";
+import {authorizeResume} from "./officeKeeperRepair.ts";
+import {delegatedKeeperChild} from "./officeKeeperReview.ts";
+import {designatedFinalizer,emptyNativeToolEscrow,reviewFinalizationPath} from "./officeReviewFinalizer.ts";
 import { checkDelegatedOrder } from "./delegation.ts";
-import { sobolOperation } from "@t3tools/contracts/sobol-office";
 import { observeNativeOrder } from "./officeOrderHistory.ts";
 import { assertOfficeHostCanRun } from "./officeHostAuthority.ts";
 import { historicalOrgGraph, orgAdmissionProgram, officeFileKey, recordNativeOrderWorkspace } from "./orgTime.ts";
@@ -37,8 +39,10 @@ export function* admitOfficeNativeTurn(turn:SobolTurn,repairEvidence?:Activation
     fail("BINDING_STALE","The authorized branch, model or activation generation changed.");
   if (!(yield* checkDelegatedOrder(g.branch,String(job.order_key),String(job.order_id))))
     fail("FORBIDDEN","The native delegation is no longer authorized.");
+  if(authority.resume.marker && (job.repair_marker!==authority.resume.marker || job.model_id!==authority.resume.priorModel))
+    fail("EVIDENCE_INVALID","The physical attempt differs from the keeper's authorized signed return.");
   // The issuer must still have authority for this precise model, including revocation.
-  if (!(authority.actor.owner && authority.actor.principal===authority.branch.creator)) {
+  if (!authority.resume.marker && !(authority.actor.owner && authority.actor.principal===authority.branch.creator)) {
     const grants=yield* rows("SELECT root FROM sobol_control_grants WHERE principal=? AND branch=? AND epoch=? AND permission=?",
       authority.actor.principal,g.branch,authority.actor.epoch,"sobol:model:select:"+job.model_id);
     let key:string|null=String(job.order_key);
@@ -46,7 +50,7 @@ export function* admitOfficeNativeTurn(turn:SobolTurn,repairEvidence?:Activation
     while(key!==null && !roots.has(key))key=g.nodes.get(key)?.parent??null;
     if(key===null&&!roots.has(""))fail("MODEL_NOT_ALLOWED","The model grant has expired.");
   }
-  if ((yield* designatedFinalizer(String(job.order_id),job.prompt)) && !(yield* finalizerEscrow(String(job.order_id))))
+  if ((yield* designatedFinalizer(String(job.order_id),job.prompt)) && !(yield* emptyNativeToolEscrow(String(job.order_id))))
     fail("FORBIDDEN","A review finalizer requires its own model escrow with no tool actions.");
   yield* chargeOfficeAttempt(String(job.order_id),turn.attemptId,"reserve");
   const bound=yield* rows(`UPDATE sobol_control_native_orders SET run=?,attempt=?,provider_thread=?,provider_session=?,native_session=?,credential_id=?,credential_digest=?,mcp_policy=?
@@ -63,12 +67,18 @@ export function* admitOfficeNativeTurn(turn:SobolTurn,repairEvidence?:Activation
 // A standard T3 managed MCP credential is issued by its in-process registry.
 // The registry ID, projected provider-session ID and strong engine session are
 // independent identities. Only the final T3 writer records them together.
-export function* nativeOfficeActor(thread:string,instance:string,credential:string,ownerProvision=false):Program<Actor|undefined>{
+export function* nativeOfficeActor(thread:string,instance:string,credential:string,ownerProvision=false,pendingResume?:string):Program<Actor|undefined>{
   if(!(yield* tableInstalled()))return undefined;
   const [bound]=yield* rows(`SELECT j.thread,j.order_id,j.order_key,j.model_id,
-    CASE WHEN json_valid(j.prompt) AND json_extract(j.prompt,'$.reviewInput.path')=? THEN j.prompt END AS finalizer_prompt,a.generation,a.branch,a.org,a.root,a.extent,a.caller,a.principal FROM sobol_control_native_orders j
+    CASE WHEN json_valid(j.prompt) AND json_extract(j.prompt,'$.reviewInput.path')=? THEN j.prompt END AS finalizer_prompt,b.generation AS current_generation,a.id AS activation,a.generation,a.branch,a.org,a.root,a.extent,a.caller,a.principal FROM sobol_control_native_orders j
     JOIN sobol_control_activations a ON a.id=j.activation AND a.status IN ('ready','running')
-    JOIN sobol_control_branches b ON b.branch=a.branch AND b.generation=a.generation+1
+    JOIN sobol_control_branches b ON b.branch=a.branch AND (b.generation=a.generation+1 OR
+      (b.generation=a.generation+2 AND a.root=j.order_key AND EXISTS (
+        SELECT 1 FROM sobol_control_activations k JOIN sobol_control_native_orders repair ON repair.activation=k.id
+        WHERE k.id=? AND k.branch=a.branch AND k.generation+1=b.generation AND k.extent='self'
+          AND k.root=repair.order_key AND repair.repair_marker IS NOT NULL AND repair.previous_thread IS NOT NULL
+          AND k.status IN ('ready','running') AND k.principal='native:'||j.thread
+          AND json_extract(k.caller,'$.registryCredentialId')=j.credential_id)))
     JOIN sobol_control_authority k ON k.singleton=1 AND (?=1 OR k.policy=j.mcp_policy)
     JOIN orchestration_v2_projection_threads t ON t.thread_id=j.thread AND t.active_provider_thread_id=j.provider_thread
        AND t.deleted_at IS NULL AND t.archived_at IS NULL
@@ -81,24 +91,62 @@ export function* nativeOfficeActor(thread:string,instance:string,credential:stri
        AND json_extract(p.payload_json,'$.providerInstanceId')=j.instance
        AND json_extract(p.payload_json,'$.nativeThreadRef.strength')='strong'
        AND json_extract(p.payload_json,'$.nativeThreadRef.nativeId')=j.native_session
-    WHERE j.thread=? AND j.instance=? AND j.credential_id=?`,reviewFinalizationPath,ownerProvision?1:0,thread,instance,credential);
+    WHERE j.thread=? AND j.instance=? AND j.credential_id=?`,reviewFinalizationPath,pendingResume??null,ownerProvision?1:0,thread,instance,credential);
   if(!bound || !(yield* orgAdmissionProgram(String(bound.order_id))).allowed)return undefined;
   if (!(yield* checkDelegatedOrder(String(bound.branch),String(bound.order_key),String(bound.order_id))))return undefined;
   yield* assertOfficeHostCanRun(String(bound.branch));
+  const actor:Actor={owner:false,write:true,principal:"native:"+String(bound.thread),epoch:Number(bound.generation)+1,workOrder:String(bound.order_id)};
+  if(Number(bound.current_generation)!==actor.epoch){
+    // Allow only revalidation of the already queued repair that advanced this guardian's generation.
+    if(!pendingResume)return undefined;
+    const [target]=yield* rows("SELECT order_id FROM sobol_control_native_orders WHERE activation=?",pendingResume);
+    const g=yield* historicalOrgGraph(String(bound.branch));
+    const own={organizationId:String(bound.org),branchId:g.branch,rootId:String(bound.order_id),extent:"subtree" as const};
+    if(!target || !(yield* delegatedKeeperChild(actor,g,own,String(target.order_id))))return undefined;
+  }
   if(ownerProvision){
     // The owner may update this one still-live target after another policy
     // change. The original issuing authority must still cover this exact scope.
     const g=yield* historicalOrgGraph(String(bound.branch));
     const [branch]=yield* rows("SELECT * FROM sobol_control_branches WHERE branch=?",g.branch);
-    const issuer=yield* identify(JSON.parse(String(bound.caller)));
+    const issuer=yield* identify(JSON.parse(String(bound.caller)),false,String(bound.activation));
     if(!branch||!issuer.write||issuer.principal!==bound.principal)return undefined;
-    yield* authorize(issuer,branch,activationScope(bound,g),sobolOperation("scope.resume")!.neededPermission,g);
-    if(!issuer.owner)yield* authorize(issuer,branch,{...activationScope(bound,g),rootId:String(bound.order_id),extent:"self"},"sobol:model:select:"+String(bound.model_id),g);
+    const authority=yield* authorizeResume(issuer,branch,activationScope(bound,g),g);
+    if(authority.marker && authority.priorModel!==bound.model_id)return undefined;
+    if(!issuer.owner)yield* authorize(issuer,branch,authority.marker?authority.grantScope:
+      {...activationScope(bound,g),rootId:String(bound.order_id),extent:"self"},"sobol:model:select:"+String(bound.model_id),g);
   }
   const finalizing=yield* designatedFinalizer(String(bound.order_id),bound.finalizer_prompt);
-  if(finalizing && !(yield* finalizerEscrow(String(bound.order_id))))return undefined;
-  return {owner:false,write:true,principal:"native:"+String(bound.thread),epoch:Number(bound.generation)+1,workOrder:String(bound.order_id),
-    ...(finalizing?{finalizationThread:String(bound.thread)}:{})};
+  if(finalizing && !(yield* emptyNativeToolEscrow(String(bound.order_id))))return undefined;
+  return {...actor,...(finalizing?{finalizationThread:String(bound.thread)}:{})};
+}
+
+// A physical model may receive the outcome of its own approved sibling repair once. The physical
+// reservation writer consumes continuationID uniquely in the same transaction as that outbound POST.
+export function* nativeOfficePhysicalActor(thread:string,instance:string,credential:string):Program<(Actor & {continuationID?:string})|undefined>{
+  const current=yield* nativeOfficeActor(thread,instance,credential);
+  if(current)return current;
+  if(!(yield* tableInstalled()))return;
+  const active=yield* rows(`SELECT a.id,a.org,a.branch,j.order_id,j.order_key,j.model_id,j.previous_thread,j.repair_marker
+    FROM sobol_control_activations a JOIN sobol_control_branches b ON b.branch=a.branch AND b.generation=a.generation+1
+    JOIN sobol_control_native_orders j ON j.activation=a.id AND j.order_key=a.root
+    WHERE a.principal=? AND a.extent='self' AND a.status IN ('ready','running')
+      AND json_extract(a.caller,'$.registryCredentialId')=? AND j.previous_thread IS NOT NULL AND j.repair_marker IS NOT NULL`,"native:"+thread,credential);
+  if(active.length!==1)return;
+  const target=active[0]!,operation=String(target.id);
+  const issuer=yield* nativeOfficeActor(thread,instance,credential,false,operation);
+  if(!issuer?.workOrder || !(yield* emptyNativeToolEscrow(issuer.workOrder)))return;
+  const graph=yield* historicalOrgGraph(String(target.branch));
+  const [branch]=yield* rows("SELECT * FROM sobol_control_branches WHERE branch=?",graph.branch);
+  const [prior]=yield* rows("SELECT 1 FROM sobol_control_native_orders WHERE thread=? AND order_id=? AND model_id=? AND settled=1 AND sealed_tree IS NOT NULL",
+    String(target.previous_thread),String(target.order_id),String(target.model_id));
+  if(!branch || !prior)return;
+  const repair=yield* officeRepairEvidence(graph,String(target.order_key),String(target.previous_thread));
+  if(!repair || repair.marker!==target.repair_marker)return;
+  const own={organizationId:String(target.org),branchId:graph.branch,rootId:issuer.workOrder,extent:"subtree" as const};
+  yield* authorize(issuer,branch,own,"sobol:control",graph);
+  yield* authorize(issuer,branch,own,"sobol:model:select:"+String(target.model_id),graph);
+  return {...issuer,continuationID:operation};
 }
 
 export function* nativeOwnerProvisioningActor(thread:string,instance:string,providerSession:string):Program<Actor|undefined>{

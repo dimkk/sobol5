@@ -25,7 +25,7 @@ export function* designatedFinalizer(order:string,prompt:unknown):Program<boolea
   return !!imported;
 }
 
-export function* finalizerEscrow(order:string):Program<boolean>{
+export function* emptyNativeToolEscrow(order:string):Program<boolean>{
   if(!(yield* rows("SELECT 1 FROM sqlite_schema WHERE name='sobol_delegation_grants'")).length)return false;
   const [grant]=yield* rows("SELECT actions,state FROM sobol_delegation_grants WHERE work_order=?",order);
   return grant?.state==="active" && grant.actions==="[]";
