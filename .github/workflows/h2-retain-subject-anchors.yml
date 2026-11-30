@@ -1,0 +1,44 @@
+name: Retain read-only H2 release subject anchors
+on:
+  push:
+    branches: [recovery/h2-actions-evidence-20261130]
+    paths: ['.github/workflows/h2-retain-subject-anchors.yml']
+permissions: {}
+jobs:
+  retain:
+    runs-on: ubuntu-24.04
+    permissions: {contents: write}
+    steps:
+      - name: Copy four verified JSON files from evidence storage into the dedicated recovery ref
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: |
+          python3 - <<'PY'
+          import base64, hashlib, json, subprocess, tempfile, zipfile
+          from pathlib import Path
+          branch="recovery/h2-actions-evidence-20261130"
+          repo="repos/dimkk/sobol5"
+          for ref,asset,recipe,subject,manifest in (
+              ("468eb516",813355191,"6b7447065131c0ca73050983282700a446e73d9e2f7d62bfc6cadd1f81c26659","3e9b9a10060d7217f6efca9954e6ae71baeedab108eac824c8493ce2877d3d53","eee8aa8189af9bcc37fd38fca04d6feb2328651bb68c90d7252d391ee0e76488"),
+              ("374af2f9",813340407,"8e5b918086c5b585f003f1c66d5f7ab38d2275d9edbf14789bcf504003fb243b","d5be0002ed29d72507c44322ad3cb929d62751528d6e540f8b6e399cf0d6287c","04ae942c57f1356b82483c1d2cf1559f0aaf38d6eda6a46efeaf500e3adce6ca")):
+              with tempfile.NamedTemporaryFile() as f:
+                  subprocess.run(["gh","api","-H","Accept: application/octet-stream",f"{repo}/releases/assets/{asset}"],stdout=f,check=True)
+                  f.flush(); f.seek(0)
+                  if hashlib.file_digest(f,"sha256").hexdigest()!=recipe:raise ValueError("unexpected recipe")
+                  f.seek(0)
+                  with zipfile.ZipFile(f) as z:
+                      for name,anchor in (("subject",subject),("manifest",manifest)):
+                          raw=z.read("objects/"+anchor)
+                          if hashlib.sha256(raw).hexdigest()!=anchor:raise ValueError("unexpected anchor")
+                          path=f"recovery/h2-retained-subjects/{ref}/{name}.json"
+                          address=f"{repo}/contents/{path}"
+                          prior=subprocess.run(["gh","api",address+"?ref="+branch],capture_output=True,text=True)
+                          if prior.returncode==0:
+                              if base64.b64decode(json.loads(prior.stdout)["content"])!=raw:raise ValueError("archive conflict")
+                          elif "404" in prior.stderr:
+                              body={"branch":branch,"message":f"Retain exact {ref} {name} for read-only release validation","content":base64.b64encode(raw).decode("ascii")}
+                              subprocess.run(["gh","api","-X","PUT",address,"--input","-"],input=json.dumps(body).encode(),stdout=subprocess.DEVNULL,check=True)
+                          else:raise ValueError(prior.stderr)
+                          r=json.loads(subprocess.check_output(["gh","api",address+"?ref="+branch]))
+                          if base64.b64decode(r["content"])!=raw:raise ValueError("readback mismatch")
+                          print(path,anchor)
+          PY
