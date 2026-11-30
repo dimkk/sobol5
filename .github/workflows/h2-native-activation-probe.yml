@@ -16,6 +16,7 @@ jobs:
             product/apps/server/src/sobol
             product/packages/contracts
             product/packages/shared
+            platform/greenfield/ops/recovery
       - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
         with:
           node-version: '26.13.1'
@@ -24,6 +25,7 @@ jobs:
           mkdir -p product/node_modules/@t3tools
           ln -s ../../packages/contracts product/node_modules/@t3tools/contracts
           ln -s ../../packages/shared product/node_modules/@t3tools/shared
+          python3 -B platform/greenfield/ops/recovery/tests/native_provider_concurrency.py
           node --test product/apps/server/src/sobol/officeWorktree.test.ts product/apps/server/src/sobol/officeActivation.test.ts product/apps/server/src/sobol/officeProgram.test.ts
   physical-file-tool:
     if: contains(github.event.head_commit.message, '[native-cli]')
