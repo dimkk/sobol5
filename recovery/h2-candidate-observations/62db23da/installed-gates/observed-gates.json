@@ -1,0 +1,208 @@
+{
+  "artifacts": {
+    "15409744073": {
+      "bytes": 416,
+      "elapsedSeconds": 3.4708642939999947,
+      "members": {
+        "office-installed-receipt.json": "c322e70abe0646e048fcfd832e83e1fd9e1e35078afc5ea47b861abc7162e05b"
+      },
+      "mode": "pressure",
+      "qualified": false,
+      "zipSha256": "e6ba5acc1f8410f2ee5ca1df62d7dfa96b04d4decc38d92c1385279ba39a88a9"
+    },
+    "15410133570": {
+      "bytes": 1655,
+      "elapsedSeconds": 2.91227223300001,
+      "members": {
+        "office-installed-receipt.json": "0106b201fdb779240b32d3f2ed6afabfc0b2dd6aec21c2890a309c482f4cf4ce",
+        "office-visual-dossier.json": "38262cd738e6aa2b783996d0471f5c3120ab3567ca4d5b672ecf6c679ef4c042"
+      },
+      "mode": "visual",
+      "qualified": false,
+      "zipSha256": "6ed8e91615d03d772bd97f20172b5ac2b73f17054e40c852758cfb8841029a9a"
+    },
+    "15410817744": {
+      "bytes": 4454,
+      "completed": [
+        {
+          "phase": "installed-standard-provider"
+        },
+        {
+          "phase": "native-owner-and-external-grant"
+        },
+        {
+          "phase": "installed-office-fanout"
+        },
+        {
+          "phase": "two-client-live-control-and-history"
+        },
+        {
+          "phase": "same-install-sigkill-and-durable-retry"
+        },
+        {
+          "phase": "fixed-subtree-fork"
+        },
+        {
+          "phase": "installed-subtree-fork-and-compare"
+        },
+        {
+          "phase": "frozen-native-fixture-topology"
+        },
+        {
+          "phase": "E2E-01.S07"
+        },
+        {
+          "disposition": "hold",
+          "file": "provider_mcp_scenario.py",
+          "line": 32,
+          "phase": "fundedNativeWorkOrder",
+          "reason": "the registered OpenCode model received no callable native Sobol tool"
+        },
+        {
+          "phase": "provider-mcp-configured-paused-fork"
+        },
+        {
+          "disposition": "hold",
+          "file": "provider_mcp_scenario.py",
+          "line": 32,
+          "phase": "agentNativeMcp",
+          "reason": "the registered OpenCode model received no callable native Sobol tool"
+        },
+        {
+          "disposition": "hold",
+          "file": "resource_scenario.py",
+          "line": 184,
+          "phase": "independentResourceFamilies",
+          "reason": "native listener acknowledged different authorized descriptors"
+        }
+      ],
+      "disposition": "hold",
+      "file": "installed.py",
+      "line": 273,
+      "members": {
+        "installed-delivery-controls.json": "f781daca65623adf1c97bec340f5590ecd3690f53508fc94d64be121a1cc0906",
+        "installed-office-mcp.json": "9998c7d40a38490c6aa31e202fa85f5fcdf8ee2570b36554d6887988e28b845e"
+      },
+      "reason": "installed native scenarios failed: fundedNativeWorkOrder, agentNativeMcp, independentResourceFamilies",
+      "zipSha256": "afc2a52bd4d68561927a4ba736cfba9f8241372a20b975166f710680c77eed54"
+    },
+    "15410952440": {
+      "bytes": 3460,
+      "executableSha256": "155506b09a08d63b586575cef4b96772d7a5b8bf71465aec5101b9fa9f09c54b",
+      "members": {
+        "installed-native-physical.json": "6f9d328a4795c3afe946e9cf217c86cca226fe4f079230240582ab999f3113e9"
+      },
+      "physicalCases": 12,
+      "status": "PASS",
+      "zipSha256": "d531d8121052d3b62ae4ca7392e7a640d9cd44a58726926cf22f53454965f48c"
+    },
+    "15411700532": {
+      "bytes": 300780,
+      "completed": [
+        {
+          "phase": "installed-standard-provider"
+        },
+        {
+          "phase": "native-owner-and-external-grant"
+        },
+        {
+          "phase": "installed-office-fanout"
+        },
+        {
+          "phase": "two-client-live-control-and-history"
+        },
+        {
+          "phase": "same-install-sigkill-and-durable-retry"
+        },
+        {
+          "phase": "fixed-subtree-fork"
+        },
+        {
+          "phase": "installed-subtree-fork-and-compare"
+        },
+        {
+          "phase": "frozen-native-fixture-topology"
+        },
+        {
+          "phase": "E2E-01.S07"
+        },
+        {
+          "disposition": "hold",
+          "file": "provider_mcp_scenario.py",
+          "line": 32,
+          "phase": "fundedNativeWorkOrder",
+          "reason": "the registered OpenCode model received no callable native Sobol tool"
+        },
+        {
+          "phase": "provider-mcp-configured-paused-fork"
+        },
+        {
+          "disposition": "hold",
+          "file": "provider_mcp_scenario.py",
+          "line": 32,
+          "phase": "agentNativeMcp",
+          "reason": "the registered OpenCode model received no callable native Sobol tool"
+        }
+      ],
+      "disposition": "hold",
+      "file": "installed.py",
+      "line": 273,
+      "members": {
+        "public/office-fanout.json": "b6b3f285aa5527dac2542a86c2e12993cc0945c9af00cec34bd3c8d71187d60a",
+        "public/receipt.png": "eff9d005550e86c14908f40251dfd88a47f59522384ef848e7c6f51b51ba3705",
+        "receipt.json": "31b5c7103854b0837025fca77857f665db5db2f066105b01821d4c699b161e5c"
+      },
+      "reason": "installed native scenarios failed: fundedNativeWorkOrder, agentNativeMcp",
+      "zipSha256": "cf29709f24546dad2953549bcc9e547a6752c34b8ae388ef262cfdbe85b379b8"
+    },
+    "15411935047": {
+      "bytes": 1949,
+      "completed": [
+        {
+          "phase": "installed-standard-provider"
+        },
+        {
+          "phase": "research-fixture-native-owner"
+        },
+        {
+          "phase": "seed-8017-scoped-funding"
+        },
+        {
+          "phase": "research-portable-checkpoint",
+          "scenarioId": "E2E-02",
+          "stepId": "S02"
+        },
+        {
+          "phase": "keeper-neighbor-grant-committed",
+          "scenarioId": "E2E-02",
+          "stepId": "S03"
+        }
+      ],
+      "disposition": "hold",
+      "file": "provider_mcp_scenario.py",
+      "line": 32,
+      "members": {
+        "receipt.json": "b3cc966c7d9ec27ef4b64966f95e0ccb5a80f6bf6aeba678633d7bd649ca3198"
+      },
+      "reason": "the registered OpenCode model received no callable native Sobol tool",
+      "zipSha256": "6319cc269f8821316b474da54d69008cfea7d93ed112e5540c7967e023469578"
+    },
+    "15411970180": {
+      "bytes": 440,
+      "members": {
+        "public/peer-failure.json": "61078bcc770315b150ace8b6bf6653c6d7352b2bfb358ceec49082f723880ff5"
+      },
+      "peer": {
+        "firstFailedStep": "Supply receiver reservation and await source retirement",
+        "jobConclusion": "failure",
+        "peer": "donor",
+        "publicationConclusion": "skipped",
+        "publicationStep": "Publish donor's authenticated portable bytes"
+      },
+      "zipSha256": "428752b4c770806a6b2f1e6105c812202623c8a150fd7b0d3d59ea1aa7100c00"
+    }
+  },
+  "generation": "d689b6e2fe91d3863b5f315dc437805ee69559a6e832e7fab32e0a360cf79ae4",
+  "run": 46468463543,
+  "source": "62db23da2d4f693f819a1cc91d42d3e0b3286a02"
+}

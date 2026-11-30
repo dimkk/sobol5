@@ -1,0 +1,178 @@
+{
+  "schema": "sobol.h2.office-compiled-subscriber-calibration.v1",
+  "scope": "development-only native observer comparison on historical installed SQLite/T3 and a single Node loader-transformed module; 0 browser tabs, 5 separately authenticated native stream connections; not a new qualified runtime generation",
+  "subjectSource": "10a3b9b3f0e401ea8000680b245389da206618ef",
+  "generation": "9eb3ce1cdbed4725cbde268484427e62b0e320f823360169cb0d08aa4eda95b5",
+  "sourceChange": "a07cbbcce4ce62b477b659aa2f8c07e104c03787",
+  "originalChunk": "bef3b537a47572ae8715e4a05b71663348b8e8e0f057ab90be51fafe20e8e164",
+  "changedChunk": "c183a8372f6667eae2d1d2cfdcbf812e47f97097decee3564210f3adab26b2b2",
+  "writesMeasuredPerPhase": 80,
+  "warmupWritesPerPhase": 10,
+  "seedIdentities": 4,
+  "trials": [
+    {
+      "trial": "baseline",
+      "completedPhases": 5,
+      "phases": [
+        {
+          "name": "headless-before",
+          "writerP50Millis": 12.48888100000022,
+          "framesPerReader": []
+        },
+        {
+          "name": "idle-native-sockets",
+          "writerP50Millis": 8.058082999999897,
+          "framesPerReader": []
+        },
+        {
+          "name": "one-native-stream",
+          "writerP50Millis": 15.991489000000001,
+          "framesPerReader": [
+            91
+          ]
+        },
+        {
+          "name": "five-native-streams",
+          "writerP50Millis": 40.12536799999907,
+          "framesPerReader": [
+            91,
+            91,
+            91,
+            91,
+            91
+          ]
+        },
+        {
+          "name": "headless-between",
+          "writerP50Millis": 10.920845999999074,
+          "framesPerReader": []
+        }
+      ],
+      "modelAttemptDelta": 0,
+      "result": "completed"
+    },
+    {
+      "trial": "change",
+      "completedPhases": 3,
+      "phases": [
+        {
+          "name": "headless-before",
+          "writerP50Millis": 9.552873999999974,
+          "framesPerReader": []
+        },
+        {
+          "name": "idle-native-sockets",
+          "writerP50Millis": 8.86521300000004,
+          "framesPerReader": []
+        },
+        {
+          "name": "one-native-stream",
+          "writerP50Millis": 8.753549000000021,
+          "framesPerReader": [
+            13
+          ]
+        }
+      ],
+      "modelAttemptDelta": 0,
+      "result": "five subscribers missed original final-commit requirement within 3 seconds, per-reader frame telemetry unavailable for this trial"
+    },
+    {
+      "trial": "diagnostic-early-timeout",
+      "completedPhases": 0,
+      "phases": [],
+      "modelAttemptDelta": 0,
+      "result": "native officeCommand timeout after 15 seconds before the first measurement"
+    },
+    {
+      "trial": "diagnostic-change",
+      "completedPhases": 5,
+      "phases": [
+        {
+          "name": "headless-before",
+          "writerP50Millis": 12.45027200000004,
+          "framesPerReader": []
+        },
+        {
+          "name": "idle-native-sockets",
+          "writerP50Millis": 12.050952000000052,
+          "framesPerReader": []
+        },
+        {
+          "name": "one-native-stream",
+          "writerP50Millis": 7.582734999999957,
+          "framesPerReader": [
+            9
+          ]
+        },
+        {
+          "name": "five-native-streams",
+          "writerP50Millis": 10.196992999999566,
+          "framesPerReader": [
+            12,
+            12,
+            12,
+            12,
+            12
+          ]
+        },
+        {
+          "name": "headless-between",
+          "writerP50Millis": 7.0033119999998235,
+          "framesPerReader": []
+        }
+      ],
+      "modelAttemptDelta": 0,
+      "result": "completed"
+    },
+    {
+      "trial": "diagnostic-repeat-baseline",
+      "completedPhases": 5,
+      "phases": [
+        {
+          "name": "headless-before",
+          "writerP50Millis": 7.579183000000057,
+          "framesPerReader": []
+        },
+        {
+          "name": "idle-native-sockets",
+          "writerP50Millis": 7.447721000000001,
+          "framesPerReader": []
+        },
+        {
+          "name": "one-native-stream",
+          "writerP50Millis": 12.122172000000319,
+          "framesPerReader": [
+            91
+          ]
+        },
+        {
+          "name": "five-native-streams",
+          "writerP50Millis": 27.960121000000072,
+          "framesPerReader": [
+            91,
+            91,
+            91,
+            91,
+            91
+          ]
+        },
+        {
+          "name": "headless-between",
+          "writerP50Millis": 6.258383000000322,
+          "framesPerReader": []
+        }
+      ],
+      "modelAttemptDelta": 0,
+      "result": "completed"
+    },
+    {
+      "trial": "diagnostic-2-change",
+      "completedPhases": 0,
+      "phases": [],
+      "modelAttemptDelta": null,
+      "result": "packaged Node exited during health probe with signal 9, before an observation session or model-attempt counter"
+    }
+  ],
+  "originalHostedPressureAcceptance": "HOLD",
+  "officialComparisonRun": 46478465845
+}
