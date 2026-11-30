@@ -49,3 +49,45 @@ jobs:
           name: native-generated-graphs-${{ env.SOURCE_SHA }}
           path: receipts
           if-no-files-found: error
+  recovery:
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [4387, 8017, 9001, 4294967295]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      SOURCE_SHA: 4d1f743309933f741ba3c9d6fcd9bd333f106f7a
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: qualification
+          persist-credentials: false
+          sparse-checkout: platform/greenfield/qualification/handoff2/independent
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          path: candidate
+          persist-credentials: false
+          sparse-checkout: |
+            product/apps/server/src/sobol
+            product/packages/contracts
+            product/packages/shared
+            platform/greenfield/qualification/handoff2/fixtures
+            platform/greenfield/ops/organization
+      - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
+        with:
+          node-version: 26.13.1
+      - name: Kill and reopen native work, retirement and receiver activation writers
+        run: |
+          test "$(git -C candidate rev-parse HEAD)" = "$SOURCE_SHA"
+          mkdir -p candidate/product/node_modules/@t3tools receipts
+          ln -s ../../packages/contracts candidate/product/node_modules/@t3tools/contracts
+          ln -s ../../packages/shared candidate/product/node_modules/@t3tools/shared
+          node qualification/platform/greenfield/qualification/handoff2/independent/generated-recovery.mjs campaign candidate receipts ${{ matrix.seed }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-recovery-${{ env.SOURCE_SHA }}-${{ matrix.seed }}
+          path: receipts
+          if-no-files-found: error
