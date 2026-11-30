@@ -5,7 +5,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { prepareOfficeWorktree, sealOfficeWorktree } from "./officeWorktree.ts";
+import { prepareOfficeWorktree, sealOfficeWorktree, storeOfficeInputs } from "./officeWorktree.ts";
 
 test("sealed native workspace forks share immutable objects and have separate writable checkouts",async()=>{
   const base=mkdtempSync(join(tmpdir(),"native-work-orders-")),store=join(base,"artifacts.git");
@@ -14,6 +14,8 @@ test("sealed native workspace forks share immutable objects and have separate wr
     const git=(args:string[],input?:string)=>execFileSync("git",["-C",store,...args],{input,encoding:"utf8"}).trimEnd();
     const blob=git(["hash-object","-w","--stdin"],"original\n");
     const tree=git(["mktree"],"100644 blob "+blob+"\tresult.txt\n");
+    const fromImport=await storeOfficeInputs([{path:"result.txt",executable:false,bytes:Buffer.from("original\n")}],store);
+    assert.equal(fromImport.tree,tree);
     const id=randomUUID(),one=await prepareOfficeWorktree(id,tree,store),two=await prepareOfficeWorktree(randomUUID(),tree,store);
     assert.equal(readFileSync(join(one,"result.txt"),"utf8"),"original\n");
     writeFileSync(join(one,"result.txt"),"only the first branch\n");

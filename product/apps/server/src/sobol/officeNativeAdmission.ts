@@ -1,6 +1,6 @@
 import { observeNativeOrder } from "./officeOrderHistory.ts";
 import { assertOfficeHostCanRun } from "./officeHostAuthority.ts";
-import { historicalOrgGraph, orgAdmissionProgram, recordNativeOrderWorkspace } from "./orgTime.ts";
+import { historicalOrgGraph, orgAdmissionProgram, officeFileKey, recordNativeOrderWorkspace } from "./orgTime.ts";
 import { assertActivationAuthority, failPendingActivation, recordActivation } from "./officeActivation.ts";
 import { fail, rows, type Actor, type Program } from "./officeAuthority.ts";
 import { chargeOfficeAttempt } from "./officeBudget.ts";
@@ -133,5 +133,7 @@ export function* attachNativeWorkspace(thread:string,snapshot:{tree:string;resul
   if(!current)return;
   const g=yield* historicalOrgGraph(current.branch);
   yield* recordNativeOrderWorkspace(g,current.order,current.workspace,snapshot.tree,snapshot.results);
+  for(const item of snapshot.results)yield* rows("INSERT INTO sobol_control_native_results(thread,artifact_key,path,oid) VALUES(?,?,?,?)",
+    thread,officeFileKey(current.order,item.name,item.oid),item.name,item.oid);
   yield* rows("UPDATE sobol_control_native_orders SET sealed_tree=? WHERE thread=? AND sealed_tree IS NULL",snapshot.tree,thread);
 }

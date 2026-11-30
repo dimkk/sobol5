@@ -130,5 +130,34 @@ export async function sealOfficeWorktree(thread:string,origin:string|null,store=
   if(first.tree!==second.tree)throw Error("Native workspace changed between observation passes");
   const ref="refs/sobol/assets/"+second.tree;
   await gitAt(store,["update-ref",ref,second.tree]);
+  if(origin){
+    const diff=await git("git",["-C",store,"diff-tree","--no-renames","--name-only","--diff-filter=AMT","-rz",origin,second.tree,"--","results/"],options);
+    const changed=new Set(diff.stdout.split("\0").filter(Boolean));
+    return {tree:second.tree,results:second.results.filter(item=>changed.has(item.name))};
+  }
   return second;
+}
+
+export async function storeOfficeInputs(files:readonly {path:string;bytes:Buffer;executable:boolean}[],store=process.env.SOBOL_ORG_GIT_DIR){
+  if(!store||!isAbsolute(store))throw Error("Missing installation Git store");
+  await ownedDirectory(store);
+  type Entry={name:string;mode:string;type:"tree"|"blob";oid:string};
+  const folders=new Map<string,Entry[]>([["",[]]]),assets:{name:string;oid:string}[]=[];
+  for(const file of files){
+    const parts=file.path.split("/"),name=parts.pop()!,parent=parts.join("/");
+    if(!name||parts.concat(name).some(part=>!part||part==="."||part===".."||part.toLowerCase()===".git"))throw Error("Invalid input path");
+    for(let i=1;i<=parts.length;i++){const path=parts.slice(0,i).join("/");if(!folders.has(path))folders.set(path,[]);}
+    const oid=await writeObject(store,["hash-object","-w","--stdin","--no-filters"],file.bytes);
+    folders.get(parent)!.push({name,mode:file.executable?"100755":"100644",type:"blob",oid});
+    assets.push({name:file.path,oid});
+  }
+  let tree="";
+  for(const path of [...folders.keys()].sort((a,b)=>b.length-a.length)){
+    const entries=folders.get(path)!;
+    if(new Set(entries.map(e=>e.name)).size!==entries.length)throw Error("Conflicting input paths");
+    tree=await writeObject(store,["mktree","-z"],Buffer.concat(entries.map(e=>Buffer.from(e.mode+" "+e.type+" "+e.oid+"\t"+e.name+"\0"))));
+    if(path){const parts=path.split("/"),name=parts.pop()!;folders.get(parts.join("/"))!.push({name,mode:"040000",type:"tree",oid:tree});}
+  }
+  await gitAt(store,["update-ref","refs/sobol/assets/"+tree,tree]);
+  return {tree,results:assets};
 }
