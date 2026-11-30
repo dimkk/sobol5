@@ -56,10 +56,15 @@ def draft_id():
         release = matches[0]
     else:
         release = api("-X", "POST", f"{API}/releases", "-f", f"name={TITLE}", "-f", f"body={BODY}",
-                      "-f", f"target_commitish={SOURCE}", "-f", f"tag_name={TAG}", "-F", "draft=true",
+                      "-f", f"target_commitish={os.environ['GITHUB_SHA']}", "-f", f"tag_name={TAG}", "-F", "draft=true",
                       "-F", "prerelease=true", "-f", "make_latest=false")
     require(release["draft"] and release["prerelease"] and release["tag_name"] == TAG
-            and release["name"] == TITLE and release["target_commitish"] == SOURCE, "unexpected evidence draft")
+            and release["name"] == TITLE, "unexpected evidence draft")
+    capture = release["target_commitish"]
+    require(len(capture) == 40 and all(c in "0123456789abcdef" for c in capture), "expected immutable capture commit")
+    request = json.loads(subprocess.check_output(["gh", "api", "-H", "Accept: application/vnd.github.raw+json",
+                         f"{API}/contents/recovery/h2-candidate-archive/candidate-request.json?ref={capture}"]))
+    require(request["source"] == SOURCE and request["run"] == RUN, "capture commit points at another product run")
     return release["id"]
 
 
