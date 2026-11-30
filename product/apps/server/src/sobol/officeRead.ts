@@ -7,7 +7,7 @@ import {historicalOrgGraph,instanceId,type Graph,type OrgRow} from "./orgTime.ts
 import {authorize,contains,fail,hash,keyOf,OfficeFault,rows,type Actor,type Program,type Scope} from "./officeAuthority.ts";
 
 export const available=new Set<SobolOperation>(["organization.create","workOrder.create","scope.pause",
-  "organization.get","entity.get","operation.get","workOrders.list","branches.list","compare","checkpoints.list","checkpoint.create","branch.fork","capabilities.get","events.read"]);
+  "organization.get","entity.get","operation.get","workOrders.list","branches.list","compare","checkpoints.list","checkpoint.create","branch.fork","result.transfer","capabilities.get","events.read"]);
 const epoch=randomUUID(), secret=randomBytes(32);
 type Point={mode:"live"}|{mode:"at";branchId:string;commitSeq:number}|{mode:"time";branchId:string;recordedAt:string};
 export type ReadInput={scope:Scope;readPoint:Point;page?:{cursor?:string;limit?:number};args:Record<string,unknown>};
