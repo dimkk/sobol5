@@ -1,7 +1,7 @@
 name: Independent installed signed-repair chronology
 on:
   push:
-    branches: [qualification/h2-signed-repair-hosted, qualification/h2-signed-repair-hosted-diagnose-20261130]
+    branches: [qualification/h2-signed-repair-hosted]
 permissions:
   contents: read
 env:

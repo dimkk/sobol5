@@ -194,8 +194,10 @@ python3 -I "$work/extract.py" extract "$work/runtime.tar.gz" "$2" "$HOME/kit" >/
 cd "$HOME/kit"
 if [[ -n "$8" ]]; then
   python3 -I platform/greenfield/ops/recovery/verify_toolkit.py generation --expect "$3"
+  # The worker/container client may read stdin. Keep it away from this outer
+  # bash -s script, otherwise it can consume the remaining receiver program.
   bash "$work/independent/qualify_receiver_worker.sh" "$work/worker.oci.tar" "$8" \
-    "$HOME/kit/generation/worker/worker.py" "$HOME/kit/platform/greenfield/ops/recovery/worker_image.py" "$HOME"
+    "$HOME/kit/generation/worker/worker.py" "$HOME/kit/platform/greenfield/ops/recovery/worker_image.py" "$HOME" </dev/null
 fi
 case "$5" in
   receiver) scenario_args=(--transport-in "$work/handoff") ;;
