@@ -13,7 +13,7 @@ import {authorize,contains,fail,hash,keyOf,OfficeFault,rows,type Actor,type Prog
 export const available=new Set<SobolOperation>([
   ...editOperations, "budget.allocate", "budget.adjust", "resources.get", "plan.get", "dependencies.list",
   "organization.create", "workOrder.create", "scope.pause", "organization.get", "entity.get", "operation.get",
-  "workOrders.list", "branches.list", "compare", "checkpoints.list", "checkpoint.create", "branch.fork",
+  "workOrders.list", "branches.list", "compare", "checkpoints.list", "checkpoint.create", "branch.fork", "state.export", "state.restore",
   "branch.configure", "capabilities.get", "events.read", "attention.list", "decision.record"
 ]);
 export const officeServerEpoch=randomUUID();

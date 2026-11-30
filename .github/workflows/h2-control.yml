@@ -1,7 +1,7 @@
 name: Native Office transactions and MCP transport
 on:
   push:
-    branches: [qualification/h2-control]
+    branches: [qualification/h2-control, work/h2-portable-integration]
   workflow_call:
 permissions:
   contents: read
@@ -31,7 +31,7 @@ jobs:
           pnpm --filter 't3...' --filter '@t3tools/web...' install --frozen-lockfile --reporter=append-only
       - name: Exercise public Office transactions on native SQLite
         working-directory: product
-        run: node --test apps/server/src/sobol/officeProgram.test.ts apps/server/src/sobol/officeBranches.test.ts apps/server/src/sobol/officeBranches.native.test.ts
+        run: node --test apps/server/src/sobol/officeProgram.test.ts apps/server/src/sobol/officeBranches.test.ts apps/server/src/sobol/officeBranches.native.test.ts apps/server/src/sobol/officePortable.test.ts
       - name: Exercise native MCP authentication and scoped Office calls
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: product

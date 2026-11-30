@@ -1,3 +1,5 @@
+import {planTransfer,type TransferProof} from "./officePortable.ts";
+import {verifyTransfer} from "./officePortableHost.ts";
 import {notifyOfficeCommit} from "./officeSignal.ts";
 import {sobolOperation} from "@t3tools/contracts/sobol-office";
 export {officeObserve,type OfficeObserveInput} from "./officeObserve.ts";
@@ -25,7 +27,14 @@ export function officeRequest(sql:SqlClient.SqlClient, caller:OfficeCaller, oper
       );
       verified = yield* Effect.tryPromise(() => verifyOfficeRoots(refs));
     }
-    return yield* sql.withTransaction(execute(sql, officeProgram(caller, operation, input, nativeSelectionCatalog(providers), verified)));
+    let proof:TransferProof|undefined;
+    if (operation==="state.export" || operation==="state.restore") {
+      const plan=yield* sql.withTransaction(execute(sql,planTransfer(caller,operation,input))).pipe(
+        Effect.catch(()=>Effect.succeed(null)),
+      );
+      if (plan) proof=yield* Effect.tryPromise(()=>verifyTransfer(plan));
+    }
+    return yield* sql.withTransaction(execute(sql, officeProgram(caller, operation, input, nativeSelectionCatalog(providers), verified, proof)));
   });
   return sobolOperation(operation)?.kind === 'mutation' ? response.pipe(Effect.tap(() => Effect.sync(notifyOfficeCommit))) : response;
 }

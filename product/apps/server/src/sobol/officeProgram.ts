@@ -1,3 +1,4 @@
+import {commitTransfer,type TransferProof} from "./officePortable.ts";
 import {recordOfficeDecision} from "./officeAttention.ts";
 import { configureOfficeBranch, type ModelCatalog } from "./officeModels.ts";
 import {transferBudget} from "./officeBudget.ts";
@@ -65,7 +66,10 @@ function* mutate(op:SobolOperation,intent:Intent,g:Graph,scope:Scope,actor:Actor
       if(!contains(g,root,key)||g.nodes.get(key)?.kind!==kind)fail("FORBIDDEN","Referenced entity is unavailable.");
       return key;
     };
-    const parent=args.parentWorkOrderId?referenced(args.parentWorkOrderId,"order"):root??scope.organizationId;
+    // Portable restores retain source origin keys under a new local organization.
+    const roots=[...g.nodes.values()].filter(entity=>entity.parent===null);
+    const parent=args.parentWorkOrderId?referenced(args.parentWorkOrderId,"order"):root??(roots.length===1?roots[0]!.key:null);
+    if (!parent) fail("SCOPE_MISMATCH","Choose an explicit parent within this scope.");
     const assignee=args.assigneeId?referenced(args.assigneeId,"matryoshka"):null;
     const order=randomUUID(),criteria=randomUUID(),orderId=instanceId(g.namespace,order);
     let criteriaRef;
@@ -98,7 +102,7 @@ function validated(op:SobolOperation,payload:unknown){
   if(Buffer.byteLength(JSON.stringify(result))>65536)fail("PAYLOAD_TOO_LARGE","Response exceeds transport byte budget.");
   return result;
 }
-export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unknown,catalog:ModelCatalog=new Map(),verifiedRoots:ReadonlySet<string>=new Set()):Program<unknown>{
+export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unknown,catalog:ModelCatalog=new Map(),verifiedRoots:ReadonlySet<string>=new Set(),transferProof?:TransferProof):Program<unknown>{
   const spec=sobolOperation(op);
   if(!spec)fail("INVALID_ARGUMENT","Unknown operation.");
   const parsed=parseSobolInput(op,input),intent=parsed as unknown as Intent,scope=intent.scope;
@@ -141,6 +145,7 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
     else if (op === "organization.create") result = yield* bootstrap(actor,intent);
     else if (op === "checkpoint.create") result = yield* createOfficePoint(actor,parsed as SobolInput<"checkpoint.create">,branch!,g!,operationId,recordedAt,verifiedRoots);
     else if (op === "branch.fork") result = yield* forkOfficePoint(actor,parsed as SobolInput<"branch.fork">,branch!,g!,operationId,verifiedRoots);
+    else if (op==="state.export" || op==="state.restore") result=yield* commitTransfer(actor,op,parsed,branch!,g!,operationId,transferProof);
     else result = yield* mutate(op,intent,g!,scope!,actor,branch!,catalog);
   }catch(e){
     const known=classified(e);if(!known)throw e;

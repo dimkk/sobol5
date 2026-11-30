@@ -45,6 +45,10 @@ def config(root, state, opencode=None, *, engineering=True):
         subprocess.run(["git", "init", "--bare", "--quiet", artifacts], check=True)
     require(not artifacts.is_symlink() and artifacts.is_dir() and artifacts.stat().st_uid == os.getuid() and
             artifacts.stat().st_mode & 0o077 == 0 and (artifacts / "HEAD").is_file(), "invalid engineering Git store")
+    manifests = state / "manifests"
+    manifests.mkdir(mode=0o700, exist_ok=True)
+    require(not manifests.is_symlink() and manifests.is_dir() and manifests.stat().st_uid == os.getuid()
+            and manifests.stat().st_mode & 0o077 == 0, "invalid private manifest store")
     settings = userdata / "settings.json"
     bundled = root / "bin/opencode"
     if engineering and (root / "bin/opencode-fixture").is_file():
@@ -67,6 +71,7 @@ def config(root, state, opencode=None, *, engineering=True):
         "HOME":str(state), "PATH":str(root / "bin")+os.pathsep+(os.defpath if engineering else os.environ.get("PATH", os.defpath)),
         "XDG_CONFIG_HOME":str(state / ".config"), "XDG_DATA_HOME":str(state / ".local/share"),
         "XDG_CACHE_HOME":str(state / ".cache"), "XDG_STATE_HOME":str(state / ".local/state"),
+        "SOBOL_OFFICE_PORTABLE": str(root / "tools/portable.py"), "SOBOL_OFFICE_MANIFEST_DIR": str(manifests),
         "SOBOL_ORG_GIT_DIR":str(artifacts), "LANG":"C.UTF-8", "CI":"1", "T3CODE_HOME":str(home), "NO_PROXY":"127.0.0.1,localhost",
     }
     if engineering:
