@@ -120,10 +120,12 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           directory="$RUNNER_TEMP/sobol-a1/organization-checkpoint"
-          if [[ -s "$directory/manifest.json" && -s "$directory/organization.sobol" ]]; then
-            digest=$(sha256sum "$directory/manifest.json" | cut -d' ' -f1)
-            echo "manifest=$digest" >> "$GITHUB_OUTPUT"
-          fi
+          [[ -s "$directory/manifest.json" && -s "$directory/organization.sobol" ]] || {
+            echo "Missing sealed organization export for the independent receiver" >&2
+            exit 1
+          }
+          digest=$(sha256sum "$directory/manifest.json" | cut -d' ' -f1)
+          echo "manifest=$digest" >> "$GITHUB_OUTPUT"
       - name: Transfer native child workspace and checkpoint
         if: ${{ !cancelled() && steps.org-checkpoint.outputs.manifest != '' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
