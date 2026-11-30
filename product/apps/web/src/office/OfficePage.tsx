@@ -1,0 +1,140 @@
+import {lazy,Suspense,useCallback,useEffect,useMemo,useRef,useState} from "react";
+import {sobolOperation,type SobolOperation,type SobolOutput} from "@t3tools/contracts/sobol-office";
+import {usePrimaryEnvironmentId} from "../state/environments";
+import {officeClient} from "./native";
+import {Action,ReceiptView} from "./Action";
+import {Facts,QueryPanel} from "./QueryPanel";
+import {ancestry,checked,validId,type Call,type Entity,type Location,type Scope,type Receipt} from "./model";
+import {loadPage,type Page} from "./read";
+import "./office.css";
+
+const Space=lazy(()=>import("./Space"));
+type Open=(organization:string|undefined,location:Location)=>void;
+type Props={organization:string|undefined;location:Location;open:Open};
+function Entrance({call,open,organization}:{call:Call;open:Open;organization:string|undefined}){
+  const [org,setOrg]=useState(organization??""),[branch,setBranch]=useState("");
+  const [policy,setPolicy]=useState(1),[created,setCreated]=useState<Receipt|null>(null);
+  return <main className="sobol-office"><header><h1>Соболь Office</h1></header><div className="so-columns">
+    <section><h2>Открыть организацию</h2><form onSubmit={e=>{e.preventDefault();if(validId(org)&&validId(branch))open(org,{branch});}}>
+      <label>Организация<input value={org} onChange={e=>setOrg(e.target.value)} required maxLength={192}/></label>
+      <label>Ветвь<input value={branch} onChange={e=>setBranch(e.target.value)} required maxLength={192}/></label>
+      <button disabled={!validId(org)||!validId(branch)}>Открыть</button></form></section>
+    <section><h2>Создать организацию</h2><label>Ревизия политики<input type="number" min="0" value={policy} onChange={e=>setPolicy(Number(e.target.value))}/></label>
+      <Action op="organization.create" scope={null} expected={{policyRevision:policy}} call={call} onReceipt={r=>setCreated(r)}/>
+      {created?.status==="succeeded"&&created.resultRef&&<button onClick={()=>{const scope=created.resultRef!.scope;open(scope.organizationId,{branch:scope.branchId});}}>Открыть созданную организацию</button>}
+    </section></div></main>;
+}
+type EventRow=Extract<SobolOutput<"events.read">,{data:unknown}>["data"]["events"][number];
+function Detail({entity,scope,seq,call,ops}:{entity:Entity;scope:Scope;seq:number;call:Call;ops:readonly string[]}){
+  const [result,show]=useState<{detail:unknown;events:readonly EventRow[];error:string}|null>(null);
+  useEffect(()=>{
+    let active=true;
+    const readPoint={mode:"at" as const,branchId:scope.branchId,commitSeq:seq};
+    async function read(){
+      const detail=ops.includes("entity.get")?checked(await call("entity.get",{scope,readPoint,args:{entityId:entity.id}})).data:null;
+      const events=ops.includes("events.read")?checked(await call("events.read",{scope,readPoint,args:{subjectId:entity.id},page:{limit:50}})).data.events:[];
+      if(active)show({detail,events,error:""});
+    }
+    void read().catch(e=>{if(active)show({detail:null,events:[],error:String(e)});});return ()=>{active=false;};
+  },[entity.id,scope,seq,call,ops]);
+  return <aside aria-label="Инспектор"><h2>{entity.title}</h2><dl><dt>Идентификатор</dt><dd>{entity.id}</dd><dt>Роль</dt><dd>{entity.role??entity.kind}</dd>
+    <dt>Состояние</dt><dd>{entity.executionState}</dd><dt>Поручение</dt><dd>{entity.activeWorkOrderId??"Нет"}</dd>
+    <dt>Сессия T3</dt><dd>{entity.nativeSessionId??"Нет привязки"}</dd></dl>
+    {result?.error&&<p role="alert">{result.error}</p>}{result?.detail!=null&&<details><summary>Поручение, ресурсы и доказательства</summary><Facts value={result.detail}/></details>}
+    <h3>Lot Map</h3>{result?.events.length?<ol>{result.events.map(e=><li key={e.id}>{e.type} · {e.commitSeq}{e.recordedAt&&" · "+e.recordedAt}</li>)}</ol>:<p>Нет подтверждённой активности в выборке</p>}</aside>;
+}
+const tabs=["Обзор","История","Ветви","Управление","Запросы"] as const;
+function Board({call,organization,branch,location,open}:{call:Call;organization:string;branch:string;location:Location;open:Open}){
+  const scope=useMemo<Scope>(()=>({organizationId:organization,branchId:branch,rootId:location.root??null,extent:"subtree"}),[organization,branch,location.root]);
+  const coordinate = JSON.stringify([scope,location.cut??"live"]);
+  const [shown,setShown]=useState<{coordinate:string;page:Page}|null>(null);
+  const page=shown?.coordinate===coordinate?shown.page:null;
+  const [failure,setFailure]=useState(""),[version,refresh]=useState(0),[limit,setLimit]=useState(200);
+  const [tab,setTab]=useState<(typeof tabs)[number]>("Обзор"),[filter,search]=useState(""),[op,choose]=useState<SobolOperation>("scope.pause");
+  const [query,chooseQuery]=useState<SobolOperation>("resources.get"),[manualCut,setCut]=useState("");
+  const [lost,setLost]=useState(false),[receipt,setReceipt]=useState<Receipt|null>(null);
+  const fallback=useCallback(()=>setLost(true),[]);
+  const [events,setEvents]=useState<readonly EventRow[]>([]),[eventError,setEventError]=useState("");
+  const [speed,setSpeed]=useState(1),[playing,setPlaying]=useState(false),playList=useRef<number[]>([]);
+  useEffect(()=>{
+    let active=true,timer:ReturnType<typeof setTimeout>|undefined,prev:Page|null=null;
+    async function read(){
+      try {
+        const next=await loadPage(call,scope,location.cut,limit,prev,()=>active);
+        if(active){setShown(old=>old?.coordinate===coordinate&&old.page===next?old:{coordinate,page:next});prev=next;setFailure("");}
+      }catch(e){if(active){setShown(null);prev=null;setReceipt(null);setFailure(String(e));}}
+      if(active)timer=setTimeout(()=>void read(),location.cut===undefined?700:1500);
+    }
+    void read();return()=>{active=false;clearTimeout(timer);};
+  },[call,scope,location.cut,limit,version,coordinate]);
+  const snapshot=page?.snapshot,seq=snapshot?.readPoint.commitSeq;
+  const hasEvents=page?.capabilities.availableOperations.includes("events.read");
+  useEffect(()=>{
+    let active=true;
+    if(tab!=="История"||!hasEvents||seq===undefined)return;
+    const readPoint={mode:"at" as const,branchId:branch,commitSeq:seq};
+    void call("events.read",{scope,readPoint,args:{afterCommitSeq:Math.max(0,seq-200)},page:{limit:200}}).then(v=>{
+      const output=checked(v);if(active){setEvents(output.data.events);setEventError("");}
+    }).catch(e=>{if(active){setEvents([]);setEventError(String(e));}});
+    return()=>{active=false;};
+  },[call,branch,scope,seq,tab,hasEvents]);
+  const cut=location.cut;
+  const available=page?.capabilities.availableOperations??[];
+  const points=[...new Set(events.map(e=>e.commitSeq))].sort((a,b)=>a-b);
+  useEffect(()=>{
+    if(!playing)return;
+    const next=playList.current.find(s=>s>(cut??-1));
+    if(next===undefined){setPlaying(false);return;}
+    const timer=setTimeout(()=>open(organization,{...location,cut:next}),1000/speed);
+    return()=>clearTimeout(timer);
+  },[cut,playing,speed,organization,open,location]);
+  const view=lost?"table":location.view??"space";
+  const all=snapshot?.data.entities??[],byId=new Map(all.map(e=>[e.id,e]));
+  const selected=location.selected?byId.get(location.selected):undefined;
+  const people=all.filter(e=>e.kind==="matryoshka"||e.kind==="organization");
+  const list=(view==="space"?people:all).filter(e=>(e.title+" "+e.id).toLowerCase().includes(filter.toLowerCase()));
+  const setSelected=(id:string)=>open(organization,{...location,selected:id});
+  const target=page?.branches.find(b=>b.id===branch);
+  const expected=target&&snapshot?{branchRevision:snapshot.readPoint.branchRevision,policyRevision:target.policyRevision,activationGeneration:target.activationGeneration}:null;
+  const commands=available.filter(a=>a!=="organization.create" && sobolOperation(a)?.kind==="mutation");
+  const queries=available.filter(a=>sobolOperation(a)?.kind==="query");
+  const operation=commands.includes(op)?op:commands[0],read=queries.includes(query)?query:queries[0];
+  return <main className="sobol-office"><header><div><h1>Соболь Office</h1><p>{organization} / {branch}</p></div><button onClick={()=>open(undefined,{})}>Сменить организацию</button></header>
+    <nav aria-label="Разделы Office" className="so-toolbar">{tabs.map(t=><button key={t} aria-pressed={t===tab} onClick={()=>setTab(t)}>{t}</button>)}</nav>
+    <div className="so-status"><strong>{cut===undefined?"Live":"История"}</strong><span data-testid="office-commit">{seq===undefined?"—":seq}</span><span>{snapshot?.coverage.stateCoverage??"—"} / native {snapshot?.coverage.nativeCoverage??"—"}</span><button onClick={()=>refresh(v=>v+1)}>Обновить</button></div>
+    {failure&&<p role="alert">{failure}</p>}{!snapshot&&!failure&&<p role="status">Чтение состояния…</p>}
+    {page&&snapshot&&<>
+      {snapshot.coverage.gaps.length>0&&<details><summary>Пробелы в данных · {snapshot.coverage.gaps.length}</summary><ul>{snapshot.coverage.gaps.map((g,i)=><li key={i}>{g.layer} · {g.reason}</li>)}</ul></details>}
+      {tab==="Обзор"&&<><nav className="so-toolbar" aria-label="Область"><button onClick={()=>{const {root,selected,...rest}=location;open(organization,rest);}}>Организация</button>
+        {location.root&&<span> / {byId.get(location.root)?.title??location.root}</span>}{selected&&<span> / {selected.title}</span>}</nav>
+        <div className="so-toolbar"><label>Найти<input type="search" value={filter} onChange={e=>search(e.target.value)}/></label>
+        {(["space","graph","table"] as const).map((v,i)=><button key={v} aria-pressed={view===v} onClick={()=>{setLost(false);open(organization,{...location,view:v});}}>{["Пространство","Граф","Таблица"][i]}</button>)}</div>
+        {lost&&<p role="status">WebGL недоступен. Открыта таблица.</p>}
+        <div className="so-work"><div>{view==="space"?<Suspense fallback={<p>Загрузка пространства…</p>}><Space entities={list} selected={location.selected} select={setSelected} fallback={fallback}/></Suspense>:
+        view==="graph"?<ul className="so-graph" aria-label="Организационные связи">{list.map(e=><li key={e.id} style={{paddingInlineStart:Math.min(12,ancestry(all,e.id).length-1)*12}}>
+          {e.parentId&&<small>{byId.get(e.parentId)?.title??e.parentId} → </small>}<button onClick={()=>setSelected(e.id)}>{e.title}</button><small>{e.role??e.kind} · {e.executionState}</small></li>)}</ul>:
+        <table><thead><tr><th>Сущность</th><th>Роль</th><th>Состояние</th></tr></thead><tbody>{list.map(e=><tr key={e.id} aria-selected={location.selected===e.id}>
+          <td><button onClick={()=>setSelected(e.id)}>{e.title}</button><small>{e.id}</small></td><td>{e.role??e.kind}</td><td>{e.executionState}</td></tr>)}</tbody></table>}
+        {list.length===0&&<p>В этой выборке нет сущностей.</p>}{page.more&&<button onClick={()=>setLimit(n=>n+200)}>Показать ещё</button>}</div>
+        {selected&&<div>{(selected.role==="guardian"||selected.role==="advisor")&&<button onClick={()=>open(organization,{...location,root:selected.id,selected:selected.id})}>Открыть поддерево</button>}
+          <Detail key={[selected.id,seq,page.capabilities.grantEpoch].join("/")} call={call} entity={selected} scope={scope} seq={snapshot.readPoint.commitSeq} ops={available}/></div>}</div></>}
+      {tab==="История"&&<section><h2>История и воспроизведение</h2><form onSubmit={e=>{e.preventDefault();const n=Number(manualCut);if(Number.isSafeInteger(n)&&n>=0){setPlaying(false);open(organization,{...location,cut:n});}}}><label>Номер фиксации<input type="number" required min="0" value={manualCut} onChange={e=>setCut(e.target.value)}/></label><button>Открыть срез</button></form>
+        <div className="so-toolbar"><button onClick={()=>{setPlaying(false);const {cut,...rest}=location;open(organization,rest);}}>Вернуться в Live</button>
+          <button disabled={!playing&&points.length<2} onClick={()=>{if(playing){setPlaying(false);return;}playList.current=points;open(organization,{...location,cut:points[0]!});setPlaying(true);}}>{playing?"Остановить воспроизведение":"Воспроизвести выборку"}</button>
+          <label>Скорость<select value={speed} onChange={e=>setSpeed(Number(e.target.value))}>{[.5,1,2,4].map(v=><option key={v}>{v}</option>)}</select></label></div>
+        {eventError&&<p role="alert">{eventError}</p>}<ol>{events.map(e=><li key={e.id}><button onClick={()=>{setPlaying(false);open(organization,{...location,cut:e.commitSeq});}}>{e.commitSeq}</button> {e.type} · {e.subjectId} · {e.recordedAt??"Время неизвестно"}</li>)}</ol></section>}
+      {tab==="Ветви"&&<section><h2>Ветви организации</h2><table><thead><tr><th>Ветвь</th><th>Состояние</th><th>Источник</th></tr></thead><tbody>{page.branches.map(b=><tr key={b.id}><td><button onClick={()=>open(organization,{branch:b.id})}>{b.name}</button><small>{b.id}</small></td><td>{b.executionState}</td><td>{b.parentBranchId??"—"}</td></tr>)}</tbody></table></section>}
+      {tab==="Управление"&&<section><h2>Управление</h2>{operation&&expected&&cut===undefined?<><label>Операция<select value={operation} onChange={e=>choose(e.target.value as SobolOperation)}>{commands.map(c=><option key={c}>{c}</option>)}</select></label>
+        <Action key={operation} op={operation} scope={scope} expected={expected} call={call} defaults={operation==="checkpoint.create"?{fromReadPoint:{mode:"at",branchId:branch,commitSeq:snapshot.readPoint.commitSeq}}:undefined}
+          onReceipt={r=>{setReceipt(r);refresh(v=>v+1);}}/></>:<p>{cut===undefined?"Нет доступной команды или подтверждённых ревизий.":"Управление доступно в Live. Для исторической точки укажите её срез в checkpoint.create."}</p>}</section>}
+      {tab==="Запросы"&&read&&<section><h2>Запросы к срезу</h2><label>Запрос<select value={read} onChange={e=>chooseQuery(e.target.value as SobolOperation)}>{queries.map(q=><option key={q}>{q}</option>)}</select></label>
+        <QueryPanel key={[read,page.capabilities.bindingEpoch,page.capabilities.grantEpoch,location.cut??"live"].join("/")} op={read} call={call} scope={scope} snapshot={snapshot}/></section>}
+      {receipt&&tab!=="Управление"&&<ReceiptView receipt={receipt}/>}
+    </>}</main>;
+}
+export default function OfficePage({organization,location,open}:Props){
+  const env=usePrimaryEnvironmentId(),call=useMemo(()=>env?officeClient(env):null,[env]);
+  if(!call)return <main className="sobol-office"><h1>Соболь Office</h1><p role="status">Ожидание подключения T3…</p></main>;
+  if(!validId(organization)||!validId(location.branch))return <Entrance call={call} organization={organization} open={open}/>;
+  return <Board key={[env,organization,location.branch,location.root??""].join("\0")} organization={organization} branch={location.branch} location={location} open={open} call={call}/>;
+}

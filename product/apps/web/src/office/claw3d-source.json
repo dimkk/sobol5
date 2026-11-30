@@ -1,0 +1,10 @@
+{
+  "source": "https://github.com/iamlukethedev/Claw3D",
+  "commit": "0565b7892909eca7bbc8f2d9b0fad171dd75ad7c",
+  "license": "Claw3D.LICENSE",
+  "files": {
+    "src/features/retro-office/objects/primitives.tsx": "0df0ef105174701c24384336a76425e194067bff6c252db189f95072a0a7a685",
+    "src/features/retro-office/objects/furniture.tsx": "b95e619ae9c2185286625704987f4056daf38cb94201c4f7ea92b60bc57dfafa"
+  },
+  "adaptation": "Instanced wall segments with scaled unit boxes and the kanban desk monitor and keyboard are ported to WebGL2. Module layout and selection bind to Sobol entity IDs. All GPU geometry is generated locally."
+}
