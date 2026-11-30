@@ -39,7 +39,12 @@ def index_reports(subject, runtime, paths, definitions, destination):
                 "receiver observation belongs to another installed runtime")
         pin = sha(raw)
         (destination / pin).write_bytes(raw)
-        reports[pin] = {"schema":record["schema"], "phase":record.get("phase"), "reason":record.get("reason")}
+        coordinate = {"source":path.parent.name,"file":path.name}
+        if pin in reports:
+            reports[pin]["sources"].append(coordinate)
+            continue
+        reports[pin] = {"schema":record["schema"], "phase":record.get("phase"), "reason":record.get("reason"),
+                        "sources":[coordinate]}
         for pointer, observed in entries(record):
             scenario, step = observed.get("scenarioId"), observed.get("stepId")
             label = observed.get("phase")
