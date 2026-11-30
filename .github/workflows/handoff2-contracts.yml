@@ -28,6 +28,6 @@ jobs:
         working-directory: product/packages/contracts
         run: >
           npm exec --yes --package=typescript@6.0.3 -- tsc
-          --target es2023 --lib es2023,dom --module nodenext --resolveJsonModule
+          --ignoreConfig --target es2023 --lib es2023,dom --module nodenext --resolveJsonModule
           --noEmit --allowImportingTsExtensions --skipLibCheck --strict --noUncheckedIndexedAccess
           --exactOptionalPropertyTypes src/sobol-office/index.ts
