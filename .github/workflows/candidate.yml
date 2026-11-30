@@ -533,3 +533,61 @@ jobs:
       generation: ${{ needs.native.outputs.generation }}
       extractor_sha256: ${{ needs.native.outputs.extractor_sha }}
 
+
+  handoff2-release-subject:
+    needs: [native, worker]
+    if: ${{ !cancelled() && needs.native.outputs.runtime_sha != '' }}
+    uses: ./.github/workflows/h2-release-dossier.yml
+    with:
+      source: ${{ github.event.pull_request.head.sha || github.sha }}
+      runtime: ${{ needs.native.outputs.runtime_sha }}
+      generation: ${{ needs.native.outputs.generation }}
+      extractor: ${{ needs.native.outputs.extractor_sha }}
+      worker: ${{ needs.worker.outputs.oci_sha }}
+      checkpoint: ${{ needs.native.outputs.org_manifest }}
+      producer: ${{ needs.native.outputs.siblings_reviewer }}
+
+  handoff2-release-assessment:
+    needs: [handoff2-release-subject, independent-offline-install]
+    if: ${{ !cancelled() && needs.handoff2-release-subject.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          sparse-checkout: platform/greenfield
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: h2-release-subject
+          path: ${{ runner.temp }}/release-download
+      - if: ${{ needs.independent-offline-install.result == 'success' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: engineering-second-linux-host-verdict
+          path: ${{ runner.temp }}/second-host
+      - name: Verify the frozen subject and assess the available signed observations
+        env:
+          SUBJECT: ${{ needs.handoff2-release-subject.outputs.subject }}
+          MANIFEST: ${{ needs.handoff2-release-subject.outputs.manifest }}
+          RECEIVER: ${{ needs.independent-offline-install.result }}
+        run: |
+          mkdir "$RUNNER_TEMP/frozen"
+          python3 -m tarfile --filter data -e "$RUNNER_TEMP/release-download/h2-release-subject.tar" "$RUNNER_TEMP/frozen"
+          args=()
+          if [[ "$RECEIVER" == success ]]; then args=(--receipt "$RUNNER_TEMP/second-host/offline-receiver.json"); fi
+          python3 -B platform/greenfield/ops/release/review_handoff2_install.py "$RUNNER_TEMP/frozen" \
+            platform/greenfield/qualification/handoff2/contracts/mcp-tool-catalog.v1.json "$RUNNER_TEMP/reviewed" \
+            --subject "$SUBJECT" --manifest "$MANIFEST" "${args[@]}"
+          tar -C "$RUNNER_TEMP/reviewed" -cf "$RUNNER_TEMP/h2-release-assessed.tar" .
+          jq -r '"Release decision: " + .decision + "; missing " + (.missing | length | tostring) + " of " + (.required | tostring)' "$RUNNER_TEMP/reviewed/assessment.json" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: h2-release-assessment
+          path: ${{ runner.temp }}/h2-release-assessed.tar
+          retention-days: 30
+          compression-level: 1
+          if-no-files-found: error
+      - name: Require the full release decision
+        run: jq -e '.decision == "qualified_for_scope" and .activated == false' "$RUNNER_TEMP/reviewed/assessment.json"

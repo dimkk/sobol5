@@ -103,3 +103,17 @@ python3 platform/greenfield/ops/release/assess.py "$DOSSIER" \
 ```
 
 A partial dossier prints every missing or blocked criterion and exits with a hold. Historical release subjects continue to use their original registry digest.
+
+On an integration export the Linux candidate publishes `h2-release-subject` and
+`h2-release-assessment`. Each contains a tar with the real content-addressed
+dossier, its public producer key, and a portable `inputs.json`. The build-runner
+key used for the sibling fixture is classified as producer-held. The subject
+binds the extracted native binaries, source lock and product tree, sealed
+organizational export, and the delivered OCI. An independent job checks the
+fresh host's actual Office, native MCP and OCI observations before signing
+LIFE-01 with an ephemeral engineering key scoped to that one criterion.
+The assessment records remaining criteria individually. The release job
+retains its evidence and fails on HOLD. To extend review on the **same** subject,
+add independently signed receipts and observations to the exported descriptor,
+assemble to a fresh destination, and run the assessor with independently trusted
+reviewer mandates. The subject digest must still match the published anchor.
