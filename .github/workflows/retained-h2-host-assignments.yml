@@ -1,0 +1,99 @@
+name: Independent hosted runner assignment controls
+on:
+  push:
+    branches: [qualification/e2e03-host-assignment-controls]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  physical-installation:
+    name: physical-installation (${{ matrix.role }}, ${{ matrix.variant }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [donor, receiver]
+        variant: [api, mcp, office]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: platform/greenfield/qualification/handoff2
+      - name: Measure live hosted assignment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CUTOVER_SURFACE: ${{ matrix.variant }}
+          CONTROL_ROLE: ${{ matrix.role }}
+        run: |
+          set -euo pipefail
+          export CUTOVER_WORK="$RUNNER_TEMP/primary"
+          mkdir -p "$CUTOVER_WORK"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+             --jq '.jobs[]|{id,name,status,run_id,run_attempt,runner_id,runner_name}' > "$CUTOVER_WORK/assignments.jsonl"
+          printf '%s\n' "$RUNNER_NAME" > "$CUTOVER_WORK/current-runner-name"
+          tr -d '\n' </proc/sys/kernel/random/boot_id | sha256sum | cut -d' ' -f1 > "$CUTOVER_WORK/boot-sha256"
+          python3 platform/greenfield/qualification/handoff2/host_exchange.py runner "$CONTROL_ROLE"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: runner-assignment-${{ matrix.role }}-${{ matrix.variant }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/primary/
+          if-no-files-found: error
+  compare:
+    needs: physical-installation
+    if: always()
+    name: Verify three independently hosted pairs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: platform/greenfield/qualification/handoff2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: runner-assignment-*-*-*
+          path: ${{ runner.temp }}/pairs
+      - name: Check run roles, assignments and kernel digests
+        env:
+          PAIRS: ${{ runner.temp }}/pairs
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import copy,json,os,sys
+          sys.path.insert(0,"platform/greenfield/qualification/handoff2")
+          from handoff_host import distinct_runners
+          root=Path(os.environ["PAIRS"])
+          rows=[]
+          for surface in ("api","mcp","office"):
+              pair=[];boots=[]
+              for role in ("donor","receiver"):
+                  folder=root/f"runner-assignment-{role}-{surface}-{os.environ['GITHUB_RUN_ATTEMPT']}"
+                  pair.append(json.loads((folder/"runner-identity.json").read_bytes()))
+                  boots.append((folder/"boot-sha256").read_text().strip())
+              assert all(len(boot)==64 for boot in boots) and boots[0]!=boots[1]
+              accepted=distinct_runners(*pair,surface)
+              rejected=[]
+              for key in ("jobId","runId","attempt","role","variant","assignment"):
+                  duplicate=copy.deepcopy(pair[1])
+                  if key=="assignment":
+                      duplicate["runnerId"]=pair[0]["runnerId"]
+                      duplicate["runnerName"]=pair[0]["runnerName"]
+                  else:
+                      duplicate[key]=pair[0][key] if key in ("jobId","role") else int(pair[0][key])+1 if key in ("runId","attempt") else "other"
+                  try: distinct_runners(pair[0],duplicate,surface)
+                  except AssertionError: rejected.append(key)
+                  else:raise AssertionError("inadmissible pair passed "+key)
+              rows.append({"surface":surface,"assignment":accepted,"boots":boots,"rejected":rejected})
+          assert len({job["jobId"] for row in rows for job in row["assignment"].values()})==6
+          out=root/"observations.json"
+          out.write_text(json.dumps({"scope":"hosted assignments only","nativeInstalledScenario":"HOLD","pairs":rows},indent=2))
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: checked-runner-assignments-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pairs/
+          if-no-files-found: error
