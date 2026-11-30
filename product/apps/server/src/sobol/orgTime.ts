@@ -1035,6 +1035,23 @@ function* approve(
   yield* unique("approvals", saved.digest, canonical(binding));
   return { ...saved, decisionMode: mode };
 }
+/** Trusted stock T3 admission already verified all four pinned Git objects against the issued tuple. */
+export function* recordManagedReviewDecision(g:Graph,cmd:{order:string;result:string;criteria:string;key:string;criteriaOid:string;inputOid:string;receiptOid:string},
+  verdict:string,receiptDigest:string){
+  const item=g.nodes.get(cmd.result),criteria=g.nodes.get(cmd.criteria),key=token(cmd.key);
+  if(g.nodes.has(key)||/^[nmdpwr]\./.test(key)||item?.kind!=="artifact"||!item.refs.some(r=>r.kind==="artifact")||
+    criteria?.kind!=="criteria"||!g.nodes.has(cmd.order)||!["accepted","repair","blocked"].includes(verdict))fail("invalid managed review subject");
+  const attachments=[{kind:"evidence",oid:cmd.receiptOid},{kind:"criteria",oid:cmd.criteriaOid},{kind:"input",oid:cmd.inputOid}];
+  const links=[{rel:"result",to:item.key},{rel:"criteria",to:criteria.key}];
+  if(verdict!=="accepted"){
+    return yield* save(g,parseEntity({key,kind:"decision",parent:cmd.order,links,refs:attachments,state:verdict,text:"sha256:"+sha(receiptDigest)}),false,true);
+  }
+  const binding={format:"sobol.org.acceptance.v1",mode:"verified",result:item.origin,artifactVersion:digest(item),artifactRefs:item.refs,
+    criteria:criteria.origin,criteriaVersion:digest(criteria),criteriaRefs:[attachments[1]],evidence:attachments[0],verifiedReceipt:sha(receiptDigest)};
+  const saved=yield* save(g,parseEntity({key,kind:"acceptance",parent:cmd.order,links,refs:attachments,state:"verified-accepted",text:canonical(binding)}),false,true);
+  yield* unique("approvals",saved.digest,canonical(binding));
+  return saved;
+}
 export type AcceptedOrgBinding = {
   item: Entity;
   decision: Entity;

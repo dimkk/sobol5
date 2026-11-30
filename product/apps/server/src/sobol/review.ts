@@ -1,3 +1,4 @@
+import {submitManagedReview} from "./officeManagedReview.ts";
 import { verifyRepairResult } from "./healthRepair.ts";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -37,6 +38,11 @@ function recordReview(sql: SqlClient.SqlClient, record: ReviewFact, dir: string)
         if (prior.sobol_command_digest !== tie) return yield* Effect.fail("review_request_reused");
         yield* Effect.tryPromise(() => pinReview(dir, cmd, proof.proof));
         return ack;
+      }
+      const managed=yield* execute(sql,submitManagedReview(record));
+      if(managed){
+        yield* Effect.tryPromise(()=>pinReview(dir,cmd,proof.proof));
+        return managed;
       }
       yield* execute(sql, verifyRepairResult(record));
       const duplicate =

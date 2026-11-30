@@ -8,6 +8,7 @@ import {authorize,contains,fail,hash,keyOf,OfficeFault,rows,type Actor,type Prog
 import {fact,reviewCommandId,shaBytes,canonical as reviewCanonical,type ReviewFact} from "./reviewProof.ts";
 import {isRecord} from "./intent.ts";
 import {reviewObject} from "./officeReviewObjects.ts";
+import {managedWitness,managedCriterion} from "./officeManagedReview.ts";
 import {signedRepairImages} from "./officeSignedAssets.ts";
 import type {Change} from "./officeProgram.ts";
 
@@ -90,7 +91,16 @@ function* independent(g:Graph,producer:Entity,reviewer:Entity,record:ReviewFact)
     contains(g,p.key,r.key)||contains(g,r.key,p.key))return fail("LINEAGE_ACCEPTANCE_FORBIDDEN","Reviewer and producer share an execution lineage.");
   const bindings=yield* rows(`SELECT work_order_id,generation,worker_id,thread_id,run_id,attempt_id,native_session_id,provider_thread_id,
     provider_instance_id FROM sobol_bindings WHERE work_order_id IN (?,?)`,producerId,reviewerId);
-  const a=bindings.find(x=>x.work_order_id===producerId),b=bindings.find(x=>x.work_order_id===reviewerId);
+  let a=bindings.find(x=>x.work_order_id===producerId),b=bindings.find(x=>x.work_order_id===reviewerId);
+  if(!a&&!b&&isRecord(producingRun)){
+    const stock=function*(orderId:string,e:Entity,who:Record<string,unknown>){
+      const j=yield* managedWitness(orderId,who.threadId,who.generation);
+      return j?{work_order_id:j.order_id,generation:j.generation,worker_id:e.origin!,thread_id:j.thread,run_id:j.run,attempt_id:j.attempt,
+        native_session_id:j.native_session,provider_thread_id:j.provider_thread,provider_instance_id:j.instance}:undefined;
+    };
+    a=yield* stock(producerId,p,producingRun);
+    b=yield* stock(reviewerId,r,witness);
+  }
   if(!isRecord(producingRun)||!a||producingRun.workOrderId!==producerId||producingRun.generation!==proof.generation ||
     producingRun.runId!==a.run_id||producingRun.attemptId!==a.attempt_id||producingRun.threadId!==a.thread_id||producingRun.nativeSessionId!==a.native_session_id)
     return fail("EVIDENCE_INVALID","The signed producer run does not match native admission.");
@@ -110,7 +120,7 @@ function* independent(g:Graph,producer:Entity,reviewer:Entity,record:ReviewFact)
 export function* nativeReview(eventId:string) {
   const [row]=yield* rows(`SELECT e.event_id,e.payload_json,e.metadata_json,e.occurred_at,e.correlation_id,e.command_id,r.sobol_command_digest
     FROM orchestration_events e JOIN orchestration_command_receipts r ON r.command_id=e.command_id AND r.result_sequence=e.sequence
-    WHERE e.event_id=? AND e.event_type='sobol.review.recorded' AND e.aggregate_kind='sobol' AND r.command_type='sobol.review.submit'
+    WHERE e.event_id=? AND e.event_type='sobol.review.recorded' AND e.aggregate_kind IN ('sobol','sobol-office-review') AND r.command_type='sobol.review.submit'
       AND r.status='accepted'`,eventId);
   if(!row)return fail("EVIDENCE_INVALID","The signed native review has no committed event and receipt.");
   try{
@@ -148,7 +158,7 @@ function* reviewed(g:Graph,s:Scope,reviewer:Entity,request:OrgRow,eventId:string
   const decision=byOrigin(g,original.nodes.get(cmd.key)?.origin);
   if(!seen(g,s,decision.key))return fail("FORBIDDEN","Native decision is outside the selected scope.");
   if(oid(decision,"evidence")!==cmd.receiptOid || proof.criteria!==String(request.criteria_digest).slice(7) ||
-    proof.artifact!==String(request.artifact_digest).slice(7) || oid(item,"artifact")!==cmd.artifactOid || oid(criteria,"criteria")!==cmd.criteriaOid)
+    proof.artifact!==String(request.artifact_digest).slice(7) || oid(item,"artifact")!==cmd.artifactOid || !(criteria.refs.length?oid(criteria,"criteria")===cmd.criteriaOid:decision.refs.some(ref=>ref.kind==="criteria"&&ref.oid===cmd.criteriaOid)&&managedCriterion(g,criteria,cmd.criteriaOid)))
     return fail("EVIDENCE_INVALID","Native evidence no longer matches the requested versions.");
   if(proof.decision==="accepted"){
     try{
