@@ -163,6 +163,29 @@ test("native identity, grant, physical reservation, receipt and terminal usage s
   }finally{f.db.close();}
 });
 
+test("incomplete and over-budget native telemetry preserve the physical attempt and its full reservation",()=>{
+  const f=fixture();
+  try{
+    const receipt=f.request("scope.resume",f.resume(f.fund())),{turn}=f.job();
+    f.db.prepare("UPDATE sobol_control_native_orders SET prepared=1").run();
+    f.tx(releasePreparedActivation(receipt.operationId,catalog));
+    f.tx(admitOfficeNativeTurn(turn));
+    f.db.prepare("INSERT INTO orchestration_v2_projection_runs VALUES (?,?,'completed',?)").run(turn.threadId,turn.runId,JSON.stringify({userMessageId:turn.nativeMessageId}));
+    const telemetry=(status:string,tokens:number)=>JSON.stringify({turnTokenUsage:{usageScope:"main_agent",usageStatus:status,hasSubagents:false,inputTokens:tokens,outputTokens:1}});
+    f.db.prepare("INSERT INTO orchestration_v2_projection_provider_turns VALUES (?,?,'completed',?)").run(turn.threadId,turn.attemptId,telemetry("partial",16));
+    f.tx(settleOfficeNativeUsage(turn.threadId));
+    assert.equal(f.db.prepare("SELECT settled FROM sobol_control_native_orders").get()?.settled,0);
+    f.db.prepare("UPDATE orchestration_v2_projection_provider_turns SET payload_json=?").run(telemetry("complete",750));
+    f.tx(settleOfficeNativeUsage(turn.threadId));
+    const job=f.db.prepare("SELECT attempt,settled,usage_problem FROM sobol_control_native_orders").get()!;
+    assert.equal(job.attempt,turn.attemptId);assert.equal(job.settled,0);assert.ok(job.usage_problem);
+    const wallet=f.db.prepare("SELECT hold,settlement FROM sobol_control_charges WHERE attempt=?").get(turn.attemptId)!;
+    assert.equal(JSON.parse(String(wallet.hold)).tokens,500);assert.equal(wallet.settlement,null);
+    assert.equal(f.db.prepare("SELECT status FROM orchestration_v2_projection_runs WHERE run_id=?").get(turn.runId)?.status,"completed");
+    assert.equal(JSON.parse(String(f.db.prepare("SELECT body FROM sobol_control_native_observations ORDER BY seq DESC LIMIT 1").get()?.body)).tokens,751);
+  }finally{f.db.close();}
+});
+
 test("owner-scoped input import binds the exact paused order and preserves a retry",()=>{
   const f=fixture();
   try {

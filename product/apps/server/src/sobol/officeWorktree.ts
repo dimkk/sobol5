@@ -1,8 +1,13 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Verify immutable Git object payloads with their repository hash format.
 import { createHash } from "node:crypto";
 import type { ReviewerContext } from "./officeActivation.ts";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Host-side object capture requires kernel O_NOFOLLOW and independent descriptor identity checks.
 import { constants } from "node:fs";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- The receiving host verifies the actual Git object store by invoking the installed Git binary.
 import { execFile, spawn } from "node:child_process";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Host-side object capture requires kernel O_NOFOLLOW and independent descriptor identity checks.
 import { open, readdir, readlink, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- This standalone Git verifier builds native paths outside the application runtime.
 import { dirname, isAbsolute, join, normalize } from "node:path";
 import { promisify } from "node:util";
 import { offlineGitEnv } from "./orgRestoreObjects.ts";

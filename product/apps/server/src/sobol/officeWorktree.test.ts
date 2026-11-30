@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- The standalone node:test fixture uses real filesystem and Git objects without a T3 runtime.
 import { execFileSync } from "node:child_process";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- The standalone node:test fixture uses real filesystem and Git objects without a T3 runtime.
 import { createHash, randomUUID } from "node:crypto";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- The standalone node:test fixture uses real filesystem and Git objects without a T3 runtime.
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- The standalone node:test fixture uses real filesystem and Git objects without a T3 runtime.
 import { join } from "node:path";
 import { test } from "node:test";
 import { prepareOfficeWorktree, sealOfficeWorktree, storeOfficeInputs, prepareReviewerTree } from "./officeWorktree.ts";
