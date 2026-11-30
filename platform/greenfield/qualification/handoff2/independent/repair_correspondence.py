@@ -136,11 +136,25 @@ def effective_grant(observation, terminal):
     return projections[terminal["variant"]]
 
 
+def creation_origin(aliases, terminal, creation):
+    scope = creation["resultRef"]["scope"]
+    roots = [node for node in terminal["nativeBirths"] if node["parentId"] is None]
+    require(len(roots) == 1, "missing original root organization")
+    root = roots[0]
+    # Office scopes use the organization's logical key. Graph entities expose the
+    # branch namespace and encoded key as their public ID. They are distinct.
+    actual = parse(root["body"])
+    require(root["kind"] == actual["kind"] == "organization" and actual["parent"] is None
+            and root["key"] == actual["key"] == aliases["organization"] == scope["organizationId"] == creation["resultRef"]["id"]
+            and root["id"] == root["originId"] == actual["origin"] == aliases["org"]
+            and aliases["branch"] == scope["branchId"], "created scope and public root graph identity disagree")
+
+
 def semantic(o, terminal, phases, ops, graph, grades, modeled):
     c = Correspondence()
     for alias, value in sorted(o["aliases"].items()):
         c.bind(value, "fixture/" + alias)
-    require(o["aliases"]["organization"] == o["aliases"]["org"], "fixture origin differs from created organization")
+    creation_origin(o["aliases"], terminal, phases["S05"]["receipt"])
     register_people(c, o["awards"], phases)
     register_entities(c, terminal, graph)
     commands = command_projection(c, ops)

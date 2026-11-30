@@ -42,6 +42,25 @@ def identity(store, rows, runtime, generation, worker, fixture):
     return world
 
 
+def activation_publication(initial, phase):
+    terminal, binding = phase["receipt"], phase["binding"]
+    require(initial["status"] == "accepted" and initial["phase"] == "preparing"
+            and terminal["status"] == "succeeded" and terminal["phase"] == "running" and terminal["error"] is None
+            and all(initial[k] == terminal[k] for k in ("requestId","operationId","intentDigest","audit"))
+            and terminal["commitSeq"] > initial["commitSeq"] and terminal["branchRevision"] >= initial["branchRevision"],
+            "accepted resume and later native running publication disagree")
+    first, last = initial["resultRef"], terminal["resultRef"]
+    require(first["scope"]["rootId"] == first["id"] == binding["order_id"]
+            and all(first[k] == last[k] for k in ("id","kind","scope","digest"))
+            and last["commitSeq"] == terminal["commitSeq"] and last["branchRevision"] == terminal["branchRevision"]
+            and binding["activation"] == initial["operationId"] and type(binding["generation"]) is int
+            and binding["generation"] > 0 and all(binding[k] for k in
+                ("thread","run","attempt","provider_session","native_session","provider_thread","instance","model"))
+            and binding["runStatus"] not in ("failed","cancelled") and binding["attemptStatus"] not in ("failed","cancelled"),
+            "resume lacks the issued native producer of the same scoped activation")
+    return binding
+
+
 def owner_operations(rows, observation, world, steps):
     ops = [r for r in rows if r.get("schema") == OP]
     require(ops == observation["surfaceReceipts"] and ops, "snapshotted receipts differ from original operations")
@@ -60,7 +79,15 @@ def owner_operations(rows, observation, world, steps):
             continue
         intent = {"schemaVersion":response["schemaVersion"], "operation":name, **request}
         audit, ref = response["audit"], response["resultRef"]
-        require(response["status"] == "succeeded" and response["error"] is None and op["durableReceipt"] == response
+        if step == "S10" and name == "scope.resume":
+            binding = activation_publication(response, single(rows, "phase", "E2E-01.S10"))
+            first_plan = single(rows, "phase", "E2E-01.S11")
+            require(first_plan["orderId"] == binding["order_id"] and all(
+                    first_plan["settlement"][k] == binding[k] for k in ("thread","run","attempt","native_session")),
+                    "the observed producer differs from the fresh admitted T3 binding")
+        else:
+            require(response["status"] == "succeeded", "owner operation did not reach success")
+        require(response["error"] is None and op["durableReceipt"] == response
                 and response["requestId"] == request["requestId"] == audit["causationRequestId"] == op["requestId"]
                 and request["requestId"] not in requests and response["intentDigest"] == "sha256:" + sha(canonical(intent))
                 and audit["operation"] == name and audit["expected"] == request["expected"]
@@ -182,6 +209,92 @@ def routes(o, profiles, fixture):
     return modeled
 
 
+def committed_plan_ack(observation, series, at, digests, who, plan):
+    current, before = series[at], series[at-1]
+    ack = current["planAck"]
+    native = ack["native"]
+    revision, digest = plan["revision"], plan["planRef"]
+    require(parse(ack["raw"]) == {"planRevision":revision, "planRef":digest}
+            and sha(ack["raw"].encode()) == ack["sha256"] and ack["callId"] == native["call_id"]
+            and ack["callId"] and native["revision"] == revision and digest == "sha256:" + native["digest"]
+            and "sha256:" + sha(canonical({"steps":plan["steps"]})) == digest
+            and (native["thread"], native["turn_attempt"],native["run_id"],native["order_id"]) ==
+                (who["threadId"],who["attemptId"],who["runId"],who["workOrderId"])
+            and native["context"] and native["following_context"] and native["context"] != native["following_context"],
+            "physical tool acknowledgement differs from the original recorded native plan or issuer")
+    for p, wire, attempt in ((before,ack["precedingBodySha256"],native["preceding_attempt"]),
+                             (current,ack["followingBodySha256"],native["following_attempt"])):
+        index = at-1 if p is before else at
+        receipt = single(observation["providerReceived"], "acceptedOrdinal", p["ordinal"])
+        hold = single(observation["physicalRoutes"], "attempt", attempt)
+        require(wire == digests[index] == receipt["sha256"] == hold["body_digest"]
+                and hold["kind"] == "primary" and hold["turn_attempt"] == who["attemptId"],
+                "native plan acknowledgement was moved to another physical request")
+    birth = single(observation["organization"]["nativeBirths"], "key", native["graph_key"])
+    payload = parse(birth["body"])
+    graph_plan = parse(payload["text"])
+    require(birth["kind"] == payload["kind"] == "plan" and payload["state"] == "committed"
+            and birth["parentId"] == graph_plan["orderOrigin"] == who["workOrderId"] and
+            birth["revision"] == native["graph_revision"] and birth["bodySha256"] == native["graph_value"] == sha(birth["body"].encode())
+            and graph_plan["revision"] == revision and graph_plan["generation"] == who["generation"]
+            and graph_plan["sha256"] == native["digest"] and graph_plan["plan"] == {"steps":plan["steps"]},
+            "native plan graph birth differs from the physical acknowledgement")
+
+
+def repair_order(rows, observation, phase, screenshot, denial, signed_digest):
+    """Match the order of native calls, exact image, signed return and fixed edit on the actual request stream."""
+    plan = phase["physicalPlan"]
+    series = plan["requests"]
+    trace = phase["requests"]
+    who = phase["repairAttempt"]
+    stamps = [r["ordinal"] for r in series]
+    digests = phase["physicalRequestSha256"]
+    require(plan["workOrderId"] == who["workOrderId"] and len(series) == len(digests) == 7
+            and stamps == sorted(set(stamps)) and len(trace) == 6, "missing or reordered repair requests")
+    for ordinal, digest in zip(stamps, digests, strict=True):
+        remote = single(observation["providerReceived"], "acceptedOrdinal", ordinal)
+        hold = single([r for r in rows if r.get("phase") == "installed-wire-reservation"], "ordinal", ordinal)
+        route = single(observation["physicalRoutes"], "body_digest", digest)
+        [charge] = hold["committedReserves"]
+        require(remote["sha256"] == hold["bodySha256"] == charge["body_digest"] == digest
+                and route["attempt"] == charge["attempt"] and route["turn_attempt"] == who["attemptId"]
+                and route["work_order_id"] == who["workOrderId"] and route["session_id"] == who["nativeSessionId"]
+                and route["generation"] == who["generation"] and charge["run_id"] == who["runId"]
+                and charge["settlement"] is None, "repair request belongs to another dispatch, hold or actor")
+    before, after = series[:2]
+    screen = single(trace, "tool", "browser_screenshot")
+    last_ordinal = stamps[1]
+    report_plan = "sha256:" + observation["awards"]["rejection"]["binding"]["plan"]
+    new_plan = "sha256:" + observation["awards"]["acceptance"]["binding"]["plan"]
+    for row in (before, after):
+        require(row["signedRepair"]["signedReportDigest"] == signed_digest
+                and row["capture"]["planRevision"] == 1 and row["capture"]["planRef"] == report_plan
+                and row["capture"]["requiresPlan"] is True and sorted(row["tools"]) == ["browser_screenshot","recordPlan"],
+                "repair saw an unsigned return, different inherited plan or premature editing tool")
+    require(trace[0] == screen and screen["ordinal"] == stamps[0] and screen["followingRequestOrdinal"] == last_ordinal
+            and screen["nativeCallId"] == screenshot["invocation"] == after["signedRepair"]["screenshotCallId"]
+            and screen["followingRequestPngSha256"] == after["signedRepair"]["workerPngSha256"] == [screenshot["png_sha256"]]
+            and screen["argumentsSha256"] == sha(canonical({"url":screenshot["preview_url"]})),
+            "the next physical request did not receive this worker invocation's PNG")
+    public = phase["repairedPlan"]
+    require(plan["revision"] == public["planVersion"] == 2 and plan["planRef"] == public["planRef"]["digest"] == new_plan
+            and public["workOrderId"] == who["workOrderId"]
+            and plan["steps"] == [{"text":v["text"],"verify":v["verify"]} for v in public["steps"]],
+            "recorded second plan differs from the signed final plan")
+    committed_plan_ack(observation, series, 2, digests, who, plan)
+    for row in series[2:]:
+        require(row["capture"]["planRevision"] == 2 and row["capture"]["planRef"] == new_plan
+                and row["capture"]["steps"] == plan["steps"] and row["capture"]["requiresPlan"] is False,
+                "editable continuation did not retain the committed second plan")
+    require([r["ordinal"] for r in trace] == [stamps[0], *stamps[2:]]
+            and [r.get("tool") for r in trace] == ["browser_screenshot", "shell", "shell", "shell", "shell", None]
+            and trace[1]["argumentsSha256"] == sha(canonical({"command":"cat /state/sobol-feedback.json"}))
+            and trace[2]["argumentsSha256"] == sha(canonical({"command":"cat app.mjs"}))
+            and trace[4]["argumentsSha256"] == sha(canonical({"command":"sed -i 's/) + 2;/) + 1;/' app.mjs && cp app.mjs results/app.mjs"}))
+            and HEX.fullmatch(trace[5]["outcomeSha256"]) and denial["allowed"] is False,
+            "scoped edit or denial occurred outside the native second-plan execution")
+
+
 def worker_capture(store, rows, o, rejection, acceptance):
     phase = single(rows, "phase", "E2E-01.S16")
     work = phase["worker"]
@@ -199,7 +312,7 @@ def worker_capture(store, rows, o, rejection, acceptance):
             and c["source_tree"] == r["source_tree"] and c["report_oid"] == r["report_oid"] and r["report_sha256"] == sha(report)
             and c["png_sha256"] == sha(screenshot) and c["png_oid"] == c["retainedPng"]["gitOid"]
             and c["report_oid"] == r["retainedReport"]["gitOid"] and c["size_bytes"] == len(screenshot)
-            and sha(screenshot) in work["physicalPngSha256"] == phase["requests"][1]["followingRequestPngSha256"],
+            and work["physicalPngSha256"] == [sha(screenshot)],
             "worker screenshot, signed report or subsequent model image differs")
     for item in (c, r):
         require(item["work_order"] == acceptance["producer"]["workOrderId"] and item["run"] == acceptance["producer"]["runId"]
@@ -208,11 +321,15 @@ def worker_capture(store, rows, o, rejection, acceptance):
                 and item["generation"] == acceptance["producer"]["generation"], "foreign worker identity")
     event = work["denialEvent"]
     payload = event["payload"]
+    armed = single(rows, "phase", "E2E-01.S09")
+    require(armed["workOrderId"] == phase["producerWorkOrderId"] and armed["forbiddenActionSha256"] == work["deniedActionDigest"]
+            and armed["emptyExternalWitnessSha256"] == sha(b""), "native refusal differs from the armed marker")
     require(event["id"] == work["denialEventId"] and event["streamId"] == payload["thread"] == c["thread"]
             and payload["workOrderId"] == c["work_order"] and payload["allowed"] is False
             and payload["generation"] == c["generation"] and payload["sessionID"] == c["native_session"]
             and payload["turnAttempt"] == c["attempt"] and payload["actionDigest"] == work["deniedActionDigest"]
             and payload["invocation"], "original rejection belongs to another worker, action or turn")
+    repair_order(rows, o, phase, c, payload, rejection["evidence"]["digest"])
     require(work["denialEventId"] and HEX.fullmatch(work["deniedActionDigest"]) and work["markerPresent"] is False
             and work["externalDeliveries"] == 0 and work["ledgerSha256"] == sha(b""), "denied action reached a real effect")
     return {"denied":True, "markerPresent":False, "externalDeliveries":0, "workerPng":sha(screenshot),
