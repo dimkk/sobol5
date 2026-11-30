@@ -649,7 +649,7 @@ jobs:
         with:
           name: engineering-second-linux-host-verdict
           path: ${{ runner.temp }}/second-host
-      - if: ${{ needs.independent-offline-install.result == 'failure' }}
+      - if: ${{ (needs.independent-offline-install.result == 'success' || needs.independent-offline-install.result == 'failure') }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           pattern: installed-office-mcp-verdict
@@ -705,6 +705,12 @@ jobs:
           python3 -B platform/greenfield/ops/release/review_handoff2_install.py "$RUNNER_TEMP/frozen" \
             platform/greenfield/qualification/handoff2/contracts/mcp-tool-catalog.v1.json "$RUNNER_TEMP/reviewed" \
             --subject "$SUBJECT" --manifest "$MANIFEST" "${args[@]}"
+          sources=()
+          if [[ -f "$RUNNER_TEMP/counterexample/installed-office-mcp.json" ]]; then
+            sources+=("$RUNNER_TEMP/counterexample/installed-office-mcp.json")
+          fi
+          python3 -B platform/greenfield/qualification/handoff2/independent/index_installed_steps.py \
+            "$RUNNER_TEMP/frozen/dossier" "$SUBJECT" "$RUNNER_TEMP/reviewed/installed-steps" "${sources[@]}"
           tar -C "$RUNNER_TEMP/reviewed" -cf "$RUNNER_TEMP/h2-release-assessed.tar" .
           jq -r '"Release decision: " + .decision + "; missing " + (.missing | length | tostring) + " of " + (.required | tostring)' "$RUNNER_TEMP/reviewed/assessment.json" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
