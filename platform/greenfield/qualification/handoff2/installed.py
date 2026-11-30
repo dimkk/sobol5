@@ -315,6 +315,8 @@ def run(args):
                                                   standard, specs, installation=args.installation,
                                                   providers=args.start_providers)
                 args.verified.append(observation)
+                if (observation.get("forkResponseFault") or {}).get("transportResponseLost") is not True:
+                    raise AssertionError("E2E-02.S07 never lost the branch.fork response on its transparent native transport")
                 if not observation.get("acceptedBranchResults"):
                     raise AssertionError("complete independent branch-result and transfer witnesses are required")
                 return {"schema":"sobol.h2.installed-experiment.v1","runtimeSha256":args.runtime_sha256,

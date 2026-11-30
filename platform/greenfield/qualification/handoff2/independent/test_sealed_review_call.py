@@ -28,6 +28,7 @@ class SealedRetryTest(unittest.TestCase):
                     "actual": self.current}}
 
         self.initial = receipt(self.original, "rejected")
+        self.initial.update(resultRef=None, phase=None, nextAction=None)
         self.initial["error"] = {"code": "STALE_REVISION", "current": self.current}
         self.retry = receipt(self.effective, "succeeded")
         self.wire = {"schema": "sobol.h2.sealed-review-call.v1", "initial": self.initial, "retry": self.retry}
@@ -45,7 +46,8 @@ class SealedRetryTest(unittest.TestCase):
         self.assertEqual(self.verify(refusal), (self.original, self.initial, []))
 
     def test_wrong_preconditions_actor_and_identity(self):
-        changes = [("initial.error.code", "FORBIDDEN"), ("initial.error.current.policyRevision", 3),
+        changes = [("initial.resultRef", {"id": "result"}), ("initial.phase", "published"),
+                   ("initial.nextAction", "execute"), ("initial.error.code", "FORBIDDEN"), ("initial.error.current.policyRevision", 3),
                    ("initial.error.current.activationGeneration", 2), ("initial.audit.actual.branchRevision", 29),
                    ("initial.audit.actorRef", "native:other"), ("retry.audit.actorRef", "native:other"),
                    ("retry.requestId", "unrelated"), ("retry.operationId", self.initial["operationId"]),

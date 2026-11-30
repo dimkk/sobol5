@@ -4,6 +4,7 @@ on:
     paths:
       - '.github/workflows/h2-native-physical-transport.yml'
       - 'platform/greenfield/candidate.lock.json'
+      - 'platform/greenfield/ops/recovery/native_nested_resume.py'
       - 'platform/greenfield/qualification/handoff2/independent/native_work_plan_transport.test.mjs'
       - 'platform/greenfield/patches/opencode-native/**'
       - 'platform/greenfield/qualification/handoff2/independent/native_physical_transport.test.mjs'
@@ -41,6 +42,12 @@ jobs:
         with:
           ref: c666e37f58005ca49e156cb20a87f4a12f31f8df
           path: independent-receiver
+          persist-credentials: false
+          sparse-checkout: platform/greenfield/ops/recovery
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 6f3a54de21dbbcb8a721776fff92710120a5aef1
+          path: nested-receiver
           persist-credentials: false
           sparse-checkout: platform/greenfield/ops/recovery
       - name: Verify the unmodified upstream tree and apply the physical request boundary
@@ -130,6 +137,7 @@ jobs:
           verifier=independent-receiver/platform/greenfield/ops/recovery
           env -u SOBOL_NATIVE_ADMISSION_DIR -u SOBOL_NATIVE_ADMISSION_PUBLIC_KEY python3 -B "$verifier/native_inference.py" "$binary" > "$RUNNER_TEMP/ordinary.json"
           python3 -B "$verifier/native_admission_smoke.py" "$binary" > "$RUNNER_TEMP/physical-elf.json"
+          python3 -B nested-receiver/platform/greenfield/ops/recovery/native_nested_resume.py "$binary" > "$RUNNER_TEMP/nested-resume-elf.json"
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -139,5 +147,6 @@ jobs:
             ${{ runner.temp }}/physical.tap
             ${{ runner.temp }}/ordinary.json
             ${{ runner.temp }}/physical-elf.json
+            ${{ runner.temp }}/nested-resume-elf.json
             ${{ runner.temp }}/elf.sha256
             ${{ runner.temp }}/product-tree

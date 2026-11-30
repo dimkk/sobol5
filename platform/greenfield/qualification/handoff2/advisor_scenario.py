@@ -66,6 +66,24 @@ def wire_value(content, mutation):
     return None
 
 
+def scope_resume_delivery(request, selected, call_id, receipt):
+    messages = request["messages"]
+    issuer, result = messages[-2:]
+    calls = [c for c in issuer.get("tool_calls", []) if c.get("id") == call_id]
+    if (issuer.get("role") != "assistant" or result.get("role") != "tool" or result.get("tool_call_id") != call_id
+            or len(calls) != 1 or calls[0]["function"]["name"] != "execute" or selected["name"] != "execute"):
+        raise AssertionError("guardian's paid POST lacks the native execute immediately preceding its receipt")
+    raw_args = calls[0]["function"]["arguments"]
+    raw = result.get("content")
+    if ((receipt.get("audit") or {}).get("operation") != "scope.resume" or json.loads(raw_args) != selected["arguments"]
+            or not isinstance(raw, str) or json.loads(raw) != receipt):
+        raise AssertionError("guardian's physical tool result differs from the accepted scope.resume receipt")
+    return {"issuer": {"role": issuer["role"], "toolCallId": call_id, "toolName": "execute",
+                       "argumentsSha256": hashlib.sha256(raw_args.encode()).hexdigest()},
+            "result": {"role": result["role"], "toolCallId": call_id, "content": raw,
+                       "contentSha256": hashlib.sha256(raw.encode()).hexdigest()}}
+
+
 @dataclass
 class Step:
     operation: str
@@ -89,6 +107,7 @@ class NativeOfficeActor:
         self.serial = threading.Lock()
         self.inflight = None
         self.failure = None
+        self.retain_paid_tool_result = False
         self.calls = []
         self.grants = []
         self.binding = {}
@@ -129,6 +148,13 @@ class NativeOfficeActor:
             return payload, self.call("acceptance.record", payload, timeout=timeout), []
         step = self._invoke("acceptance.record", payload, False, timeout, sealed_retry_id=request_id())
         return step.actual_request, step.value, step.rejected_commands
+
+    def discard_fork_at_model(self, payload, *, timeout=90):
+        """Exercise post-delivery recovery while the distinct transparent F-07 transport is outstanding."""
+        if not getattr(self.witness, "managed_office_code_mode", False):
+            raise ValueError("a fresh native fork needs the issued Code Mode registration")
+        self._invoke("branch.fork", payload, True, timeout, payload["scope"])
+        return self.calls[-1]
 
     def _invoke(self, operation, payload, discard_result, timeout, guard=None, *, sealed_retry_id=None):
         if operation not in TOOLS:
@@ -189,6 +215,10 @@ class NativeOfficeActor:
                             if current.guard is not None:
                                 evidence["guardScope"] = current.guard
                                 evidence["expected"] = current.actual_request["expected"]
+                        if current.guard is not None and current.operation == "scope.resume" and value.get("status") in {"accepted","succeeded"}:
+                            evidence["scopeResumeDelivery"] = scope_resume_delivery(request, current.selected, call_id, value)
+                        if self.retain_paid_tool_result and current.guard is not None:
+                            evidence["modelRoleToolContent"] = content
                         current.value = value
                         evidence["resultSha256"] = hashlib.sha256(canonical(value)).hexdigest()
                 self.calls.append(evidence)
@@ -228,7 +258,7 @@ class NativeOfficeActor:
 
 
 @contextlib.contextmanager
-def native_office_actor(args, origin, bootstrap, database, witness, current_scope, role="advisor", *, assignment=None):
+def native_office_actor(args, origin, bootstrap, database, witness, current_scope, role="advisor", *, assignment=None, physical_witness=None):
     """Open a paid native order or use assignment={scope,workOrderId,start}; start returns its activation receipt.
 
     Grants are always resolved by the installed owner service. A string role
@@ -273,7 +303,11 @@ def native_office_actor(args, origin, bootstrap, database, witness, current_scop
     actor.scope, actor.workspace_scope = {**scope,"rootId":order}, scope
     if order in witness.routes:
         raise ValueError("the real native order already has an active witness")
-    witness.routes[order] = actor.answer
+    if physical_witness is not None and (physical_witness.work_order != order or physical_witness.provider is not witness
+                                         or physical_witness.database != database):
+        raise ValueError("physical receiver belongs to a different work order or installation")
+    actor.retain_paid_tool_result = physical_witness is not None
+    witness.routes[order] = physical_witness.receive(actor.answer) if physical_witness is not None else actor.answer
     try:
         activation = start()
         if not actor.ready.wait(100):
