@@ -70,6 +70,61 @@ finish() {
       cp -- "$work/reviewer/grading-$slot/verdict.json" "$work/public/reviewer-$slot-verdict.json"
     fi
   done
+  if [[ "$role" == repair ]] && sudo -u "$user" -- test -d "$work/home/repair-artifacts" \
+      && sudo -u "$user" -- test -s "$work/home/receipt.json"; then
+    mkdir -p "$work/public/repair-artifacts"
+    if sudo -u "$user" -- python3 -I - "$work/home" > "$work/repair-artifacts.partial.tar" <<'ARTIFACTS'
+import hashlib, io, json, os, re, stat, sys, tarfile
+from pathlib import Path
+
+home = Path(sys.argv[1])
+directory = home / "repair-artifacts"
+name_pattern = re.compile(r"([0-9a-f]{64})\.(png|mjs|py|json)")
+references = set()
+
+def collect(value):
+    if isinstance(value, dict):
+        for key, element in value.items():
+            collect(key)
+            collect(element)
+    elif isinstance(value, list):
+        for element in value:
+            collect(element)
+    elif isinstance(value, str):
+        match = re.fullmatch(r"(?:sha256:)?([0-9a-f]{64})", value)
+        name = name_pattern.fullmatch(value.rsplit("/", 1)[-1])
+        if match or name:
+            references.add((match or name).group(1))
+
+collect(json.loads((home / "receipt.json").read_bytes()))
+with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as output:
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for name in sorted(os.listdir(fd)):
+            match = name_pattern.fullmatch(name)
+            if not match or match.group(1) not in references:
+                continue
+            with os.fdopen(os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd), "rb") as source:
+                info = os.fstat(source.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid():
+                    raise ValueError("unexpected referenced repair artifact")
+                data = source.read()
+            if hashlib.sha256(data).hexdigest() != match.group(1):
+                raise ValueError("referenced repair artifact was modified")
+            header = tarfile.TarInfo(name)
+            header.size = len(data)
+            header.mode = 0o444
+            output.addfile(header, io.BytesIO(data))
+    finally:
+        os.close(fd)
+ARTIFACTS
+    then
+      tar -xf "$work/repair-artifacts.partial.tar" --no-same-owner --no-same-permissions -C "$work/public/repair-artifacts" || rc=1
+    else
+      rc=1
+    fi
+    rm -f -- "$work/repair-artifacts.partial.tar"
+  fi
   for name in recovered-verdict.json recovered-grading/observed.json recovered-grading/tally.png; do
     if [[ -s $work/reviewer/$name ]]; then
       mkdir -p "$work/public/$(dirname "$name")"
