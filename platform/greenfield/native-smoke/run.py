@@ -1,0 +1,351 @@
+#!/usr/bin/env python3
+"""Run the pinned native T3 -> OpenCode -> local model path on isolated test data."""
+import argparse
+import contextlib
+import hashlib
+import json
+import os
+import re
+from pathlib import Path
+import secrets
+import shlex
+import shutil
+import signal
+import socket
+import sqlite3
+import subprocess
+import tempfile
+import threading
+import time
+import uuid
+import urllib.parse
+import urllib.request
+import urllib.error
+
+from fixture import BUILD_CMD, COMMAND, MARKER, LocalModel
+import worker_probe
+
+HERE = Path(__file__).resolve().parent
+T3_PIN = "c16ad0ce179d46c0ae335e6547e81d1cc3522fda"
+OC_PIN = "7badd5f1ff817201dc1f46e6fe59b90d72dea32b"
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def sha(value):
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def file_hash(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as data:
+        for block in iter(lambda: data.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def private_json(path, value):
+    with open(path, "x", opener=lambda filename, flags: os.open(filename, flags, 0o600)) as f:
+        json.dump(value, f)
+
+
+def free_port():
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        return listener.getsockname()[1]
+
+
+def source_identity(path, entry, prepared):
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(path), *args], text=True).strip()
+    require(git("rev-parse", "HEAD") == entry["commit"], "unexpected upstream HEAD")
+    git("diff-files", "--quiet", "--")
+    require(not git("ls-files", "--others", "--exclude-standard"), "unexpected untracked source")
+    tree = git("write-tree")
+    with tempfile.TemporaryDirectory(prefix="sobol-check-index-") as temp:
+        index_env = {**os.environ, "GIT_INDEX_FILE": str(Path(temp) / "index")}
+        def index_git(*args):
+            return subprocess.check_output(["git", "-C", str(path), *args], env=index_env, text=True).strip()
+        index_git("read-tree", entry["commit"])
+        for pin in entry["patches"]:
+            patch = (HERE.parent / pin["path"]).resolve(strict=True)
+            require(patch.is_relative_to((HERE.parent / "patches").resolve())
+                    and file_hash(patch) == pin["sha256"], "patch digest mismatch")
+            index_git("apply", "--cached", "--whitespace=nowarn", str(patch))
+        require(tree == index_git("write-tree") == prepared["patchedTree"],
+                "effective tree differs from the locked patches or sealed receipt")
+    dep = entry["dependencyLock"]
+    require(file_hash(path / dep["path"]) == dep["sha256"], "dependency lock changed")
+    return {"commit": entry["commit"], "patchedTree": tree, "dependencyLockSHA256": dep["sha256"]}
+
+
+def verify_db(t3_home, intent, projected, model):
+    dbpath = t3_home / "userdata/statev2.sqlite"
+    require(dbpath.is_file(), "no isolated T3 SQLite database")
+    with contextlib.closing(sqlite3.connect(dbpath.as_uri() + "?mode=ro", uri=True)) as db:
+        db.row_factory = sqlite3.Row
+        require(db.execute("SELECT 1 FROM sqlite_master WHERE name='sobol_bindings'").fetchone(),
+                "missing Sobol table in native T3 SQLite database")
+        rows = db.execute("""
+            SELECT thread_id,run_id,attempt_id,native_session_id,provider_thread_id,
+                   command_digest,criteria_digest,artifact_digest
+            FROM sobol_bindings WHERE work_order_id=? AND generation=?
+        """, (intent["workOrderId"], intent["generation"])).fetchall()
+        require(len(rows) == 1, "expected one durable native binding")
+        bound = dict(rows[0])
+        require(bound["thread_id"] == projected["threadId"] and bound["run_id"] == projected["runId"],
+                "T3 projection/binding mismatch")
+        require(all(bound.values()) and bound["native_session_id"].startswith("ses"),
+                "missing native identifiers or digest")
+        require(bound["criteria_digest"] == intent["criteriaDigest"]
+                and bound["artifact_digest"] == intent["artifactDigest"], "reference digest mismatch")
+        reservations = [dict(r) for r in db.execute("""
+            SELECT invocation_id, action_digest FROM sobol_tool_reservations WHERE work_order_id=? AND generation=?
+        """, (intent["workOrderId"], intent["generation"]))]
+        expected_actions = [sha(json.dumps(["shell", BUILD_CMD], separators=(",", ":")))] if model.build else []
+        if model.browser_url:
+            expected_actions.append(sha(json.dumps(["browser_screenshot", model.browser_url], separators=(",", ":"))))
+        require(sorted(r["action_digest"] for r in reservations) == sorted(expected_actions),
+                "reservation set differs from approved action")
+        attempts = [dict(r) for r in db.execute("""
+            SELECT attempt_id,body_digest,state,input_tokens,output_tokens,session_id,model,endpoint
+            FROM sobol_model_attempts WHERE work_order_id=? AND generation=? ORDER BY rowid
+        """, (intent["workOrderId"], intent["generation"]))]
+        require(len(attempts) == len(model.bodies) == model.expected_attempts, "physical/reserved attempt count mismatch")
+        require(len({r["attempt_id"] for r in attempts}) == model.expected_attempts, "physical attempt ID was reused")
+        require([r["body_digest"] for r in attempts] == model.bodies, "wire/request digest mismatch")
+        require(all(r["session_id"] == bound["native_session_id"] and r["endpoint"] == model.url
+                    and r["model"] == "inert" and r["input_tokens"] == 17 and r["output_tokens"] == 5
+                    and r["state"] == "settled" for r in attempts), "physical usage was not settled")
+        return {"binding": bound, "attempts": attempts, "deniedCommand": COMMAND,
+                "reservations": reservations, "fixtureReturnedToolDenial": True,
+                "workspaceMarkerCreated": False}
+
+
+def check(args):
+    t3, oc = args.t3.resolve(), args.opencode.resolve()
+    lock = HERE.parent / "candidate.lock.json"
+    sources = json.loads(lock.read_text())["sources"]
+    require(sources["t3"]["commit"] == T3_PIN and sources["opencode"]["commit"] == OC_PIN,
+            "fixture source pins differ from the candidate lock")
+    require(t3.parent == oc.parent, "pinned checkouts and their source receipt must share a directory")
+    sealed = json.loads((t3.parent / "source-receipt.json").read_text())
+    require(sealed["candidateLockSha256"] == file_hash(lock), "source receipt lock hash mismatch")
+    provenance = {"candidateLockSHA256": file_hash(lock),
+                  "t3": source_identity(t3, sources["t3"], sealed["sources"]["t3"]),
+                  "opencode": source_identity(oc, sources["opencode"], sealed["sources"]["opencode"])}
+    node, bun = shutil.which("node"), shutil.which("bun")
+    require(node and bun, "node or bun missing")
+    for binpath, version in ((node, "v26.13.1"), (bun, "1.4.4")):
+        require(subprocess.check_output([binpath, "--version"], text=True).strip() == version,
+                "toolchain version mismatch: " + version)
+    with tempfile.TemporaryDirectory(prefix="sobol-native-") as tmp, LocalModel(build=not args.negative_only, browser_url=worker_probe.BROWSER_URL if args.observe else None) as model, contextlib.ExitStack() as cleanup:
+        control = Path(tmp)
+        home, workspace, base = control / "home", control / "project", control / "t3"
+        home.mkdir()
+        workspace.mkdir()
+        (base / "userdata").mkdir(parents=True)
+        token = secrets.token_hex(32)
+        work = str(uuid.uuid4())
+        thread = str(uuid.uuid4())
+        binding = cleanup.enter_context(worker_probe.retained(work, args.observe)) if model.build else None
+        worker_id = binding[0] if binding else secrets.token_hex(32)
+        intent = {"commandId": str(uuid.uuid4()), "workOrderId": work, "threadId": thread,
+                  "providerInstanceId": "opencode", "generation": 1, "workerId": worker_id,
+                  "credentialDigest": sha(token), "criteriaDigest": sha("zero effect when denied"),
+                  "artifactDigest": sha(worker_probe.APP) if model.build else sha("local negative-control fixture"), "fixtureUrl": model.url,
+                  "maxModelAttempts": model.expected_attempts, "allowedCommands": [BUILD_CMD] if model.build else []}
+        if args.observe:
+            intent["browserUrl"] = worker_probe.BROWSER_URL
+        intent_file = control / "work-order.json"
+        private_json(intent_file, intent)
+        entered = control / "worker-entries.jsonl"
+        worker_entry = worker_probe.entry(control, entered)
+        port = free_port()
+        origin = f"http://127.0.0.1:{port}"
+        if args.opencode_bin:
+            cli = args.opencode_bin.resolve(strict=True)
+            require(os.access(cli, os.X_OK), "packaged OpenCode must be executable")
+            oc_kind, oc_entry = "compiled-binary", cli
+        else:
+            (control / "bin").mkdir()
+            cli = control / "bin" / "opencode"
+            cli_dir = oc / "packages" / "cli"
+            # The release build defines this value from the package version. Source otherwise reports "local".
+            cli.write_text("#!/bin/sh\nunset SOBOL_A1_INTENT\nexec " + shlex.quote(bun) + " run --cwd " +
+                           shlex.quote(str(cli_dir)) + " --define " + shlex.quote('OPENCODE_VERSION:"2.4.3"') +
+                           ' src/index.ts "$@"\n')
+            cli.chmod(0o700)
+            oc_kind, oc_entry = "bun-source", cli_dir / "src/index.ts"
+        private_json(base / "userdata" / "settings.json", {
+            "providerInstances": {"opencode": {"driver": "opencode", "enabled": True,
+                                              "config": {"binaryPath": str(cli)}}}})
+        config = {
+            "model": "sobol-fixture/inert", "automations": False, "update": "disable", "share": "disabled",
+            "snapshots": False, "agents": {"title": {"disabled": True}, "summary": {"disabled": True}},
+            "permissions": [{"action": action, "resource": "*", "effect": "allow"}
+                            for action in (["shell", "browser_screenshot"] if args.observe else ["shell"])],
+            "policies": [{"action": "provider.use", "resource": "*", "effect": "deny"},
+                         {"action": "provider.use", "resource": "sobol-fixture", "effect": "allow"}],
+            "providers": {"sobol-fixture": {"name": "Local inert fixture",
+                "package": "@opencode/ai/providers/openai-compatible",
+                "settings": {"baseURL": model.url.removesuffix("/chat/completions"), "apiKey": "inert"},
+                "models": {"inert": {"name": "Inert", "modelID": "inert", "variants": [], "package": "@opencode/ai/providers/openai-compatible", "limit": {"context": 128000, "output": 2048},
+                                    "capabilities": {"reasoning": {"supported": False}, "tools": True, "input": ["text", "image"], "output": ["text"]}}}}}
+        }
+        (control / "tmp").mkdir()
+        env = {"PATH": os.environ["PATH"], "HOME": str(home), "TMPDIR": str(control / "tmp"),
+               "XDG_CONFIG_HOME": str(home / ".config"), "XDG_DATA_HOME": str(home / ".local/share"),
+               "T3CODE_HOME": str(base), "CI": "1", "LANG": "C.UTF-8", "NO_PROXY": "127.0.0.1,localhost",
+               "OPENCODE_DISABLE_MODELS_FETCH": "1", "OPENCODE_DISABLE_AUTOUPDATE": "1",
+               "OPENCODE_DISABLE_FFF": "1", "OPENCODE_CONFIG_CONTENT": json.dumps(config),
+               "SOBOL_T3_ADMIT_URL": origin + "/api/sobol/v1/admit", "SOBOL_WORKER_TOKEN": token,
+               "SOBOL_WORK_ORDER_ID": work, "SOBOL_GENERATION": "1", "SOBOL_A1_INTENT": str(intent_file),
+               "SOBOL_WORKER_CLI": str(worker_entry)}
+        subprocess.run(["git", "init", "-q", "-b", "main", str(workspace)], env=env, check=True)
+        subprocess.run(["git", "-C", str(workspace), "-c", "user.name=Smoke", "-c", "user.email=smoke@localhost",
+                        "commit", "-q", "--allow-empty", "-m", "Isolated fixture"], env=env, check=True)
+        (control / "node_modules").symlink_to(t3 / "apps" / "server" / "node_modules", target_is_directory=True)
+        shutil.copy(HERE / "rpc.mjs", control / "rpc.mjs")
+        t3_entry = t3 / ("apps/server/dist/bin.mjs" if args.t3_bundle else "apps/server/src/bin.ts")
+        require(t3_entry.is_file(), "T3 CLI entrypoint missing")
+        t3_cli = [node, str(t3_entry)]
+        version = subprocess.run([str(cli), "--version"], cwd=control, env=env, text=True, capture_output=True,
+                                 timeout=30)
+        require(version.returncode == 0, "OpenCode version probe failed: " + safe_error(version.stderr.encode()))
+        version = version.stdout.strip()
+        require(version in ("2.4.3", "opencode v2.4.3"), "OpenCode package version mismatch")
+        threading.Thread(target=model.serve_forever, daemon=True).start()
+        # Supply one private bootstrap credential to the native server; only the server writes the auth DB.
+        bootstrap_secret = secrets.token_hex(32)
+        bootstrap = cleanup.enter_context(tempfile.TemporaryFile())
+        bootstrap.write((json.dumps({"mode": "desktop", "host": "127.0.0.1", "port": port,
+            "t3Home": str(base), "noBrowser": True, "tailscaleServeEnabled": False, "tailscaleServePort": 443,
+            "shellEnvironmentPrepared": True, "desktopBootstrapToken": bootstrap_secret}) + "\n").encode())
+        bootstrap.seek(0)
+        with (control / "server.log").open("wb") as log:
+            server = subprocess.Popen([*t3_cli, "serve", "--host", "127.0.0.1", "--port", str(port),
+                                       "--bootstrap-fd", str(bootstrap.fileno()), "--base-dir", str(base), "--no-browser", "--log-level", "warn", str(workspace)],
+                                      cwd=t3, env=env, stdout=log, stderr=log, start_new_session=True, pass_fds=(bootstrap.fileno(),))
+            try:
+                for _ in range(180):
+                    require(server.poll() is None, "T3 exited during startup")
+                    try:
+                        with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                            break
+                    except OSError:
+                        time.sleep(0.5)
+                else:
+                    raise TimeoutError("T3 did not listen on loopback")
+                form = urllib.parse.urlencode({
+                    "grant_type": "urn:ietf:params:oauth:grant-type:token-exchange",
+                    "subject_token_type": "urn:t3:params:oauth:token-type:environment-bootstrap",
+                    "requested_token_type": "urn:ietf:params:oauth:token-type:access_token",
+                    "subject_token": bootstrap_secret,
+                }).encode()
+                exchange = urllib.request.Request(origin + "/oauth/token", data=form, method="POST")
+                for _ in range(120):
+                    try:
+                        with urllib.request.urlopen(exchange, timeout=5) as response:
+                            bearer = json.load(response)["access_token"].encode()
+                        break
+                    except urllib.error.HTTPError as exc:
+                        waiting = exc.code == 503 and json.loads(exc.read()).get("status") == "starting"
+                        if not waiting:
+                            raise
+                        time.sleep(0.5)
+                else:
+                    raise TimeoutError("T3 did not finish its startup migrations")
+                snapshot = control / "projection.json"
+                rpc = subprocess.run([node, str(control / "rpc.mjs"), origin, str(workspace), thread, str(snapshot)],
+                                     cwd=t3, env=env, input=bearer, capture_output=True, timeout=170)
+                require(rpc.returncode == 0, "T3 RPC failed (fixture requests received: " +
+                        str(len(model.bodies)) + "); " + str(model.last_error or safe_error(rpc.stderr)))
+                require(model.denial and not (workspace / MARKER).exists(),
+                        "negative-control marker, worker, or tool response failed check")
+                proof = verify_db(base, intent, json.loads(snapshot.read_text()), model)
+                entries = [json.loads(line) for line in entered.read_text().splitlines()] if entered.exists() else []
+                expected = [["exec", *binding, "--", "/bin/sh", "-c", BUILD_CMD]] if binding else []
+                if args.observe:
+                    expected.append(["browser", *binding])
+                require(entries == expected, "unexpected worker entry or approved build did not execute")
+                proof["workerExecutions"] = len(entries)
+                proof["sources"] = provenance
+                proof["executables"] = {
+                    "t3": {"type": "node-bundle" if args.t3_bundle else "node-source",
+                           "entrySHA256": file_hash(t3_entry)},
+                    "opencode": {"type": oc_kind, "entrySHA256": file_hash(oc_entry), "version": version},
+                }
+                if binding:
+                    require(model.build_returned, "approved build did not return through native tool messages")
+                    proof["artifact"] = worker_probe.observe(binding, MARKER)
+                    proof["approvedCommand"] = BUILD_CMD
+                if args.observe:
+                    native_images = (control / "mcp-sha256").read_text().splitlines()
+                    require(model.image and native_images == [model.image["sha256"]],
+                            "physical model PNG differs from the worker MCP result")
+                    proof["browserImageAtModelBoundary"] = model.image
+                return proof
+            except Exception as exc:
+                print("T3 startup/runtime diagnostic:", safe_error((control / "server.log").read_bytes()), flush=True)
+                raise
+            finally:
+                if server.poll() is None:
+                    os.killpg(server.pid, signal.SIGTERM)
+                    try:
+                        server.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(server.pid, signal.SIGKILL)
+                        server.wait()
+                model.shutdown()
+
+
+def safe_error(data):
+    text = data.decode(errors="replace")
+    # Native errors may carry auth URLs. Keep only a short relevant error line; strip encoded data and credentials.
+    for line in text.splitlines():
+        for term in ("Cannot find", "Module not found", "Error:", "TypeError:", "ReferenceError:",
+                     "ERR_MODULE_NOT_FOUND", "ERR_SQLITE", "SQLITE_BUSY", "EACCES", "ENOENT"):
+            if term not in line or len(line) > 1500 or " at " in line:
+                continue
+            message = line[line.index(term):]
+            message = re.sub(r"https?://[^\s)]+", "<url>", message)
+            message = re.sub(r"(?i)(bearer |(?:token|secret|password|key)[\w _\-]*[=:]\s*)[^\s,}]+",
+                             r"\1<redacted>", message)
+            message = re.sub(r"[a-zA-Z0-9_+/=-]{24,}", "<redacted>", message)
+            return message[:320]
+    return next((m for m in ("T3 run ended with failed", "T3 native turn timed out", "HTTP 401", "HTTP 403",
+                            "HTTP 404", "HTTP 500", "ECONNREFUSED", "ERR_DLOPEN_FAILED") if m in text),
+                "no classified native error")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--t3", type=Path, required=True)
+    parser.add_argument("--opencode", type=Path, required=True)
+    parser.add_argument("--receipt", type=Path, required=True)
+    parser.add_argument("--t3-bundle", action="store_true", help="execute apps/server/dist/bin.mjs")
+    parser.add_argument("--opencode-bin", type=Path, help="execute the supplied compiled OpenCode binary")
+    parser.add_argument("--negative-only", action="store_true", help="exercise just denied dispatch without Podman")
+    parser.add_argument("--observe", action="store_true", help="verify the browser PNG in the raw model POST")
+    args = parser.parse_args()
+    if args.observe and args.negative_only:
+        parser.error("--observe requires the retained worker")
+    result = {"schema": 1, "scope": "native-a1-negative-control" if args.negative_only else "native-a1-retained-worker", "pins": {"t3": T3_PIN, "opencode": OC_PIN}}
+    try:
+        result.update(check(args))
+        result["status"] = "PASS"
+    except (worker_probe.worker.Blocked, OSError, sqlite3.Error, IndexError, KeyError, ValueError, subprocess.SubprocessError) as e:
+        result.update(status="FAIL", reason=str(e))
+    args.receipt.parent.mkdir(parents=True, exist_ok=True)
+    args.receipt.write_text(json.dumps(result, indent=2) + "\n")
+    print(result["status"], result.get("reason", result["scope"]))
+    return int(result["status"] != "PASS")
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+

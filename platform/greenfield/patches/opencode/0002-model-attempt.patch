@@ -1,0 +1,435 @@
+diff --git a/packages/core/src/effect/app-node-platform.ts b/packages/core/src/effect/app-node-platform.ts
+index d4de2786..39157e2c 100644
+--- a/packages/core/src/effect/app-node-platform.ts
++++ b/packages/core/src/effect/app-node-platform.ts
+@@ -1,63 +1,14 @@
+ import { LLMClient, RequestExecutor } from "@opencode/ai/route"
+-import { Effect, Layer, Option } from "effect"
+-import { FetchHttpClient, HttpClient, HttpClientError } from "effect/http"
++import { Layer } from "effect"
+ import { Socket } from "effect/socket"
+ import { makeGlobalNode } from "@opencode/util/effect/app-node"
+-import { httpClient } from "@opencode/util/effect/app-node-platform"
+-import { ClientTls } from "#client-tls"
++import { sobolModelHttp } from "../session/sobol-model-attempt.js"
+ import { WebSocketConstructor } from "./websocket-constructor.js"
+ 
+-// Bun's fetch ends a request after five quiet minutes, before provider routes' own header and chunk timeouts.
+-const withoutBunTimeout = Layer.effect(
+-  HttpClient.HttpClient,
+-  Effect.gen(function* () {
+-    const client = yield* HttpClient.HttpClient
+-    return HttpClient.transformResponse(
+-      client,
+-      Effect.provideService(FetchHttpClient.RequestInit, { timeout: false } as BunFetchRequestInit),
+-    )
+-  }),
+-)
+-
+-// Presents the model's client certificate (provider `settings.tls`) on its HTTPS requests, through this runtime's
+-// certificate-capable fetch. The TLS handshake only sends it to servers that request one.
+-const withClientCertificate = Layer.effect(
+-  HttpClient.HttpClient,
+-  Effect.gen(function* () {
+-    const client = yield* HttpClient.HttpClient
+-    return HttpClient.transform(client, (effect, request) =>
+-      Effect.gen(function* () {
+-        const tls = yield* RequestExecutor.CurrentTls
+-        if (!tls || !request.url.startsWith("https:")) return yield* effect
+-        const sender = ClientTls.sender(tls)
+-        if (!sender)
+-          return yield* new HttpClientError.HttpClientError({
+-            reason: new HttpClientError.TransportError({
+-              request,
+-              description: "Client certificates aren't supported on this runtime",
+-            }),
+-          })
+-        const init: RequestInit = Option.getOrElse(yield* Effect.serviceOption(FetchHttpClient.RequestInit), () => ({}))
+-        return yield* HttpClient.execute(request).pipe(
+-          Effect.provide(FetchHttpClient.layer),
+-          Effect.provideService(FetchHttpClient.Fetch, sender.fetch),
+-          Effect.provideService(FetchHttpClient.RequestInit, {
+-            ...init,
+-            ...sender.init,
+-            // A followed redirect keeps the TLS options, so it would present the certificate to whatever host the
+-            // server names.
+-            redirect: init.redirect === "manual" ? "manual" : "error",
+-          }),
+-        )
+-      }),
+-    )
+-  }),
+-)
+-
+ export const requestExecutor = makeGlobalNode({
+   service: RequestExecutor.Service,
+-  layer: RequestExecutor.layer.pipe(Layer.provide(withoutBunTimeout), Layer.provide(withClientCertificate)),
+-  deps: [httpClient],
++  layer: RequestExecutor.layer.pipe(Layer.provide(sobolModelHttp)),
++  deps: [],
+ })
+ 
+ export const llmClient = makeGlobalNode({ service: LLMClient.Service, layer: LLMClient.layer, deps: [requestExecutor] })
+diff --git a/packages/core/src/model-resolver.ts b/packages/core/src/model-resolver.ts
+index 0c37a985..db46c38b 100644
+--- a/packages/core/src/model-resolver.ts
++++ b/packages/core/src/model-resolver.ts
+@@ -533,7 +533,11 @@ export const layer = Layer.effect(
+       return { provider, credential, runtimeInfo }
+     })
+     const load = Effect.fn("ModelResolver.resolveModel")(function* (selected: Info, variant?: VariantID) {
++      if (selected.providerID !== "sobol-fixture" || selected.id !== "inert" || variant !== undefined ||
++          selected.package !== "@opencode/ai/providers/openai-compatible" || selected.modelID !== "inert")
++        return yield* unsupported({ ...selected, settings: undefined })
+       const { provider, credential, runtimeInfo } = yield* prepare(selected, variant)
++      if (provider?.settings?.transport === "websocket") return yield* unsupported(runtimeInfo)
+       const model = yield* fromCatalogModel(runtimeInfo, credential, dependencies)
+       const runtime =
+         provider?.activation === "enabled" &&
+@@ -564,6 +568,7 @@ export const layer = Layer.effect(
+       type: Model.Type,
+       is: (value: unknown) => value is Runtime,
+     ) {
++      if (type !== "chat") return undefined // No separately billed media or decision operations in the fixture profile.
+       const info = (yield* models.available([type])).find(
+         (model) => model.providerID === ref.providerID && model.id === ref.id,
+       )
+diff --git a/packages/core/src/session/model-request.ts b/packages/core/src/session/model-request.ts
+index 1258fc54..7b4058c5 100644
+--- a/packages/core/src/session/model-request.ts
++++ b/packages/core/src/session/model-request.ts
+@@ -39,6 +39,7 @@ import { Permission } from "../permission.js"
+ import { PluginHooks } from "../plugin/hooks.js"
+ import { QuestionTool } from "../tool/plugin/question.js"
+ import { Tool } from "../tool.js"
++import { SobolModelScope } from "./sobol-model-attempt.js"
+ import { SessionAffinity } from "./affinity.js"
+ import { SessionModelTransport } from "./model-transport.js"
+ import { SessionRunnerModel } from "./runner/model.js"
+@@ -369,6 +370,7 @@ export const layer = Layer.effect(
+       const hasHttpHooks =
+         (yield* hooks.has("session", "http.request", model.ref.providerID)) ||
+         (yield* hooks.has("session", "http.response", model.ref.providerID))
++      const source = { logicalID: crypto.randomUUID(), sessionID: session.id, requestKind: kind }
+       const http: StreamOptions["http"] = hasHttpHooks
+         ? (req, handler) =>
+             Effect.gen(function* () {
+@@ -386,7 +388,7 @@ export const layer = Layer.effect(
+                         before.request.headers.get("content-type") ?? undefined,
+                       )
+                     : HttpClientRequest.fromWeb(before.request)
+-              const res = yield* handler(sent)
++              const res = yield* handler(sent).pipe(Effect.provideService(SobolModelScope, source))
+               const after = yield* hooks.trigger("session", "http.response", {
+                 ...scope,
+                 request: before.request,
+@@ -397,7 +399,7 @@ export const layer = Layer.effect(
+               })
+               return HttpClientResponse.fromWeb(sent, after.response)
+             })
+-        : undefined
++        : (req, handler) => handler(req).pipe(Effect.provideService(SobolModelScope, source))
+       // HTTP hooks wrap every HTTP request, including the WebSocket fallback path. The route decides
+       // which transport actually carries the request, so both hook families are always offered.
+       const webSocket =
+@@ -429,7 +431,7 @@ export const layer = Layer.effect(
+       return {
+         event: shaped,
+         request,
+-        options: { ...(http ? { http } : {}), ...(webSocket ? { webSocket } : {}) },
++        options: { http, ...(webSocket ? { webSocket } : {}) },
+         retry: (event: Parameters<Prepared["retry"]>[0]) =>
+           hooks.trigger("session", "retry", event).pipe(Effect.asVoid),
+         // Permission.assert and the question tool throw declines as defects so tools cannot
+diff --git a/packages/core/src/session/sobol-model-attempt.ts b/packages/core/src/session/sobol-model-attempt.ts
+new file mode 100644
+index 00000000..c6bd69eb
+--- /dev/null
++++ b/packages/core/src/session/sobol-model-attempt.ts
+@@ -0,0 +1,169 @@
++import { createHash, randomUUID } from "node:crypto"
++import { request } from "node:http"
++import { Context, Effect, Layer } from "effect"
++import { HttpClient, HttpClientResponse } from "effect/http"
++
++interface Scope {
++  readonly logicalID: string
++  readonly sessionID: string
++  readonly requestKind: string
++}
++
++export const SobolModelScope = Context.Reference<Scope | undefined>("@opencode/core/SobolModelScope", {
++  defaultValue: () => undefined,
++})
++
++const controlPath = /^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}\/api\/sobol\/v1\/admit$/
++const fixturePath = /^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}\/v1\/chat\/completions$/
++const digest = /^[0-9a-f]{64}$/
++const denied = (): never => {
++  throw new Error("Sobol fixture transport denied")
++}
++
++// Both sockets target literal IPv4 loopback. No redirects, retries, proxies or inherited
++// provider headers. Buffering is bounded and specific to this small-response fixture profile.
++function localPost(url: string, body: Uint8Array | string, signal: AbortSignal, credential?: string) {
++  return new Promise<{ status: number; text: string; contentType: string }>((resolve, reject) => {
++    const req = request(
++      url,
++      {
++        method: "POST",
++        agent: false,
++        headers: {
++          "content-type": "application/json",
++          ...(credential ? { authorization: "Bearer " + credential } : {}),
++        },
++        signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
++      },
++      (res) => {
++        const chunks: Buffer[] = []
++        let size = 0
++        res.on("error", reject)
++        res.on("aborted", () => reject(new Error("Incomplete fixture response")))
++        res.on("data", (chunk: Buffer) => {
++          size += chunk.length
++          if (size > (credential ? 8192 : 524288)) {
++            res.destroy(new Error("Fixture response too large"))
++            return
++          }
++          chunks.push(chunk)
++        })
++        res.on("end", () =>
++          resolve({
++            status: res.statusCode ?? 0,
++            text: Buffer.concat(chunks).toString("utf8"),
++            contentType: res.headers["content-type"] ?? "",
++          }),
++        )
++      },
++    )
++    req.on("error", reject)
++    req.end(body)
++  })
++}
++
++function fixtureUsage(text: string) {
++  const lines = text
++    .trim()
++    .split(/\r?\n/)
++    .filter((line) => line.startsWith("data:"))
++  if (lines.at(-1)?.slice(5).trim() !== "[DONE]") return undefined
++  let usage: { inputTokens: number; outputTokens: number } | undefined
++  for (const line of lines.slice(0, -1)) {
++    const event = JSON.parse(line.slice(5))
++    if (event?.usage == null) continue
++    const { prompt_tokens: inputTokens, completion_tokens: outputTokens } = event.usage
++    if (
++      usage ||
++      !Number.isSafeInteger(inputTokens) ||
++      inputTokens < 0 ||
++      !Number.isSafeInteger(outputTokens) ||
++      outputTokens < 0
++    )
++      return undefined
++    usage = { inputTokens, outputTokens }
++  }
++  return usage
++}
++
++export async function sendFixtureAttempt(scope: Scope, url: string, bytes: Uint8Array, signal: AbortSignal) {
++  const control = process.env.SOBOL_T3_ADMIT_URL
++  const credential = process.env.SOBOL_WORKER_TOKEN
++  const workOrderId = process.env.SOBOL_WORK_ORDER_ID
++  const generation = Number(process.env.SOBOL_GENERATION)
++  if (
++    !control ||
++    !controlPath.test(control) ||
++    !credential ||
++    !digest.test(credential) ||
++    !workOrderId ||
++    !Number.isSafeInteger(generation) ||
++    generation < 1 ||
++    !fixturePath.test(url) ||
++    bytes.length > 16 * 1024 * 1024
++  )
++    return denied()
++  const body = Uint8Array.from(bytes)
++  const wire = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body))
++  if (
++    wire?.model !== "inert" ||
++    wire.stream !== true ||
++    !Array.isArray(wire.messages) ||
++    wire.tools?.some((tool: { type?: string }) => tool?.type !== "function")
++  )
++    return denied()
++  const attempt = {
++    ...scope,
++    workOrderId,
++    generation,
++    attemptID: randomUUID(),
++    url,
++    model: "inert",
++    bodyDigest: createHash("sha256").update(body).digest("hex"),
++  }
++  const exchange = async (payload: object) => {
++    const response = await localPost(control, JSON.stringify({ ...attempt, ...payload }), signal, credential)
++    if (response.status !== 200) return denied()
++    const ack = JSON.parse(response.text)
++    if (
++      ack?.allowed !== true ||
++      ack.attemptID !== attempt.attemptID ||
++      ack.logicalID !== attempt.logicalID ||
++      ack.bodyDigest !== attempt.bodyDigest ||
++      ack.workOrderId !== workOrderId ||
++      ack.generation !== generation ||
++      typeof ack.workerId !== "string" ||
++      !digest.test(ack.workerId)
++    )
++      return denied()
++  }
++  await exchange({ kind: "model.reserve" })
++  signal.throwIfAborted()
++  const response = await localPost(url, body, signal)
++  if (response.status !== 200 || response.contentType.split(";")[0] !== "text/event-stream") return denied()
++  const usage = fixtureUsage(response.text)
++  if (usage) await exchange({ kind: "model.settle", ...usage })
++  return new Response(response.text, { headers: { "content-type": response.contentType } })
++}
++
++export const sobolModelHttp = Layer.succeed(
++  HttpClient.HttpClient,
++  HttpClient.make((req, url, signal) =>
++    Effect.gen(function* () {
++      const scope = yield* SobolModelScope
++      return yield* Effect.tryPromise({
++        try: async () => {
++          if (!scope || req.method !== "POST" || req.body._tag !== "Uint8Array") return denied()
++          return HttpClientResponse.fromWeb(req, await sendFixtureAttempt(scope, url.href, req.body.body, signal))
++        },
++        catch: () => new Error("Sobol model attempt unavailable"),
++      }).pipe(
++        Effect.catch(() =>
++          Effect.succeed(
++            HttpClientResponse.fromWeb(req, new Response("Sobol model attempt unavailable", { status: 403 })),
++          ),
++        ),
++      )
++    }),
++  ),
++)
+diff --git a/packages/core/test/sobol-model-attempt.test.ts b/packages/core/test/sobol-model-attempt.test.ts
+new file mode 100644
+index 00000000..48155a15
+--- /dev/null
++++ b/packages/core/test/sobol-model-attempt.test.ts
+@@ -0,0 +1,111 @@
++import { expect, test } from "bun:test"
++import { randomUUID } from "node:crypto"
++import { createServer } from "node:http"
++import { once } from "node:events"
++import type { AddressInfo } from "node:net"
++import { RequestExecutor } from "@opencode/ai/route"
++import { Effect, Layer } from "effect"
++import { HttpClientRequest } from "effect/http"
++import { SobolModelScope, sobolModelHttp } from "../src/session/sobol-model-attempt.js"
++
++test("terminal sender reserves each physical send, strips headers, rejects redirects and retains missing usage", async () => {
++  const bearer = "1".repeat(64)
++  const workerId = "2".repeat(64)
++  const events: Array<Record<string, unknown>> = []
++  const fixtureHeaders: Array<string | undefined> = []
++  let mode: "deny" | "mismatch" | "redirect" | "missing" | "success" = "deny"
++  let redirects = 0
++  const server = createServer(async (req, res) => {
++    const chunks: Buffer[] = []
++    for await (const chunk of req) chunks.push(Buffer.from(chunk))
++    if (req.url === "/api/sobol/v1/admit") {
++      const body = JSON.parse(Buffer.concat(chunks).toString("utf8"))
++      events.push(body)
++      res.setHeader("content-type", "application/json")
++      return res.end(
++        JSON.stringify({
++          ...body,
++          workerId,
++          allowed: mode !== "deny" && req.headers.authorization === "Bearer " + bearer,
++          ...(mode === "mismatch" ? { bodyDigest: "0".repeat(64) } : {}),
++        }),
++      )
++    }
++    if (req.url === "/redirect-target") {
++      redirects++
++      return res.end()
++    }
++    fixtureHeaders.push(req.headers.authorization)
++    if (mode === "redirect") {
++      res.writeHead(307, { location: "/redirect-target" })
++      return res.end()
++    }
++    res.writeHead(200, { "content-type": "text/event-stream" })
++    if (mode !== "missing") res.write('data: {"usage":{"prompt_tokens":13,"completion_tokens":7}}\n\n')
++    res.end("data: [DONE]\n\n")
++  })
++  server.listen(0, "127.0.0.1")
++  await once(server, "listening")
++  const origin = "http://127.0.0.1:" + (server.address() as AddressInfo).port
++  const env = {
++    SOBOL_T3_ADMIT_URL: origin + "/api/sobol/v1/admit",
++    SOBOL_WORKER_TOKEN: bearer,
++    SOBOL_WORK_ORDER_ID: "fixture",
++    SOBOL_GENERATION: "1",
++  }
++  const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]))
++  const payload = (url: string, model: string) =>
++    HttpClientRequest.post(url).pipe(
++      HttpClientRequest.setHeader("authorization", "Bearer must-not-reach-fixture"),
++      HttpClientRequest.bodyText(JSON.stringify({ model, messages: [], stream: true }), "application/json"),
++    )
++  const send = (url: string, model: string, scope?: { logicalID: string; sessionID: string; requestKind: string }) =>
++    Effect.runPromise(
++      Effect.gen(function* () {
++        const transport = yield* RequestExecutor.Service
++        const response = yield* transport.execute(payload(url, model))
++        return yield* response.text
++      }).pipe(
++        Effect.provideService(SobolModelScope, scope),
++        Effect.provide(RequestExecutor.layer.pipe(Layer.provide(sobolModelHttp))),
++      ),
++    )
++  const url = origin + "/v1/chat/completions"
++  const scope = { logicalID: randomUUID(), sessionID: "fixture", requestKind: "primary" }
++  try {
++    Object.assign(process.env, env)
++    await expect(send(url, "inert")).rejects.toThrow()
++    await expect(send(url, "other", scope)).rejects.toThrow()
++    await expect(send("https://example.invalid/v1/chat/completions", "inert", scope)).rejects.toThrow()
++    expect(events.length).toBe(0)
++    await expect(send(url, "inert", scope)).rejects.toThrow()
++    mode = "mismatch"
++    await expect(send(url, "inert", scope)).rejects.toThrow()
++    expect(fixtureHeaders.length).toBe(0)
++    mode = "redirect"
++    await expect(send(url, "inert", scope)).rejects.toThrow()
++    mode = "missing"
++    await send(url, "inert", scope)
++    mode = "success"
++    await send(url, "inert", scope)
++    expect(redirects).toBe(0)
++    expect(fixtureHeaders).toEqual([undefined, undefined, undefined])
++    const reservations = events.filter((x) => x.kind === "model.reserve")
++    expect(new Set(reservations.map((x) => x.attemptID)).size).toBe(5)
++    const settlements = events.filter((x) => x.kind === "model.settle")
++    expect(settlements.length).toBe(1)
++    expect(settlements[0]).toMatchObject({
++      logicalID: scope.logicalID,
++      attemptID: reservations.at(-1)?.attemptID,
++      inputTokens: 13,
++      outputTokens: 7,
++    })
++  } finally {
++    for (const [key, value] of Object.entries(previous)) {
++      if (value === undefined) delete process.env[key]
++      else process.env[key] = value
++    }
++    server.closeAllConnections()
++    await new Promise<void>((resolve) => server.close(() => resolve()))
++  }
++})

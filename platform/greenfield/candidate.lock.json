@@ -1,0 +1,59 @@
+{
+  "format": 1,
+  "profile": "isolated-engineering-candidate",
+  "toolchain": {
+    "node": "26.13.1",
+    "pnpm": "12.14.0",
+    "bun": "1.4.4"
+  },
+  "sources": {
+    "t3": {
+      "url": "https://github.com/pingdotgg/t3code.git",
+      "commit": "c16ad0ce179d46c0ae335e6547e81d1cc3522fda",
+      "dependencyLock": {
+        "path": "pnpm-lock.yaml",
+        "sha256": "4fba318d44b84cc6af5c6e70b65560ac0d72486fe033fe2efc835566d641a876"
+      },
+      "patches": [
+        {
+          "path": "patches/t3/0001-sobol-binding.patch",
+          "sha256": "fe0d4d437e07312694cf80ece012ba0dd12c9eeaf0f1b76b1dd554b595295c44"
+        },
+        {
+          "path": "patches/t3/0002-sobol-model-admission.patch",
+          "sha256": "aa19409b01f925179788941de2fd7d982c0420a16796dca8f3c8e27a3dc2bda3"
+        }
+      ]
+    },
+    "opencode": {
+      "url": "https://github.com/anomalyco/opencode.git",
+      "commit": "7badd5f1ff817201dc1f46e6fe59b90d72dea32b",
+      "dependencyLock": {
+        "path": "bun.lock",
+        "sha256": "cab0132d3fac82815af76cdb4d627e7451cc5269cc4f81563fd5ddfb42767a6c"
+      },
+      "patches": [
+        {
+          "path": "patches/opencode-required-guard.patch",
+          "sha256": "8705f2c02b0ad683fa02ee622a8b80dbab7e46bc5bc18a491ce638e15895023b"
+        },
+        {
+          "path": "patches/opencode/0002-model-attempt.patch",
+          "sha256": "36e8d6eb130fa0d1bccff2d73b96ce3ea2f34af72caeee0c7aaea3e5e226a8c0"
+        },
+        {
+          "path": "patches/opencode/0002a-default-variant.patch",
+          "sha256": "5a971566f9b046061292de02a055a5f593d0edf159006452c465278ca8eddf3b"
+        },
+        {
+          "path": "patches/opencode/0003-worker-observation.patch",
+          "sha256": "270e0693c0651d8e01f32166e62750409a5d7e8dad6c7730b3a8f59c14282a8f"
+        },
+        {
+          "path": "patches/opencode/0003a-worker-catalog.patch",
+          "sha256": "acc60b3aeec57478959666cfedcd0cc237e140fe5c11149280557304fae15759"
+        }
+      ]
+    }
+  }
+}
