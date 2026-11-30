@@ -20,7 +20,13 @@ from native_mcp import Mcp
 from office_mcp_scenario import public_http_failure
 
 
-def routed_reply(routes, request, ordinal):
+def routed_reply(routes, request, ordinal, observations=None):
+    offered = sorted({entry.get("function", {}).get("name", "") for entry in request.get("tools", [])
+                      if isinstance(entry, dict) and entry.get("function", {}).get("name")})
+    trace = {"ordinal": ordinal, "activeRouteIds": sorted(routes), "offeredTools": offered,
+             "managedCapsuleIds": [], "legacyCapsuleIds": [], "textRouteMatches": []}
+    if observations is not None:
+        observations.append(trace)
     # Office tool results often contain other active order IDs. Only the original
     # T3 user capsule identifies the producer of the current physical request.
     for message in reversed(request.get("messages", [])):
@@ -40,8 +46,10 @@ def routed_reply(routes, request, ordinal):
                     continue
                 if not {"workOrderId", "workspaceTree", "criteria", "resultDelivery"} <= envelope.keys():
                     continue
+                trace["managedCapsuleIds"].append(envelope["workOrderId"])
                 route = routes.get(envelope["workOrderId"])
                 if route:
+                    trace.update(decision="managed-capsule", selectedRouteId=envelope["workOrderId"])
                     return route(request, ordinal)
             # Advisor/coordinator capsules from the same stock runtime predate the
             # explicit prefix but still begin their private envelope at the plan key.
@@ -52,19 +60,26 @@ def routed_reply(routes, request, ordinal):
                     continue
                 if not {"workOrderId", "workspaceTree", "criteria", "resultDelivery"} <= envelope.keys():
                     continue
+                trace["legacyCapsuleIds"].append(envelope["workOrderId"])
                 route = routes.get(envelope["workOrderId"])
                 if route:
+                    trace.update(decision="legacy-capsule", selectedRouteId=envelope["workOrderId"])
                     return route(request, ordinal)
             matches = [(order, route) for order, route in routes.items() if order in text]
+            trace["textRouteMatches"].extend(order for order, _ in matches)
             if len(matches) > 1:
                 raise AssertionError("one native user capsule names multiple active work orders")
             if matches:
+                trace.update(decision="literal-order", selectedRouteId=matches[0][0])
                 return matches[0][1](request, ordinal)
     # The deterministic receiver already rejected any request without its unique
     # seeded prompt. With one active native order, that prompt is the final bound
     # routing identity even when stock T3 emits only the public plan-state capsule.
     if len(routes) == 1:
-        return next(iter(routes.values()))(request, ordinal)
+        order, route = next(iter(routes.items()))
+        trace.update(decision="sole-seeded-route", selectedRouteId=order)
+        return route(request, ordinal)
+    trace["decision"] = "unrouted-no-route" if not routes else "unrouted-multiple-routes"
     return None
 
 
@@ -101,8 +116,9 @@ def launch(kit, generation, exercise_provider, *, route_provider=True, alternate
         if exercise_provider:
             from native_inference import deterministic_provider
             routes = {}
+            routing = []
             def respond(request, ordinal):
-                return routed_reply(routes, request, ordinal)
+                return routed_reply(routes, request, ordinal, routing)
             fixture_options = {"reply_to_request": respond} if route_provider else {}
             if alternate_model:
                 fixture_options["alternate_model"] = alternate_model
@@ -117,6 +133,7 @@ def launch(kit, generation, exercise_provider, *, route_provider=True, alternate
                 count_requests = lambda: len(witness.request_digests)
             witness.seed = provider_seed
             witness.routes = routes
+            witness.routing = routing
             if route_provider:
                 # These bounded, scripted turns bill nominal usage independent of the native tool catalogue.
                 witness.config["compaction"] = {"auto":False,"background":False}
