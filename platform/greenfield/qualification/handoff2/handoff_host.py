@@ -53,10 +53,24 @@ def branch_expected(read, scope):
 
 
 def public_snapshot(read, scope, point):
-    snapshot = read("organization.get", scope, point)
-    if snapshot["page"]["hasMore"]:
-        raise AssertionError("fixture snapshot exceeds the verifier page, refusing an incomplete closure")
-    return snapshot["data"]["entities"]
+    cursor = None
+    seen = set()
+    entities = []
+    while True:
+        snapshot = read("organization.get", scope, point, page={"limit": 32, "cursor": cursor})
+        if snapshot["readPoint"]["commitSeq"] != point["commitSeq"]:
+            raise AssertionError("a page of the organization escaped its fixed cut")
+        entities.extend(snapshot["data"]["entities"])
+        page = snapshot["page"]
+        if not page["hasMore"]:
+            break
+        cursor = page["nextCursor"]
+        if not cursor or cursor in seen:
+            raise AssertionError("complete organization pagination did not advance")
+        seen.add(cursor)
+    if len({e["id"] for e in entities}) != len(entities):
+        raise AssertionError("complete organization pagination repeated an entity")
+    return entities
 
 
 def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart, bootstrap):
@@ -281,11 +295,13 @@ def restore(args, origin, secret, session_id, mcp, state, specs, directory, reco
     rights = sorted({by_op[k]["neededPermission"] for k in ("branches.list", "organization.get", "state.restore")})
     policy = change_grant(origin, owner, http, session_id, destination, 1, "control.grant", rights)["policyRevision"]
     portable = args.kit / "generation/tools/portable.py"
-    def stage(path, check):
-        return subprocess.run(["python3", "-I", portable, "receive", path, record["bundleSha256"],
+    def stage(path, check, expected=record["bundleSha256"]):
+        return subprocess.run(["python3", "-I", portable, "receive", path, expected,
                                state / "artifacts.git", state / "manifests", json.dumps(destination)],
                               check=check, capture_output=True, text=True, timeout=75)
     bundle = directory / "portable.json"
+    branches_before = read("branches.list", destination)["data"]["items"]
+    manifests_before = {p.name for p in (state / "manifests").iterdir()}
     # A one-byte-different archive must be rejected even though the evidence file arrived intact.
     with tempfile.TemporaryDirectory() as tmp:
         bad = Path(tmp) / "corrupt.json"
@@ -294,8 +310,29 @@ def restore(args, origin, secret, session_id, mcp, state, specs, directory, reco
             old = f.read(1)
             f.seek(0)
             f.write(bytes([old[0] ^ 1]))
-        if stage(bad, False).returncode == 0:
-            raise AssertionError("corrupt portable archive was admitted")
+        rejected = stage(bad, False)
+        if rejected.returncode != 2 or "wrong received bundle digest" not in rejected.stderr:
+            raise AssertionError("corrupt portable archive did not fail its transport digest check")
+        if args.rendezvous:
+            # Re-pin the outer digest so the packaged verifier must walk the
+            # native Git closure and identify the missing transitive object.
+            incomplete = json.loads(bundle.read_bytes())
+            roots = {r["oid"] for e in incomplete["snapshot"]["entities"] for r in e["refs"]}
+            transitive = next((item for item in incomplete["objects"] if item["oid"] not in roots), None)
+            if not transitive:
+                raise AssertionError("full cold cut supplied no transitive Git object to challenge")
+            incomplete["objects"].remove(transitive)
+            damaged = Path(tmp) / "incomplete.json"
+            damaged.write_bytes(canonical(incomplete))
+            incomplete_digest = file_sha(damaged)
+            rejected = stage(damaged, False, incomplete_digest)
+            if rejected.returncode != 2 or "bundle is missing a required Git object" not in rejected.stderr:
+                raise AssertionError("receiver did not reject the incomplete transitive Git closure")
+            args.verified.append({"phase":"incomplete-closure-refused","bundleSha256":incomplete_digest,
+                                  "removedGitObject":transitive["oid"],"objectType":transitive["type"]})
+    if ({p.name for p in (state/"manifests").iterdir()} != manifests_before or
+            read("branches.list", destination)["data"]["items"] != branches_before):
+        raise AssertionError("rejected transfer published a manifest, recipient ticket or target branch")
     approved = json.loads(stage(bundle, True).stdout)
     reference = approved["manifestRef"]
     if reference["digest"] != "sha256:" + record["bundleSha256"]:
@@ -308,9 +345,11 @@ def restore(args, origin, secret, session_id, mcp, state, specs, directory, reco
         raise AssertionError("receiving installation did not idempotently restore the verified manifest")
     target = received["resultRef"]["scope"]
     assert_denied(mcp, name("organization.get"), {"scope": target, "args": {}, "readPoint": {"mode": "live"}}, "FORBIDDEN")
-    def owner_read(op, scope, point=None):
-        return rendezvous.owner_rpc(args, origin, secret, "Query", op, {"scope": scope, "args": {},
-                   "readPoint": point or {"mode": "live"}})
+    def owner_read(op, scope, point=None, page=None):
+        query = {"scope": scope, "args": {}, "readPoint": point or {"mode": "live"}}
+        if page:
+            query["page"] = page
+        return rendezvous.owner_rpc(args, origin, secret, "Query", op, query)
     at = {"mode": "at", "branchId": target["branchId"], "commitSeq": received["commitSeq"]}
     entities = public_snapshot(owner_read, target, at)
     if len(entities) != record["entityCount"] or semantic_digest(entities) != record["semanticSha256"]:

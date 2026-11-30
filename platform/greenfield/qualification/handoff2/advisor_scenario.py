@@ -19,6 +19,7 @@ from rendezvous import owner_rpc
 
 # Only the frozen organizational vocabulary used by the actual advisor trials.
 TOOLS = {
+    "workOrder.delegate": ("sobol_work_order_delegate", "sobol:work:delegate"),
     "events.read": ("sobol_events_read", "sobol:history:read"),
     "branch.fork": ("sobol_branch_fork", "sobol:branch:fork"),
     "branch.configure": ("sobol_branch_configure", "sobol:branch:configure"),
@@ -33,7 +34,7 @@ TOOLS = {
     "branches.list": ("sobol_branches_list", "sobol:history:read"),
     "resources.get": ("sobol_resources_get", "sobol:resources:read"),
 }
-MUTATIONS = {"branch.fork", "branch.configure", "budget.allocate", "scope.resume", "plan.set", "workOrder.update"}
+MUTATIONS = {"workOrder.delegate", "branch.fork", "branch.configure", "budget.allocate", "scope.resume", "plan.set", "workOrder.update"}
 
 
 def wire_value(content, mutation):
@@ -176,7 +177,7 @@ def native_office_actor(args, origin, bootstrap, database, witness, current_scop
     Grants are always resolved by the installed owner service. A string role
     labels the test order and confers no Sobol principal or scope.
     """
-    if role not in {"advisor","coordinator"}:
+    if role not in {"advisor","coordinator","keeper"}:
         raise ValueError("unknown native Office qualification role")
     actor = NativeOfficeActor(witness)
     http = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())

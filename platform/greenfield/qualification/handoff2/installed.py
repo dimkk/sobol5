@@ -269,8 +269,11 @@ def run(args):
             source_mcp = Mcp(origin,mcp.token)
             source_mcp.initialize()
             names = {row["operation"]: row["mcpName"] for row in specs}
-            def read_source(op,scope,point=None):
-                return source_mcp.call(names[op],{"scope":scope,"args":{},"readPoint":point or {"mode":"live"}})
+            def read_source(op,scope,point=None,page=None):
+                query={"scope":scope,"args":{},"readPoint":point or {"mode":"live"}}
+                if page:
+                    query["page"]=page
+                return source_mcp.call(names[op],query)
             with contextlib.ExitStack() as source_lifetime:
                 export_scope = observation["testedScope"]
                 if args.rendezvous:

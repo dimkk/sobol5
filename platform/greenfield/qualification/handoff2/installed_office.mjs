@@ -102,6 +102,12 @@ try {
     await click("Повернуть вправо");
     await click("Таблица");
     const rows = page.getByRole("table").getByRole("row");
+    const more = button("Показать ещё");
+    while (await more.isVisible() && await rows.count() <= restored.entities.length) {
+      const previous = await rows.count();
+      await more.click();
+      await rows.nth(previous).waitFor();
+    }
     await rows.nth(restored.entities.length).waitFor();
     const rendered = await rows.allInnerTexts();
     assert.equal(rendered.length, restored.entities.length + 1);
