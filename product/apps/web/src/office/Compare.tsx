@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect,useState } from "react";
 import type { SobolOperation, SobolOutput } from "@t3tools/contracts/sobol-office";
 import { Action } from "./Action";
 import { Facts } from "./QueryPanel";
@@ -251,7 +251,7 @@ export function Compare({
   );
 }
 
-function AcceptedTransfer({
+export function AcceptedTransfer({
   call,
   scope,
   source,
@@ -276,6 +276,37 @@ function AcceptedTransfer({
     null,
   );
   const criteria = order.criteriaRef;
+  const [candidates,setCandidates]=useState<{id:string;digest:string}[]>([]);
+  const [discovery,setDiscovery]=useState("");
+  useEffect(()=>{
+    let active=true;
+    async function discover(){
+      const item=checked(await call("artifact.get",{scope:source.scope,readPoint:source.readPoint,args:{artifactRef:artifact}})).data.artifact;
+      if(item.digest!==artifact.digest||item.producerWorkOrderId!==order.id)throw Error("Объект источника не соответствует выбранному поручению.");
+      const ids=new Set(item.acceptanceIds),found=new Map<string,string>(),seen=new Set<string>();
+      let cursor:string|null=null;
+      while(active && found.size<ids.size){
+        const result:Extract<SobolOutput<"events.read">,{data:unknown}>=checked(await call("events.read",
+          {scope:source.scope,readPoint:source.readPoint,args:{types:["acceptance.recorded"]},page:{limit:50,cursor}}));
+        if(result.readPoint.commitSeq!==source.readPoint.commitSeq || result.readPoint.branchId!==source.scope.branchId) throw Error("Сменился срез источника.");
+        for(const event of result.data.events) for(const ref of event.changedRefs){
+          if(ref.kind==="acceptance" && ref.digest && ids.has(ref.id) && ref.scope.branchId===source.scope.branchId && ref.commitSeq<=source.readPoint.commitSeq)
+            found.set(ref.id,ref.digest);
+        }
+        if(!result.page.hasMore)break;
+        cursor=result.page.nextCursor;
+        if(!cursor||seen.has(cursor))throw Error("Не удалось продолжить журнал приёмки.");
+        seen.add(cursor);
+      }
+      if(active){
+        const references=[...found].map(([id,digest])=>({id,digest}));
+        setCandidates(references);setDiscovery("");
+        if(references.length===1){setId(references[0]!.id);setDigest(references[0]!.digest);}
+      }
+    }
+    void discover().catch((e:unknown)=>{if(active)setDiscovery(e instanceof Error?e.message:String(e));});
+    return ()=>{active=false;};
+  },[call,source,order.id,artifact]);
   async function verify() {
     if (!criteria || busy) return;
     setBusy(true);
@@ -325,6 +356,10 @@ function AcceptedTransfer({
       >
         <fieldset disabled={busy}>
           <legend>Квитанция независимой приёмки</legend>
+          {candidates.length>0 && <label>Решение из журнала источника<select value={candidates.some(c=>c.id===id&&c.digest===digest)?id:""}
+            onChange={e=>{const found=candidates.find(c=>c.id===e.target.value);setId(found?.id??"");setDigest(found?.digest??"");approve(null);}}>
+              <option value="">Выберите решение</option>{candidates.map(c=><option key={c.id} value={c.id}>{c.id}</option>)}</select></label>}
+          {discovery && <p role="status">{discovery}</p>}
           <label>
             Идентификатор решения
             <input
@@ -357,6 +392,7 @@ function AcceptedTransfer({
           <p>Независимый приёмщик · {approved.reviewer}</p>
           <Action
             op="result.transfer"
+            defaults={{targetParentId:scope.rootId}}
             call={call}
             scope={scope}
             expected={expected}
