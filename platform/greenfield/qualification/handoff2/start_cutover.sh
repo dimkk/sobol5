@@ -198,6 +198,10 @@ if [[ -n "$8" ]]; then
   # bash -s script, otherwise it can consume the remaining receiver program.
   bash "$work/independent/qualify_receiver_worker.sh" "$work/worker.oci.tar" "$8" \
     "$HOME/kit/generation/worker/worker.py" "$HOME/kit/platform/greenfield/ops/recovery/worker_image.py" "$HOME" </dev/null
+  # Rootless container setup may broaden the session runtime directory. The
+  # installed launcher requires the same receiving account's private runtime.
+  [[ -d "$XDG_RUNTIME_DIR" && ! -L "$XDG_RUNTIME_DIR" && -O "$XDG_RUNTIME_DIR" ]]
+  chmod 700 "$XDG_RUNTIME_DIR"
 fi
 case "$5" in
   receiver) scenario_args=(--transport-in "$work/handoff") ;;
