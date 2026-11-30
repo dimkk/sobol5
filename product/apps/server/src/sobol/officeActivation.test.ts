@@ -7,6 +7,7 @@ import { officeSchema } from "./officeSchema.ts";
 import { nativeHistorySchema } from "./officeNativeHistory.ts";
 import { officeActivationSchema } from "./officeActivationSchema.ts";
 import { officeBudgetSchema } from "./officeBudgetSchema.ts";
+import { officeRestoreSchema } from "./officeRestoreSchema.ts";
 import { officeHostSchema } from "./officeHostSchema.ts";
 import { openOfficeBudget } from "./officeBudget.ts";
 import { officeProgram } from "./officeProgram.ts";
@@ -21,7 +22,7 @@ const selection={instanceId:"test-instance",model:"local-catalog/lab-model-v42"}
 const catalog=new Map([[nativeSelectionId(selection),selection]]);
 function fixture(){
   const db=new DatabaseSync(":memory:");
-  for(const statement of [...orgSchema,...officeSchema,...nativeHistorySchema,...officeActivationSchema,...officeBudgetSchema,...officeHostSchema])db.exec(statement);
+  for(const statement of [...orgSchema,...officeSchema,...nativeHistorySchema,...officeActivationSchema,...officeBudgetSchema,...officeRestoreSchema,...officeHostSchema])db.exec(statement);
   db.exec(`CREATE TABLE auth_sessions(session_id TEXT,subject TEXT,scopes TEXT,expires_at TEXT,revoked_at TEXT);
     INSERT INTO auth_sessions VALUES ('owner','desktop-bootstrap','["access:write"]','2100-01-01',NULL);
     CREATE TABLE projection_projects(project_id TEXT,workspace_root TEXT,default_model_selection_json TEXT,archived_at TEXT,deleted_at TEXT);
@@ -53,7 +54,7 @@ function fixture(){
   }
   function job(){
     const row=db.prepare("SELECT * FROM sobol_control_native_orders LIMIT 1").get()!;
-    const turn:SobolTurn={mcpCredentialId:"registry-credential",t3ProviderSessionId:"projected-provider-session",
+    const turn:SobolTurn={mcpCredentialId:"registry-credential",mcpFingerprint:"a".repeat(64),t3ProviderSessionId:"projected-provider-session",
       nativeMessageId:String(row.message),threadId:String(row.thread),attemptId:"actual-attempt",runId:"actual-run",
       providerThreadId:"actual-provider-thread",providerInstanceId:selection.instanceId,model:selection.model,
       driver:"opencode",sessionID:"actual-native-session",catalogSelectionAvailable:true};
@@ -112,5 +113,12 @@ test("native identity, grant, physical reservation, receipt and terminal usage s
     f.tx(settleOfficeNativeUsage(turn.threadId));f.tx(settleOfficeNativeUsage(turn.threadId));
     assert.equal(f.db.prepare("SELECT settlement FROM sobol_control_charges WHERE attempt=?").get(turn.attemptId)?.settlement,"[7,3]");
     assert.equal(f.tx(nativeOfficeActor(turn.threadId,turn.providerInstanceId,turn.mcpCredentialId!)),undefined);
+    const detail=(readPoint:object)=>f.request("entity.get",{scope:f.scope,readPoint,args:{entityId:row.order_id}});
+    const done=detail({mode:"live"}).data;
+    assert.equal(done.entity.executionState,"completed");assert.equal(done.metrics.tokens,10);
+    assert.equal(done.entity.runtimeId,turn.threadId);assert.equal(done.entity.nativeSessionId,turn.sessionID);
+    assert.equal(done.links[0].ref,turn.threadId);
+    const before=detail({mode:"at",branchId:f.scope.branchId,commitSeq:receipt.commitSeq}).data;
+    assert.equal(before.entity.nativeSessionId,null);assert.equal(before.metrics.tokens,null);
   }finally{f.db.close();}
 });

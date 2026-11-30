@@ -1,3 +1,4 @@
+import { observeNativeOrder } from "./officeOrderHistory.ts";
 import { assertOfficeHostCanRun } from "./officeHostAuthority.ts";
 import { randomUUID } from "node:crypto";
 import { sobolOperation } from "@t3tools/contracts/sobol-office";
@@ -48,8 +49,11 @@ export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{request
     const fields = e.text?.startsWith('{"officeV1":') ? JSON.parse(e.text).officeV1 : undefined;
     if (!fields?.title || typeof fields.description !== "string" || !fields.criteriaRef)
       fail("CRITERIA_CHANGED","This work order has no retained draft and acceptance criteria.");
-    const needsWorkspace = [...g.nodes.values()].some(child => child.kind === "workspace" && contains(g,e.key,child.key));
-    if (needsWorkspace) fail("ASSET_CLOSURE_INCOMPLETE","The isolated workspace for this order has not been materialized.");
+    const workspaces=[...g.nodes.values()].filter(child=>child.kind==="workspace" && contains(g,e.key,child.key)
+      && (()=>{let ancestor=child.parent;while(ancestor!==null && g.nodes.get(ancestor)?.kind!=="order")ancestor=g.nodes.get(ancestor)?.parent??null;return ancestor===e.key;})());
+    const roots=workspaces.flatMap(item=>item.refs.filter(ref=>ref.kind==="workspace-tree"));
+    if(workspaces.length>1 || (workspaces.length===1 && (roots.length!==1||workspaces[0]!.state==="unsealed")))
+      fail("ASSET_CLOSURE_INCOMPLETE","The native work order needs exactly one verified workspace tree.");
     const criterion = [...g.nodes.values()].find(item => {
       if(item.kind!=="criteria" || !item.text?.startsWith('{"officeV1":'))return false;
       const content=JSON.parse(item.text).officeV1;
@@ -60,9 +64,9 @@ export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{request
     const prompt = JSON.stringify({workOrderId:physical,title:fields.title,description:fields.description,
       criteria:{...fields.criteriaRef,id:instanceId(g.namespace,criterion.key),draft:JSON.parse(criterion.text!).officeV1.draft},
       ...(strategy?{strategy}:{})});
-    yield* rows(`INSERT INTO sobol_control_native_orders(thread,activation,order_id,order_key,project,model_id,instance,model,title,prompt,create_id,dispatch_id,message,stop_id)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,randomUUID(),operationId,physical,e.key,String(project.project_id),modelId,
-      selection.instanceId,selection.model,String(fields.title),prompt,randomUUID(),randomUUID(),randomUUID(),randomUUID());
+    yield* rows(`INSERT INTO sobol_control_native_orders(thread,activation,order_id,order_key,project,model_id,instance,model,title,prompt,create_id,dispatch_id,message,stop_id,tree_oid)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,randomUUID(),operationId,physical,e.key,String(project.project_id),modelId,
+      selection.instanceId,selection.model,String(fields.title),prompt,randomUUID(),randomUUID(),randomUUID(),randomUUID(),roots[0]?.oid??null);
   }
   return {scope,rev:g.at,kind:"scope",id:scope.rootId??g.branch,key:root,digest:null,event:"operation.changed",phase:"preparing" as const,status:"accepted" as const};
 }
@@ -144,7 +148,7 @@ export function* readActivation(id:string, catalog:ModelCatalog):Program<{a:OrgR
   const jobs=yield* rows("SELECT * FROM sobol_control_native_orders WHERE activation=? ORDER BY thread",id);
   for (const j of jobs) {
     const model=catalog.get(String(j.model_id));
-    if (!allowed.includes(String(j.model_id)) || model?.instanceId!==j.instance || model.model!==j.model)
+    if (!model || !allowed.includes(String(j.model_id)) || model.instanceId!==j.instance || model.model!==j.model)
       fail("MODEL_NOT_ALLOWED","The native instance or selected model is unavailable.");
   }
   return {a,jobs};
@@ -160,5 +164,6 @@ export function* releasePreparedActivation(id:string,catalog:ModelCatalog):Progr
     fail("PAUSED","A native order remains fenced.");
   yield* rows("UPDATE sobol_control_branches SET generation=generation+1 WHERE branch=?",branch);
   yield* rows("DELETE FROM sobol_control_pending WHERE branch=?",branch);
+  for(const j of batch.jobs)yield* observeNativeOrder(String(j.thread),"ready");
   yield* recordActivation(a,"ready");
 }

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -255,7 +256,7 @@ export const ProviderSessionManagerV2Error = Schema.Union([
 export type ProviderSessionManagerV2Error = typeof ProviderSessionManagerV2Error.Type;
 
 export interface ProviderSessionManagerV2Shape {
-  readonly currentMcpCredential?: (thread:ThreadId, instance:ProviderInstanceId) => Effect.Effect<string | undefined>;
+  readonly currentMcpCredential?: (thread:ThreadId, instance:ProviderInstanceId) => Effect.Effect<{id:string;fingerprint:string} | undefined>;
   readonly shutdown: Effect.Effect<void>;
   readonly open: (input: {
     readonly threadId: ThreadId;
@@ -3375,7 +3376,7 @@ export const layerWithOptions = (
       );
 
       return ProviderSessionManagerV2.of({
-        currentMcpCredential: (thread,instance) => mcpSessions.read(thread).pipe(Effect.map(c => c?.providerInstanceId === instance ? c.providerSessionId : undefined)),
+        currentMcpCredential: (thread,instance) => mcpSessions.read(thread).pipe(Effect.map(c => c?.providerInstanceId === instance && c.authorizationHeader.startsWith("Bearer ") ? {id:c.providerSessionId,fingerprint:createHash("sha256").update(c.authorizationHeader.slice(7)).digest("hex")} : undefined)),
         shutdown,
         open: (input) =>
           sessionOpen.withLock(

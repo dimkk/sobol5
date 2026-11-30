@@ -3,6 +3,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import { prepareOfficeWorktree } from "./officeWorktree.ts";
 import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
@@ -27,9 +28,10 @@ export const activationWorkerLayer=Layer.effect(OfficeActivationWorker,Effect.ge
       for (const j of current.jobs) {
         if(j.prepared)continue;
         if(!(yield* lookup(id)))return;
+        const worktreePath=yield* Effect.tryPromise(()=>prepareOfficeWorktree(String(j.thread),j.tree_oid===null?null:String(j.tree_oid)));
         yield* launch.launch({commandId:CommandId.make(String(j.create_id)),threadId:ThreadId.make(String(j.thread)),
           projectId:ProjectId.make(String(j.project)),title:String(j.title),generateTitle:false,titleRenamed:true,
-          workspaceStrategy:{type:"root"},modelSelection:{instanceId:ProviderInstanceId.make(String(j.instance)),model:String(j.model)},
+          workspaceStrategy:{type:"existing_worktree",worktreePath,branch:"main"},modelSelection:{instanceId:ProviderInstanceId.make(String(j.instance)),model:String(j.model)},
           runtimeMode:"approval-required",interactionMode:"default",createdBy:"user",creationSource:"server"});
         yield* sql`UPDATE sobol_control_native_orders SET prepared=1 WHERE thread=${String(j.thread)}`;
       }
