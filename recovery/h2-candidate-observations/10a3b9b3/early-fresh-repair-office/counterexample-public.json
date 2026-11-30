@@ -1,0 +1,37 @@
+{
+  "cleanReceiptSha256": "d2a48457c28b49982ddec39f5e9d167f66aefaade9eb33804e5156fdedd25367",
+  "completed": [
+    "S01",
+    "S02",
+    "S03"
+  ],
+  "countsBeforeInstall": {
+    "activations": 0,
+    "branches": 0,
+    "charges": 0,
+    "commits": 0,
+    "grants": 0,
+    "modelAttempts": 0,
+    "nativeOrders": 0,
+    "providerRequests": 0
+  },
+  "distinctFixturePorts": 2,
+  "distinctProviderInstances": 2,
+  "failed": {
+    "httpStatus": 409,
+    "operation": "control.importAssets",
+    "source": "real old installation owner endpoint",
+    "step": "S04"
+  },
+  "format": "sobol.h2.historical-fresh-repair-diagnostic.v1",
+  "generation": "9eb3ce1cdbed4725cbde268484427e62b0e320f823360169cb0d08aa4eda95b5",
+  "kitSha256": "59f7729ca8b8d253837a217fcc601dbba001f1181939d9d6ee886310740c8015",
+  "officePath": "/office",
+  "originalReceiptSha256": "37944b92c0f84d42e843ac3370de83e26a10c6b091c630427c5199a5c5ad0ef1",
+  "programSha256": "8a01447f9e75e07560063d4b923e9a777bdcb54798b900348f4eeed8134bb1aa",
+  "runLogSha256": "6c9ef9daec6c83e1bc5efc7d494fa0109369dae23b09c9d953b06bbf8dc6df9d",
+  "source": "10a3 installed product with separately supplied newer receiver and deferred deterministic operator",
+  "variant": "office",
+  "visibleOfficeHeading": "\u0421\u043e\u0437\u0434\u0430\u0442\u044c \u043e\u0440\u0433\u0430\u043d\u0438\u0437\u0430\u0446\u0438\u044e",
+  "writeScopePresent": true
+}

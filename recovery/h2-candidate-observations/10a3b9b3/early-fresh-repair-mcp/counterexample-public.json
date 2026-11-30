@@ -1,0 +1,30 @@
+{
+  "cleanReceiptSha256": "5130cc12854355a18eefad3de6892a957ff450df34df3cceff1d79f053b0c221",
+  "completed": [
+    "S01"
+  ],
+  "countsBeforeInstall": {
+    "activations": 0,
+    "branches": 0,
+    "charges": 0,
+    "commits": 0,
+    "grants": 0,
+    "modelAttempts": 0,
+    "nativeOrders": 0,
+    "providerRequests": 0
+  },
+  "failed": {
+    "httpStatus": 409,
+    "operation": "control.approveBootstrap",
+    "source": "real old installation owner endpoint after writable external MCP session and catalog enumeration",
+    "step": "S02"
+  },
+  "format": "sobol.h2.historical-fresh-repair-diagnostic.v1",
+  "generation": "9eb3ce1cdbed4725cbde268484427e62b0e320f823360169cb0d08aa4eda95b5",
+  "kitSha256": "59f7729ca8b8d253837a217fcc601dbba001f1181939d9d6ee886310740c8015",
+  "originalReceiptSha256": "8c0407b4f719abbb9f0d7619c626a0296ffef58290fb659a14818c453fa67672",
+  "programSha256": "bedfb8e7aee16ea1cf3e6f7e1128aa18d5ddcea824c002e083a0e43e86062320",
+  "runLogSha256": "638e8d1ea1734fdc60aa69b304cc180d5a8d9109028aae1340b4ea8218f50d44",
+  "source": "10a3 installed product with separately supplied newer receiver and deferred deterministic operator",
+  "variant": "mcp"
+}
