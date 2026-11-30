@@ -158,6 +158,10 @@ def qualify(args, evidence):
             from mcp_receiver_push import qualify_push
             qualify_push(args, evidence, origin, secret, scope, client, book, new_work, read, provider_count,
                          standard_turn, issue_client, control)
+        if args.scale_only:
+            from mcp_receiver_scale import qualify as scale_case
+            scale_case(evidence, owner, client, session_id, origin, token, scope, book, fixtures, provider_count)
+            return
         if args.branch_only:
             from mcp_receiver_branches import qualify as branch_cases
             branch_cases(evidence, owner, client, session_id, origin, token, scope, book, db, witness, restart, fixtures, standard_turn)
@@ -464,9 +468,10 @@ def main():
     parser.add_argument("--browser-only", action="store_true",
                         help="run browser reactions and their catalog, bootstrap and grant prerequisites on this receiver")
     parser.add_argument("--branch-only", action="store_true", help="qualify fork policy and budget reservations on a fresh receiver")
+    parser.add_argument("--scale-only", action="store_true", help="qualify large organization context on a fresh installed host")
     args = parser.parse_args()
-    if args.branch_only and args.browser_only:
-        parser.error("run the branch and browser suites on separate hosts")
+    if sum((args.branch_only, args.browser_only, args.scale_only)) > 1:
+        parser.error("run the branch, scale and browser suites on separate hosts")
     if args.browser_only and not args.chromium:
         parser.error("--browser-only requires both browser options")
     if bool(args.chromium) != bool(args.playwright_root):

@@ -14,18 +14,67 @@ import time
 import zipfile
 
 FILES = {"target": ("target.json",), "source": ("source.json",), "activated": ("activated.json",),
-         "portable": ("manifest.json", "portable.json", "signature.bin", "signer.pem")}
+         "late-checked": ("late-checked.json",), "portable": ("manifest.json", "portable.json", "signature.bin", "signer.pem")}
 PUBLICATIONS = {
     "target": ("receiver", "Publish native receiver reservation"),
     "portable": ("donor", "Publish donor's authenticated portable bytes"),
     "source": ("donor", "Publish donor's independently pinned seal and manifest"),
     "activated": ("receiver", "Publish witnessed recipient activation and competing-target refusal"),
+    "late-checked": ("donor","Publish the retired donor's native terminal tool refusal"),
 }
 FAILED = {"failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale"}
 
 
 def gh_api(route):
     return subprocess.check_output(["gh", "api", route], timeout=60)
+
+
+def assigned_runner(jobs, repository, run, attempt, variant, role, runner_name):
+    if role not in ("donor","receiver") or variant not in ("api","mcp","office"):
+        raise ValueError("invalid installed E2E-03 runner role or surface")
+    expected = f"physical-installation ({role}, {variant})"
+    candidates = [job for job in jobs if job["name"].split(" / ")[-1]==expected
+                  and job.get("run_id")==run and job.get("run_attempt",attempt)==attempt]
+    if len(candidates)>1:
+        raise ValueError("more than one job claims the same installed role and surface")
+    if not candidates:
+        return None
+    job = candidates[0]
+    if job.get("status")!="in_progress" or not runner_name or job.get("runner_name")!=runner_name:
+        return None
+    if type(job.get("id")) is not int or job["id"]<1:
+        raise ValueError("assigned runner has no numeric Actions job ID")
+    runner_id = job.get("runner_id")
+    if runner_id is not None and (type(runner_id) is not int or runner_id<0):
+        raise ValueError("invalid Actions runner ID")
+    return {"schema":"sobol.h2.actions-runner.v1","repository":repository,"runId":run,"attempt":attempt,
+            "variant":variant,"role":role,"jobId":job["id"],"jobName":job["name"],"runnerId":runner_id,
+            "runnerName":runner_name,"environment":"github-hosted"}
+
+
+def save_runner(work, role):
+    if os.environ.get("RUNNER_ENVIRONMENT")!="github-hosted":
+        raise ValueError("physical cutover qualification requires an independently hosted Actions runner")
+    repository = os.environ["GITHUB_REPOSITORY"]
+    run,attempt = int(os.environ["GITHUB_RUN_ID"]),int(os.environ["GITHUB_RUN_ATTEMPT"])
+    prefix = f"repos/{repository}/actions/runs/{run}/attempts/{attempt}/jobs?per_page=100&page="
+    until = time.monotonic()+90
+    while True:
+        page,jobs = 1,[]
+        while True:
+            response = json.loads(gh_api(prefix+str(page)))
+            batch = response["jobs"]
+            jobs.extend(batch)
+            if len(jobs)>=response["total_count"] or not batch: break
+            page+=1
+        proof = assigned_runner(jobs,repository,run,attempt,os.environ["CUTOVER_SURFACE"],role,os.environ.get("RUNNER_NAME"))
+        if proof:
+            (work/"runner-identity.json").write_bytes(canonical(proof)+b"\n")
+            (work/"runner-identity.json").chmod(0o444)
+            return
+        if time.monotonic()>=until:
+            raise RuntimeError("Actions did not verify the assigned runner for this surface and attempt")
+        time.sleep(3)
 
 
 def wait_local(work, phase):
@@ -49,9 +98,17 @@ def publish_donor(work):
                            check=True, stdout=target)
 
 
-def terminal_publication_failure(jobs, label, run, attempt):
+def artifact_name(label, attempt, variant):
+    if variant not in ("", "api", "mcp", "office"):
+        raise ValueError("unknown installed E2E-03 surface")
+    prefix = f"{variant}-" if variant else ""
+    return f"h2-cutover-{prefix}{label}-{attempt}"
+
+
+def terminal_publication_failure(jobs, label, run, attempt, variant=""):
     role, upload = PUBLICATIONS[label]
-    peers = [job for job in jobs if job["name"].split(" / ")[-1] == f"physical-installation ({role})"
+    peer = f"physical-installation ({role}, {variant})" if variant else f"physical-installation ({role})"
+    peers = [job for job in jobs if job["name"].split(" / ")[-1] == peer
              and job.get("run_id") == int(run) and job.get("run_attempt") == int(attempt)]
     if len(peers) != 1:
         return None
@@ -67,7 +124,7 @@ def terminal_publication_failure(jobs, label, run, attempt):
         return None
     first_failed = next((step["name"] for step in steps if step["conclusion"] in FAILED), None)
     return {"schema": "sobol.cutover.peer-failure.v1", "runId": int(run), "attempt": int(attempt),
-            "expectedArtifact": f"h2-cutover-{label}-{attempt}", "peer": role, "jobId": job["id"],
+            "expectedArtifact": artifact_name(label, attempt, variant), "peer": role, "jobId": job["id"],
             "jobName": job["name"], "jobConclusion": job["conclusion"], "firstFailedStep": first_failed,
             "publicationStep": upload, "publicationConclusion": publication["conclusion"]}
 
@@ -76,7 +133,8 @@ def receive_artifact(work, label):
     repo = os.environ["GITHUB_REPOSITORY"]
     run = os.environ["GITHUB_RUN_ID"]
     attempt = os.environ["GITHUB_RUN_ATTEMPT"]
-    name = f"h2-cutover-{label}-{attempt}"
+    variant = os.environ.get("CUTOVER_SURFACE", "")
+    name = artifact_name(label, attempt, variant)
     route = f"repos/{repo}/actions/runs/{run}/artifacts?per_page=100&name={name}"
     jobs_route = f"repos/{repo}/actions/runs/{run}/attempts/{attempt}/jobs?per_page=100"
     until = time.monotonic() + 960
@@ -92,7 +150,7 @@ def receive_artifact(work, label):
                 jobs = json.loads(gh_api(jobs_route))["jobs"]
             except (subprocess.SubprocessError, ValueError, KeyError):
                 jobs = []
-            failure = terminal_publication_failure(jobs, label, run, attempt)
+            failure = terminal_publication_failure(jobs, label, run, attempt, variant)
             if failure:
                 public = work / "public"
                 public.mkdir(exist_ok=True)
@@ -167,6 +225,8 @@ def attest_effect(work):
     entry=effect["entry"]
     if (body!=exact or target!=record["nativeCutover"]["target"] or not re.fullmatch(r"sha256:[0-9a-f]{64}",str(body["effectDigest"]))
             or pins["sealDigest"]!=record["nativeCutover"]["sealDigest"] or effect["deliveries"]!=1
+            or effect["uniqueEffects"]!=1 or not entry["applied"] or effect["entries"]!=[entry]
+            or effect["businessReceipts"]!=[{"businessId":body["operationId"],"actionDigest":body["actionDigest"],"applied":True}]
             or entry["operationId"]!=body["operationId"] or entry["method"]!="POST"
             or entry["path"]!="/effects/"+body["operationId"] or effect["decision"]!="already_applied_do_not_repeat"
             or hashlib.sha256(canonical(entry)+b"\n").hexdigest()!=effect["ledgerSha256"]):
@@ -235,7 +295,7 @@ def sign_native_reviews(work, decisions):
         if len(raw)>131072:
             raise ValueError("unexpected independent grading request size")
         packet=json.loads(raw)
-        subprocess.run(["sudo","-u","sobol-cutover","--","python3","-I",here/"verify_grading_input.py"],
+        subprocess.run(["sudo","-u",f"#{(work / 'home').lstat().st_uid}","--","python3","-I",here/"verify_grading_input.py"],
                        input=raw,check=True,timeout=15)
         received=work/"reviewer"/(slot+".mjs")
         received.write_bytes(base64.b64decode(packet["artifactBase64"],validate=True))
@@ -257,11 +317,13 @@ def sign_native_reviews(work, decisions):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("op", choices=["wait", "pack", "receive", "attest","grade","regrade"])
-    parser.add_argument("phase", choices=[*FILES, "end", "effect","reviews","experiment","recovered"])
+    parser.add_argument("op", choices=["wait", "pack", "receive", "attest","grade","regrade","runner"])
+    parser.add_argument("phase", choices=[*FILES, "end", "effect","reviews","experiment","recovered","donor","receiver"])
     args = parser.parse_args()
     work = Path(os.environ["CUTOVER_WORK"])
-    if args.op == "wait":
+    if args.op == "runner" and args.phase in {"donor","receiver"}:
+        save_runner(work,args.phase)
+    elif args.op == "wait":
         wait_local(work, args.phase)
     elif args.op == "pack" and args.phase == "portable":
         publish_donor(work)

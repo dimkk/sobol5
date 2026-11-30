@@ -258,6 +258,40 @@ jobs:
           name: frozen-tally-trial
           path: ${{ runner.temp }}/tally
           if-no-files-found: error
+      - name: Exercise both native root dispatch boundaries on the exact prepared T3 tree
+        if: ${{ !cancelled() && steps.prerequisites.outputs.qualified_build == 'true' }}
+        run: |
+          set -euo pipefail
+          output="$RUNNER_TEMP/sobol-a1"
+          modules="$output/tools/node_modules"
+          export PATH="$modules/node-linux-x64/bin:$modules/@pnpm/exe.linux-x64:$PATH"
+          cd "$output/source/t3"
+          pnpm --filter t3 exec vp test run --config ../../vite.config.ts \
+            src/orchestration-v2/ProviderTurnStartService.test.ts src/orchestration-v2/RunExecutionService.test.ts \
+            --reporter=json --outputFile="$output/physical-root-dispatch.json"
+          python3 - "$output/physical-root-dispatch.json" <<'PY_DISPATCH'
+          import json, sys
+          from pathlib import Path
+          report = json.loads(Path(sys.argv[1]).read_bytes())
+          suites = {Path(suite["name"]).name: suite for suite in report["testResults"]}
+          required = {
+              "ProviderTurnStartService.test.ts": [
+                  "passes an issued physical grant into a fresh root run without a context handoff",
+                  "refuses missing and foreign physical grants before provider send (handoff=false)",
+                  "refuses missing and foreign physical grants before provider send (handoff=true)",
+              ],
+              "RunExecutionService.test.ts": [
+                  "passes private physical admission and safe MCP app context to the provider independently",
+              ],
+          }
+          if not report["success"] or set(suites) != set(required):
+              raise SystemExit("one or both native dispatch suites did not pass")
+          for name, titles in required.items():
+              for title in titles:
+                  results = [case["status"] for case in suites[name]["assertionResults"] if case["title"] == title]
+                  if results != ["passed"]:
+                      raise SystemExit("missing or unsuccessful native dispatch observation: " + title)
+          PY_DISPATCH
       - name: Preserve qualification receipts
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -276,6 +310,7 @@ jobs:
             ${{ runner.temp }}/sobol-a1/offline-install.json
             ${{ runner.temp }}/sobol-a1/routine-update.json
             ${{ runner.temp }}/sobol-a1/runtime-closure.json
+            ${{ runner.temp }}/sobol-a1/physical-root-dispatch.json
             ${{ runner.temp }}/sobol-a1/negative-a1.json
             ${{ runner.temp }}/sobol-a1/build-inventory/
 
@@ -395,6 +430,7 @@ jobs:
           path: |
             ${{ runner.temp }}/installed-office-mcp.json
             ${{ runner.temp }}/installed-delivery-controls.json
+            ${{ runner.temp }}/installed-worker-store.json
           if-no-files-found: warn
       - name: Transfer the public signed organizational export
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -452,7 +488,9 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: installed-cross-host-recovery-verdict
-          path: ${{ runner.temp }}/installed-office-mcp.json
+          path: |
+            ${{ runner.temp }}/installed-office-mcp.json
+            ${{ runner.temp }}/installed-worker-store.json
           if-no-files-found: warn
       - name: Retain independent shipping evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -522,8 +560,8 @@ jobs:
           retention-days: 14
 
   installed-native-cutover:
-    needs: native
-    if: ${{ !cancelled() && needs.native.outputs.runtime_sha != '' }}
+    needs: [native, worker]
+    if: ${{ !cancelled() && needs.native.outputs.runtime_sha != '' && needs.worker.outputs.oci_sha != '' }}
     permissions:
       contents: read
       actions: read
@@ -532,6 +570,57 @@ jobs:
       runtime_sha256: ${{ needs.native.outputs.runtime_sha }}
       generation: ${{ needs.native.outputs.generation }}
       extractor_sha256: ${{ needs.native.outputs.extractor_sha }}
+      worker_sha256: ${{ needs.worker.outputs.oci_sha }}
+
+  installed-transfer-variants:
+    needs: [native, worker]
+    if: ${{ !cancelled() && needs.native.outputs.runtime_sha != '' && needs.worker.outputs.oci_sha != '' }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/h2-installed-transfer-variants.yml
+    with:
+      runtime_sha256: ${{ needs.native.outputs.runtime_sha }}
+      generation: ${{ needs.native.outputs.generation }}
+      extractor_sha256: ${{ needs.native.outputs.extractor_sha }}
+      worker_sha256: ${{ needs.worker.outputs.oci_sha }}
+
+  installed-repair-variants:
+    needs: [native, worker]
+    if: ${{ !cancelled() && needs.native.outputs.runtime_sha != '' && needs.worker.outputs.oci_sha != '' }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/h2-installed-repair-variants.yml
+    with:
+      runtime_sha256: ${{ needs.native.outputs.runtime_sha }}
+      generation: ${{ needs.native.outputs.generation }}
+      extractor_sha256: ${{ needs.native.outputs.extractor_sha }}
+      worker_sha256: ${{ needs.worker.outputs.oci_sha }}
+
+  installed-repair-parity:
+    needs: [native, worker, installed-repair-variants]
+    if: ${{ !cancelled() && needs.native.outputs.runtime_sha != '' && needs.worker.outputs.oci_sha != '' }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/h2-repair-parity.yml
+    with:
+      source: ${{ github.event.pull_request.head.sha || github.sha }}
+      generation: ${{ needs.native.outputs.generation }}
+      runtime_sha256: ${{ needs.native.outputs.runtime_sha }}
+      worker_sha256: ${{ needs.worker.outputs.oci_sha }}
+
+  installed-experiment-parity:
+    needs: [native, installed-native-cutover]
+    if: ${{ !cancelled() && needs.native.outputs.runtime_sha != '' }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/h2-experiment-parity.yml
+    with:
+      runtime_sha256: ${{ needs.native.outputs.runtime_sha }}
+      generation: ${{ needs.native.outputs.generation }}
 
   installed-office-browser-profile:
     needs: native
@@ -559,6 +648,10 @@ jobs:
       - independent-offline-install
       - independent-recover-installed
       - installed-native-cutover
+      - installed-transfer-variants
+      - installed-repair-variants
+      - installed-repair-parity
+      - installed-experiment-parity
       - installed-office-browser-profile
     runs-on: ubuntu-24.04
     permissions: {}
@@ -575,7 +668,7 @@ jobs:
 
           installed = {
               "independent-offline-install", "independent-recover-installed",
-              "installed-native-cutover", "installed-office-browser-profile",
+              "installed-native-cutover", "installed-office-browser-profile", "installed-transfer-variants", "installed-repair-variants", "installed-repair-parity", "installed-experiment-parity",
           }
           jobs = json.loads(os.environ["JOBS"])
           full = os.environ["SOBOL_EXPORT_OFFLINE"] == "1"
@@ -644,6 +737,15 @@ jobs:
       subject: ${{ needs.handoff2-release-subject.outputs.subject }}
       manifest: ${{ needs.handoff2-release-subject.outputs.manifest }}
 
+  handoff2-intent-review:
+    needs: handoff2-release-subject
+    uses: ./.github/workflows/h2-native-contract-review.yml
+    with:
+      family: intent
+      source: ${{ github.event.pull_request.head.sha || github.sha }}
+      subject: ${{ needs.handoff2-release-subject.outputs.subject }}
+      manifest: ${{ needs.handoff2-release-subject.outputs.manifest }}
+
   handoff2-mcp-review:
     needs: [handoff2-release-subject, native]
     uses: ./.github/workflows/h2-mcp-release-review.yml
@@ -666,10 +768,42 @@ jobs:
       generation: ${{ needs.native.outputs.generation }}
       extractor: ${{ needs.native.outputs.extractor_sha }}
 
+  handoff2-office-primary-review:
+    needs: [handoff2-release-subject, native]
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/h2-office-primary-review.yml
+    with:
+      source: ${{ github.event.pull_request.head.sha || github.sha }}
+      subject: ${{ needs.handoff2-release-subject.outputs.subject }}
+      manifest: ${{ needs.handoff2-release-subject.outputs.manifest }}
+      runtime: ${{ needs.native.outputs.runtime_sha }}
+      generation: ${{ needs.native.outputs.generation }}
+      extractor: ${{ needs.native.outputs.extractor_sha }}
+
   handoff2-mcp-branches-review:
     needs: [handoff2-release-subject, native]
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/h2-installed-mcp-branches.yml
     with:
+      source: ${{ github.event.pull_request.head.sha || github.sha }}
+      subject: ${{ needs.handoff2-release-subject.outputs.subject }}
+      manifest: ${{ needs.handoff2-release-subject.outputs.manifest }}
+      runtime: ${{ needs.native.outputs.runtime_sha }}
+      generation: ${{ needs.native.outputs.generation }}
+      extractor: ${{ needs.native.outputs.extractor_sha }}
+
+  handoff2-mcp-scale-review:
+    needs: [handoff2-release-subject, native]
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/h2-installed-mcp-branches.yml
+    with:
+      group: scale
       source: ${{ github.event.pull_request.head.sha || github.sha }}
       subject: ${{ needs.handoff2-release-subject.outputs.subject }}
       manifest: ${{ needs.handoff2-release-subject.outputs.manifest }}
@@ -699,8 +833,19 @@ jobs:
       runtime_sha: ${{ needs.native.outputs.runtime_sha }}
       generation: ${{ needs.native.outputs.generation }}
 
+  handoff2-concurrency-review:
+    needs: [handoff2-release-subject, handoff2-physical-review]
+    if: ${{ !cancelled() && needs.handoff2-release-subject.result == 'success' && needs.handoff2-physical-review.outputs.pause_sha256 != '' }}
+    uses: ./.github/workflows/h2-concurrent-office.yml
+    with:
+      source: ${{ github.event.pull_request.head.sha || github.sha }}
+      subject: ${{ needs.handoff2-release-subject.outputs.subject }}
+      manifest: ${{ needs.handoff2-release-subject.outputs.manifest }}
+      pause_artifact: ${{ needs.handoff2-physical-review.outputs.pause_artifact }}
+      pause_sha256: ${{ needs.handoff2-physical-review.outputs.pause_sha256 }}
+
   handoff2-release-assessment:
-    needs: [handoff2-release-subject, independent-offline-install, handoff2-mutation-review, handoff2-graph-review, handoff2-delivery-review, handoff2-mcp-review, handoff2-mcp-browser-review, handoff2-mcp-branches-review, handoff2-physical-review, handoff2-lifecycle-review, handoff2-contract-review, installed-native-cutover]
+    needs: [handoff2-release-subject, independent-offline-install, handoff2-mutation-review, handoff2-graph-review, handoff2-delivery-review, handoff2-mcp-review, handoff2-mcp-browser-review, handoff2-mcp-branches-review, handoff2-mcp-scale-review, handoff2-concurrency-review, handoff2-physical-review, handoff2-lifecycle-review, handoff2-contract-review, handoff2-intent-review, installed-native-cutover, installed-transfer-variants, installed-repair-variants, installed-repair-parity, installed-experiment-parity, handoff2-office-primary-review]
     if: ${{ !cancelled() && needs.handoff2-release-subject.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -725,11 +870,16 @@ jobs:
           pattern: installed-office-mcp-verdict
           merge-multiple: true
           path: ${{ runner.temp }}/counterexample
-      - if: ${{ needs.installed-native-cutover.result == 'success' || needs.installed-native-cutover.result == 'failure' }}
+      - if: ${{ needs.installed-repair-parity.outputs.parity_sha256 != '' || needs.installed-native-cutover.result == 'success' || needs.installed-native-cutover.result == 'failure' || needs.installed-transfer-variants.result == 'success' || needs.installed-transfer-variants.result == 'failure' || needs.installed-repair-variants.result == 'success' || needs.installed-repair-variants.result == 'failure' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           pattern: h2-installed-*-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cutover-observations
+      - if: ${{ needs.installed-experiment-parity.outputs.parity_sha256 != '' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: h2-e2e02-surface-parity-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/experiment-parity
       - if: ${{ needs.handoff2-mutation-review.result == 'success' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -750,6 +900,11 @@ jobs:
         with:
           name: ${{ needs.handoff2-contract-review.outputs.review_artifact }}
           path: ${{ runner.temp }}/contract-receipts
+      - if: ${{ needs.handoff2-intent-review.outputs.review_sha256 != '' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.handoff2-intent-review.outputs.review_artifact }}
+          path: ${{ runner.temp }}/intent-receipts
       - if: ${{ needs.handoff2-mcp-review.outputs.review_sha256 != '' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -770,6 +925,21 @@ jobs:
         with:
           name: ${{ needs.handoff2-mcp-branches-review.outputs.review_artifact }}
           path: ${{ runner.temp }}/mcp-branches-receipts
+      - if: ${{ needs.handoff2-concurrency-review.outputs.review_sha256 != '' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.handoff2-concurrency-review.outputs.review_artifact }}
+          path: ${{ runner.temp }}/concurrency-receipts
+      - if: ${{ needs.handoff2-office-primary-review.outputs.review_sha256 != '' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.handoff2-office-primary-review.outputs.review_artifact }}
+          path: ${{ runner.temp }}/office-primary-receipts
+      - if: ${{ needs.handoff2-mcp-scale-review.outputs.review_sha256 != '' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.handoff2-mcp-scale-review.outputs.review_artifact }}
+          path: ${{ runner.temp }}/mcp-scale-receipts
       - if: ${{ needs.handoff2-lifecycle-review.result == 'success' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -779,12 +949,16 @@ jobs:
         env:
           SUBJECT: ${{ needs.handoff2-release-subject.outputs.subject }}
           MANIFEST: ${{ needs.handoff2-release-subject.outputs.manifest }}
+          REPAIR_PARITY: ${{ needs.installed-repair-parity.outputs.parity_sha256 }}
+          EXPERIMENT_PARITY: ${{ needs.installed-experiment-parity.outputs.parity_sha256 }}
           RECEIVER: ${{ needs.independent-offline-install.result }}
           LIFECYCLE: ${{ needs.handoff2-lifecycle-review.result }}
           LIFECYCLE_REVIEW: ${{ needs.handoff2-lifecycle-review.outputs.review_sha256 }}
           LIFECYCLE_TRUST: ${{ needs.handoff2-lifecycle-review.outputs.trust_sha256 }}
           CONTRACT_REVIEW: ${{ needs.handoff2-contract-review.outputs.review_sha256 }}
           CONTRACT_TRUST: ${{ needs.handoff2-contract-review.outputs.trust_sha256 }}
+          INTENT_REVIEW: ${{ needs.handoff2-intent-review.outputs.review_sha256 }}
+          INTENT_TRUST: ${{ needs.handoff2-intent-review.outputs.trust_sha256 }}
           MCP_REVIEW: ${{ needs.handoff2-mcp-review.outputs.review_sha256 }}
           MCP_TRUST: ${{ needs.handoff2-mcp-review.outputs.trust_sha256 }}
           MCP_BROWSER_REVIEW: ${{ needs.handoff2-mcp-browser-review.outputs.review_sha256 }}
@@ -793,6 +967,12 @@ jobs:
           PHYSICAL_TRUST: ${{ needs.handoff2-physical-review.outputs.trust_sha256 }}
           MCP_BRANCHES_REVIEW: ${{ needs.handoff2-mcp-branches-review.outputs.review_sha256 }}
           MCP_BRANCHES_TRUST: ${{ needs.handoff2-mcp-branches-review.outputs.trust_sha256 }}
+          OFFICE_PRIMARY_REVIEW: ${{ needs.handoff2-office-primary-review.outputs.review_sha256 }}
+          OFFICE_PRIMARY_TRUST: ${{ needs.handoff2-office-primary-review.outputs.trust_sha256 }}
+          MCP_SCALE_REVIEW: ${{ needs.handoff2-mcp-scale-review.outputs.review_sha256 }}
+          MCP_SCALE_TRUST: ${{ needs.handoff2-mcp-scale-review.outputs.trust_sha256 }}
+          CONCURRENCY_REVIEW: ${{ needs.handoff2-concurrency-review.outputs.review_sha256 }}
+          CONCURRENCY_TRUST: ${{ needs.handoff2-concurrency-review.outputs.trust_sha256 }}
           GRAPH: ${{ needs.handoff2-graph-review.result }}
           GRAPH_SHA: ${{ needs.handoff2-graph-review.outputs.review_sha256 }}
           GRAPH_TRUST: ${{ needs.handoff2-graph-review.outputs.trust_sha256 }}
@@ -820,6 +1000,9 @@ jobs:
           if [[ -n "$CONTRACT_REVIEW" ]]; then
             args+=(--review contract "$RUNNER_TEMP/contract-receipts" "$CONTRACT_REVIEW" "$CONTRACT_TRUST")
           fi
+          if [[ -n "$INTENT_REVIEW" ]]; then
+            args+=(--review intent "$RUNNER_TEMP/intent-receipts" "$INTENT_REVIEW" "$INTENT_TRUST")
+          fi
           if [[ -n "$MCP_REVIEW" ]]; then
             args+=(--review mcp "$RUNNER_TEMP/mcp-receipts" "$MCP_REVIEW" "$MCP_TRUST")
           fi
@@ -831,6 +1014,15 @@ jobs:
           fi
           if [[ -n "$MCP_BRANCHES_REVIEW" ]]; then
             args+=(--review mcp-branches "$RUNNER_TEMP/mcp-branches-receipts" "$MCP_BRANCHES_REVIEW" "$MCP_BRANCHES_TRUST")
+          fi
+          if [[ -n "$OFFICE_PRIMARY_REVIEW" ]]; then
+            args+=(--review office-primary "$RUNNER_TEMP/office-primary-receipts" "$OFFICE_PRIMARY_REVIEW" "$OFFICE_PRIMARY_TRUST")
+          fi
+          if [[ -n "$MCP_SCALE_REVIEW" ]]; then
+            args+=(--review mcp-scale "$RUNNER_TEMP/mcp-scale-receipts" "$MCP_SCALE_REVIEW" "$MCP_SCALE_TRUST")
+          fi
+          if [[ -n "$CONCURRENCY_REVIEW" ]]; then
+            args+=(--review concurrency "$RUNNER_TEMP/concurrency-receipts" "$CONCURRENCY_REVIEW" "$CONCURRENCY_TRUST")
           fi
           if [[ "$GRAPH" == success ]]; then
             args+=(--review graph "$RUNNER_TEMP/graph-receipts" "$GRAPH_SHA" "$GRAPH_TRUST")
@@ -845,13 +1037,22 @@ jobs:
           if [[ -f "$RUNNER_TEMP/counterexample/installed-office-mcp.json" ]]; then
             sources+=("$RUNNER_TEMP/counterexample/installed-office-mcp.json")
           fi
-          for role in donor receiver experiment; do
+          for role in donor receiver experiment experiment-mcp experiment-office api-donor api-receiver mcp-donor mcp-receiver office-donor office-receiver repair-api repair-mcp repair-office; do
             folder="$RUNNER_TEMP/cutover-observations/h2-installed-$role-$GITHUB_RUN_ATTEMPT"
             if [[ -f "$folder/receipt.json" ]]; then sources+=("$folder/receipt.json"); fi
           done
           python3 -B platform/greenfield/qualification/handoff2/independent/index_installed_steps.py \
             "$RUNNER_TEMP/frozen/dossier" "$SUBJECT" "$RUNNER_TEMP/reviewed/installed-steps" "${sources[@]}"
           jq -r '"Invariant coverage: " + ((.invariantCoverage.required - (.invariantCoverage.missing | length)) | tostring) + "/" + (.invariantCoverage.required | tostring)' "$RUNNER_TEMP/reviewed/assessment.json" >> "$GITHUB_STEP_SUMMARY"
+          preserve_parity() {
+            local digest=$1 folder=$2 scenario=$3
+            [[ -n "$digest" ]] || return 0
+            (cd "$folder" && echo "$digest  parity.json" | sha256sum --check --strict)
+            mkdir -p "$RUNNER_TEMP/reviewed/installed-scenario-reviews"
+            cp -R "$folder" "$RUNNER_TEMP/reviewed/installed-scenario-reviews/$scenario"
+          }
+          preserve_parity "$REPAIR_PARITY" "$RUNNER_TEMP/cutover-observations/h2-installed-repair-parity-$GITHUB_RUN_ATTEMPT" E2E-01
+          preserve_parity "$EXPERIMENT_PARITY" "$RUNNER_TEMP/experiment-parity" E2E-02
           tar -C "$RUNNER_TEMP/reviewed" -cf "$RUNNER_TEMP/h2-release-assessed.tar" .
           jq -r '"Release decision: " + .decision + "; missing " + (.missing | length | tostring) + " of " + (.required | tostring)' "$RUNNER_TEMP/reviewed/assessment.json" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

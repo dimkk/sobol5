@@ -20,6 +20,13 @@ function entity(id: string, parentId: string | null = null): Entity {
   };
 }
 describe("canonical Office projection", () => {
+  it("retains self extent only for an explicit valid root", () => {
+    expect(officeSearch({ branch: "b", root: "work-1", extent: "self" })).toEqual({
+      branch: "b", root: "work-1", extent: "self",
+    });
+    expect(officeSearch({ branch: "b", extent: "self" })).toEqual({ branch: "b" });
+    expect(officeSearch({ root: "work-1", extent: "other" })).toEqual({ root: "work-1" });
+  });
   it.each([1, 4, 9, 10, 20, 100, 300, 500])(
     "gives %d inactive identities distinct non-overlapping workstations",
     (count) => {

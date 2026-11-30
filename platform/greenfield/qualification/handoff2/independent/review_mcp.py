@@ -16,7 +16,7 @@ from attest import sign
 from review_mcp_routes import REVIEW
 
 MANDATE = ("MC-01","MC-04","MC-05","MC-25","MC-28")
-GROUPS = {"core":MANDATE, "branches":("MC-09","MC-10"), "browser":("MC-16","MC-17")}
+GROUPS = {"core":MANDATE, "branches":("MC-09","MC-10"), "scale":("MC-30",), "browser":("MC-16","MC-17")}
 
 
 def matching(rows, action, name=None):
@@ -124,6 +124,9 @@ def bootstrap(rows):
 
 def evaluate(case, rows, qualification):
     require(rows and all(r.get("ordinal")==i for i,r in enumerate(rows,1)), "missing or reordered raw MCP observations")
+    if case == "MC-30":
+        from review_mcp_scale import bounded_context
+        return bounded_context(rows)
     if case in REVIEW:
         return REVIEW[case](rows)
     if case=="MC-01":
@@ -153,7 +156,7 @@ def review(frozen, subject_sha, manifest_sha, qualification, reports, index_sha,
             report["subject"]=={"runtimeSha256":runtime["tarSha256"],"generation":runtime["generation"]},"different installed receiver subject")
     require(set(report["cases"])=={f"MC-{i:02}" for i in range(1,31)},"wrong installed case inventory")
     paths = ("MCP_ACCEPTANCE.md","native_mcp.py","installed.py","office_mcp_scenario.py","resource_scenario.py","mcp_receiver_owner.mjs",
-             "mcp_receiver_office.mjs","mcp_receiver_push.py","mcp_receiver_branches.py","mcp_receiver_evidence.py",
+             "mcp_receiver_office.mjs","mcp_receiver_push.py","mcp_receiver_branches.py","mcp_receiver_scale.py","mcp_receiver_evidence.py",
              "installed_mcp_cases.py","contracts/mcp-tools.v1.json","contracts/mcp-tool-catalog.v1.json","contracts/fixtures/requests.valid.json")
     require(report["verifierFiles"]=={name:sha((qualification/name).read_bytes()) for name in paths},"receiver source differs from checkout")
     output.mkdir()

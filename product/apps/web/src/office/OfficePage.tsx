@@ -24,6 +24,7 @@ import {
 import { Fork } from "./Fork";
 import { Compare } from "./Compare";
 import { BranchControls } from "./BranchControls";
+import { HistoryTime } from "./HistoryTime";
 import { WorkOrders } from "./WorkOrders";
 import { LiveAttention } from "./LiveAttention";
 import { organizationLevel, visibleMembers } from "./organization";
@@ -227,9 +228,9 @@ function Board({
       organizationId: organization,
       branchId: branch,
       rootId: location.root ?? null,
-      extent: "subtree",
+      extent: location.root && location.extent === "self" ? "self" : "subtree",
     }),
-    [organization, branch, location.root],
+    [organization, branch, location.root, location.extent],
   );
   const coordinate = JSON.stringify([scope, location.cut ?? "live"]);
   const [shown, setShown] = useState<{ coordinate: string; page: Page } | null>(null);
@@ -408,7 +409,25 @@ function Board({
                 >
                   Организация
                 </button>
-                {location.root && <span> / {byId.get(location.root)?.title ?? location.root}</span>}
+                {location.root && (
+                  <>
+                    <span> / {byId.get(location.root)?.title ?? location.root}</span>
+                    <label>
+                      Охват области
+                      <select
+                        aria-label="Охват области"
+                        value={scope.extent}
+                        onChange={(event) => {
+                          const { extent, ...rest } = location;
+                          open(organization, event.target.value === "self" ? { ...rest, extent: "self" } : rest);
+                        }}
+                      >
+                        <option value="subtree">С подчинёнными сущностями</option>
+                        <option value="self">Только выбранная сущность</option>
+                      </select>
+                    </label>
+                  </>
+                )}
                 {selected && <span> / {selected.title}</span>}
               </nav>
               <details>
@@ -603,6 +622,10 @@ function Board({
                 </label>
                 <button>Открыть срез</button>
               </form>
+              <HistoryTime key={coordinate} call={call} scope={scope} openCut={(cut) => {
+                setPlaying(false);
+                open(organization, { ...location, cut });
+              }} />
               <div className="so-toolbar">
                 <button
                   onClick={() => {
@@ -648,7 +671,9 @@ function Board({
                     >
                       {e.commitSeq}
                     </button>{" "}
-                    {e.type} · {e.subjectId} · {e.recordedAt ?? "Время неизвестно"}
+                    {e.type} · {e.subjectId}
+                    {e.recordedAt && " · Зафиксировано " + e.recordedAt}
+                    {e.sourceOccurredAt ? " · Время источника " + e.sourceOccurredAt : " · Время источника неизвестно"}
                   </li>
                 ))}
               </ol>

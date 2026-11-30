@@ -88,6 +88,8 @@ class ReleaseAssessment(unittest.TestCase):
                    "tarSha256":"a"*64,"tarBytes":125,"extractorSha256":"b"*64}
         oci = {"verdict":"pass","runtime":{"chromiumDom":True},
                "restore":{"architecture":"amd64","archiveSha256":"c"*64}}
+        source = "7"*40
+        inputs["migrationScope"] = self.object(assess.canonical({"source":source}))
         inputs["runtimeDelivery"] = self.object(assess.canonical(runtime))
         inputs["workerDelivery"] = self.object(assess.canonical(oci))
         self.subject_digest = self.json(self.bundle/"subject.json",self.subject)
@@ -120,9 +122,15 @@ class ReleaseAssessment(unittest.TestCase):
                 if actual == "mcp_native":
                     result["nativeBinding"] = observed
                 steps.append(result)
-            run = {"format":"sobol.h2-scenario-run.v1", "subject":self.subject_digest, "variant":surface,
+            world = {"schema":"sobol.h2.scenario-variant-world.v1","phase":"scenario-variant-world","role":"experiment",
+                     "generation":runtime["generation"],"runtimeSha256":runtime["tarSha256"],"fixtureSha256":definition,
+                     "scenarioId":criterion,"variant":surface,"bootSha256":"e"*64,"installationSha256":assess.sha(surface.encode())}
+            primary = {"schema":"sobol.h2.installed-experiment.v1","generation":runtime["generation"],
+                       "runtimeSha256":runtime["tarSha256"],"verified":[world,{"phase":"physical-scoped-advisor-experiment",
+                       "seed":8017,"acceptedBranchResults":{"unitFixture":True}}]}
+            run = {"format":"sobol.h2-scenario-run.v1", "subject":self.subject_digest, "variant":surface, "source":source,
                    "scenario":definition, "seed":scenario["seed"], "steps":steps,
-                   "installation":self.object(("synthetic test installation "+surface).encode())}
+                   "installation":self.object(assess.canonical(primary))}
             runs[surface] = run
             variants[surface] = self.object(assess.canonical(run))
         index.update(scenario=definition, variants=variants)
@@ -158,6 +166,8 @@ class ReleaseAssessment(unittest.TestCase):
         for reason, mutate in [
             ("missing required steps", lambda r: r["steps"].pop()),
             ("run identity", lambda r: r.update(seed=1)),
+            ("run identity", lambda r: r.update(source="9"*40)),
+            ("wrong original installed receipt", lambda r: r.update(installation=self.object(assess.canonical({"label":"api"})))) ,
             ("order, operation or surface", lambda r: r["steps"].reverse()),
             ("order, operation or surface", lambda r: r["steps"][1].update(surface="office")),
             ("own installation", lambda r: r.update(installation=runs["office"]["installation"])),

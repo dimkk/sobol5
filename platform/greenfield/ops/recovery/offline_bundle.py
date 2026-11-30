@@ -99,7 +99,9 @@ def pack(demo,gen,receipt,prior_node,output):
          check["upgrade"]["sameDatabaseInode"],"need successful offline A/B/A before publication")
     verified=runtime_generation.check(gen,anchor)
     need(verified==check["closure"],"compiled runtime changed since the offline rehearsal")
-    allowed={"components","bin","modules","node_modules","source-inputs","tools","runtime.json"}
+    allowed={"components","bin","modules","node_modules","source-inputs","tools","worker","runtime.json"}
+    if not (gen/"worker").exists():
+        allowed.remove("worker")
     need(set(x.name for x in gen.iterdir())==allowed,"unknown generation content")
     output.mkdir(mode=0o700)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
@@ -125,7 +127,7 @@ def pack(demo,gen,receipt,prior_node,output):
                      "workspace.py","README.md","runtime.md"):
             shutil.copyfile(TOOLS.parent/"organization"/name,owner/name)
         worker=package/"worker";worker.mkdir()
-        for name in ("image.lock.json","worker.py"):
+        for name in ("image.lock.json","worker.py","worker_capture.py"):
             shutil.copyfile(TOOLS.parents[1]/"worker"/name,worker/name)
         # The exact older package enables local A/B/A without download on the receiving host.
         patches=stage/"toolchain";patches.mkdir()

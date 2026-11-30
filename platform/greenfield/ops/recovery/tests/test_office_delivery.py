@@ -14,6 +14,33 @@ import verify_toolkit
 
 
 class InstalledOperatorToolkit(unittest.TestCase):
+    def test_authenticated_worker_and_capture_before_offline_execution(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            files = {}
+            profiles = {
+                "tools": ("runtime_generation.py", "runtime_health.py", "component_stage.py", "recovery.py"),
+                "worker": ("worker.py", "worker_capture.py", "image.lock.json"),
+            }
+            for directory, names in profiles.items():
+                (root / directory).mkdir()
+                for name in names:
+                    content = name.encode()
+                    path = Path(directory) / name
+                    (root / path).write_bytes(content)
+                    files[str(path)] = [hashlib.sha256(content).hexdigest(), name == "worker.py"]
+            manifest = json.dumps({"closure": {"files": files}}).encode()
+            (root / "runtime.json").write_bytes(manifest)
+            anchor = hashlib.sha256(manifest).hexdigest()
+            verify_toolkit.verify(root, anchor)
+            capture = root / "worker/worker_capture.py"
+            capture.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "worker operator digest"):
+                verify_toolkit.verify(root, anchor)
+            capture.unlink()
+            with self.assertRaisesRegex(ValueError, "frozen generation inventory"):
+                verify_toolkit.verify(root, anchor)
+
     def test_historical_profiles_and_portable_generation_match_their_exact_inventory(self):
         names = ["runtime_generation.py", "runtime_health.py", "component_stage.py", "recovery.py",
                  "runtime_switch.py", "runtime_upgrade_drill.py", "native_inference.py", "portable.py"]

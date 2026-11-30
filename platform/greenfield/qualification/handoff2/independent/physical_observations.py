@@ -126,13 +126,41 @@ def trace(case, usage):
         require(Counter(settlements) == Counter(a for a, value in per_post.items() if value),
                 "missing successful settlement or usage assigned to a rejected provider response")
         if name == "retry":
-            require(len({r["logicalID"] for r in reserves.values()}) == 1 and sum(v is None for v in per_post.values()) == 1,
-                    "native retry needs the same logical request and a distinct unknown first liability")
+            first, second = list(reserves.values())
+            retry_scope = ("rootSession","sessionID","model","endpoint","requestKind","turnAttempt",
+                           "maxInputTokens","maxOutputTokens","maxWallMs")
+            require(posts[0] == posts[1] and all(first[k] == second[k] for k in retry_scope)
+                    and per_post[first["attemptID"]] is None and settlements == [second["attemptID"]],
+                    "429 retry changed wire bytes or native scope, or settled the failed first attempt")
         if name == "two-steps":
             require(len(set(posts)) == 2, "native tool-continuation bodies did not differ")
         if name == "subagent":
             require(any(reserves[aid]["sessionID"] == child for aid in settlements), "no independently observed child settlement")
     return {"case":name,"physicalPosts":len(posts),"reserves":len(reserves),"settlements":len(settlements)}
+
+
+def change_retry(case, field, value):
+    """Change only the repeated POST's identity, keeping its local echoes and summaries consistent."""
+    changed = False
+    ordinal = 0
+    for event in case["events"]:
+        if event["action"] == "reserve":
+            ordinal += 1
+        if ordinal != 2:
+            continue
+        if event["action"] == "post":
+            if field == "bodyDigest":
+                event["digest"] = value
+            continue
+        request = event["request"]
+        changed |= request[field] != value
+        request[field] = value
+        ack = expected_ack(case, request)
+        event["response"].update(ack=ack, bodySha256=sha(json.dumps(ack).encode()))
+    require(changed, "inert altered retry")
+    case["reserves"] = [e["request"]["attemptID"] for e in case["events"] if e["action"] == "reserve"]
+    case["settlements"] = [e["request"]["attemptID"] for e in case["events"] if e["action"] == "settle"]
+    case["posts"] = [e["digest"] for e in case["events"] if e["action"] == "post"]
 
 
 def verify_transport(record, elf, generation, archive, fixture):

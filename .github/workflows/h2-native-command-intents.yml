@@ -1,0 +1,19 @@
+name: Native command intent controls
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/h2-native-command-intents.yml'
+      - '.github/workflows/h2-native-contract-review.yml'
+      - 'platform/greenfield/qualification/handoff2/independent/*command_intents*'
+      - 'product/apps/server/src/sobol/officeProgram.ts'
+      - 'product/packages/contracts/src/sobol-office/**'
+permissions:
+  contents: read
+jobs:
+  run:
+    uses: ./.github/workflows/h2-native-contract-review.yml
+    with:
+      family: intent
+      source: ${{ github.event.pull_request.head.sha }}
+      subject: ''
+      manifest: ''

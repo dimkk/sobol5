@@ -217,6 +217,11 @@ const app=JSON.parse(fs.readFileSync(process.argv[2]));console.log(JSON.stringif
             relative_link(gen / "components" / components.OC, gen / "bin/opencode")
         modules = stage_modules(source, gen, names)
         copy_attestation(demo, gen, package, lock)
+        worker_tools = gen / "worker"
+        worker_tools.mkdir(mode=0o700)
+        for filename in ("worker.py", "image.lock.json", "worker_capture.py"):
+            shutil.copyfile(package / "worker" / filename, worker_tools / filename)
+            (worker_tools / filename).chmod(0o500 if filename == "worker.py" else 0o400)
         toolkit = gen / "tools"
         toolkit.mkdir(mode=0o700)
         for filename in ("runtime_generation.py", "runtime_health.py", "component_stage.py", "recovery.py",

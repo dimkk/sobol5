@@ -52,14 +52,14 @@ def read_pinned(path, expected, ceiling=4 << 20):
     return raw
 
 
-def object_record(path, expected):
+def object_record(path, expected, ceiling=4 << 20):
     def unique(pairs):
         result={}
         for key,value in pairs:
             require(key not in result,"duplicate JSON key")
             result[key]=value
         return result
-    return json.loads(read_pinned(path,expected),object_pairs_hook=unique)
+    return json.loads(read_pinned(path,expected,ceiling),object_pairs_hook=unique)
 
 
 def key_identity(key):
@@ -138,8 +138,10 @@ def validate_h2_observation(dossier, ref, subject, criterion, inputs):
     for observed in observations:
         verify_object(dossier, observed)
     if criterion.startswith("E2E-"):
+        migration = object_record(dossier/"objects"/inputs["migrationScope"], inputs["migrationScope"])
         trace_evidence(record, lambda ref: object_record(dossier/"objects"/ref, ref),
-                       lambda ref: verify_object(dossier, ref))
+                       lambda ref: verify_object(dossier, ref), source=migration["source"], generation=runtime["generation"],
+                       load_receipt=lambda ref: object_record(dossier/"objects"/ref, ref, 64 << 20))
     return record
 
 

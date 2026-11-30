@@ -10,6 +10,8 @@ on:
       transport_artifact: {type: string, default: installed-native-physical}
       office_artifact: {type: string, default: installed-office-mcp-verdict}
     outputs:
+      pause_sha256: {value: '${{ jobs.observe.outputs.witness }}'}
+      pause_artifact: {value: '${{ jobs.observe.outputs.artifact }}'}
       review_sha256: {value: '${{ jobs.sign.outputs.review }}'}
       trust_sha256: {value: '${{ jobs.sign.outputs.trust }}'}
       review_artifact: {value: '${{ jobs.sign.outputs.artifact }}'}
@@ -20,6 +22,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     outputs:
+      artifact: ${{ steps.collect.outputs.artifact }}
       witness: ${{ steps.collect.outputs.witness }}
       builder: ${{ steps.collect.outputs.builder }}
     steps:
@@ -102,6 +105,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/physical"
+          echo "artifact=h2-physical-race-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
           echo "witness=$(sha256sum pause.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           echo "builder=$(sha256sum builder.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -143,6 +147,8 @@ jobs:
         with:
           name: h2-physical-race-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/physical
+      - name: Calibrate response decoding and digest rejection against the live loopback receiver
+        run: python3 -B platform/greenfield/qualification/handoff2/independent/test_physical_observations.py
       - id: sign
         env:
           SOURCE: ${{ inputs.source }}

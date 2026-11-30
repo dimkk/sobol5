@@ -1,0 +1,28 @@
+{
+  "source": "11a841bcf68eeeca3f28dd893b942146838cc8c2",
+  "tree": "538f766c47db80f2f54109043b7fb9ba8d0f9d0c",
+  "productTree": "50361fa263f8fb79d4c04a28c94d09870de07e28",
+  "node": "26.13.1",
+  "nodeFromRuntimeTar": "b4be6186d03d2409c85b90a3d12bfd154ebcc37b6d69342121825a0fc512086e",
+  "scope": "Component and verifier observations on the stated source tree. No installed E2E receipt or release decision is issued by these checks.",
+  "originals": [
+    {
+      "file": "native-sobol.tap",
+      "passed": 61,
+      "bytes": 6297,
+      "sha256": "9a7e4e294a8ab7cbaacbf1ec013aba0e8c8d0122ca008996c4139b59aefa8f12"
+    },
+    {
+      "file": "native-managed-reviews.tap",
+      "passed": 4,
+      "bytes": 833,
+      "sha256": "63e01706ab5e852968196c1f614eb8be929cd3864b7040d3d40fd7e7b48b557e"
+    },
+    {
+      "file": "release-gate-tests.txt",
+      "passed": 22,
+      "bytes": 121,
+      "sha256": "3dd45f27a5919c50a9977378a521b3bef66247663f3f4a1ed40122d9e13cdaea"
+    }
+  ]
+}

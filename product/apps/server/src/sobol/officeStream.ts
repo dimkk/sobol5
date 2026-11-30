@@ -47,6 +47,7 @@ export async function* observeOfficeFrames(input:OfficeObserveInput,read:Reader)
   let grantEpoch=input.grantEpoch,bindingEpoch=input.bindingEpoch;
   try{
     for(;;){
+      const started = performance.now();
       pending=false;
       const state=await read(first?input:{scope:input.scope,afterCommitSeq:after,...(grantEpoch===undefined?{}:{grantEpoch}),...(bindingEpoch===undefined?{}:{bindingEpoch})},rangeStart,pageCursor);
       const {page}=state;
@@ -73,6 +74,10 @@ export async function* observeOfficeFrames(input:OfficeObserveInput,read:Reader)
         function signal(){clearTimeout(timer);wake=undefined;resolve();}
         wake=signal;if(pending)signal();
       });
+      // Combine a fast sequence of commits into the existing authorized cursor
+      // read. An initial frame, an idle wake and outstanding pages stay immediate.
+      const remaining = 100 - (performance.now() - started);
+      if (pending && remaining > 0) await new Promise<void>(resolve => setTimeout(resolve, remaining));
     }
   }finally{unregister();wake?.();}
 }

@@ -1,6 +1,6 @@
 # Concurrent command observations
 
-The frozen MODEL-02 case requires legal concurrent histories, compare-and-swap and admission fences. This campaign covers five command races at the domain-dispatcher and real SQLite WAL boundary. A complete MODEL-02 verdict also needs the external final-effect admission path and independently bound reviewer races on the same subject.
+The frozen MODEL-02 case requires legal concurrent histories, compare-and-swap and admission fences. This campaign covers five command races at the domain-dispatcher and real SQLite WAL boundary. A second campaign below covers concurrent review publication. The external final-effect admission run and a common frozen subject are required for a complete MODEL-02 verdict.
 
 | Race | Observation |
 | --- | --- |
@@ -17,3 +17,12 @@ The actual Office subscription generator registers its listener before a control
 The Python check independently enumerates serial histories, then compares native replies, durable receipts, graph membership, budgets and observed stream frames. Ten altered histories exercise the observer. The workflow saves both the raw evidence and detached review. Each history records the Git and product identities through the report, along with exact fixture, native Node and test hashes.
 
 To reproduce, use the Node binary from the pinned demo-tools lock and link the checkout's two native packages under product/node_modules/@t3tools as shown in the workflow. Run concurrent-office.mjs with an output directory. Optional positional seed and sequence arguments reproduce a failed race. Run concurrent_observations.py on a complete campaign to check all seed/sequence pairs.
+
+
+## Concurrent signed review
+
+The managed producer and reviewer fixture stops at a native signed verdict before publication in Office. Its public key and Git objects accompany a consistent SQLite snapshot. Two independent worker connections then authenticate a sealed finalizer and an installation owner. Each issues an actual acceptance.record command at the same branch revision. A third connection observes the graph decision and complete receipts before the first commit, between commits and before either response returns.
+
+Eight schedules cover accepted and repair verdicts, both writer orders and two competing owner inputs. A valid competing publication can win the compare-and-swap. A changed evidence ID that enters first receives EVIDENCE_INVALID and leaves the graph available for a valid finalizer. Each schedule checks the Ed25519 verdict, native worker identities, source Git bytes, actor-bound receipts and exactly one immutable decision. The test uses prepared native T3 projections. The installed final-effect campaign provides separate evidence for physical provider admission.
+
+The scoped GitHub Actions artifact includes the eight raw histories, fixture output and the detached Python review. The temporary database and private fixture state stay on the runner.

@@ -6,6 +6,7 @@ on:
     paths: ['platform/greenfield/qualification/handoff2/mcp_receiver_branches.py', '.github/workflows/h2-installed-mcp-branches.yml']
   workflow_call:
     inputs:
+      group: {type: string, required: false, default: branches}
       source: {type: string, required: true}
       subject: {type: string, required: true}
       manifest: {type: string, required: true}
@@ -20,6 +21,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   observe:
@@ -48,7 +50,7 @@ jobs:
           set -euo pipefail
           mkdir "$RUNNER_TEMP/runtime"
           cd "$RUNNER_TEMP/runtime"
-          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/813515241" > runtime.zip
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15397442241/zip" > runtime.zip
           echo 'c0f58730e9ff920fa6519503cbbb349bcbd34a56993c2784a08fea9cd1e7e9e7  runtime.zip' | sha256sum --strict --check
           unzip -q runtime.zip
           rm runtime.zip
@@ -76,9 +78,16 @@ jobs:
           jq -n --arg source "$SOURCE" --arg subject "$SUBJECT" --arg runtime "$RUNTIME_SHA" \
             --arg generation "$GENERATION" --arg extractor "$EXTRACTOR_SHA" \
             '{source:$source,subject:$subject,runtimeSha256:$runtime,generation:$generation,extractorSha256:$extractor}' > public/subject.json
-      - name: Verify holds through a real process cut and authorize a fresh branch
+      - name: Exercise the selected installed MCP cases
+        env:
+          GROUP: ${{ inputs.group || 'branches' }}
         run: |
           set -euo pipefail
+          case "$GROUP" in
+            branches) option=--branch-only; cases=(MC-09 MC-10) ;;
+            scale) option=--scale-only; cases=(MC-30) ;;
+            *) exit 2 ;;
+          esac
           sudo unshare --mount --net -- bash -euc '
             mount --make-rprivate /
             ip link set lo up
@@ -86,15 +95,16 @@ jobs:
             cd "$1"
             exec setpriv --reuid="$2" --regid="$3" --init-groups --no-new-privs env -i HOME="$1" PATH=/usr/bin:/bin bash -euc '\''
               python3 -I extract_kit.py extract runtime.tar.gz "$1" kit
-              python3 -B handoff2/installed_mcp_cases.py --branch-only --kit kit --archive runtime.tar.gz \
+              python3 -B handoff2/installed_mcp_cases.py "$3" --kit kit --archive runtime.tar.gz \
                 --runtime-sha256 "$1" --generation "$2" --output public/observed
-            '\'' _ "$4" "$5"
-          ' _ "$BRANCH_WORK" "$(id -u)" "$(id -g)" "$OBSERVED_RUNTIME_SHA" "$OBSERVED_GENERATION"
+            '\'' _ "$4" "$5" "$6"
+          ' _ "$BRANCH_WORK" "$(id -u)" "$(id -g)" "$OBSERVED_RUNTIME_SHA" "$OBSERVED_GENERATION" "$option"
           cd "$BRANCH_WORK/public/observed"
           jq -e --arg sha "$OBSERVED_RUNTIME_SHA" --arg gen "$OBSERVED_GENERATION" \
             '.subject.runtimeSha256 == $sha and .subject.generation == $gen and
-             .cases["MC-09"].status == "PASS" and .cases["MC-10"].status == "PASS"' index.json
-          for id in MC-09 MC-10; do
+             (.cases | type == "object")' index.json
+          for id in "${cases[@]}"; do
+            jq -e --arg id "$id" '.cases[$id].status == "PASS"' index.json >/dev/null
             jq -er --arg id "$id" '.cases[$id] | .sha256+"  "+.evidence' index.json | sha256sum --check --strict
           done
       - name: Pin the receiver index before upload
@@ -107,7 +117,7 @@ jobs:
       - if: ${{ !cancelled() && env.BRANCH_WORK != '' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: installed-mcp-branch-raw
+          name: installed-mcp-${{ inputs.group || 'branches' }}-raw
           path: ${{ env.BRANCH_WORK }}/public/
           retention-days: 30
           if-no-files-found: error
@@ -117,9 +127,9 @@ jobs:
     if: ${{ !cancelled() && inputs.subject != '' && needs.observe.outputs.index != '' }}
     uses: ./.github/workflows/h2-mcp-journal-sign.yml
     with:
-      group: branches
+      group: ${{ inputs.group }}
       source: ${{ inputs.source }}
       subject: ${{ inputs.subject }}
       manifest: ${{ inputs.manifest }}
       index: ${{ needs.observe.outputs.index }}
-      artifact: installed-mcp-branch-raw
+      artifact: installed-mcp-${{ inputs.group }}-raw
