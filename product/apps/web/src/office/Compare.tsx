@@ -109,7 +109,7 @@ export function Compare({
       show({
         out: comparison,
         source: right,
-        orders: work.filter((o) => o.acceptanceState === "accepted" && o.resultRefs.length > 0),
+        orders: work.filter((o) => o.acceptanceState === "independently_accepted" && o.resultRefs.length > 0),
       });
     } catch (e) {
       fail(String(e));

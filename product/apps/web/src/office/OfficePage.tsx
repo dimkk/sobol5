@@ -231,7 +231,8 @@ function Board({
   const page = shown?.coordinate === coordinate ? shown.page : null;
   const [failure, setFailure] = useState(""),
     [version, refresh] = useState(0),
-    [limit, setLimit] = useState(200);
+    [limit, setLimit] = useState(200),
+    [branchLimit,setBranchLimit] = useState(200);
   const [tab, setTab] = useState<(typeof tabs)[number]>("Обзор"),
     [filter, search] = useState(""),
     [op, choose] = useState<SobolOperation>("scope.pause");
@@ -250,14 +251,14 @@ function Board({
     [playing, setPlaying] = useState(false),
     playList = useRef<number[]>([]);
   useEffect(() => watchOffice(
-    (previous,active)=>loadPage(call,scope,location.cut,limit,previous,active),
+    (previous,active)=>loadPage(call,scope,location.cut,limit,previous,active,branchLimit),
     officeObserver(environmentId,scope),
     next=>{
       setShown(old=>old?.coordinate===coordinate && old.page===next ? old : {coordinate,page:next});
       setFailure("");
     },
     message=>{setShown(null);setReceipt(null);setFailure(message);},
-  ),[call,environmentId,scope,location.cut,limit,version,coordinate]);
+  ),[call,environmentId,scope,location.cut,limit,branchLimit,version,coordinate]);
   const snapshot = page?.snapshot,
     seq = snapshot?.readPoint.commitSeq;
   const hasEvents = page?.capabilities.availableOperations.includes("events.read");
@@ -433,6 +434,7 @@ function Board({
                   {view === "space" ? (
                     <Suspense fallback={<p>Загрузка пространства…</p>}>
                       <Space
+                        cameraKey={JSON.stringify([environmentId,scope.organizationId,branch,scope.rootId])}
                         entities={list}
                         selected={location.selected}
                         select={setSelected}
@@ -514,6 +516,7 @@ function Board({
               </div>
               {available.includes("attention.list") && (
                 <LiveAttention
+                  observedThrough={page.observedThrough}
                   key={page.capabilities.grantEpoch}
                   scope={scope}
                   call={call}
@@ -678,9 +681,10 @@ function Board({
                 onReceipt={record}
                 openBranch={(id) => open(organization, { branch: id })}
               />
-              {cut === undefined && expected && page.branches.filter(b=>b.id===branch).map(b=>(
-                <BranchControls key={b.id} call={call} scope={scope} branch={b} capabilities={page.capabilities} expected={expected} onReceipt={record}/>
-              ))}
+              {page.moreBranches && <button onClick={()=>setBranchLimit(n=>n+200)}>Показать ещё ветви</button>}
+              {cut === undefined && expected && page.currentBranch && (
+                <BranchControls key={page.currentBranch.id} call={call} scope={scope} branch={page.currentBranch} capabilities={page.capabilities} expected={expected} onReceipt={record}/>
+              )}
               {available.includes("compare") && (
                 <Compare
                   call={call}

@@ -6,16 +6,17 @@ export function LiveAttention({
   call,
   scope,
   select,
+  observedThrough,
 }: {
   call: Call;
   scope: Scope;
+  observedThrough: number;
   select: (id: string) => void;
 }) {
   const [answer, show] = useState<Result | null>(null),
     [error, fail] = useState("");
   useEffect(() => {
-    let active = true,
-      timer: ReturnType<typeof setTimeout> | undefined;
+    let active = true;
     async function refresh() {
       try {
         const next = checked(
@@ -36,14 +37,12 @@ export function LiveAttention({
           fail(String(e));
         }
       }
-      if (active) timer = setTimeout(() => void refresh(), 1000);
     }
     void refresh();
     return () => {
       active = false;
-      clearTimeout(timer);
     };
-  }, [call, scope]);
+  }, [call, scope, observedThrough]);
   return (
     <section aria-label="Внимание владельца">
       <h2>Внимание · Live {answer?.readPoint.commitSeq}</h2>

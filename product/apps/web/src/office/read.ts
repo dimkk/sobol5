@@ -10,6 +10,9 @@ export type Page = {
   capabilities: Capabilities;
   branches: readonly Branch[];
   more: boolean;
+  branchLimit:number;
+  moreBranches:boolean;
+  currentBranch:Branch|undefined;
   limit: number;
   observedThrough: number;
   liveExpected: import("./model").Expected | null;
@@ -21,6 +24,7 @@ export async function loadPage(
   limit: number,
   previous: Page | null,
   active: () => boolean,
+  branchLimit = 200,
 ): Promise<Page> {
   const point: SobolInput<"organization.get">["readPoint"] =
     cut === undefined ? { mode: "live" } : { mode: "at", branchId: scope.branchId, commitSeq: cut };
@@ -48,7 +52,7 @@ export async function loadPage(
     previous.capabilities.policyRevision === cap.policyRevision &&
     JSON.stringify(previous.capabilities.availableOperations) ===
       JSON.stringify(cap.availableOperations) &&
-    limit === previous.limit
+    limit === previous.limit && branchLimit===previous.branchLimit
   )
     return previous;
   const fixed = {
@@ -66,32 +70,13 @@ export async function loadPage(
     },
     active,
   );
-  const branches = cap.availableOperations.includes("branches.list")
-    ? checked(
-        await call("branches.list", { scope, args: {}, readPoint: fixed, page: { limit: 200 } }),
-      ).data.items
-    : [];
-
-  let liveBranch = branches.find((b) => b.id === scope.branchId),
-    liveRevision = snap.readPoint.branchRevision;
+  const visible = cap.availableOperations.includes("branches.list")
+    ? await readBranches(call,scope,fixed,branchLimit,active) : {rows:[],more:false,current:undefined};
+  let liveBranch = visible.current, liveRevision = snap.readPoint.branchRevision;
   if (cut !== undefined && cap.availableOperations.includes("branches.list")) {
-    const current = checked(
-      await call("organization.get", {
-        scope,
-        readPoint: { mode: "live" },
-        args: {},
-        page: { limit: 1 },
-      }),
-    );
-    const livePoint = {
-      mode: "at" as const,
-      branchId: scope.branchId,
-      commitSeq: current.readPoint.commitSeq,
-    };
-    const currentBranches = checked(
-      await call("branches.list", { scope, args: {}, readPoint: livePoint, page: { limit: 200 } }),
-    );
-    liveBranch = currentBranches.data.items.find((b) => b.id === scope.branchId);
+    const current = checked(await call("organization.get",{scope,readPoint:{mode:"live"},args:{},page:{limit:1}}));
+    const livePoint = {mode:"at" as const,branchId:scope.branchId,commitSeq:current.readPoint.commitSeq};
+    liveBranch = (await readBranches(call,scope,livePoint,1,active)).current;
     liveRevision = current.readPoint.branchRevision;
   }
   const liveExpected = liveBranch
@@ -104,7 +89,10 @@ export async function loadPage(
   return {
     snapshot: { ...snap, data: { ...snap.data, entities: result.rows } },
     capabilities: cap,
-    branches,
+    branches:visible.rows,
+    branchLimit,
+    currentBranch:visible.current,
+    moreBranches:visible.more,
     more: result.more,
     limit,
     observedThrough: cut === undefined ? snap.readPoint.commitSeq : capabilityRead.readPoint.commitSeq,
@@ -142,4 +130,25 @@ export async function collectPages<Row>(
     page = next.page;
   }
   return {rows:rows.slice(0,limit),more:rows.length>limit||page.hasMore};
+}
+
+export async function readBranches(call:Call,scope:Scope,readPoint:{mode:"at";branchId:string;commitSeq:number},limit:number,active:()=>boolean) {
+  const rows:Branch[] = [];
+  let current:Branch|undefined;
+  let cursor:string|null=null, more=false;
+  const seen=new Set<string>();
+  while (active()) {
+    const page=checked(await call("branches.list",{scope,readPoint,args:{},page:{limit:200,cursor}}));
+    if(!active()) throw Error("Scope changed");
+    if (page.readPoint.branchId!==readPoint.branchId || page.readPoint.commitSeq!==readPoint.commitSeq) throw Error("Сменился срез");
+    current ??= page.data.items.find(b=>b.id===scope.branchId);
+    const count=Math.max(0,limit-rows.length);
+    rows.push(...page.data.items.slice(0,count));
+    more ||= page.data.items.length>count || (rows.length===limit && page.page.hasMore);
+    if (!page.page.hasMore || (current && rows.length===limit)) return {rows,current,more};
+    cursor=page.page.nextCursor;
+    if (!cursor || seen.has(cursor)) throw Error("Некорректный курсор следующей страницы");
+    seen.add(cursor);
+  }
+  throw Error("Scope changed");
 }
