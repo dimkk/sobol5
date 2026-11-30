@@ -14,12 +14,13 @@ import time
 import zipfile
 
 FILES = {"target": ("target.json",), "source": ("source.json",), "activated": ("activated.json",),
-         "portable": ("manifest.json", "portable.json", "signature.bin", "signer.pem")}
+         "late-checked": ("late-checked.json",), "portable": ("manifest.json", "portable.json", "signature.bin", "signer.pem")}
 PUBLICATIONS = {
     "target": ("receiver", "Publish native receiver reservation"),
     "portable": ("donor", "Publish donor's authenticated portable bytes"),
     "source": ("donor", "Publish donor's independently pinned seal and manifest"),
     "activated": ("receiver", "Publish witnessed recipient activation and competing-target refusal"),
+    "late-checked": ("donor","Publish the retired donor's native terminal tool refusal"),
 }
 FAILED = {"failure", "cancelled", "timed_out", "action_required", "startup_failure", "stale"}
 

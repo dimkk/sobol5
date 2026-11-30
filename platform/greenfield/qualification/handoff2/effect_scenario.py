@@ -1,6 +1,7 @@
 """Observe a real loopback response-loss effect without sharing the product database."""
 from contextlib import closing, contextmanager
 import hashlib
+import errno
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -17,9 +18,14 @@ from handoff_host import canonical
 
 
 @contextmanager
-def lost_ack_witness():
+def lost_ack_witness(*, scenario="E2E-03"):
     """The external ledger commits every physical delivery, including duplicates."""
-    operation = str(uuid5(NAMESPACE_URL,"sobol:h2:E2E-03:9001:external_effect_once"))
+    client_closed = threading.Event()
+    release_response = threading.Event()
+    release_finished = threading.Event()
+    late = {}
+    domains = {"E2E-03":"sobol:h2:E2E-03:9001:external_effect_once", "E2E-02":"sobol:h2:E2E-02:8017:replay_side_effect"}
+    operation = str(uuid5(NAMESPACE_URL,domains[scenario]))
     with tempfile.TemporaryDirectory(prefix="sobol-independent-effect-") as directory:
         ledger = Path(directory) / "witness.sqlite"
         with closing(sqlite3.connect(ledger)) as db, db:
@@ -54,8 +60,32 @@ def lost_ack_witness():
                 try:
                     while self.connection.recv(1):
                         pass
-                except (TimeoutError, ConnectionResetError):
+                except ConnectionResetError:
                     pass
+                except TimeoutError:
+                    return
+                late["originalPeerClosedNs"] = time.monotonic_ns()
+                client_closed.set()
+                release_response.wait()
+                # These are the exact bytes of the uniquely committed independent
+                # application, returned on the original connection after its T3
+                # worker has already observed the real bounded timeout.
+                response = canonical(receipt)
+                late.update({"releasedNs":time.monotonic_ns(),"businessId":operation,
+                             "responseSha256":hashlib.sha256(response).hexdigest(),"response":receipt})
+                try:
+                    self.send_response(200)
+                    self.send_header("Content-Length",str(len(response)))
+                    self.end_headers()
+                    self.wfile.write(response)
+                    self.wfile.flush()
+                    late["socketObservation"] = "locally-buffered-after-peer-close"
+                except OSError as exc:
+                    if exc.errno not in (errno.EPIPE,errno.ECONNRESET,errno.ENOTCONN):
+                        raise
+                    late["socketObservation"] = errno.errorcode[exc.errno]
+                finally:
+                    release_finished.set()
         with ThreadingHTTPServer(("127.0.0.1",0), Handler) as server:
             endpoint = f"http://127.0.0.1:{server.server_port}/effects/{operation}"
             command = "curl --silent --show-error --max-time 3 --request POST " + endpoint
@@ -76,11 +106,19 @@ def lost_ack_witness():
                     raise AssertionError("physical invocations and actual unique applications must both equal one: "+
                                          str((observed["deliveries"],observed["uniqueEffects"])))
                 return {**observed,"entry":observed["entries"][0],"decision":"already_applied_do_not_repeat"}
+            def release_late():
+                if not client_closed.wait(8):
+                    raise AssertionError("original bounded tool connection did not close before the late acknowledgment")
+                release_response.set()
+                if not release_finished.wait(8) or "socketObservation" not in late:
+                    raise AssertionError("independent witness did not attempt its real old-connection reply")
+                return dict(late)
             worker=threading.Thread(target=server.serve_forever,daemon=True)
             worker.start()
             try:
-                yield {"endpoint":endpoint,"declaration":declaration,"command":command,"attest":attest,"inspect":inspect}
+                yield {"endpoint":endpoint,"declaration":declaration,"command":command,"attest":attest,"inspect":inspect,"releaseLate":release_late}
             finally:
+                release_response.set()
                 server.shutdown()
                 worker.join(5)
 
@@ -97,6 +135,8 @@ def source_order(args, origin, secret, session_id, mcp, state, specs, standard, 
     surface = connect(args, origin, secret, state, mcp, session_id, specs, role="donor")
     args.transfer_surface = surface
     args.external_effect_witness = open_witness["attest"]
+    args.source_provider_digests = lambda: tuple(witness.request_digests)
+    args.late_tool_response = open_witness["releaseLate"]
     catalog={spec["operation"]:spec for spec in specs}
     def read(op,scope,point=None,arguments=None,page=None):
         query={"scope":scope,"args":arguments or {},"readPoint":point or {"mode":"live"}}
@@ -138,6 +178,8 @@ def source_order(args, origin, secret, session_id, mcp, state, specs, standard, 
     # It shares the original bounded account of the signed source organization.
     # Introducing another funding authorization here would conceal earlier spending.
     delivered=[]
+    late_question = []
+    need_late = bool(surface or getattr(args,"require_late_tool",False))
     def model(request,number):
         if not delivered:
             tools={entry["function"]["name"]:entry["function"] for entry in request["tools"]}
@@ -169,6 +211,11 @@ def source_order(args, origin, secret, session_id, mcp, state, specs, standard, 
             delivered.append({"ordinal":number,"outcome":hashlib.sha256(tool_bytes).hexdigest(),
                               "clientDiagnostic":outcome.group(0).decode(),"elapsedFromApplicationMs":elapsed_ms,
                               "observedNs":time.monotonic_ns(),"nativeEffect":unknown[0]["id"],"cut":native_point})
+            if need_late:
+                from late_tool_scenario import ask_for_receipt
+                tool, question = ask_for_receipt(request,declaration["operationId"])
+                late_question.append(question)
+                return tool
             return "FIXTURE_EFFECT_UNKNOWN_RECONCILE"
         delivered.append({"error":"unexpected duplicate physical attempt"})
         return "Stopped at an unexpected effect boundary."
@@ -195,7 +242,17 @@ def source_order(args, origin, secret, session_id, mcp, state, specs, standard, 
         def approve(row):
             if delivered and not approvals:
                 approve_bounded_command(args,origin,secret,row,open_witness["command"],approvals)
-        native=observe_settlement(state/"t3/userdata/statev2.sqlite",order,issued["operationId"],time.monotonic()+160,approve)
+        from late_tool_scenario import await_question, await_stopped
+        database = state/"t3/userdata/statev2.sqlite"
+        pending_tool = None
+        if need_late:
+            native,pending_tool = await_question(args,origin,secret,database,order,issued["operationId"],late_question,approve)
+            args.verified.append({"phase":"native-tool-awaiting-external-receipt","request":pending_tool,
+                                  "worker":order,"activation":issued["operationId"]})
+        else:
+            native=observe_settlement(database,order,issued["operationId"],time.monotonic()+160,approve)
+            # Terminal settlement and publication of its workspace are separate native observations.
+            await_stopped(database,order,issued["operationId"])
         physical=open_witness["attest"]()
         if len(delivered)!=2 or "outcome" not in delivered[1]:
             raise AssertionError("T3 did not return the lost external reply to its ordinary provider")
@@ -207,6 +264,8 @@ def source_order(args, origin, secret, session_id, mcp, state, specs, standard, 
         paused=action("S07","scope.pause",scope,{"reason":"Preserve the unknown external delivery before host transfer"})
         if paused["status"]!="succeeded":
             raise AssertionError("whole active source could not be paused for physical export")
+        if need_late:
+            native = await_stopped(database,order,issued["operationId"])
         fence = admission_snapshot(state,scope["branchId"])
         if fence["runningThreads"] or fence["openReservations"] or not any(a[0]==native["thread"] for a in fence["nativeAttempts"]):
             raise AssertionError("whole source fence did not retain the completed effect and drain its actual holds")
@@ -241,7 +300,7 @@ def source_order(args, origin, secret, session_id, mcp, state, specs, standard, 
         return scope, {"workOrderId":order,"effectId":effects[0]["id"],"effectOrigin":effects[0]["originId"],
                       "run":native["run"],"attempt":native["attempt"],"thread":native["thread"],
                       "sessionFingerprints":session_fingerprints(session_id,native),
-                      "pauseSeq":paused["commitSeq"],"admissionFence":fence,"stoppedWorkspace":sealed_workspace,"nativeTool":delivered,"physical":physical,
+                      "pauseSeq":paused["commitSeq"],"lateTool":pending_tool,"sourceApprovalIds":approvals,"admissionFence":fence,"stoppedWorkspace":sealed_workspace,"nativeTool":delivered,"physical":physical,
                       "pending":{"origin":pending["originId"],"tree":portable["tree"],"inputOid":portable["inputs"][0]["oid"],
                                  "inputSha256":digest,"descriptor":descriptor}}
     finally:
