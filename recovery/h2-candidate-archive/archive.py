@@ -62,6 +62,8 @@ def draft_id():
             and release["name"] == TITLE, "unexpected evidence draft")
     capture = release["target_commitish"]
     require(len(capture) == 40 and all(c in "0123456789abcdef" for c in capture), "expected immutable capture commit")
+    if capture == SOURCE:
+        return release["id"]
     request = json.loads(subprocess.check_output(["gh", "api", "-H", "Accept: application/vnd.github.raw+json",
                          f"{API}/contents/recovery/h2-candidate-archive/candidate-request.json?ref={capture}"]))
     require(request["source"] == SOURCE and request["run"] == RUN, "capture commit points at another product run")
