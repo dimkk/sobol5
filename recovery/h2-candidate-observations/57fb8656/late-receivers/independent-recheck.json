@@ -1,0 +1,80 @@
+{
+  "lifecycle": {
+    "observed": {
+      "migration": "observed",
+      "rollback": "observed",
+      "transitions": "observed"
+    },
+    "originalZipSha256": "a96dafacac523eb4b4a31100085effe71e63d1ca80ca76534ccb93756bb7a488",
+    "signedInThisZip": false
+  },
+  "mutation": {
+    "foreignSubjectRejections": 11,
+    "originalZipSha256": "fc5067e33703ce64e6c51de7c9cd7ad6bbe7766a41ae9c15fbdd49b9409b3dc5",
+    "scope": "Independent cryptographic verification and original attached index byte pins; full release assessment follows original assembler and assessor.",
+    "source": "57fb86561ec0bc004de26007e152accd57359711",
+    "subject": "e59ff0e5ee970802f1e4d10d93c40ca31f488be3d54efbc708cbee713a2ec78f",
+    "trustSha256": "989d04d9ceb0914e853098c1a71a752f7c0378f73efdcbe8de5bb9723208ff49",
+    "verifiedSignatureCount": 11
+  },
+  "officePressure": {
+    "baselines": [
+      {
+        "name": "headless-before",
+        "p50": 9.653997999994317
+      },
+      {
+        "name": "five-clients",
+        "p50": 135.98785999999382
+      },
+      {
+        "name": "headless-after",
+        "p50": 6.476005000004079
+      }
+    ],
+    "checks": {
+      "fanout": false,
+      "history10k": true,
+      "volumeReports": false,
+      "writerOverhead": false
+    },
+    "completedAtCommitSeq": 871208,
+    "durableReceipts": 871200,
+    "installedReceipt": {
+      "elapsedSeconds": 4887.109962762,
+      "generation": "03d2175ff4066920b6feeca13513881c610b07d7e0cfcdf854f9df41492dae64",
+      "modelAttemptDelta": 0,
+      "physicalProviderRequests": 0,
+      "qualified": false,
+      "reportSha256": "64bc920dca699a25685548308c02544facac8ceca2dab5192f6abbe8e4c1e76c",
+      "runtimeSha256": "200025f5bad7d81fcf7544dd95377a51735626407f5d2ce0dc58b604f02e5f96"
+    },
+    "medianWriterOverheadPct": 1518.8057741770233,
+    "originalZipSha256": "9587c54cf2afd217b0d00a5384eb0f5f74e3720325227c5c723955e609f92540",
+    "phases": [
+      {
+        "maxAcksInTargetWindow": 1463,
+        "name": "steady",
+        "scheduled": 1500,
+        "successful": 1469
+      },
+      {
+        "maxAcksInTargetWindow": 1144,
+        "name": "burst",
+        "scheduled": 5000,
+        "successful": 1187
+      }
+    ],
+    "receiptSequenceSha256": "f0a607a4a7878e63769c16ab1c922e50d44c146eee079633e8f573fb78481b98",
+    "thresholds": {
+      "burst": 500,
+      "burstSeconds": 10,
+      "clients": 5,
+      "frameBytes": 65536,
+      "localMs": 1000,
+      "overheadPct": 5,
+      "scoped10kMs": 2000,
+      "steady": 50
+    }
+  }
+}
