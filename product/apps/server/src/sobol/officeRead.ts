@@ -5,7 +5,7 @@ import {sobolOperations,sobolOperation,type SobolOperation} from "@t3tools/contr
 import {historicalOrgGraph,instanceId,type Graph,type OrgRow} from "./orgTime.ts";
 import {authorize,contains,fail,hash,keyOf,OfficeFault,rows,type Actor,type Program,type Scope} from "./officeAuthority.ts";
 
-export const available=new Set<SobolOperation>([...editOperations,"budget.allocate","budget.adjust","resources.get","plan.get","dependencies.list","organization.create","workOrder.create","scope.pause",
+export const available=new Set<SobolOperation>([...editOperations,"workOrder.delegate","budget.allocate","budget.adjust","resources.get","plan.get","dependencies.list","organization.create","workOrder.create","scope.pause",
   "organization.get","entity.get","operation.get","workOrders.list","branches.list","capabilities.get","events.read"]);
 export const officeServerEpoch=randomUUID();
 const epoch=officeServerEpoch, secret=randomBytes(32);
@@ -51,7 +51,8 @@ function orderSummary(g:Graph,e:Entity,visible:Set<string>){
   if(!f?.criteriaRef) return null;
   const item=entitySummary(g,e,visible);
   const assigned=e.links.find(l=>l.rel==="assigned"&&!l.external&&visible.has(l.to));
-  const parent=e.parent&&visible.has(e.parent)?g.nodes.get(e.parent):null;
+  const parentKey=e.links.find(l=>l.rel==="parent-order"&&!l.external)?.to??e.parent;
+  const parent=parentKey&&visible.has(parentKey)?g.nodes.get(parentKey):null;
   const criterion=[...g.nodes.values()].find(c=>c.kind==="criteria" && authored(c)?.criteriaRef?.id===f.criteriaRef.id
     && authored(c)?.criteriaRef?.digest===f.criteriaRef.digest && authored(c)?.criteriaRef?.revision===f.criteriaRef.revision);
   const criteriaRef=criterion?{...f.criteriaRef,id:instanceId(g.namespace,criterion.key)}:f.criteriaRef;

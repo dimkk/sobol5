@@ -949,8 +949,8 @@ function* save(
 export function* authorOfficeDraft(graph: Graph, entity: Entity) {
   if ((entity.kind !== "order" && entity.kind !== "criteria") || graph.nodes.has(entity.key)
       || !entity.parent || entity.model || entity.state || entity.refs.length || entity.origin
-      || entity.links.some(link => link.rel !== "assigned" || link.external
-        || graph.nodes.get(link.to)?.kind !== "matryoshka"))
+      || entity.links.some(link => link.external ||
+        (link.rel==="assigned"?graph.nodes.get(link.to)?.kind!=="matryoshka":link.rel==="parent-order"?graph.nodes.get(link.to)?.kind!=="order":true)))
     fail("invalid new office draft");
   return yield* save(graph, parseEntity(entity), false, true);
 }

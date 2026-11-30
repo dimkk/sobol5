@@ -1,7 +1,7 @@
 import {publishNative} from "./officeNativeHistory.ts";
 import {randomUUID} from "node:crypto";
 import {sobolOperations} from "@t3tools/contracts/sobol-office";
-import {authorize,contains,fail,hash,identify,keyOf,rows,type Program,type Scope,type OfficeCaller} from "./officeAuthority.ts";
+import {authorize,boundPermission,contains,fail,hash,identify,keyOf,rows,type Program,type Scope,type OfficeCaller} from "./officeAuthority.ts";
 import {historicalOrgGraph} from "./orgTime.ts";
 import {isRecord} from "./intent.ts";
 
@@ -55,6 +55,7 @@ export function* provisionProgram(sessionId:string,cmd:unknown):Program<unknown>
   if(cmd.op==="control.grant"&&!recipient.write&&cmd.permissions.some(p=>!p.endsWith(":read")))
     fail("FORBIDDEN","The native session is read-only.");
   for(const permission of cmd.permissions){
+    if(cmd.op==="control.grant")yield* boundPermission(recipient,permission);
     const args=[recipient.principal,scope.branchId,root??"",permission,recipient.epoch] as const;
     if(cmd.op==="control.grant")
       yield* rows("INSERT INTO sobol_control_grants (principal,branch,root,permission,epoch) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING",...args);
