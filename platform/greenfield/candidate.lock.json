@@ -23,7 +23,12 @@
         "path": "bun.lock",
         "sha256": "cab0132d3fac82815af76cdb4d627e7451cc5269cc4f81563fd5ddfb42767a6c"
       },
-      "patches": []
+      "patches": [
+        {
+          "path": "patches/opencode-required-guard.patch",
+          "sha256": "ef4c9056f5982a5fafd8de09b98b2ced53d89071d3ce7f25e4354979f395bc08"
+        }
+      ]
     }
   }
 }
