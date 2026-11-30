@@ -1,0 +1,19 @@
+{
+  "accountDefaultStoreVerified": true,
+  "architecture": "amd64",
+  "archiveSha256": "1b59e03b1041d6261b56d45b33e9fdbdbd5c54e448d012dbca16d79e604ce701",
+  "containersStarted": 0,
+  "expandedBytes": 1173111296,
+  "imageId": "sha256:4249270e0127b590470ae9e1e954319fec9171504f955ad97eb36eb31331662a",
+  "independentRootlessChromiumDom": true,
+  "layers": 7,
+  "networkInterfaces": [
+    "lo"
+  ],
+  "receiverUid": 1002,
+  "scope": "isolated-source-operator-with-original-delivered-oci",
+  "workerNode": "v26.13.1",
+  "workerRetired": true,
+  "workerStarted": true,
+  "failedUnitRemoved": true
+}
