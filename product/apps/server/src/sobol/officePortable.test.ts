@@ -1,9 +1,12 @@
 import {officeRestoreSchema} from "./officeRestoreSchema.ts";
 import assert from "node:assert/strict";
+// Verify the actual installed Git and Python boundaries on a fresh file-backed host.
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import {execFileSync} from "node:child_process";
-import {randomUUID} from "node:crypto";
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import {mkdirSync,mkdtempSync,readFileSync,rmSync,writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";
 import {DatabaseSync} from "node:sqlite";
@@ -56,7 +59,7 @@ test("exported closure moves to a separately authorized store and restores exact
   const previous=new Map(keys.map(k=>[k,process.env[k]]));
   const source=host(join(root,"source")),target=host(join(root,"target"));
   try {
-    const create=(h:typeof source)=>h.call("organization.create",{requestId:randomUUID(),expected:{policyRevision:1},
+    const create=(h:typeof source)=>h.call("organization.create",{requestId:globalThis.crypto.randomUUID(),expected:{policyRevision:1},
       args:{name:"Portable proof",initialState:"paused",advisorDefinitionRef:{id:"advisor",digest:"sha256:"+"a".repeat(64)}}});
     const src=await create(source),dest=await create(target);
     assert.ok(src.resultRef && dest.resultRef);
@@ -64,7 +67,7 @@ test("exported closure moves to a separately authorized store and restores exact
     const bytes="independent target Git object\n";
     const oid=execFileSync("git",["--git-dir",source.git,"hash-object","-w","--stdin"],{input:bytes,encoding:"utf8"}).trim();
     const native=(op:string,expected:number,more:Record<string,unknown>)=>orgTransaction(source.db,{
-      op,branch:scope.branchId,request:randomUUID(),expected,...more});
+      op,branch:scope.branchId,request:globalThis.crypto.randomUUID(),expected,...more});
     const active=native("resume",src.branchRevision,{root:null,scope:"subtree"});
     const savedAsset=native("put",Number(active.at),{entity:{key:"source-asset",kind:"artifact",parent:scope.organizationId,
       state:"input",refs:[{kind:"blob",oid}],links:[]}});
@@ -75,10 +78,10 @@ test("exported closure moves to a separately authorized store and restores exact
     assert.ok("data" in listed);
     const origin=listed.data.items.find(item=>item.id===scope.branchId)!;
     const expected={branchRevision:snap.readPoint.branchRevision,policyRevision:origin.policyRevision,activationGeneration:origin.activationGeneration};
-    const cp=await source.call("checkpoint.create",{scope,expected,requestId:randomUUID(),args:{fromReadPoint:{
+    const cp=await source.call("checkpoint.create",{scope,expected,requestId:globalThis.crypto.randomUUID(),args:{fromReadPoint:{
       mode:"at",branchId:scope.branchId,commitSeq:snap.readPoint.commitSeq},label:"Frozen closure",continuation:"portable",closureRequired:true}});
     assert.ok(cp.resultRef?.digest);
-    const send={scope,expected,requestId:randomUUID(),args:{checkpointRef:{id:cp.resultRef.id,digest:cp.resultRef.digest},
+    const send={scope,expected,requestId:globalThis.crypto.randomUUID(),args:{checkpointRef:{id:cp.resultRef.id,digest:cp.resultRef.digest},
       format:"sobol.portable.v1",includeAssetClosure:true}};
     const out=await source.call("state.export",send);
     assert.ok(out.resultRef?.digest);
@@ -87,11 +90,11 @@ test("exported closure moves to a separately authorized store and restores exact
     const saved=source.db.prepare("SELECT checkpoint_id,branch FROM sobol_control_exports WHERE manifest_digest=?").get(manifestRef.digest)!;
     assert.equal(saved.checkpoint_id,cp.resultRef.id);
     assert.equal(saved.branch,scope.branchId);
-    const restore={scope:to,expected:{policyRevision:1,activationGeneration:0,branchRevision:dest.branchRevision},requestId:randomUUID(),args:{
+    const restore={scope:to,expected:{policyRevision:1,activationGeneration:0,branchRevision:dest.branchRevision},requestId:globalThis.crypto.randomUUID(),args:{
       manifestRef,expectedManifestDigest:manifestRef.digest,name:"Restored branch",initialState:"paused"}};
     const archive=join(source.store,manifestRef.id+".json"),accepted=join(target.store,manifestRef.id+".json");
     const sha=manifestRef.digest.slice(7);
-    const bad=await target.call("state.restore",{...restore,requestId:randomUUID()});
+    const bad=await target.call("state.restore",{...restore,requestId:globalThis.crypto.randomUUID()});
     assert.equal(bad.error?.code,"MANIFEST_INVALID");
     const receive=(file:string,scopeJson:string)=>execFileSync("python3",["-I",portable,"receive",file,sha,target.git,target.store,scopeJson],
       {stdio:"pipe"});
@@ -99,10 +102,10 @@ test("exported closure moves to a separately authorized store and restores exact
     writeFileSync(truncated,readFileSync(archive).subarray(0,40));
     assert.throws(()=>receive(truncated,JSON.stringify(to)));
     receive(archive,JSON.stringify(scope));
-    assert.equal((await target.call("state.restore",{...restore,requestId:randomUUID()})).error?.code,"MANIFEST_INVALID");
+    assert.equal((await target.call("state.restore",{...restore,requestId:globalThis.crypto.randomUUID()})).error?.code,"MANIFEST_INVALID");
     receive(archive,JSON.stringify(to));
     writeFileSync(accepted,"{}");
-    assert.equal((await target.call("state.restore",{...restore,requestId:randomUUID()})).error?.code,"MANIFEST_INVALID");
+    assert.equal((await target.call("state.restore",{...restore,requestId:globalThis.crypto.randomUUID()})).error?.code,"MANIFEST_INVALID");
     rmSync(accepted);
     receive(archive,JSON.stringify(to));
     const child=await target.call("state.restore",restore);

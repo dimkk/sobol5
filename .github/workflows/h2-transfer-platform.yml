@@ -1,0 +1,37 @@
+name: Native portable verifier and seed runner
+on:
+  push:
+    branches: [work/h2-offline-transfer-platform]
+permissions:
+  contents: read
+jobs:
+  portability:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Install the pinned product toolchain
+        run: |
+          dir="$RUNNER_TEMP/host-tools"
+          mkdir "$dir"
+          cp platform/greenfield/ops/demo-tools/package*.json "$dir/"
+          npm ci --prefix "$dir" --include=optional --ignore-scripts --no-audit --no-fund
+          echo "$dir/node_modules/node-linux-x64/bin" >> "$GITHUB_PATH"
+          echo "$dir/node_modules/@pnpm/exe.linux-x64" >> "$GITHUB_PATH"
+      - name: Compile the offline verifier in the full server project and exercise its native paths
+        working-directory: product
+        run: |
+          pnpm --filter 't3...' --filter '@t3tools/scripts...' install --frozen-lockfile --reporter=append-only
+          result=0
+          pnpm exec effect-tsgo tsrs --noEmit -p apps/server/tsconfig.json > "$RUNNER_TEMP/server-types.log" 2>&1 || result=$?
+          if [[ $result != 0 ]]; then
+            grep -Eq 'error TS[0-9]+' "$RUNNER_TEMP/server-types.log" || { cat "$RUNNER_TEMP/server-types.log"; exit 1; }
+          fi
+          if grep -E 'src/sobol/(officePortableHost|officePortable\.test|officeSchedules\.test)\.ts\(' "$RUNNER_TEMP/server-types.log"; then
+            exit 1
+          fi
+          echo "Selected portable verifier and seed runner have no server compiler errors"
+          node --test apps/server/src/sobol/officePortable.test.ts apps/server/src/sobol/officeSchedules.test.ts

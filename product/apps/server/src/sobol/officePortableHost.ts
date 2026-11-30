@@ -1,5 +1,10 @@
+// The standalone transfer verifier launches the bounded Python receiver against the supplied Git store.
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import {execFile} from "node:child_process";
+// The same native verifier stages and atomically checks real on-disk closure bytes in offline runs.
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import {lstat,mkdtemp,readFile,rm,writeFile} from "node:fs/promises";
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import {isAbsolute,join} from "node:path";
 import {promisify} from "node:util";
 import {OfficeFault} from "./officeAuthority.ts";
