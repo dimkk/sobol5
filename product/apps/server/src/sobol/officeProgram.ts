@@ -1,3 +1,4 @@
+import {publishNative} from "./officeNativeHistory.ts";
 import {createHash,randomUUID} from "node:crypto";
 import {parseSobolInput,parseSobolOutput,canonicalSobolIntent,sobolOperation,type SobolOperation,type SobolInput} from "@t3tools/contracts/sobol-office";
 import {authorOfficeDraft,canonical,historicalOrgGraph,instanceId,orgProgram,type Graph,type OrgRow} from "./orgTime.ts";
@@ -7,7 +8,7 @@ import {officeRead,available,type ReadInput} from "./officeRead.ts";
 const schemaVersion="sobol.office-mcp.v1";
 type Expected={policyRevision:number;branchRevision:number;activationGeneration:number};
 type Intent={scope?:Scope;requestId:string;expected:Partial<Expected>&{policyRevision:number};args:unknown};
-type Change={scope:Scope;rev:number;kind:string;id:string;key:string|null;digest:string|null;event:string;phase:"paused"|null};
+type Change={scope:Scope;rev:number;kind:string;id:string;key:string|null;digest:string|null;event:string;phase:"paused"|null;relatedScope?:{branch:string;rev:number;generation:number;subject?:string|null}};
 function errorDetail(f:OfficeFault,current:Expected|null=null){
   return {code:f.code,detail:f.message,retryable:false,current,evidenceRef:null};
 }
@@ -81,10 +82,11 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
   if(!spec)fail("INVALID_ARGUMENT","Unknown operation.");
   const parsed=parseSobolInput(op,input),intent=parsed as unknown as Intent,scope=intent.scope;
   // Acquire the SQLite writer before reading CAS or dedup state, including after retry.
-  if(spec.kind==="mutation")yield* rows("UPDATE sobol_control_authority SET policy=policy WHERE singleton=1");
+  if(spec.kind==="mutation" || (scope && (yield* rows("SELECT 1 FROM sobol_control_pending WHERE branch=?",scope.branchId)).length))yield* rows("UPDATE sobol_control_authority SET policy=policy WHERE singleton=1");
   const [authority]=yield* rows("SELECT id,policy FROM sobol_control_authority WHERE singleton=1");
   if(!authority)throw new Error("Missing Sobol control authority");
   const policy=Number(authority.policy),actor=yield* identify(caller);
+  if(scope)yield* publishNative(scope.branchId);
   const branch=scope?yield* branchFor(scope):null;
   const g=scope?yield* historicalOrgGraph(scope.branchId):null;
   if(scope&&branch&&g)yield* authorize(actor,branch,scope,spec.neededPermission,g);
@@ -128,9 +130,15 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
     VALUES(?,?,?,?,?,?,?,?,?,?,?,?) RETURNING seq`,target.branchId,rev,Number(control.generation),policy,recordedAt,
     actor.principal,intent.requestId,operationId,digest,op,result?.key??(scope?.rootId&&g?keyOf(g,scope.rootId):null),result?.event??"operation.changed");
   const seq=Number(commit!.seq);
+  if(result?.relatedScope) {
+    const also=result.relatedScope;
+    yield* rows("INSERT INTO sobol_control_commit_scopes(seq,branch,rev,generation,subject) VALUES(?,?,?,?,?)",seq,also.branch,also.rev,also.generation,also.subject??null);
+    yield* rows("DELETE FROM sobol_control_pending WHERE branch=?",also.branch);
+  }
   const out=fault?reject(fault,seq):{...base,commitSeq:seq,branchRevision:rev,status:"succeeded",error:null,phase:result!.phase,
     resultRef:{kind:result!.kind,id:result!.id,scope:target,commitSeq:seq,branchRevision:rev,digest:result!.digest}};
   const response=validated(op,out);
   yield* rows("UPDATE sobol_control_commits SET receipt=? WHERE seq=?",JSON.stringify(response),seq);
+  yield* rows("DELETE FROM sobol_control_pending WHERE branch=?",target.branchId);
   return response;
 }

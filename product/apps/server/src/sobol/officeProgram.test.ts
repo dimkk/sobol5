@@ -7,10 +7,11 @@ import {DatabaseSync} from "node:sqlite";
 import {test} from "node:test";
 import type {SobolOperation} from "@t3tools/contracts/sobol-office";
 import {orgSchema} from "./orgSchema.ts";
+import {nativeHistorySchema} from "./officeNativeHistory.ts";
 import {officeSchema} from "./officeSchema.ts";
 import {officeProgram} from "./officeProgram.ts";
 import {type OfficeCaller} from "./officeAuthority.ts";
-import {orgAdmissionProgram,runOrg} from "./orgTime.ts";
+import {orgAdmissionProgram,orgTransaction,runOrg} from "./orgTime.ts";
 
 const owner:OfficeCaller={channel:"office",sessionId:"owner"};
 const ownerMcp:OfficeCaller={channel:"mcp",sessionId:"owner"};
@@ -20,7 +21,7 @@ const create=(name="Research")=>({requestId:randomUUID(),expected:{policyRevisio
 function install(path=":memory:"){
   const db=new DatabaseSync(path);
   db.exec("PRAGMA foreign_keys=ON");
-  for(const statement of [...orgSchema,...officeSchema])db.exec(statement);
+  for(const statement of [...orgSchema,...officeSchema,...nativeHistorySchema])db.exec(statement);
   db.exec(`CREATE TABLE auth_sessions(session_id TEXT PRIMARY KEY,subject TEXT,scopes TEXT,expires_at TEXT,revoked_at TEXT);
     INSERT INTO auth_sessions VALUES ('owner','desktop-bootstrap','["access:write"]','2100-01-01',NULL),
       ('paired','paired-client','["access:write"]','2100-01-01',NULL)`);
@@ -97,5 +98,27 @@ test("failure after entity writes cannot commit half a draft or acknowledgement"
     db.exec("DROP TRIGGER crash_before_ack");
     const result=call(db,owner,"workOrder.create",input);
     assert.equal(result.status,"succeeded");assert.equal(result.branchRevision,5);
+  }finally{db.close();}
+});
+
+test("a native CLI transaction becomes a coherent fixed publication on the next read",()=>{
+  const db=install();
+  try{
+    const c=call(db,owner,"organization.create",create()),scope=c.resultRef.scope;
+    const before=call(db,owner,"organization.get",live(scope));
+    const native=orgTransaction(db,{op:"resume",branch:scope.branchId,root:null,scope:"subtree",expected:3,request:"native-resume"});
+    assert.equal(native.at,4);
+    const after=call(db,owner,"organization.get",live(scope));
+    assert.equal(after.readPoint.branchRevision,4);
+    assert.ok(after.readPoint.commitSeq>before.readPoint.commitSeq);
+    const event=call(db,owner,"events.read",live(scope,{afterCommitSeq:before.readPoint.commitSeq})).data.events;
+    assert.equal(event.length,1);assert.equal(event[0].observation,"native");assert.equal(event[0].causationRequestId,null);
+    const retained=call(db,owner,"organization.get",{scope,readPoint:{mode:"at",branchId:scope.branchId,commitSeq:before.readPoint.commitSeq},args:{}});
+    assert.equal(retained.readPoint.branchRevision,3);assert.equal(retained.data.entities[0].executionState,"paused");
+    // Checkpointing changes visibility even with no graph revision advance.
+    orgTransaction(db,{op:"checkpoint",branch:scope.branchId,root:null,scope:"subtree",expected:4,request:"native-cp"});
+    const checkpoint=call(db,owner,"organization.get",live(scope));
+    assert.equal(checkpoint.readPoint.branchRevision,4);assert.ok(checkpoint.readPoint.commitSeq>after.readPoint.commitSeq);
+    assert.equal(call(db,owner,"organization.get",live(scope)).readPoint.commitSeq,checkpoint.readPoint.commitSeq);
   }finally{db.close();}
 });

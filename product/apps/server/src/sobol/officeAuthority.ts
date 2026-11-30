@@ -35,7 +35,7 @@ export function* identify(caller:OfficeCaller):Program<Actor>{
       AND json_extract(p.payload_json,'$.providerInstanceId')=b.provider_instance_id
       AND json_extract(p.payload_json,'$.nativeThreadRef.strength')='strong'
       AND json_extract(p.payload_json,'$.nativeThreadRef.nativeId')=b.native_session_id
-    WHERE b.thread_id=? AND b.native_session_id=? AND b.provider_instance_id=?`,
+    WHERE b.thread_id=? AND p.provider_session_id=? AND b.provider_instance_id=?`,
     caller.threadId,caller.providerSessionId,caller.providerInstanceId);
   if(!b) fail("BINDING_STALE","No current native provider binding.");
   return {owner:false,write:true,workOrder:String(b.work_order_id),epoch:Number(b.generation),principal:"binding:"+String(b.command_digest)};

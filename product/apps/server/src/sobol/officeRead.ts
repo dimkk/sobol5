@@ -56,14 +56,15 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
   if(readPoint.mode!=="live"&&readPoint.branchId!==scope.branchId)fail("READ_POINT_MISMATCH","Read point belongs to another branch.");
   const ctx=hash([epoch,actor.principal,actor.epoch,policy,op,scope,readPoint,args,req.page?.limit??50]);
   const cursor=req.page?.cursor?decode(req.page.cursor,ctx):null;
-  const [range]=yield* rows("SELECT MIN(seq) AS low,MAX(seq) AS high FROM sobol_control_commits WHERE branch=?",scope.branchId);
+  const [range]=yield* rows("SELECT MIN(seq) AS low,MAX(seq) AS high FROM sobol_control_commit_scopes WHERE branch=?",scope.branchId);
   const [global]=yield* rows("SELECT MAX(seq) AS high FROM sobol_control_commits");
   const head=Number(global?.high??0), first=Number(range?.low??0);
   const seq=cursor?.seq??(readPoint.mode==="at"?readPoint.commitSeq:head);
   if(seq>head||seq<first)fail("HISTORY_UNAVAILABLE","Position is outside retained history.");
+  const projection="SELECT s.seq,s.rev,s.generation,s.subject,c.principal,c.operation,c.operation_id,c.event_type,c.request,c.recorded,c.policy,c.receipt FROM sobol_control_commit_scopes s JOIN sobol_control_commits c ON c.seq=s.seq WHERE s.branch=?";
   const [point]=readPoint.mode==="time"&&!cursor
-    ?yield* rows("SELECT * FROM sobol_control_commits WHERE branch=? AND julianday(recorded)<=julianday(?) ORDER BY seq DESC LIMIT 1",scope.branchId,readPoint.recordedAt)
-    :yield* rows("SELECT * FROM sobol_control_commits WHERE branch=? AND seq<=? ORDER BY seq DESC LIMIT 1",scope.branchId,seq);
+    ?yield* rows(projection+" AND julianday(c.recorded)<=julianday(?) ORDER BY s.seq DESC LIMIT 1",scope.branchId,readPoint.recordedAt)
+    :yield* rows(projection+" AND s.seq<=? ORDER BY s.seq DESC LIMIT 1",scope.branchId,seq);
   if(!point)fail("HISTORY_TIME_UNAVAILABLE","There is no observed state at that time.");
   if(readPoint.mode==="live"&&!cursor&&live.at!==point.rev)fail("RESNAPSHOT_REQUIRED","Native state advanced outside retained control positions.");
   const g=point.rev===live.at?live:yield* historicalOrgGraph(scope.branchId,Number(point.rev));
@@ -74,9 +75,11 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
   const visible=new Set(selected.map(e=>e.key));
   const cut=readPoint.mode==="time"&&!cursor?Number(point.seq):seq;
   const pos={branchId:scope.branchId,commitSeq:cut,branchRevision:g.at};
+  const [unmapped]=yield* rows("SELECT MAX(seq) AS last FROM sobol_control_commits WHERE branch=? AND operation IN (\'native.observe\',\'legacy.observe\') AND seq<=?",scope.branchId,cut);
+  const nativeGap=unmapped?.last!=null;
   const coverage={stateCoverage:"complete",nativeCoverage:"unavailable",history:{available:true,firstCommitSeq:first,
-    lastCommitSeq:head,timeMapping:"complete",ordinalOnlyThroughCommitSeq:null},gaps:[{layer:"runtime",
-    reason:"Runtime metrics are unavailable at this cut.",sinceCommitSeq:null,untilCommitSeq:null}]};
+    lastCommitSeq:head,timeMapping:nativeGap?"partial":"complete",ordinalOnlyThroughCommitSeq:nativeGap?Number(unmapped!.last):null},gaps:[{layer:"runtime",
+    reason:"Runtime metrics are unavailable at this cut.",sinceCommitSeq:null,untilCommitSeq:null},...(nativeGap?[{layer:"timestamps",reason:"Native writes retain revisions but have no original transaction timestamps; the position names a later coherent observation.",sinceCommitSeq:null,untilCommitSeq:Number(unmapped!.last)}]:[])]};
   const paginate=<T>(all:T[])=>makePage(all,cursor?.index??0,req.page?.limit??50,ctx,cut);
   const reply=(data:unknown)=>({readPoint:pos,coverage,data});
   if(op==="organization.get"){
@@ -103,8 +106,8 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
   }
   if(op==="operation.get"){
     const byId=typeof args.operationId==="string";
-    const [r]=yield* rows("SELECT receipt,subject FROM sobol_control_commits WHERE principal=? AND branch=? AND seq<=? AND "+
-      (byId?"operation_id=?":"request=?"),actor.principal,scope.branchId,cut,String(byId?args.operationId:args.requestId));
+    const [r]=yield* rows(projection+" AND c.principal=? AND s.seq<=? AND "+
+      (byId?"c.operation_id=?":"c.request=?"),scope.branchId,actor.principal,cut,String(byId?args.operationId:args.requestId));
     if(!r?.receipt||(root!==null&&!visible.has(String(r.subject))))fail("NOT_FOUND","Receipt is unavailable.");
     return reply({receipt:JSON.parse(String(r.receipt))});
   }
@@ -126,16 +129,18 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
       allowedModelIds:[],nativeFork:"unavailable",serverEpoch:epoch,bindingEpoch:actor.epoch,grantEpoch:policy,policyRevision:policy,responseBudgetBytes:65536});
   }
   if(op==="events.read"){
-    const commits=yield* rows("SELECT * FROM sobol_control_commits WHERE branch=? AND seq>? AND seq<=? ORDER BY seq",scope.branchId,Number(args.afterCommitSeq??0),cut);
-    const events=commits.filter(r=>(root===null||visible.has(String(r.subject)))&&
+    const commits=yield* rows(projection+" AND s.seq>? AND s.seq<=? ORDER BY s.seq",scope.branchId,Number(args.afterCommitSeq??0),cut);
+    const events=commits.filter(r=>(root===null||visible.has(String(r.subject))||r.principal==="native-writer")&&
       (args.subjectId===undefined||(r.subject&&args.subjectId===instanceId(g.namespace,String(r.subject))))&&
-      (!Array.isArray(args.types)||args.types.includes(r.event_type))&&(actor.owner||r.principal===actor.principal))
+      (!Array.isArray(args.types)||args.types.includes(r.event_type))&&(actor.owner||r.principal===actor.principal||r.principal==="native-writer"))
       .map(r=>{
-        const receipt=JSON.parse(String(r.receipt));
+        const receipt=r.receipt?JSON.parse(String(r.receipt)):null;
+        const legacy=r.operation==="legacy.observe";
         return {id:r.operation_id,commitSeq:Number(r.seq),branchId:scope.branchId,branchRevision:Number(r.rev),
           transactionId:r.operation_id,transactionIndex:0,transactionCount:1,type:r.event_type,
-          subjectId:r.subject?instanceId(g.namespace,String(r.subject)):null,recordedAt:r.recorded,sourceOccurredAt:null,
-          causationRequestId:r.request,observation:"domain",changedRefs:receipt.resultRef?[receipt.resultRef]:[],payloadRef:null,audit:receipt.audit};
+          subjectId:r.subject?instanceId(g.namespace,String(r.subject)):null,recordedAt:legacy?null:r.recorded,sourceOccurredAt:null,
+          causationRequestId:receipt?r.request:null,observation:receipt?"domain":legacy?"legacy_import":"native",changedRefs:receipt?.resultRef?[receipt.resultRef]:[],payloadRef:null,
+          audit:receipt?.audit??{actorRef:null,channel:legacy?"legacy_unknown":"native",causationRequestId:null,operation:null,expected:null,actual:null,recordedAt:legacy?null:r.recorded}};
       });
     const p=paginate(events);
     return {...reply({events:p.items,headCommitSeq:cut,deliveredThroughCommitSeq:p.page.hasMore?p.items.at(-1)!.commitSeq:cut}),page:p.page};
