@@ -55,7 +55,7 @@ export function* physicalAdmission(bearer: string, body: Record<string, unknown>
         !(yield* checkDelegatedOrder(String(job.branch), String(job.order_key), String(job.order_id)))) return denied;
     if ((yield* rows("SELECT 1 FROM sobol_control_charges WHERE attempt=?",attemptID)).length) return denied;
     yield* chargeOfficeAttempt(String(job.order_id),attemptID,"reserve",0,0,
-      { inputTokens:maxInputTokens, outputTokens:maxOutputTokens, wallTimeMs:maxWallMs });
+      { inputTokens:maxInputTokens, outputTokens:maxOutputTokens, wallTimeMs:maxWallMs },String(job.model_id));
     yield* rows(`INSERT INTO sobol_control_native_physical(attempt,turn_attempt,work_order_id,generation,
       logical_id,session_id,model,endpoint,kind,body_digest,max_input,max_output,max_wall)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,attemptID,turnAttempt,String(job.order_id),Number(job.generation),

@@ -4650,8 +4650,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (turnInput.sobolPhysicalGrant) {
         if (!connection.physicalChannel || !mcpSession || mcpSession.threadId !== turnInput.threadId ||
             mcpSession.providerInstanceId !== instanceId) throw new Error("Managed dispatch requires the owned native engine.");
-        const endpoint = new URL("/api/sobol/v1/admit",mcpSession.endpoint);
-        if (endpoint.protocol !== "http:" || !["127.0.0.1","[::1]"].includes(endpoint.hostname))
+        if (!mcpSession.nativeAdmissionEndpoint) throw new Error("This T3 listener has no local native admission authority.");
+        const endpoint = new URL(mcpSession.nativeAdmissionEndpoint);
+        if (endpoint.protocol !== "http:" || !["127.0.0.1","[::1]"].includes(endpoint.hostname) ||
+            endpoint.pathname !== "/api/sobol/v1/admit" || !endpoint.port || endpoint.search || endpoint.hash ||
+            endpoint.username || endpoint.password)
           throw new Error("The native physical admission service must use the same local T3 authority.");
         connection.physicalChannel.bind(sessionId, { ...turnInput.sobolPhysicalGrant,
           endpoint:endpoint.toString(),model:turnInput.modelSelection.model,turnAttempt:turnInput.attemptId });

@@ -13,6 +13,7 @@ import { officeRestoreSchema } from "./officeRestoreSchema.ts";
 import { requireOfficeHostQuiescence } from "./officeHostAuthority.ts";
 import { officeHostSchema } from "./officeHostSchema.ts";
 import { commitStageInput, parseStageInput } from "./officeInputProgram.ts";
+import { officePhysicalPriceSchema } from "./officePhysicalPriceSchema.ts";
 import { officePhysicalSchema } from "./officePhysicalSchema.ts";
 import { delegationSchema } from "./delegation.ts";
 import { issuePhysicalGrant, physicalAdmission } from "./officePhysicalAdmission.ts";
@@ -40,7 +41,7 @@ function fixture(){
     CREATE TABLE orchestration_v2_projection_provider_turns(thread_id TEXT,run_attempt_id TEXT,status TEXT,payload_json TEXT)`);
   db.exec("CREATE TABLE sobol_model_attempts(work_order_id TEXT,attempt_id TEXT PRIMARY KEY,state TEXT,generation INTEGER)");
   db.exec("CREATE TABLE sobol_tool_reservations(work_order_id TEXT,invocation_id TEXT PRIMARY KEY,action_digest TEXT,generation INTEGER)");
-  for (const sql of [...delegationSchema,...officePhysicalSchema]) db.exec(sql);
+  for (const sql of [...delegationSchema,...officePhysicalSchema,...officePhysicalPriceSchema]) db.exec(sql);
   db.prepare("INSERT INTO projection_projects VALUES ('project','/workspace',?,NULL,NULL)").run(JSON.stringify(selection));
   function tx<T>(p:Program<T>):T{
     db.exec("BEGIN IMMEDIATE");
@@ -57,10 +58,10 @@ function fixture(){
     title:"Verify",description:"Publish a verified file",priority:"normal",assigneeId:null,parentWorkOrderId:null,criteria:{kind:"draft",draft:{
       items:[{id:"digest",description:"File has expected digest",verification:{kind:"test",instruction:"Hash it."},required:true}]}}}});
   const resume=(rev:number)=>({scope,requestId:randomUUID(),expected:expected(rev),args:{reason:"Begin assigned work."}});
-  function fund(){
+  function fund(tariff:Record<string,unknown>={inputTokenMinorUnits:0,outputTokenMinorUnits:0}, money:{currency:string;minorUnits:number}|null=null){
     return JSON.parse(JSON.stringify(tx(openOfficeBudget("owner",{op:"control.fund",scope,requestId:randomUUID(),
       expected:expected(work.branchRevision),authorizationRef:{id:"owner-opening",digest:"sha256:"+"c".repeat(64)},
-      amount:{money:null,tokens:500,wallTimeMs:null},tariff:{inputTokenMinorUnits:0,outputTokenMinorUnits:0}})))).branchRevision as number;
+      amount:{money,tokens:500,wallTimeMs:null},tariff})))).branchRevision as number;
   }
   function job(){
     const row=db.prepare("SELECT * FROM sobol_control_native_orders LIMIT 1").get()!;
@@ -96,7 +97,9 @@ test("drafts and a missing budget never dispatch; a revoked launch cannot surviv
 test("native identity, grant, physical reservation, receipt and terminal usage share a writer",()=>{
   const f=fixture();
   try{
-    const input=f.resume(f.fund()), receipt=f.request("scope.resume",input), {row,turn}=f.job();
+    const selected=nativeSelectionId(selection);
+    const tariff={inputTokenMinorUnits:1,outputTokenMinorUnits:4,modelRates:{[selected]:{inputTokenMinorUnits:1,outputTokenMinorUnits:2}}};
+    const input=f.resume(f.fund(tariff,{currency:"XTS",minorUnits:500})), receipt=f.request("scope.resume",input), {row,turn}=f.job();
     f.db.prepare("UPDATE sobol_control_native_orders SET prepared=1").run();
     f.tx(releasePreparedActivation(receipt.operationId,catalog));
     assert.equal(f.request("scope.resume",input).phase,"ready");
@@ -125,6 +128,10 @@ test("native identity, grant, physical reservation, receipt and terminal usage s
       bodyDigest:call.bodyDigest,turnAttempt:turn.attemptId,workOrderId:row.order_id,generation:issued.generation});
     assert.equal(f.tx(physicalAdmission(issued.bearer,call)).allowed,false);
     assert.equal(f.tx(physicalAdmission(issued.bearer,secondCall)).allowed,true);
+    const quote=f.db.prepare("SELECT model_id,input_rate,output_rate FROM sobol_control_native_prices WHERE attempt=?").get(call.attemptID)!;
+    assert.deepEqual({...quote},{model_id:selected,input_rate:1,output_rate:2});
+    assert.equal(JSON.parse(String(f.db.prepare("SELECT hold FROM sobol_control_charges WHERE attempt=?").get(call.attemptID)!.hold)).money.minorUnits,32);
+    assert.throws(()=>f.db.prepare("UPDATE sobol_control_native_prices SET output_rate=4 WHERE attempt=?").run(call.attemptID),/immutable/);
     const target={threadId:turn.threadId,providerInstanceId:turn.providerInstanceId,providerSessionId:turn.t3ProviderSessionId};
     const scope={...f.scope,rootId:row.order_id,extent:"subtree"},permission=sobolOperation("entity.get")!.neededPermission;
     const grant={op:"control.grant",requestId:randomUUID(),scope,expected:{policyRevision:1},target,permissions:[permission]};
@@ -142,6 +149,8 @@ test("native identity, grant, physical reservation, receipt and terminal usage s
     assert.equal(f.tx(physicalAdmission(issued.bearer,firstSettle)).allowed,true);
     assert.equal(f.tx(physicalAdmission(issued.bearer,firstSettle)).allowed,true);
     assert.equal(f.tx(physicalAdmission(issued.bearer,{...secondCall,kind:"office.model.settle",inputTokens:3,outputTokens:2})).allowed,true);
+    const account=f.request("resources.get",{scope:f.scope,readPoint:{mode:"live"},args:{}}).data.total;
+    assert.deepEqual(account.spent,{currency:"XTS",minorUnits:13});assert.equal(account.reserved.minorUnits,0);
     f.db.prepare("UPDATE orchestration_v2_projection_runs SET status='completed'").run();
     f.tx(settleOfficeNativeUsage(turn.threadId));
     assert.equal(f.db.prepare("SELECT settled FROM sobol_control_native_orders").get()?.settled,0);
