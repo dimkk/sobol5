@@ -1,0 +1,36 @@
+{
+  "completed": [
+    {
+      "nativeProject": "605c2904-e6f1-4439-986a-bbdfec676a1f",
+      "nativeRun": "run:thread:mcp%3A4910e319-ac27-4d9e-8f67-56c7bb876c90:ordinal:1",
+      "nativeThread": "mcp:4910e319-ac27-4d9e-8f67-56c7bb876c90",
+      "phase": "native-stock-T3",
+      "physicalRequests": 1,
+      "providerModel": "release-witness-provider/release-witness-model",
+      "requestSha256": "a641a47a98d27355e05890af33be914dfba96c0cc3ca3eeb6fdeb2f105025b06",
+      "responseSha256": "386522b780ec4c61abe8b8ae08d3d5918b24eaf44c9b4d5012fdab8ef48a67ee",
+      "scope": "ordinary-T3-thread",
+      "seed": 4387
+    },
+    {
+      "commitSeq": 27,
+      "dependencies": 3,
+      "fixtureDigest": "4201d0628c0ec46a8a8e4a3e489793e03a305d759edbc1e9c5afaaa9d684b32d",
+      "members": 16,
+      "nativeMutations": 24,
+      "phase": "frozen-native-fixture-topology"
+    }
+  ],
+  "disposition": "hold",
+  "errorType": "HTTPError",
+  "file": "request.py",
+  "generation": "423074f6713ff62f09e5df7f8ee10029275dd77f6b880b1b2728131c91b21d30",
+  "harness": "5b7014cfe2851c72e23dc81cf1923100c69bdf18",
+  "line": 639,
+  "runtimeSha256": "1c824415f2ad1b62d534b61dd01d6c4e6066b6ce734bbe68bad64bcca8fd5431",
+  "schema": "sobol.h2.installed-keeper-diagnostic.v1",
+  "source": "374af2f992834b6cdedff03de46c6c1b6ccb611b",
+  "wirePostSha256": [
+    "a641a47a98d27355e05890af33be914dfba96c0cc3ca3eeb6fdeb2f105025b06"
+  ]
+}
