@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {DatabaseSync} from "node:sqlite";
 import {test} from "node:test";
 import {orgSchema} from "./orgSchema.ts";
-import {historicalOrgGraph,orgTransaction,publishOfficeArtifact,recordOrgDecisionProgram,runOrg} from "./orgTime.ts";
+import {historicalOrgGraph,instanceId,orgTransaction,publishOfficeArtifact,recordOrgDecisionProgram,runOrg} from "./orgTime.ts";
 
 test("selective publication preserves the source and copies only signed artifact bytes into the chosen parent",()=>{
   const db=new DatabaseSync(":memory:");
@@ -34,6 +34,7 @@ test("selective publication preserves the source and copies only signed artifact
     assert.equal(leaf.kind,"artifact");
     assert.deepEqual(leaf.refs,[{kind:"artifact",oid:"a".repeat(40)}]);
     assert.equal(JSON.parse(leaf.text!).sourceOrigin,before.nodes.get("file")!.origin);
+    assert.equal(JSON.parse(leaf.text!).sourceProducerWorkOrderId,instanceId(before.namespace,"order"));
     assert.ok(leaf.links.every(link=>link.external===before.namespace));
     assert.equal(target.nodes.size,2);
     assert.throws(()=>orgTransaction(db,{op:"put",branch:"target",request:"replace.publication",expected:2,

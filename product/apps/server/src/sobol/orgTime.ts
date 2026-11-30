@@ -1099,9 +1099,13 @@ export function* publishOfficeArtifact(
   const collision = target.nodes.get(resultKey);
   if (collision && (collision.origin !== item.origin || canonical(collision.refs)!==canonical(item.refs)))
     fail("target result conflict");
+  let producer = item.parent ? source.nodes.get(item.parent) : undefined;
+  while (producer && producer.kind !== "order") producer = producer.parent ? source.nodes.get(producer.parent) : undefined;
+  if (!producer) fail("verified producer order is unavailable");
   const key = "p." + digest([source.namespace,item.origin,targetParent]).slice(0,38);
   const body = {format:"sobol.office.publication.v1",sourceBranch:source.branch,sourceNamespace:source.namespace,
-    sourceRevision:source.at,sourceOrigin:item.origin,decisionOrigin:decision.origin,criteriaOrigin:criteria.origin,...provenance};
+    sourceRevision:source.at,sourceOrigin:item.origin,sourceProducerWorkOrderId:instanceId(source.namespace,producer.key),
+    decisionOrigin:decision.origin,criteriaOrigin:criteria.origin,...provenance};
   const projected:Entity = {key, kind:"artifact", parent:targetParent, refs:[data[0]!],links:[
     {rel:"published-from",to:item.key,external:source.namespace},
     {rel:"source-acceptance",to:decision.key,external:source.namespace},
