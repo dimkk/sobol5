@@ -2,11 +2,14 @@
 """Observe a sealed native work order through its pinned, rootless worker."""
 import base64
 from contextlib import contextmanager
+import fcntl
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
 import platform
+import pwd
 import re
 import select
 import subprocess
@@ -251,11 +254,49 @@ def capture(store, req):
                       "sizeBytes": len(png), "mediaType": "image/png"}
 
 
-if __name__ == "__main__":
-    try:
-        store = Path(sys.argv[1])
-        require(store.is_absolute() and store.is_dir(), "missing installation Git store")
-        req = json.load(sys.stdin)
+def controller():
+    # Isolated Python does not add the current directory (including the worker
+    # project) to sys.path. Import the already verified sibling profile by path.
+    spec = importlib.util.spec_from_file_location("sobol_worker_control", HERE / "worker.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def finish_worker(req):
+    profile = controller()
+    profile.local_rootless()
+    order, gen = "office-" + req["thread"], str(req["generation"])
+    name, labels = profile.binding(order, gen)
+    exists = profile.engine("container", "exists", name, check=False).returncode
+    if exists == 1:
+        return
+    require(exists == 0, "cannot inspect the recorded rootless worker")
+    worker = profile.inspect("container", name)["Id"]
+    require(profile.labels_match(profile.inspect("container", worker)["Config"]["Labels"], labels),
+            "terminal worker binding changed")
+    run([*CLI, "retire", worker, order, gen])
+
+
+def operate(store, req):
+    thread, gen = req["thread"], str(req["generation"])
+    require(re.fullmatch(r"[a-f0-9-]{36}", thread) and re.fullmatch(r"[1-9][0-9]{0,15}", gen),
+            "invalid worker binding")
+    # Serialize retirement with the last in-flight observation of this exact
+    # thread. No host locks span different work orders or model dispatches.
+    folder = store / "sobol-worker-state"
+    folder.mkdir(mode=0o700, exist_ok=True)
+    key = hashlib.sha256((thread + ":" + gen).encode()).hexdigest()
+    with (folder / key).open("a+b") as fence:
+        fcntl.flock(fence, fcntl.LOCK_EX)
+        fence.seek(0)
+        if req.get("retire") is True:
+            if not fence.read(1):
+                finish_worker(req)
+                fence.write(b"1")
+                fence.flush()
+                os.fsync(fence.fileno())
+            return {"retired": True}
         fingerprint = req["binding"]
         require(re.fullmatch("[a-f0-9]{64}", fingerprint), "invalid observation binding")
         ref = "refs/sobol/worker-observations/" + fingerprint
@@ -264,15 +305,28 @@ if __name__ == "__main__":
         if lookup.returncode == 0:
             receipt = json.loads(checked_blob(store, lookup.stdout.decode().strip(), 256 * 1024))
             require(receipt.pop("binding") == fingerprint, "observation binding differs")
-        else:
-            require(not req.get("recover"), "no completed worker observation available")
-            try:
-                receipt = capture(store, req)
-            except (KeyError, IndexError, OSError, ValueError, RuntimeError, TypeError, subprocess.SubprocessError):
-                receipt = {"failed": True}
-            data = json.dumps(receipt | {"binding": fingerprint}, separators=(",", ":")).encode()
-            oid = git(store, ["hash-object", "-w", "--stdin", "--no-filters"], data).decode().strip()
-            git(store, ["update-ref", ref, oid, "0" * len(oid)])
-        print(json.dumps(receipt, separators=(",", ":")))
+            return receipt
+        require(not req.get("recover"), "no completed worker observation available")
+        try:
+            require(not fence.read(1), "native worker has retired")
+            receipt = capture(store, req)
+        except (KeyError, IndexError, OSError, ValueError, RuntimeError, TypeError, subprocess.SubprocessError):
+            receipt = {"failed": True}
+        data = json.dumps(receipt | {"binding": fingerprint}, separators=(",", ":")).encode()
+        oid = git(store, ["hash-object", "-w", "--stdin", "--no-filters"], data).decode().strip()
+        git(store, ["update-ref", ref, oid, "0" * len(oid)])
+        return receipt
+
+
+if __name__ == "__main__":
+    try:
+        store = Path(sys.argv[1])
+        require(store.is_absolute() and store.is_dir(), "missing installation Git store")
+        if os.environ.get("SOBOL_WORKER_ACCOUNT_STORE") == "1":
+            account_home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+            require(account_home.is_absolute() and account_home.is_dir() and account_home.stat().st_uid == os.getuid(),
+                    "missing rootless account store")
+            os.environ["HOME"] = str(account_home)
+        print(json.dumps(operate(store, json.load(sys.stdin)), separators=(",", ":")))
     except (KeyError, IndexError, OSError, ValueError, RuntimeError, TypeError, subprocess.SubprocessError):
         sys.exit("Worker observation failed")
