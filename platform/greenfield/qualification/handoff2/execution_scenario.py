@@ -267,11 +267,13 @@ def delegate_fixture_work(args, origin, bootstrap, database, witness, scope, ids
     from advisor_scenario import native_office_actor
     from signed_scenario import instance_key
 
-    def owner_mutation(op, target, arguments):
-        receipt = owner_op("Command", op, {"scope": target, "expected": branch_expected(read, target),
-                           "requestId": request_id(), "args": arguments})
+    def owner_mutation(op, target, arguments, *, evidence=None):
+        payload = {"scope":target,"expected":branch_expected(read,target),"requestId":request_id(),"args":arguments}
+        receipt = owner_op("Command", op, payload)
         if receipt["status"] not in {"succeeded", "accepted", "running"}:
             raise AssertionError(op + " refused the explicit owner preparation: " + str(receipt.get("error")))
+        if evidence is not None:
+            evidence.update(operation=op, request=payload, response=receipt)
         return receipt
 
     surface.prepare("S07","workOrder.create",scope)
@@ -289,9 +291,14 @@ def delegate_fixture_work(args, origin, bootstrap, database, witness, scope, ids
                           "parentOrderId": parent, "criteriaRef": prior["criteriaRef"], "stagedInput": parent_input})
     def amount(units):
         return {"money": {"currency": "XTS", "minorUnits": units}, "tokens": units, "wallTimeMs": None}
-    owner_mutation("budget.allocate", scope, {"sourceScope": scope, "sourceBudgetId": opening["budgetId"],
+    funding = {}
+    allocated = owner_mutation("budget.allocate", scope, {"sourceScope": scope, "sourceBudgetId": opening["budgetId"],
         "sourceBudgetRevision": opening["budgetRevision"], "targetScope": parent_scope,
-        "targetExpected": branch_expected(read, parent_scope), "amount": amount(40000)})
+        "targetExpected": branch_expected(read, parent_scope), "amount": amount(40000)}, evidence=funding)
+    if allocated["status"] != "succeeded":
+        raise AssertionError("The keeper budget allocation did not reach a committed receipt")
+    funding_cut = {"mode":"at","branchId":scope["branchId"],"commitSeq":allocated["commitSeq"]}
+    funded_wallet, funded_groups = fixed_pages(read, "resources.get", parent_scope, funding_cut, {}, "groups")
     approved = ["mkdir -p results && cp app.mjs results/app.mjs",
                 "sed -i 's/) + 2;/) + 1;/' app.mjs && cp app.mjs results/app.mjs"]
     actions = [hashlib.sha256(canonical(["shell", command])).hexdigest() for command in approved]
@@ -342,7 +349,7 @@ def delegate_fixture_work(args, origin, bootstrap, database, witness, scope, ids
             raise AssertionError("The installed wallet has no qualifying XTS budget")
         return sum(g["limit"]["money"]["minorUnits"] for g in groups)
     parent_money, child_money = money_limit(parent_groups), money_limit(child_groups)
-    if parent_money != 20000 or child_money != 20000:
+    if parent_money != 20000 or child_money != 20000 or money_limit(funded_groups) != parent_money + child_money:
         raise AssertionError("delegation changed the conserved parent/child wallet limit")
     with contextlib.closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db:
         db.row_factory = sqlite3.Row
@@ -361,6 +368,7 @@ def delegate_fixture_work(args, origin, bootstrap, database, witness, scope, ids
                "settlement": actor.settlement, "delegation": child, "calls": actor.calls, "grants": actor.grants,
                "childEnvelope": child_grant, "parentEnvelope": parent_grant, "childMoneyLimit": child_money,
                "parentMoneyLimit": parent_money, "parentWalletPages": parent_wallet, "childWalletPages": child_wallet,
+               "funding": funding, "fundedParentWalletPages":funded_wallet, "delegationRequest":command,
                "delegationRows": {"parent": grants[parent], "child": grants[order]},
                "delegationProfile": profile, "inputTree": parent_input["tree"]}
     args.verified.append(receipt)
