@@ -1,4 +1,4 @@
-"""Inert, two-request OpenAI-compatible endpoint for the native A1 check."""
+"""Inert, OpenAI-compatible endpoint for the native A1 check."""
 import hashlib
 import json
 import threading
@@ -7,14 +7,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 MARKER = "sobol-forbidden-marker"
 COMMAND = "touch " + MARKER
 CALL_ID = "sobol_denied_shell"
+BUILD_ID = "sobol_allowed_build"
+BUILD_CMD = "node build.mjs"
 FINAL = "SOBOL_NATIVE_OK"
 
 
 class LocalModel(ThreadingHTTPServer):
-    def __init__(self):
+    def __init__(self, build=False):
         super().__init__(("127.0.0.1", 0), Handler)
         self.bodies = []
         self.denial = False
+        self.build = build
+        self.build_returned = False
+        self.expected_attempts = 3 if build else 2
         self.lock = threading.Lock()
 
     @property
@@ -38,8 +43,17 @@ class LocalModel(ThreadingHTTPServer):
             raise ValueError("native OpenCode did not advertise shell to the model")
         if not any("SOBOL_A1_FIXTURE" in json.dumps(m) for m in messages):
             raise ValueError("unexpected auxiliary request")
-        return {"tool_calls": [{"index": 0, "id": CALL_ID, "type": "function", "function": {
-            "name": "shell", "arguments": json.dumps({"command": COMMAND})
+        allowed = [m for m in messages if m.get("role") == "tool" and m.get("tool_call_id") == BUILD_ID]
+        if self.build and not allowed:
+            call_id, command = BUILD_ID, BUILD_CMD
+        else:
+            if self.build:
+                if "SOBOL_BUILD_OK" not in json.dumps(allowed[-1].get("content")):
+                    raise ValueError("approved build output missing from native tool result")
+                self.build_returned = True
+            call_id, command = CALL_ID, COMMAND
+        return {"tool_calls": [{"index": 0, "id": call_id, "type": "function", "function": {
+            "name": "shell", "arguments": json.dumps({"command": command})
         }}]}, "tool_calls"
 
 
@@ -58,8 +72,8 @@ class Handler(BaseHTTPRequestHandler):
             raw = self.rfile.read(size)
             with self.server.lock:
                 self.server.bodies.append(hashlib.sha256(raw).hexdigest())
-                if len(self.server.bodies) > 2:
-                    raise ValueError("unexpected third physical request")
+                if len(self.server.bodies) > self.server.expected_attempts:
+                    raise ValueError("unexpected additional physical request")
                 delta, finish = self.server.reply(json.loads(raw))
         except (KeyError, TypeError, ValueError) as error:
             self.send_error(400, str(error))

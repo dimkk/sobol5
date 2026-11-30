@@ -110,6 +110,12 @@ def validate_profile(info, ref, name, labels, image):
     for field, wanted in expected.items():
         if host.get(field) != wanted:
             raise Blocked(f"container {field}: expected {wanted!r}, observed {host.get(field)!r}")
+    for kind in ("UidMap", "GidMap"):
+        maps = host.get("IDMappings", {}).get(kind) or []
+        if not maps or not all(isinstance(entry, str) and
+                               re.fullmatch(r"[0-9]+:[0-9]+:[1-9][0-9]*", entry)
+                               for entry in maps):
+            raise Blocked(f"no explicit subordinate {kind} for worker namespace")
     if (info["Id"] != ref or info["Name"].lstrip("/") != name or
         not labels_match(config.get("Labels") or {}, labels) or
         info["Image"].removeprefix("sha256:") != image[7:]):
@@ -145,7 +151,7 @@ def start(order, gen, image):
         # U changes ownership only on these private named volumes.
         created = engine(
             "create", "--pull=never", "--name", name, *label_args,
-            "--network=none", "--pid=private", "--ipc=private", "--userns=private",
+            "--network=none", "--pid=private", "--ipc=private", "--userns=auto",
             "--cap-drop=all", "--security-opt=no-new-privileges", "--read-only",
             "--read-only-tmpfs=false", "--http-proxy=false", "--unsetenv-all",
             "--user=1000:1000", "--workdir=/workspace", "--shm-size=256m",
