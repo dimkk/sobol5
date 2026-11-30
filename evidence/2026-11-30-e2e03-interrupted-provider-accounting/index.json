@@ -1,0 +1,26 @@
+{
+  "schema": "sobol.h2.interrupted-usage-observation.v1",
+  "source": "10a3b9b3f0e401ea8000680b245389da206618ef",
+  "runtimeSha256": "59f7729ca8b8d253837a217fcc601dbba001f1181939d9d6ee886310740c8015",
+  "generation": "9eb3ce1cdbed4725cbde268484427e62b0e320f823360169cb0d08aa4eda95b5",
+  "qualificationSource": "c0d9ceab9aed3f00286e1ade2a92280b76a4a5a9",
+  "productRegression": "e3c083d08f01a6077e940c3a9801078745aaa32f",
+  "observed": "Local ephemeral organization on the immutable 10a3 installation. Stock OpenCode made the real external loopback delivery, then waited on its native question. After the source pause T3 refused the late result; a partial report recorded 34 input and 10 output tokens. One original business effect persisted. The 10a3 logical liability remained unresolved.",
+  "releaseStatus": "HOLD",
+  "limitations": [
+    "After source pause; independent host retirement and E2E-03 are still open.",
+    "The separate writer regression suite exercises source changes in #105; the historical package does not contain that correction."
+  ],
+  "cases": {
+    "interrupted-stock-report": {
+      "evidence": "interrupted-stock-report.json.gz",
+      "sha256": "683dc32013cc9e3281e21e1b7b02a0f6c1dd5b1bd140e4b0c846667cc31d3d07",
+      "rawSha256": "84019240dc0d143ee8c5e8a9f9fd9f1ff3b6c1df2ade200b9203d912f4a3f5da"
+    },
+    "writer-regression": {
+      "evidence": "writer-regression.json.gz",
+      "sha256": "602b65771ad0c7100c8c505092480325cb758e392f8c0dabe5d731db72ac8f05",
+      "rawSha256": "84506cbafb4ce73504e6a44aaba03ae8d5e9d9d4027b6575101fdf2f47eadcd8"
+    }
+  }
+}
