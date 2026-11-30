@@ -1,7 +1,8 @@
 import { nativeOfficeActor, nativeOwnerProvisioningActor } from "./officeNativeAdmission.ts";
+import {checkDelegatedOrder} from "./delegation.ts";
 import {createHash} from "node:crypto";
 import {hostFenceReason} from "./officeHostGuard.ts";
-import {canonical,instanceId,parseInstanceId,type OrgQuery,type OrgRow,type Graph} from "./orgTime.ts";
+import {canonical,instanceId,orgAdmissionProgram,type OrgQuery,type OrgRow,type Graph} from "./orgTime.ts";
 
 export type OfficeCaller = {channel:"office"|"mcp";sessionId:string}
   | {channel:"mcp";threadId:string;providerInstanceId:string;registryCredentialId:string}
@@ -51,11 +52,11 @@ export function* identify(caller:OfficeCaller, forOwnerProvisioning=false):Progr
     WHERE b.thread_id=? AND p.provider_session_id=? AND b.provider_instance_id=?`,
     caller.threadId,caller.providerSessionId,caller.providerInstanceId);
   if(!b || (!forOwnerProvisioning && (b.native_session_id!==caller.nativeSessionId || b.work_order_id!==caller.workOrderId || b.generation!==caller.generation))) fail("BINDING_STALE","No current native provider binding.");
-  const parsed=parseInstanceId(String(b.work_order_id));
-  if(parsed){
-    const [branch]=yield* rows("SELECT branch FROM sobol_org_branches WHERE namespace=?",parsed.namespace);
-    if(!branch || (yield* hostFenceReason(String(branch.branch))))fail("BINDING_STALE","Provider host authority is fenced");
-  }
+  const workOrder=String(b.work_order_id);
+  const member=yield* orgAdmissionProgram(workOrder);
+  if(member.tracked && (!member.allowed || !member.branch || !member.key ||
+      !(yield* checkDelegatedOrder(member.branch,member.key,workOrder))))
+    fail("BINDING_STALE","Bound work is no longer admitted by the organization or delegation.");
   return {owner:false,write:true,workOrder:String(b.work_order_id),epoch:Number(b.generation),principal:"binding:"+String(b.command_digest)};
 }
 export function keyOf(graph:Graph,id:string|null):string|null{
@@ -79,16 +80,34 @@ function classForPermission(permission:string):string|null {
   if(permission==="sobol:acceptance:request")return "request_review";
   return null;
 }
-export function* boundPermission(actor:Actor,permission:string):Program<void>{
-  if(!actor.workOrder)return;
+export function* requireDelegatedBounds(workOrder:string|undefined, classes:readonly (string|null)[], scope:Scope, graph:Graph):Program<void>{
+  if(!workOrder)return;
   const [table]=yield* rows("SELECT 1 FROM sqlite_schema WHERE name='sobol_control_delegate_bounds'");
   if(!table)return;
-  const [bound]=yield* rows("SELECT classes FROM sobol_control_delegate_bounds WHERE work=?",actor.workOrder);
-  if(bound && !JSON.parse(String(bound.classes)).includes(classForPermission(permission)))
-    fail("FORBIDDEN","Delegated native work does not admit this action class.");
+  // Include every recorded ancestor, including grants created before this check.
+  const chain=yield* rows(`WITH RECURSIVE bounds(work,parent,target,classes) AS (
+    SELECT work,parent,target,classes FROM sobol_control_delegate_bounds WHERE work=?
+    UNION
+    SELECT b.work,b.parent,b.target,b.classes FROM sobol_control_delegate_bounds b JOIN bounds c ON b.work=c.parent
+  ) SELECT * FROM bounds`,workOrder);
+  if(!chain.length)return;
+  const included=new Set(chain.map(row=>row.work));
+  if(chain.every(row=>included.has(row.parent)))fail("FORBIDDEN","Invalid delegation chain.");
+  const requested=keyOf(graph,scope.rootId);
+  for(const row of chain){
+    const allowed=JSON.parse(String(row.classes)) as string[];
+    const target=JSON.parse(String(row.target)) as Scope;
+    if(!classes.every(c=>c!==null && allowed.includes(c)) ||
+       target.organizationId!==scope.organizationId || target.branchId!==scope.branchId ||
+       target.extent!=="subtree" || !contains(graph,keyOf(graph,target.rootId),requested))
+      fail("FORBIDDEN","Delegated scope or action exceeds the parent grant.");
+  }
+}
+export function* boundPermission(actor:Actor,permission:string,scope:Scope,graph:Graph):Program<void>{
+  yield* requireDelegatedBounds(actor.workOrder,[classForPermission(permission)],scope,graph);
 }
 export function* authorize(actor:Actor,branch:OrgRow,scope:Scope,permission:string,g:Graph):Program<void>{
-  yield* boundPermission(actor,permission);
+  yield* boundPermission(actor,permission,scope,g);
   if(!actor.write && !permission.endsWith(":read"))fail("FORBIDDEN","The native session is read-only.");
   if(!permission.endsWith(":read") && (yield* hostFenceReason(scope.branchId))==="source-retired")fail("BINDING_STALE","source-retired");
   if(scope.organizationId!==branch.org)fail("FORBIDDEN","Scope is unavailable.");

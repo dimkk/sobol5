@@ -2,7 +2,7 @@ import {randomUUID} from "node:crypto";
 import type {SobolInput} from "@t3tools/contracts/sobol-office";
 import {authorOfficeDraft,historicalOrgGraph,instanceId,type Graph} from "./orgTime.ts";
 import {delegationProgram} from "./delegation.ts";
-import {contains,fail,keyOf,hash,identify,rows,type Actor,type Program,type Scope} from "./officeAuthority.ts";
+import {contains,fail,keyOf,hash,identify,requireDelegatedBounds,rows,type Actor,type Program,type Scope} from "./officeAuthority.ts";
 import {officeAccounts,transferBudget} from "./officeBudget.ts";
 import type {Change} from "./officeProgram.ts";
 
@@ -40,9 +40,19 @@ export function* delegateOffice(actor:Actor,g:Graph,scope:Scope,a:SobolInput<"wo
   const root=keyOf(g,scope.rootId),target=a.bounds.targetScope;
   const parent=keyOf(g,a.parentWorkOrderId)!,assignee=keyOf(g,a.assigneeId)!,criterion=keyOf(g,a.criteriaRef.id)!;
   const targetRoot=keyOf(g,target.rootId);
-  if(scope.extent!=="subtree" || ![parent,assignee,criterion].every(k=>contains(g,root,k)) ||
+  const keeperKey = g.nodes.get(parent)?.parent;
+  const moduleKey = keeperKey ? g.nodes.get(keeperKey)?.parent : null;
+  // A bound keeper delegates from its own funded order. It receives no general module grant.
+  const keeperModule = !contains(g,root,assignee) && actor.workOrder === a.parentWorkOrderId && scope.rootId === actor.workOrder &&
+    moduleKey && targetRoot && contains(g,moduleKey,targetRoot) &&
+    target.branchId === scope.branchId && target.organizationId === scope.organizationId
+    ? instanceId(g.namespace,moduleKey) : undefined;
+  if(target.organizationId!==scope.organizationId || target.branchId!==scope.branchId ||
+    (!keeperModule && !contains(g,root,targetRoot)) || scope.extent!=="subtree" || ![parent,criterion].every(k=>contains(g,root,k)) ||
+    (!contains(g,root,assignee) && !keeperModule) ||
     !contains(g,targetRoot,assignee) || target.extent!=="subtree" || g.nodes.get(parent)?.kind!=="order" ||
     g.nodes.get(assignee)?.kind!=="matryoshka")fail("SCOPE_MISMATCH","Delegation exceeds the selected subordinate scope.");
+  yield* requireDelegatedBounds(a.parentWorkOrderId,a.bounds.allowedActionClasses,target,g);
   const e=g.nodes.get(criterion),ref=e?.text?.startsWith('{"officeV1":')?JSON.parse(e.text).officeV1.criteriaRef:null;
   if(!ref||ref.digest!==a.criteriaRef.digest||ref.revision!==a.criteriaRef.revision)fail("CRITERIA_CHANGED","Criteria are no longer the retained version.");
   const [p]=yield* rows("SELECT * FROM sobol_control_delegation_profiles WHERE parent=?",a.parentWorkOrderId);
@@ -58,7 +68,7 @@ export function* delegateOffice(actor:Actor,g:Graph,scope:Scope,a:SobolInput<"wo
     refs:[],text:JSON.stringify({officeV1:{title:a.title,description:a.description,priority:"normal",assigneeId:a.assigneeId,
     parentWorkOrderId:a.parentWorkOrderId,criteriaRef:ref}})});
   const native=yield* delegationProgram({op:"delegation.allocate",request:"control."+randomUUID(),branch:g.branch,
-    expected:child.at,parent,order:key,units:Number(p.attempts),actions});
+    expected:child.at,parent,order:key,units:Number(p.attempts),actions},keeperModule);
   const next=yield* historicalOrgGraph(g.branch,Number(native.at)),childScope={...scope,rootId:childId,extent:"subtree" as const};
   const [branch]=yield* rows("SELECT generation FROM sobol_control_branches WHERE branch=?",g.branch);
   const money=yield* transferBudget(actor,next,scope,{sourceScope:scope,sourceBudgetId:instanceId(g.namespace,source.key),
