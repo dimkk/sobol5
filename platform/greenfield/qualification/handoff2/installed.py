@@ -309,6 +309,7 @@ def main():
     parser.add_argument("--catalog", type=Path, help="independent frozen Handoff 2 operation catalog")
     transport = parser.add_mutually_exclusive_group()
     transport.add_argument("--branch-experiment", action="store_true")
+    parser.add_argument("--scenario-variant", choices=("api","mcp","office"), default=os.getenv("SOBOL_SCENARIO_VARIANT","api"))
     transport.add_argument("--transport-out", type=Path)
     transport.add_argument("--transport-in", type=Path)
     parser.add_argument("--rendezvous", type=Path, help="public receipt exchange directory for two simultaneously running hosts")
