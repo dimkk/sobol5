@@ -9,7 +9,7 @@ import subprocess
 from repair_correspondence import semantic
 from repair_seed import delegation, topology
 from repair_parity_bytes import HEX, Originals, canonical, grade, imported_advisor, parse, require, sha
-from repair_parity_world import first_plan, identity, owner_operations, routes, single, terminal_view, worker_capture
+from repair_parity_world import first_plan, repair_allowance, identity, owner_operations, routes, single, terminal_view, worker_capture
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[4]
@@ -96,7 +96,7 @@ def per_world(store, runtime, generation, worker, fixture, scenario, clean):
             and seeded["fixture"]["commitSeq"] == max(r["commitSeq"] for r in ops if r["stepId"] == "S06")
             and seeded["fixture"]["nativeMutations"] == sum(r["stepId"] == "S06" for r in ops),
             "fixed seed topology differs from its selected-surface publications")
-    delegation(phases["S08"], seeded["scope"], o["aliases"])
+    delegation(phases["S08"], seeded["scope"], o["aliases"], phases["S07"]["criteriaRef"], o["physicalRoutes"])
     grades = {}
     for slot, name, step in (("a","rejection","S13"), ("b","acceptance","S18")):
         grades[name] = grade(store, slot, o["awards"][name], phases[step], clean)
@@ -109,6 +109,7 @@ def per_world(store, runtime, generation, worker, fixture, scenario, clean):
     graph = terminal_view(point, single(ops,"stepId","S20"), after)
     native = routes(o, o["providers"], fixture)
     first_plan(o, phases["S11"], before["producer"])
+    repair_allowance(o, phases["S15"], phases["S16"], before, after)
     effect = worker_capture(store, rows, o, before, after)
     normalized, bijection = semantic(o, point, phases, ops, graph, grades, native)
     normalized["advisorDefinition"] = advisor

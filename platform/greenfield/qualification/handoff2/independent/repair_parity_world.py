@@ -1,4 +1,5 @@
 """Verify authenticated publications and the terminal data of one receiving installation."""
+import base64
 from collections import Counter
 from urllib.parse import urlsplit
 from repair_parity_bytes import HEX, canonical, grade, parse, png, require, sha
@@ -262,6 +263,49 @@ def first_plan(observation, phase, producer):
         require(row["ordinal"] == reserved["ordinal"] and digest == reserved["bodySha256"],
                 "first producer's physical plan is attached to another POST")
     committed_plan_ack(observation, series, 1, wire, producer, plan)
+
+
+def repair_allowance(o, phase, repair, prior, continued):
+    aliases = o["aliases"]
+    child, parent = aliases["producerOrder"], aliases["keeperOrder"]
+    issue, binding = phase["receipt"], phase["keeperBinding"]
+    issued_scope = issue["resultRef"]["scope"]
+    require(phase["keeperId"] == aliases["keeper_product"] and phase["producerWorkOrderId"] == child
+            and phase["keeperWorkOrderId"] == binding["originId"] and binding["originId"] != parent
+            and issue["audit"]["channel"] == "mcp" and issue["audit"]["actorRef"] == "native:"+binding["threadId"]
+            and issue["audit"]["operation"] == "scope.resume" and issue["error"] is None
+            and issue["status"] in ("accepted","running","succeeded") and issued_scope == {
+                "branchId":aliases["branch"], "organizationId":aliases["organization"], "rootId":child, "extent":"self"}
+            and phase["signedEvidenceRef"] == prior["evidence"] == repair["signedRejection"]
+            and phase["signedReturnId"] == o["awards"]["rejection"]["receipt"]["resultRef"]["id"]
+            and prior["commit"] < issue["commitSeq"] < continued["commit"], "keeper resumed a different signed return, scope or work")
+    first, fresh = phase["priorProducer"], phase["continuedProducer"]
+    require(first == prior["producer"] and fresh == continued["producer"] == repair["repairAttempt"]
+            and first["workOrderId"] == fresh["workOrderId"] == child and first["attemptId"] != fresh["attemptId"],
+            "signed work was replaced or resumed under the same attempt")
+    original, resumed = [], []
+    for row in o["physicalRoutes"]:
+        if row["work_order_id"] == child:
+            require(row["turn_attempt"] in (first["attemptId"], fresh["attemptId"]), "unaccounted child model turn")
+            who, observed = (first, original) if row["turn_attempt"] == first["attemptId"] else (fresh, resumed)
+            require(row["session_id"] == who["nativeSessionId"] and row["generation"] == who["generation"],
+                    "native allowance debited a different generation or session")
+            observed.append(row["body_digest"])
+    before, after = phase["before"], phase["after"]
+    require(len(original) > 0 and len(resumed) > 0 and len(set(original + resumed)) == len(original) + len(resumed)
+            and set(resumed) == set(repair["physicalRequestSha256"]) and before["spent"] == len(original)
+            and after["spent"] == len(original) + len(resumed) and before["available"] - after["available"] == len(resumed),
+            "remaining allowance did not pay for exactly the observed physical producer attempts")
+    for envelope in (before, after):
+        require(envelope["parentOrderId"] == parent and envelope["branch"] == issued_scope["branchId"]
+                and envelope["state"] == "active" and envelope["units"] == 12
+                and envelope["descendantSpent"] == envelope["activeEscrow"] == envelope["returned"] == 0
+                and envelope["spent"] + envelope["available"] == envelope["units"] and envelope["available"] >= 0,
+                "the continuation minted a new allowance or moved it to another parent")
+    leaf_key = base64.urlsafe_b64encode(before["order"].encode()).decode().rstrip("=")
+    require(before["order"] == after["order"] and child.rsplit(".",1)[-1] == leaf_key
+            and before["expiresAt"] == after["expiresAt"],
+            "continuation replaced or extended its native grant")
 
 
 def repair_order(rows, observation, phase, screenshot, denial, signed_digest):
