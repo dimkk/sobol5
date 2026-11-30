@@ -368,10 +368,32 @@ def terminal_channels(args,origin,secret,scope,cut,selected,surface,mcp,name,dat
         revision=selected["readPoint"]["branchRevision"]
         events=db.execute("""SELECT e.rev,e.kind,e.subject,e.value,v.body FROM sobol_org_events e LEFT JOIN sobol_org_versions v
             ON e.kind='put' AND v.digest=e.value WHERE e.branch=? AND e.rev<=? ORDER BY e.rev""",(scope["branchId"],revision)).fetchall()
+        native_observations=db.execute("""SELECT n.seq,n.thread,n.branch,n.subject,n.digest,n.body,c.rev
+            FROM sobol_control_native_observations n JOIN sobol_control_commits c ON c.seq=n.seq
+              AND c.branch=n.branch AND c.subject=n.subject AND c.digest=n.digest
+              AND c.operation='native.order' AND c.event_type='workOrder.changed'
+            WHERE n.branch=? AND n.seq<=? ORDER BY n.seq""",(scope["branchId"],cut["commitSeq"])).fetchall()
+        count=db.execute("SELECT COUNT(*) FROM sobol_control_native_observations WHERE branch=? AND seq<=?",
+            (scope["branchId"],cut["commitSeq"])).fetchone()[0]
+        if len(native_observations)!=count:
+            raise AssertionError("A retained native order state is detached from its committed event")
     def b64(value):
         return base64.urlsafe_b64encode(value).decode().rstrip("=")
     def native_id(k):
         return "s5."+b64(bytes.fromhex(branch[0]))+"."+b64(k.encode()) if k is not None else None
+    observed_states=[]
+    for seq,thread,source,subject,digest,raw,at in native_observations:
+        body=json.loads(raw)
+        if (body["thread"]!=thread or body["workOrder"]!=native_id(subject)
+                or digest!="sha256:"+hashlib.sha256(canonical(body)).hexdigest() or at>revision):
+            raise AssertionError("Native state evidence escaped its bound order, message or cut")
+        observed_states.append({"seq":seq,"thread":thread,"branch":source,"subject":subject,"digest":digest,
+                                "body":raw,"bodySha256":hashlib.sha256(raw.encode()).hexdigest(),"branchRevision":at})
+    available={("native."+str(row["seq"]),row["digest"]) for row in observed_states}
+    for entity in fixed["entities"]:
+        ref=entity["stateEvidenceRef"]
+        if ref and (ref["id"],ref["digest"]) not in available:
+            raise AssertionError("The fixed public order evidence lacks its real native journal entry")
     by_key={}
     births=[]
     for ordinal,(rev,kind,subject,digest,body) in enumerate(events,1):
@@ -394,4 +416,4 @@ def terminal_channels(args,origin,secret,scope,cut,selected,surface,mcp,name,dat
         if value["request"]!=grant_input or not value["response"]["data"]["availableOperations"]:
             raise AssertionError("final unscoped or missing native capability observation")
     record=next(x for x in reversed(args.verified) if x.get("phase")=="E2E-01.S20")
-    record.update({"organization":fixed,"apiPages":api,"mcpPages":protocol,"office":office,"nativeEntities":native,"nativeBirths":births,"effectiveGrants":grants})
+    record.update({"organization":fixed,"apiPages":api,"mcpPages":protocol,"office":office,"nativeEntities":native,"nativeBirths":births,"nativeOrderObservations":observed_states,"effectiveGrants":grants})
