@@ -1,15 +1,25 @@
-name: Reproduce retained H2 initial release dossier
+name: Reproduce retained H2 initial release dossiers
 on:
   push:
     branches: [recovery/h2-actions-evidence-20261130]
     paths: ['recovery/h2-initial-dossier/**','.github/workflows/h2-initial-dossier-retention.yml']
 permissions: {}
 concurrency:
-  group: h2-374af-initial-dossier
+  group: h2-retained-initial-dossiers
   cancel-in-progress: false
 jobs:
   recover:
     if: github.repository == 'dimkk/sobol5' && github.ref == 'refs/heads/recovery/h2-actions-evidence-20261130'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - revision: "374af2f9"
+            builder: ccdf57a3f717a1e623c7b3fcf56b8fdf0928c2d1
+            source: 374af2f992834b6cdedff03de46c6c1b6ccb611b
+          - revision: "468eb516"
+            builder: 61326e34dea94971c5c7495aadff7550a8cd7321
+            source: 468eb516b0998e78e31df5c73ca5c4ef35243b71
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions: {actions: read, contents: write}
@@ -23,7 +33,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ccdf57a3f717a1e623c7b3fcf56b8fdf0928c2d1
+          ref: ${{ matrix.builder }}
           path: builder
           sparse-checkout: |
             platform/greenfield/ops
@@ -31,7 +41,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 374af2f992834b6cdedff03de46c6c1b6ccb611b
+          ref: ${{ matrix.source }}
           path: source
           sparse-checkout: |
             product/apps/server/src/sobol
@@ -40,4 +50,5 @@ jobs:
       - name: Assert pinned manifest, initial HOLD and all reconstructed file hashes
         env:
           GH_TOKEN: ${{ github.token }}
+          SOBOL_ARCHIVE_REVISION: ${{ matrix.revision }}
         run: python3 -B runner/recovery/h2-initial-dossier/archive.py archive "$RUNNER_TEMP/evidence" --builder builder --source source
