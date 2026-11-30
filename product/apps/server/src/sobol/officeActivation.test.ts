@@ -6,7 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { orgSchema } from "./orgSchema.ts";
 import { officeSchema } from "./officeSchema.ts";
-import { nativeHistorySchema } from "./officeNativeHistory.ts";
+import { nativeHistorySchema,publishNative } from "./officeNativeHistory.ts";
 import { officeActivationSchema } from "./officeActivationSchema.ts";
 import { officeBranchSchema } from "./officeBranchSchema.ts";
 import { officeBudgetSchema } from "./officeBudgetSchema.ts";
@@ -20,9 +20,9 @@ import { delegationSchema } from "./delegation.ts";
 import { issuePhysicalGrant, physicalAdmission } from "./officePhysicalAdmission.ts";
 import { chargeOfficeAttempt, openOfficeBudget } from "./officeBudget.ts";
 import { officeProgram } from "./officeProgram.ts";
-import { historicalOrgGraph, instanceId, orgAdmissionProgram, runOrg } from "./orgTime.ts";
+import { historicalOrgGraph, instanceId, parseInstanceId, orgProgram, orgAdmissionProgram, runOrg } from "./orgTime.ts";
 import { releasePreparedActivation } from "./officeActivation.ts";
-import { admitOfficeNativeTurn, nativeOfficeActor, settleOfficeNativeUsage, attachNativeWorkspace } from "./officeNativeAdmission.ts";
+import { admitOfficeNativeTurn, nativeOfficeActor, nativeOfficePhysicalActor, nativeOwnerProvisioningActor, settleOfficeNativeUsage, attachNativeWorkspace } from "./officeNativeAdmission.ts";
 import { nativeSelectionId } from "./nativeModelSelection.ts";
 import type { Program, Scope } from "./officeAuthority.ts";
 import type { SobolTurn } from "./intent.ts";
@@ -65,8 +65,9 @@ function fixture(assignCanonicalAdvisor=false){
       expected:expected(work.branchRevision),authorizationRef:{id:"owner-opening",digest:"sha256:"+"c".repeat(64)},
       amount:{money,tokens:500,wallTimeMs:null},tariff})))).branchRevision as number;
   }
-  function job(){
-    const row=db.prepare("SELECT * FROM sobol_control_native_orders LIMIT 1").get()!;
+  function job(order?:string){
+    const row=order ? db.prepare("SELECT * FROM sobol_control_native_orders WHERE order_id=?").get(order)!
+      : db.prepare("SELECT * FROM sobol_control_native_orders LIMIT 1").get()!;
     const turn:SobolTurn={mcpCredentialId:"registry-credential",mcpFingerprint:"a".repeat(64),t3ProviderSessionId:"projected-provider-session",
       nativeMessageId:String(row.message),threadId:String(row.thread),attemptId:"actual-attempt",runId:"actual-run",
       providerThreadId:"actual-provider-thread",providerInstanceId:selection.instanceId,model:selection.model,
@@ -269,10 +270,10 @@ test("owner-scoped input import binds the exact paused order and preserves a ret
   }finally{f.db.close();}
 });
 
-for(const assigned of [false,true])test(assigned
-  ? "live canonical advisor can research only explicitly granted modules and its own separately granted fork"
-  : "a regular native order cannot receive an advisor grant over a neighboring module",()=>{
-  const f=fixture(assigned);
+for(const stop of ["regular","completed","pause-work","pause-organization","legacy-pause","unpublished-cycle","retired"] as const)test(
+  stop==="regular" ? "a regular native order cannot receive an advisor grant over a neighboring module" :
+  "live canonical advisor keeps its exact grant after disjoint owner work, until "+stop,()=>{
+  const assigned=stop!=="regular",f=fixture(assigned);
   try {
     for(const ddl of officeBranchSchema)f.db.exec(ddl);
     f.fund();
@@ -296,7 +297,30 @@ for(const assigned of [false,true])test(assigned
     const checkpoint=f.request("checkpoint.create",envelope(research,{fromReadPoint:{mode:"at",branchId:research.branchId,commitSeq:readPoint.commitSeq},
       continuation:"portable",label:"Authorized research module",closureRequired:true}));
     assert.equal(checkpoint.status,"succeeded");
-    const issuing=f.request("scope.resume",envelope(f.scope,{reason:"Start the canonical advisor"})),{turn}=f.job();
+    const newOrder=(module:Scope,title:string)=>{
+      const created=f.request("workOrder.create",envelope(module,{title,description:"Independent main branch task",priority:"normal",
+        assigneeId:null,parentWorkOrderId:null,criteria:{kind:"draft",draft:{items:[{id:"check",description:"Inspect",
+          verification:{kind:"test",instruction:"Inspect a fixture."},required:true}]}}}));
+      assert.equal(created.status,"succeeded");
+      return {...f.scope,rootId:created.resultRef.id,extent:"self" as const};
+    };
+    const advance=(op:"scope.pause"|"scope.resume",at:Scope)=>f.request(op,envelope(at,{reason:"Independently selected owner work"}));
+    const release=(receipt:{operationId:string;status:string})=>{
+      assert.equal(receipt.status,"accepted");
+      const prepared=f.db.prepare("UPDATE sobol_control_native_orders SET prepared=1 WHERE activation=?").run(receipt.operationId);
+      assert.equal(prepared.changes,1);
+      f.tx(releasePreparedActivation(receipt.operationId,catalog));
+    };
+    const independentScope=newOrder(sibling,"Evaluate the main product");
+    const ownScope={...f.scope,rootId:f.work.resultRef.id,extent:"self" as const};
+    const warm=newOrder(sibling,"Initial product work");
+    assert.equal(advance("scope.pause",independentScope).status,"succeeded");
+    assert.equal(advance("scope.pause",ownScope).status,"succeeded");
+    release(advance("scope.resume",f.scope));
+    const first=f.job(warm.rootId).turn;
+    f.tx(admitOfficeNativeTurn({...first,runId:"warm-run",attemptId:"warm-attempt",providerThreadId:"warm-provider-thread",
+      sessionID:"warm-engine",mcpCredentialId:"warm-credential",t3ProviderSessionId:"warm-provider-session"}));
+    const issuing=advance("scope.resume",ownScope),{turn}=f.job(ownScope.rootId);
     f.db.prepare("UPDATE sobol_control_native_orders SET prepared=1").run();
     f.tx(releasePreparedActivation(issuing.operationId,catalog));
     f.tx(admitOfficeNativeTurn(turn));
@@ -316,7 +340,12 @@ for(const assigned of [false,true])test(assigned
     denied(()=>provision("control.grant",f.scope,["sobol:read"]));
     denied(()=>provision("control.grant",research,[sobolOperation("result.transfer")!.neededPermission]));
     const rights=["sobol:history:read","sobol:read","sobol:branch:fork","sobol:budget:allocate"];
-    if(!assigned){denied(()=>provision("control.grant",research,rights));return;}
+    if(!assigned){
+      denied(()=>provision("control.grant",research,rights));
+      release(advance("scope.resume",independentScope));
+      assert.equal(f.tx(nativeOfficeActor(turn.threadId,turn.providerInstanceId,turn.mcpCredentialId!)),undefined);
+      return;
+    }
     provision("control.grant",research,rights);
     assert.ok(command("events.read",live(research)).data);
     denied(()=>command("events.read",live(sibling)));
@@ -346,7 +375,60 @@ for(const assigned of [false,true])test(assigned
     denied(()=>command("organization.get",live(child)));
     provision("control.grant",child,["sobol:read"]);
     assert.ok(command("organization.get",live(child)).data);
-    f.db.prepare("UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id=?").run(turn.runId);
-    assert.throws(()=>command("organization.get",live(child)),(err:unknown)=>(err as {code?:string}).code==="BINDING_STALE");
+    const endedCut=command("organization.get",live(child)).readPoint;
+    const readChild=()=>command("organization.get",{scope:child,readPoint:{mode:"at",branchId:child.branchId,commitSeq:endedCut.commitSeq},args:{}});
+    assert.ok(readChild().data);
+    if(stop==="unpublished-cycle"){
+      const pendingBefore=expected(ownScope).activationGeneration;
+      const key=parseInstanceId(ownScope.rootId)!.key;
+      for(const op of ["pause","resume"] as const){
+        const now=f.tx(historicalOrgGraph(f.scope.branchId));
+        f.tx(orgProgram({op,branch:now.branch,request:randomUUID(),expected:now.at,root:key,scope:"self"}));
+      }
+      assert.equal(expected(ownScope).activationGeneration,pendingBefore);
+      assert.equal(f.tx(orgAdmissionProgram(ownScope.rootId)).allowed,true);
+      assert.throws(readChild,(e:unknown)=>(e as {code?:string}).code==="BINDING_STALE");
+      assert.equal(f.tx(nativeOfficePhysicalActor(turn.threadId,turn.providerInstanceId,turn.mcpCredentialId!)),undefined);
+      assert.equal(f.tx(nativeOwnerProvisioningActor(turn.threadId,turn.providerInstanceId,turn.t3ProviderSessionId!)),undefined);
+      return;
+    }
+    release(advance("scope.resume",independentScope));
+    assert.equal(f.tx(orgAdmissionProgram(independentScope.rootId)).allowed,true);
+    assert.equal(f.tx(orgAdmissionProgram(ownScope.rootId)).allowed,true);
+    assert.ok(readChild().data);
+    const reviewer=newOrder(sibling,"Independent reviewer");
+    assert.equal(advance("scope.pause",reviewer).status,"succeeded");
+    assert.ok(readChild().data);
+    release(advance("scope.resume",reviewer));
+    assert.ok(readChild().data);
+    const physical=f.tx(issuePhysicalGrant(turn.threadId,turn.attemptId));
+    const reserve=()=>f.tx(physicalAdmission(physical.bearer,{kind:"office.model.reserve",attemptID:randomUUID(),logicalID:randomUUID(),
+      sessionID:turn.sessionID,rootSession:turn.sessionID,model:turn.model,requestKind:"primary",bodyDigest:"a".repeat(64),
+      endpoint:"http://127.0.0.1:4387/v1/chat/completions",turnAttempt:turn.attemptId,maxInputTokens:16,maxOutputTokens:8,maxWallMs:1000}));
+    assert.equal(reserve().allowed,true);
+    provision("control.revoke",research,["sobol:branch:fork"]);
+    denied(readChild);
+    provision("control.grant",research,["sobol:branch:fork"]);
+    denied(readChild);
+    provision("control.grant",child,["sobol:read"]);
+    assert.ok(readChild().data);
+    if(stop==="completed")f.db.prepare("UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id=?").run(turn.runId);
+    if(stop==="pause-work")assert.equal(advance("scope.pause",ownScope).status,"succeeded");
+    if(stop==="pause-organization")assert.equal(advance("scope.pause",f.scope).status,"succeeded");
+    if(stop==="legacy-pause"){
+      const current=f.tx(historicalOrgGraph(f.scope.branchId));
+      f.tx(orgProgram({op:"pause",branch:current.branch,request:randomUUID(),expected:current.at,root:parseInstanceId(reviewer.rootId)!.key,scope:"self"}));
+      f.tx(publishNative(current.branch));
+    }
+    if(stop==="retired"){
+      // Re-read a retained host fence; officeHostCutover.test exercises its full native creation and restart.
+      f.db.prepare("INSERT INTO sobol_host_retirements VALUES(?,?,?,?,?,?,?)").run(f.scope.branchId,"retired-target","reservation",
+        "manifest","seal","seal-digest","installation-owner");
+    }
+    const stale=(err:unknown)=>(err as {code?:string}).code==="BINDING_STALE";
+    assert.throws(readChild,stale);
+    f.db.exec("CREATE TABLE sobol_bindings(command_digest,generation,work_order_id,native_session_id,thread_id,provider_thread_id,run_id,attempt_id,provider_instance_id)");
+    assert.throws(()=>provision("control.grant",child,["sobol:read"]),stale);
+    try{assert.equal(reserve().allowed,false);}catch(error){assert.ok(stale(error));}
   } finally { f.db.close(); }
 });

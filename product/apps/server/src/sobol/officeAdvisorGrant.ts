@@ -1,6 +1,6 @@
 import type { SobolInput, SobolOperation } from "@t3tools/contracts/sobol-office";
 import { contains, fail, keyOf, rows, type Actor, type Program, type Scope } from "./officeAuthority.ts";
-import { historicalOrgGraph, parseInstanceId, type Graph } from "./orgTime.ts";
+import { historicalOrgGraph, parseInstanceId, type Graph, type OrgRow } from "./orgTime.ts";
 
 const sourceRights = new Set(["sobol:read", "sobol:history:read", "sobol:resources:read", "sobol:branch:fork", "sobol:budget:allocate"]);
 const experimentRights = new Set(["sobol:read", "sobol:history:read", "sobol:resources:read", "sobol:branch:configure", "sobol:control", "sobol:budget:allocate"]);
@@ -24,26 +24,79 @@ const experimentLineage = `SELECT l.branch,l.parent_branch,pt.root
   WHERE pub.operation='branch.fork' AND pub.event_type='branch.created' AND pub.principal=?
     AND pt.extent='subtree' AND l.continuation='portable'`;
 
-// Re-evaluate both the current assignment and the immutable fork provenance.
-// The caller has independently authenticated this exact live managed T3 actor.
-export function* advisorGrant(actor: Actor, target: Graph, root: string | null, permission: string): Program<boolean> {
-  if (!actor.workOrder || !actor.principal.startsWith("native:")) return false;
-  const [source] = yield* rows(`SELECT a.branch,a.org,j.order_key,b.advisor FROM sobol_control_native_orders j
+// Offline native commands may append fences before the Office stamp is published.
+export function* unchangedNativeFences(branch:string,issuingRevision:number):Program<boolean>{
+  const [later]=yield* rows("SELECT 1 FROM sobol_org_events WHERE branch=? AND rev>? AND kind IN ('pause','resume') LIMIT 1",
+    branch,issuingRevision+1);
+  return !later;
+}
+
+function* canonicalAdvisor(actor: Actor): Program<{source:OrgRow;graph:Graph}|undefined> {
+  if (!actor.workOrder || !actor.principal.startsWith("native:")) return undefined;
+  const [source] = yield* rows(`SELECT a.branch,a.org,a.revision,a.generation+1 AS issued,b.generation AS current,j.order_key,b.advisor,b.creator FROM sobol_control_native_orders j
     JOIN sobol_control_activations a ON a.id=j.activation AND a.status IN ('ready','running')
-    JOIN sobol_control_branches b ON b.branch=a.branch AND b.generation=a.generation+1 AND b.creator=a.principal
+    JOIN sobol_control_branches b ON b.branch=a.branch AND b.generation>=a.generation+1 AND b.creator=a.principal
     JOIN sobol_org_branches o ON o.branch=a.branch AND o.base IS NULL AND o.imported IS NULL
     WHERE j.thread=? AND j.order_id=? AND a.generation+1=? AND j.settled=0`,
     actor.principal.slice("native:".length), actor.workOrder, actor.epoch);
-  if (!source || !source.advisor) return false;
+  if (!source || !source.advisor) return undefined;
   const graph = yield* historicalOrgGraph(String(source.branch));
   const order = graph.nodes.get(String(source.order_key)), advisor = graph.nodes.get(String(source.advisor));
   if (order?.kind !== "order" || order.parent !== advisor?.key || advisor?.kind !== "matryoshka" ||
       !order.links.some(l => l.rel === "assigned" && l.to === advisor.key) ||
-      !advisor.text?.startsWith('{"officeV1":')) return false;
+      !advisor.text?.startsWith('{"officeV1":')) return undefined;
   const advisorDefinition=JSON.parse(advisor.text).officeV1;
-  if (advisorDefinition.inactive || advisorDefinition.role!=="advisor") return false;
+  if (advisorDefinition.inactive || advisorDefinition.role!=="advisor") return undefined;
   if ((yield* rows("SELECT 1 FROM sqlite_schema WHERE name='sobol_control_delegate_bounds'")).length &&
-      (yield* rows("SELECT 1 FROM sobol_control_delegate_bounds WHERE work=?",actor.workOrder)).length) return false;
+      (yield* rows("SELECT 1 FROM sobol_control_delegate_bounds WHERE work=?",actor.workOrder)).length) return undefined;
+  return {source,graph};
+}
+
+// A branch-wide generation is the optimistic command stamp. An already issued
+// advisor can span only owner changes on a different, individually named order.
+// Match every intervening native fence to the original owner receipt at its own
+// generation; retirement, restoration, legacy writers and unexplained gaps fail.
+function* disjointOwnerFences(source:OrgRow,graph:Graph):Program<boolean>{
+  const issued=Number(source.issued),current=Number(source.current);
+  if(current<=issued)return false;
+  const [pending]=yield* rows("SELECT fences FROM sobol_control_pending WHERE branch=?",graph.branch);
+  if(pending && Number(pending.fences)>0)return false;
+  const events=yield* rows(`SELECT e.rev,e.kind,json_extract(e.value,'$.root') AS root,json_extract(e.value,'$.scope') AS extent,
+    c.generation,c.principal,json_extract(c.receipt,'$.status') AS status
+    FROM sobol_org_events e LEFT JOIN sobol_control_commits c ON c.branch=e.branch AND c.rev=e.rev
+      AND c.operation='scope.'||e.kind AND c.subject=json_extract(e.value,'$.root')
+      AND json_extract(c.receipt,'$.audit.actual.activationGeneration')=c.generation-1
+      AND ((e.kind='pause' AND c.event_type='scope.paused' AND json_extract(c.receipt,'$.phase')='paused')
+        OR (e.kind='resume' AND EXISTS (SELECT 1 FROM sobol_control_activation_receipts r
+          JOIN sobol_control_activations a ON a.id=r.operation AND a.branch=c.branch
+          WHERE r.seq=c.seq AND r.receipt=c.receipt AND a.principal=c.principal AND a.root=c.subject
+            AND a.extent='self' AND a.generation+1=c.generation AND json_extract(r.receipt,'$.phase')='ready')))
+    WHERE e.branch=? AND e.rev>? AND e.kind IN ('pause','resume') ORDER BY e.rev`,
+    graph.branch,Number(source.revision)+1);
+  if(events.length!==current-issued)return false;
+  const order=String(source.order_key);
+  for(const [i,event] of events.entries()){
+    if(event.generation!==issued+i+1 || event.principal!==source.creator || event.extent!=="self" ||
+       typeof event.root!=="string" || (event.kind==="pause" ? event.status!=="succeeded" : event.status!=="running"))return false;
+    const atFence=yield* historicalOrgGraph(graph.branch,Number(event.rev));
+    if(atFence.nodes.get(event.root)?.kind!=="order" || !atFence.nodes.has(order) ||
+       contains(atFence,order,event.root) || contains(atFence,event.root,order))return false;
+  }
+  return true;
+}
+
+export function* advisorAfterSiblingChanges(actor:Actor):Program<boolean>{
+  const advisor=yield* canonicalAdvisor(actor);
+  return !!advisor && (yield* disjointOwnerFences(advisor.source,advisor.graph));
+}
+
+export function* advisorGrant(actor: Actor, target: Graph, root: string | null, permission: string): Program<boolean> {
+  const advisor=yield* canonicalAdvisor(actor);
+  if(!advisor)return false;
+  const {source,graph}=advisor;
+  const valid=source.current===source.issued ? yield* unchangedNativeFences(graph.branch,Number(source.revision))
+    : yield* disjointOwnerFences(source,graph);
+  if(!valid)return false;
   if (target.branch === source.branch) return activeModule(graph,root) && sourceRights.has(permission);
   if (root !== null || (!experimentRights.has(permission) && !/^sobol:model:select:t3\.[a-f0-9]{64}$/.test(permission))) return false;
   const [lineage] = yield* rows(experimentLineage+" AND l.branch=? AND l.parent_branch=?",actor.principal,target.branch,source.branch);
