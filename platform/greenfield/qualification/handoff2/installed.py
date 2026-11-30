@@ -111,7 +111,15 @@ def launch(kit, generation, exercise_provider, *, route_provider=True, alternate
             runner.read_when_ready(proc, urllib.request.Request(origin + "/api/auth/session"), log)
             return proc
 
+        database = home / "userdata/statev2.sqlite"
+        if os.path.lexists(database):
+            raise AssertionError("the receiving native database already exists before the first launch")
         proc = start()
+        if database.is_symlink() or not database.is_file():
+            raise AssertionError("the ready native server did not create its receiving database")
+        with (state / "clean-first-launch.json").open("x") as proof:
+            json.dump({"schema":"sobol.h2.clean-first-launch.v1","databaseExistedBeforeLaunch":False,
+                       "firstNativePid":proc.pid,"databaseCreatedByLaunch":True,"generation":generation}, proof)
 
         def crash_and_restart():
             nonlocal proc
@@ -131,7 +139,7 @@ def launch(kit, generation, exercise_provider, *, route_provider=True, alternate
         if session["subject"] != "mcp-client" or not session["token"] or not session["sessionId"]:
             raise RuntimeError("native CLI did not issue an identified MCP client credential")
         yield (origin, secret, session["sessionId"], Mcp(origin, session["token"]),
-               home / "userdata/statev2.sqlite", crash_and_restart, test_standard_turn, lambda: len(witness.request_digests) if witness else 0, witness)
+               database, crash_and_restart, test_standard_turn, lambda: len(witness.request_digests) if witness else 0, witness)
 
 
 
