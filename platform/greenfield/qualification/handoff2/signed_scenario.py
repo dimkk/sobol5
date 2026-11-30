@@ -183,8 +183,8 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
     observer=["sobol:read","sobol:history:read","sobol:evidence:read"]
     from resource_scenario import exercise_resources
     def stimulus():
-        return owner_write("workOrder.create",scope,{"title":"Independent live notification stimulus","description":"Read-only resource monitor",
-                  "priority":"normal","assigneeId":None,"parentWorkOrderId":None,"criteria":draft["args"]["criteria"]})
+        return owner_write("scope.pause",{**scope,"rootId":ids["research"],"extent":"subtree"},
+                    {"reason":"Hold the distinct research module while the independent observer records a live state change"})
     resources=exercise_resources(origin,mcp,scope,{"entityId":order,"operationId":final["receipt"]["operationId"],
               "checkpointId":checkpoint["id"],"artifactRef":final["artifactRef"],"acceptanceId":acceptance["id"]},
               lambda:provision("control.grant",observer),lambda:provision("control.revoke",observer),stimulus,foreign_scope=target)

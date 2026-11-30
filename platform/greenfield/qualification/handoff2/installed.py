@@ -54,7 +54,7 @@ def launch(kit, generation, exercise_provider, *, route_provider=True):
                 if len(matches) > 1:
                     raise ValueError("fixture capsule named multiple actively routed work orders")
                 return matches[0](request, ordinal) if matches else None
-            fixture = deterministic_provider("4387", reply_to_request=respond) if route_provider else deterministic_provider("4387")
+            fixture = deterministic_provider("4387", alternate_model="inert-alt", reply_to_request=respond) if route_provider and "alternate_model" in __import__("inspect").signature(deterministic_provider).parameters else (deterministic_provider("4387", reply_to_request=respond) if route_provider else deterministic_provider("4387"))
             witness = stack.enter_context(fixture)
             witness.routes = routes
             settings_file = home / "userdata/settings.json"
