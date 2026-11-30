@@ -1,0 +1,26 @@
+name: Archive historical H2 evidence bytes
+on:
+  push:
+    branches: [recovery/h2-actions-evidence-20261130]
+    paths: ['.github/workflows/h2-evidence-retention.yml', 'recovery/h2-actions-evidence/**']
+permissions: {}
+concurrency:
+  group: archive-historical-h2-actions-20261130
+  cancel-in-progress: false
+jobs:
+  archive:
+    if: github.repository == 'dimkk/sobol5' && github.ref == 'refs/heads/recovery/h2-actions-evidence-20261130'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          sparse-checkout: recovery/h2-actions-evidence
+          persist-credentials: false
+      - name: Verify original ZIPs and read back the unpublished archival copy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B recovery/h2-actions-evidence/archive.py

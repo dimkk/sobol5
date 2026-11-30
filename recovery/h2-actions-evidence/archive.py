@@ -1,0 +1,112 @@
+"""Save exact Actions artifacts in an unpublished evidence draft and read back every byte."""
+import hashlib
+import json
+import os
+import subprocess
+import tempfile
+import urllib.parse
+import zipfile
+from pathlib import Path
+
+REPO = "dimkk/sobol5"
+API = f"repos/{REPO}"
+TAG = "evidence-only-h2-468eb516-bbafb822-20261130"
+SOURCE = "bbafb822fcbd2756d78c68d291cc17a37b8d921e"
+TITLE = "H2 raw Actions evidence · 468eb516 and bbafb822 · HOLD"
+BODY = "Private draft for exact-byte retention. H2 qualification is incomplete. No release, installation approval, cutover, or owner acceptance."
+
+
+def api(*args):
+    return json.loads(subprocess.check_output(["gh", "api", *args]))
+
+
+def download(endpoint, path):
+    with path.open("wb") as stream:
+        subprocess.run(["gh", "api", "-H", "Accept: application/octet-stream", endpoint], stdout=stream, check=True)
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def require(value, message):
+    if not value:
+        raise ValueError(message)
+
+
+def draft_id():
+    releases = api("--paginate", "--slurp", f"{API}/releases?per_page=100")
+    matches = [r for page in releases for r in page if r["tag_name"] == TAG]
+    require(len(matches) <= 1, "ambiguous archive tag")
+    if matches:
+        release = matches[0]
+    else:
+        release = api("-X", "POST", f"{API}/releases", "-f", f"name={TITLE}", "-f", f"body={BODY}",
+                      "-f", f"target_commitish={SOURCE}", "-f", f"tag_name={TAG}", "-F", "draft=true",
+                      "-F", "prerelease=true", "-f", "make_latest=false")
+    require(release["draft"] and release["prerelease"] and release["tag_name"] == TAG
+            and release["name"] == TITLE and release["target_commitish"] == SOURCE, "unexpected evidence draft")
+    return release["id"]
+
+
+def save_asset(release_id, path, expected):
+    release = api(f"{API}/releases/{release_id}")
+    require(release["draft"] and release["tag_name"] == TAG, "cannot write outside the unpublished archival draft")
+    matches = [a for a in release["assets"] if a["name"] == path.name]
+    require(len(matches) <= 1, "ambiguous asset")
+    if matches:
+        asset = matches[0]
+    else:
+        name = urllib.parse.quote(path.name, safe="")
+        asset = api("-X", "POST", "-H", "Content-Type: application/octet-stream", "--input", str(path),
+                    f"https://uploads.github.com/{API}/releases/{release_id}/assets?name={name}")
+    require(asset["size"] == path.stat().st_size and asset["state"] == "uploaded", f"size/state {path.name}")
+    if asset.get("digest"):
+        require(asset["digest"] == "sha256:" + expected, f"release digest {path.name}")
+    returned = path.with_suffix(".readback")
+    download(f"{API}/releases/assets/{asset['id']}", returned)
+    require(returned.stat().st_size == path.stat().st_size and digest(returned) == expected, f"readback {path.name}")
+    returned.unlink()
+    print(f"readback_verified {path.name} {asset['id']} sha256:{expected}", flush=True)
+    return asset["id"]
+
+
+def main():
+    items = json.loads(Path(__file__).with_name("inventory.json").read_text())
+    release_id = draft_id()
+    print(f"unpublished_draft_id {release_id}", flush=True)
+    with tempfile.TemporaryDirectory() as t:
+        root = Path(t)
+        receipts = root / "raw-action-receipts.zip"
+        with zipfile.ZipFile(receipts, "w", compression=zipfile.ZIP_STORED) as packed:
+            for item in items:
+                meta = api(f"{API}/actions/artifacts/{item['id']}")
+                run = meta["workflow_run"]
+                require(run["id"] == item["run"] and run["head_sha"] == item["sha"] and meta["name"] == item["name"]
+                        and meta["digest"] == "sha256:" + item["zip"] and meta["size_in_bytes"] == item["bytes"],
+                        f"Actions source identity {item['id']}")
+                path = root / f"{item['sha'][:8]}_{item['run']}_{item['id']}_{item['name']}.zip"
+                download(f"{API}/actions/artifacts/{item['id']}/zip", path)
+                require(path.stat().st_size == item["bytes"] and digest(path) == item["zip"], f"ZIP {item['id']}")
+                if "payload" in item:
+                    member, checksum = item["payload"]
+                    with zipfile.ZipFile(path) as archive, archive.open(member) as stream:
+                        require(hashlib.file_digest(stream, "sha256").hexdigest() == checksum, f"payload {member}")
+                    item["releaseAssetId"] = save_asset(release_id, path, item["zip"])
+                else:
+                    with zipfile.ZipFile(path) as archive:
+                        require(archive.testzip() is None, f"receipt ZIP {item['id']}")
+                    with path.open("rb") as f:
+                        packed.writestr(zipfile.ZipInfo(path.name, date_time=(2026, 11, 30, 0, 0, 0)), f.read())
+                    item["memberInReceiptPack"] = path.name
+                path.unlink()
+        manifest = root / "verified-inventory.json"
+        manifest.write_text(json.dumps({"status": "HOLD", "archiveDraftId": release_id,
+                            "receiptPackAssetId": save_asset(release_id, receipts, digest(receipts)),
+                            "receiptPackSha256": digest(receipts), "artifacts": items}, indent=2) + "\n")
+        save_asset(release_id, manifest, digest(manifest))
+
+
+if __name__ == "__main__":
+    main()
