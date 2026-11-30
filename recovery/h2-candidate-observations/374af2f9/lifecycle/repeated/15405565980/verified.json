@@ -1,0 +1,16 @@
+{
+  "artifact": 15405565980,
+  "zipSha256": "c75de91519621708a49b0e1eef206631a030f11085a085ea92a5eda5ea3779dc",
+  "reviewSha256": "d4cd60debcfae72785cf5b747ffcf2f999510ee8ee9c73f589887537ee94f7d7",
+  "trustSha256": "94afb469efd8b14cc3ada3f7950f48318ecb442e4eb32543db463557d4a88eca",
+  "subject": "d5be0002ed29d72507c44322ad3cb929d62751528d6e540f8b6e399cf0d6287c",
+  "productSource": "374af2f992834b6cdedff03de46c6c1b6ccb611b",
+  "outcomes": {
+    "LIFE-02": "pass",
+    "LIFE-03": "pass",
+    "LIFE-04": "pass"
+  },
+  "verifiedEd25519Signatures": 3,
+  "producerRun": 46461167444,
+  "independentSignJob": 142033714144
+}
