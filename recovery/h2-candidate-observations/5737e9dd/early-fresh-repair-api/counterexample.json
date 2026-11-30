@@ -1,0 +1,40 @@
+{
+  "capturedSteps": [
+    "E2E-01.S01",
+    "E2E-01.S02",
+    "E2E-01.S03"
+  ],
+  "cleanInstallSha256": "96bd443adeb91d8644d91da7ba23f9be1c48032d0cd95fa6b9fac9d415a9f2c3",
+  "detachedReceiverSha": "ef87ecbc3551ce07df15b8d7b7b421e605f669e9",
+  "disposition": "hold",
+  "distinctProviderInstanceIds": [
+    "opencode",
+    "opencode_alt"
+  ],
+  "failure": {
+    "httpStatus": 409,
+    "operation": "control.importAssets",
+    "step": "S04"
+  },
+  "generationSha256": "f0b470b21d915982f192b479fc9cec9f6d33eb85fcc91bb7b2b5ccbc91ac4a02",
+  "graphBefore": {
+    "activations": 0,
+    "branches": 0,
+    "charges": 0,
+    "commits": 0,
+    "grants": 0,
+    "modelAttempts": 0,
+    "nativeOrders": 0,
+    "providerRequests": 0
+  },
+  "historicalHarnessExtension": "The two local deterministic listeners came from the detached receiving harness.",
+  "identifiedWritableOwner": true,
+  "lifecycleSourceSha": "af9d67fcf295f26f76ec2132f58dcb640d60da99",
+  "runtimeSha256": "b4be6186d03d2409c85b90a3d12bfd154ebcc37b6d69342121825a0fc512086e",
+  "scenario": "E2E-01",
+  "schema": "sobol.h2.fresh-repair-partial-evidence.v1",
+  "source": "installed #84 with detached receiving harness",
+  "sourceReceiptSha256": "1008f0086453033ebf806f158e59f9ead461a9d8c4e59032bb64f63f5f84d48c",
+  "twoDistinctListenerPorts": true,
+  "variant": "api"
+}

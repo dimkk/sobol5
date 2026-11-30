@@ -1,0 +1,16 @@
+{
+  "checkpointStatus": "succeeded",
+  "firstFailure": "native provider did not offer sobol_work_order_update",
+  "generation": "f0b470b21d915982f192b479fc9cec9f6d33eb85fcc91bb7b2b5ccbc91ac4a02",
+  "haltAt": "E2E-02.S03",
+  "limitXTS": 100000,
+  "ordinaryModelPosts": 1,
+  "primarySha256": "5c0a889cf6deae8aeca78dba043202f5c553d142f7c0d30ecb334f8a589edcb2",
+  "releaseGate": "HOLD",
+  "runtimeSha256": "b4be6186d03d2409c85b90a3d12bfd154ebcc37b6d69342121825a0fc512086e",
+  "seedDependencies": 3,
+  "seedMembers": 16,
+  "seedMutations": 24,
+  "source": "5737e9ddd0a807805f3f10b715b422e6693dfc0d",
+  "subject": "installed frozen experiment receiver 5737, supported through S02, stopped at S03"
+}

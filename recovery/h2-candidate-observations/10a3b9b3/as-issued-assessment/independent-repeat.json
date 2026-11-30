@@ -1,0 +1,26 @@
+{
+  "assessedManifest": "e3c06769eb9b57c703d99a271cf17f00a29f358dbb742f5e77e942458ab45a86",
+  "blocked": [],
+  "decided": "hold",
+  "historicalAssessorExactResult": true,
+  "historicalAssessorExit": 1,
+  "laterInvariantJoin": {
+    "missing": 77,
+    "observedOrJustified": 0,
+    "registry": "a41cd2314c94d8bde6792406a649898db99858f294f75170dd2ba200404dad21",
+    "required": 77
+  },
+  "missing": 135,
+  "outcomes": {
+    "pass": 11
+  },
+  "producerAssessmentSha256": "ed23a25d2ad0bfa9c51970bc1b87bf07ae679591beadefd3bce55ecc4f20bf02",
+  "rawOriginalArtifact": 15406101834,
+  "rawOriginalZipSha256": "32da5af7881eb2246b930e59bd3b1581929faec63f227d9181005e6032e2f3d6",
+  "required": 146,
+  "signedIndexes": 11,
+  "source": "10a3b9b3f0e401ea8000680b245389da206618ef",
+  "subject": "40fdb9d4dcdaf1305f21febebad3fec9226ee6e3b301e9088d59ad9c0d531156",
+  "trust": "e21265a20d22c9618874cd166edc46ed87ad29d03e6dfb2a6ae1ceededde6c6f",
+  "verifiedReceipts": 11
+}
