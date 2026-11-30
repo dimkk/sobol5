@@ -1,3 +1,4 @@
+import { hostFenceReason } from "./officeHostGuard.ts";
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
@@ -996,6 +997,12 @@ export function* writeOfficeDefinition(g:Graph, entity:Entity) {
     fail("unsupported office definition");
   return yield* save(g,parseEntity(entity),false,true);
 }
+export function* recordOfficeBudget(g:Graph,key:string,parent:string|null,body:string) {
+  const known=g.nodes.get(key);
+  if(!parent || (known && (known.kind!=="budget"||known.parent!==parent||known.state!=="funded"))
+    || !body.startsWith('{"officeBudget":'))fail("invalid scoped budget");
+  return yield* save(g,{key,kind:"budget",parent,state:"funded",text:body,links:[],refs:[]},false,true);
+}
 function* snapshotFor(checkpoint: string): Program<Snapshot> {
   const p = yield* point(checkpoint);
   const g = yield* graph(p.branch, p.at),
@@ -1121,6 +1128,50 @@ export function* acceptedBinding(
     fail("stale decision binding");
   return { item, decision, proof, criteria };
 }
+// Record a human/delegated disposition in the existing immutable organization
+// event stream. This can settle an inherited effect only when a locally
+// verified independent review binds a witness artifact to this exact version.
+export function* retainOfficeDecision(
+  g: Graph,
+  subjectKey: string,
+  key: string,
+  body: { format: string; request: string; decision: "approved" | "rejected" | "deferred"; at: number; evidenceRefs: ReadonlyArray<{id:string;digest:string}> },
+  evidenceKeys: ReadonlyArray<string>,
+) {
+  const subject = g.nodes.get(subjectKey);
+  if (!subject || g.nodes.has(key) || !/^d\.[a-f0-9]{38}$/u.test(key) || body.at !== g.at + 1) {
+    fail("invalid owner decision coordinates");
+  }
+  const evidence = evidenceKeys.map(k=>g.nodes.get(k)!);
+  let settled: "settled" | "cancelled" | undefined;
+  let witness: Entity | undefined;
+  if (subject.kind === "effect" && body.decision === "approved") {
+    if (subject.state !== "reconcile") return null;
+    const review = evidence.find(e=>e?.kind === "acceptance" && e.state === "verified-accepted");
+    witness = evidence.find(e=>e?.kind === "artifact" && review?.links.some(l=>!l.external && l.rel === "result" && l.to === e.key));
+    if (!review || !witness?.text) return null;
+    let observed: Record<string,unknown>;
+    try { observed = obj(JSON.parse(witness.text)); } catch { return null; }
+    if (observed.format !== "sobol.external-effect.observation.v1" || observed.effectOrigin !== subject.origin ||
+      observed.effectDigest !== "sha256:"+digest(subject) || !["applied","not_applied"].includes(String(observed.outcome))) return null;
+    // Fail closed if the portable proof was never re-attested on this receiver.
+    try {
+      const verified = yield* acceptedBinding(g,witness.key,review.key);
+      if (verified.proof.mode !== "verified") return null;
+    } catch (error) {
+      if (error instanceof Error && ["unattested decision on this installation","verified result requires reattestation for this branch","stale decision binding","accepted immutable artifact and its decision required"].includes(error.message)) return null;
+      throw error;
+    }
+    settled = observed.outcome === "applied" ? "settled" : "cancelled";
+  }
+  const entry = yield* save(g,parseEntity({key,kind:"decision",parent:subjectKey,state:body.decision,
+    text:canonical(body),links:evidence.map(e=>({rel:"evidence",to:e.key})),refs:[]}),false,true);
+  if (!settled || !witness) return entry;
+  const next = yield* graph(g.branch,entry.at);
+  const updated = yield* save(next,parseEntity({...subject,state:settled,refs:witness.refs}),false,true);
+  return {...entry,at:updated.at};
+}
+
 export function* recordParentAgreement(
   branch: string,
   expected: number,
@@ -1710,6 +1761,8 @@ export function* orgAdmissionProgram(id: string): Program<OrgAdmission> {
   if (!resolved)
     return { tracked: true, allowed: false, reason: "invalid-instance" };
   const { branch, key } = resolved;
+  const hostReason = yield* hostFenceReason(branch);
+  if (hostReason) return {tracked:true,allowed:false,branch,key,reason:hostReason};
   const g = yield* graph(branch),
     e = g.nodes.get(key);
   if (!e || e.kind !== "order")

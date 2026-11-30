@@ -1,0 +1,27 @@
+name: H2 native T3 activation verification
+on:
+  push:
+    branches: [qualification/h2-native-activation]
+permissions:
+  contents: read
+jobs:
+  transaction:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            product/apps/server/src/sobol
+            product/packages/contracts
+            product/packages/shared
+      - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
+        with:
+          node-version: '26.13.1'
+      - name: Run native activation, billing and replay regressions
+        run: |
+          mkdir -p product/node_modules/@t3tools
+          ln -s ../../packages/contracts product/node_modules/@t3tools/contracts
+          ln -s ../../packages/shared product/node_modules/@t3tools/shared
+          node --test product/apps/server/src/sobol/officeActivation.test.ts product/apps/server/src/sobol/officeProgram.test.ts
