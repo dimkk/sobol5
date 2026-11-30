@@ -1,0 +1,41 @@
+{
+  "baselinePrimarySha256": "6a4d15aaddcff36c2bf5dc50ca1e2051875aae0c0ced82341f05754de67ba6c4",
+  "changed": {
+    "namedOffered": true,
+    "nativePhysicalAttempts": 1,
+    "nativePhysicalGrants": 1,
+    "physicalOrdinal": 2,
+    "requestSha256": "1c7be1f92636fdc5bdfcaf95ec97f4b09c44b5b8e732663ccd80e28594b89e8f",
+    "requested": "sobol_work_order_update",
+    "scopedRights": 1,
+    "sobolToolCount": 36,
+    "toolCount": 130
+  },
+  "installedGeneration": "f0b470b21d915982f192b479fc9cec9f6d33eb85fcc91bb7b2b5ccbc91ac4a02",
+  "installedSubject": "5737e9ddd0a807805f3f10b715b422e6693dfc0d",
+  "localComparison": {
+    "baselineCompiledChunkSha256": "00e1ec42efa93a9202db686bdbe87f75763e91c0bbb5d76a129e53e1103839a4",
+    "changedCompiledChunks": 1,
+    "diagnosticCompiledChunkSha256": "a3acfb99a7f852b05b6064dfe1e548990e964badb6916fc99f2df0da2aec1e99",
+    "installedQualification": false,
+    "schema": "sobol.h2.localized-diagnostic-build.v1",
+    "sourceSubject": "5737e9ddd0a807805f3f10b715b422e6693dfc0d",
+    "stockRuntimeGeneration": "f0b470b21d915982f192b479fc9cec9f6d33eb85fcc91bb7b2b5ccbc91ac4a02"
+  },
+  "original": {
+    "namedOffered": false,
+    "nativePhysicalAttempts": 0,
+    "nativePhysicalGrants": 1,
+    "physicalOrdinal": 2,
+    "requestSha256": "e1c9ded558ebc7dfae3ab9425b2dd01aa629a669d178c008b83465e0abb35fa7",
+    "requested": "sobol_work_order_update",
+    "scopedRights": 1,
+    "sobolToolCount": 0,
+    "toolCount": 12
+  },
+  "producer": "ordinary native keeper through authenticated T3 Office + owned OpenCode, loopback deterministic model",
+  "releaseQualification": false,
+  "schema": "sobol.h2.physical-dispatch-causal-probe.v1",
+  "sourceFix": "7f85dd052739d21b9a32a26259f94e3668c9cd62",
+  "step": "E2E-02.S03"
+}

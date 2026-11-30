@@ -1,0 +1,33 @@
+✔ one bootstrap survives a lost acknowledgement, restart and a change of transport (37.475412ms)
+✔ frozen org cut, native pause guard, operation log and CAS share one writer (23.870846ms)
+✔ failure after entity writes cannot commit half a draft or acknowledgement (8.238051ms)
+✔ a native CLI transaction becomes a coherent fixed publication on the next read (18.918609ms)
+✔ owner opening, delegated balances, unknown reservations and lossless settlement (41.392859ms)
+✔ decisions consume only open scoped requests and retain historical deferrals and immutable evidence (102.832672ms)
+✔ revoking an issued scope invalidates a live and a historical grant (10.74263ms)
+✔ delegated action classes and child funding narrow the existing D1 escrow atomically (53.234637ms)
+✔ stream survives a native write between snapshot and catch-up, resumes once and detects invalid cursors (20.917223ms)
+✔ an explicitly deactivated worker stays idle at its desk on a paused branch (18.918925ms)
+✔ reassigning a draft changes its actual native home, preserves its logical parent and retains every pause fence (25.998874ms)
+✔ an organization wallet pays a specific worker and preserves its true charge on every fixed cut (18.837922ms)
+✔ owner selection grants require an exact native instance and model, survive acknowledgement loss and revoke offline (7.52822ms)
+✔ an Office self read projects the exact captured native plan, stable steps and earlier generations (19.380178ms)
+✔ every frozen Office and native MCP operation reaches its registered handler with a canonical request (100.039069ms)
+✔ a scoped MCP observer sees another principal's committed work without its private receipt or sibling details (26.736872ms)
+✔ generated fork budgets conserve holdings across allocations, retries and physical settlement (9219.771897ms)
+ℹ {"seed":4387,"schedules":8,"steps":256,"counts":{"adjusted":37,"refused":52,"reserved":88,"settled":79,"retried":168,"unfundedResume":8}}
+ℹ {"seed":8017,"schedules":8,"steps":256,"counts":{"adjusted":48,"refused":51,"reserved":82,"settled":75,"retried":174,"unfundedResume":8}}
+ℹ {"seed":9001,"schedules":8,"steps":256,"counts":{"adjusted":31,"refused":48,"reserved":93,"settled":84,"retried":163,"unfundedResume":8}}
+ℹ {"seed":42539,"schedules":8,"steps":256,"counts":{"adjusted":41,"refused":52,"reserved":87,"settled":76,"retried":169,"unfundedResume":8}}
+✔ a bound module keeper delegates from its own order with a narrowed escrow and current assignment (529.369961ms)
+✔ MC-28 owner bootstrap permit is for one registered writable client and one canonical intent (14.375315ms)
+✔ the installation owner imports immutable native Git bytes before the first organization (97.276036ms)
+✔ a bootstrap pinned to a Git advisor definition verifies its digest and signature without granting its profile (82.04235ms)
+ℹ tests 21
+ℹ suites 0
+ℹ pass 21
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 11244.807965

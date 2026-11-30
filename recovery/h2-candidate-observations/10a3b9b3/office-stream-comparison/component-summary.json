@@ -1,0 +1,93 @@
+{
+  "title": "Matched component load on the production Office program and stream",
+  "featureCandidate": "a07cbbcce4ce62b477b659aa2f8c07e104c03787",
+  "unchangedProductCut": "10a3b9b3f0e401ea8000680b245389da206618ef",
+  "scope": "component; final canonical cursor checked for every SQLite subscriber; browser-inclusive matched installed qualification is separate",
+  "workload": "each phase 300 serialized canonical scope.pause operations; alternating zero/five native follow iterators; two repeats",
+  "data": {
+    "before": [
+      {
+        "clients": 0,
+        "writes": 300,
+        "writerP50Ms": 1.273710000000051,
+        "readerTransactions": [],
+        "finalSequence": 303
+      },
+      {
+        "clients": 5,
+        "writes": 300,
+        "writerP50Ms": 7.54017900000008,
+        "readerTransactions": [
+          301,
+          301,
+          301,
+          301,
+          301
+        ],
+        "finalSequence": 303
+      },
+      {
+        "clients": 0,
+        "writes": 300,
+        "writerP50Ms": 1.81173200000012,
+        "readerTransactions": [],
+        "finalSequence": 303
+      },
+      {
+        "clients": 5,
+        "writes": 300,
+        "writerP50Ms": 6.803627999999662,
+        "readerTransactions": [
+          301,
+          301,
+          301,
+          301,
+          301
+        ],
+        "finalSequence": 303
+      }
+    ],
+    "after": [
+      {
+        "clients": 0,
+        "writes": 300,
+        "writerP50Ms": 2.0541149999999107,
+        "readerTransactions": [],
+        "finalSequence": 303
+      },
+      {
+        "clients": 5,
+        "writes": 300,
+        "writerP50Ms": 1.7903509999996459,
+        "readerTransactions": [
+          23,
+          22,
+          24,
+          24,
+          23
+        ],
+        "finalSequence": 303
+      },
+      {
+        "clients": 0,
+        "writes": 300,
+        "writerP50Ms": 1.3921540000001187,
+        "readerTransactions": [],
+        "finalSequence": 303
+      },
+      {
+        "clients": 5,
+        "writes": 300,
+        "writerP50Ms": 1.2138850000001185,
+        "readerTransactions": [
+          17,
+          17,
+          17,
+          17,
+          18
+        ],
+        "finalSequence": 303
+      }
+    ]
+  }
+}
