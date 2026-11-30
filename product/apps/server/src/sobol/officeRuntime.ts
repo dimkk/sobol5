@@ -1,6 +1,9 @@
 import {transferClosurePlan} from "./officeTransfer.ts";
 import {planTransfer,type TransferProof} from "./officePortable.ts";
 import {verifyTransfer} from "./officePortableHost.ts";
+import { ServerConfig } from "../config.ts";
+import { EffectOutboxV2 } from "../orchestration-v2/EffectOutbox.ts";
+import { CommandId, ThreadId } from "@t3tools/contracts";
 import {notifyOfficeCommit} from "./officeSignal.ts";
 import {sobolOperation} from "@t3tools/contracts/sobol-office";
 export {officeObserve,type OfficeObserveInput} from "./officeObserve.ts";
@@ -18,7 +21,7 @@ import type { OfficeCaller } from "./officeAuthority.ts";
 export type { OfficeCaller };
 export function officeRequest(sql:SqlClient.SqlClient, caller:OfficeCaller, operation:SobolOperation, input:unknown) {
   const response = Effect.gen(function* () {
-    const providers = operation === "capabilities.get" || operation === "branch.configure"
+    const providers = operation === "capabilities.get" || operation === "branch.configure" || operation === "scope.resume"
       ? yield* Effect.withFiber(fiber => Context.getOrUndefined(fiber.context, ProviderRegistry)?.getProviders ?? Effect.succeed([]))
       : [];
     let verified: ReadonlySet<string> = new Set();
@@ -36,7 +39,30 @@ export function officeRequest(sql:SqlClient.SqlClient, caller:OfficeCaller, oper
       );
       if (plan) proof=yield* Effect.tryPromise(()=>verifyTransfer(plan));
     }
-    return yield* sql.withTransaction(execute(sql, officeProgram(caller, operation, input, nativeSelectionCatalog(providers), verified, proof)));
+    const cwd = yield* Effect.withFiber(f => Effect.succeed(Context.getOrUndefined(f.context,ServerConfig)?.cwd));
+    const outbox = yield* Effect.withFiber(f => Effect.succeed(Context.getOrUndefined(f.context,EffectOutboxV2)));
+    return yield* sql.withTransaction(Effect.gen(function*(){
+      const result = yield* execute(sql, officeProgram(caller,operation,input,nativeSelectionCatalog(providers),verified,proof,cwd));
+      if(operation==="scope.resume" && result && typeof result==="object" && "status" in result && result.status==="accepted"
+          && "operationId" in result && typeof result.operationId==="string"){
+        if(!outbox)return yield* Effect.fail("TEMPORARILY_UNAVAILABLE");
+        const [job]=yield* sql<{thread:string}>`SELECT thread FROM sobol_control_native_orders WHERE activation=${result.operationId} ORDER BY thread LIMIT 1`;
+        if(job)yield* outbox.enqueue([{id:"sobol.activate."+result.operationId,commandId:CommandId.make(result.operationId),
+          threadId:ThreadId.make(job.thread),request:{type:"sobol.scope.activate",operationId:result.operationId}}]);
+      }
+      if(operation==="scope.pause" && result && typeof result==="object" && "status" in result && result.status==="succeeded"){
+        const branch=(result as {resultRef:{scope:{branchId:string}}}).resultRef.scope.branchId;
+        const jobs=yield* sql<{thread:string,run:string,stop_id:string}>`SELECT j.thread,j.run,j.stop_id FROM sobol_control_native_orders j
+          JOIN sobol_control_activations a ON a.id=j.activation AND a.status='cancelled'
+          JOIN orchestration_v2_projection_runs r ON r.thread_id=j.thread AND r.run_id=j.run
+            AND r.status IN ('preparing','queued','starting','waiting','running')
+          WHERE a.branch=${branch} AND j.stop_id IS NOT NULL AND j.attempt IS NOT NULL`;
+        if(jobs.length && !outbox)return yield* Effect.fail("TEMPORARILY_UNAVAILABLE");
+        if(outbox)yield* outbox.enqueue(jobs.map(job=>({id:"sobol.stop."+job.stop_id,commandId:CommandId.make(job.stop_id),
+          threadId:ThreadId.make(job.thread),request:{type:"sobol.scope.stop" as const,run:job.run}})));
+      }
+      return result;
+    })).pipe(Effect.tap(()=>(operation==="scope.resume"||operation==="scope.pause") && outbox ? outbox.notifyAvailable() : Effect.void));
   });
   return sobolOperation(operation)?.kind === 'mutation' ? response.pipe(Effect.tap(() => Effect.sync(notifyOfficeCommit))) : response;
 }

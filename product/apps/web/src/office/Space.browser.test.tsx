@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
 import { render } from "../../test/render";
-import type { Entity } from "./model";
+import {rooms,type Entity} from "./model";
 import Space from "./Space";
 import { buildScene, renderer, project } from "./scene";
 import "./office.css";
@@ -78,3 +78,42 @@ it("selects an unlabelled workstation through its real canvas floor in a dense o
   expect(select).toHaveBeenCalledWith(target.id);
   expect(fallback).not.toHaveBeenCalled();
 });
+
+it("profiles a 500-workstation GL framebuffer with real pixel readback at 960 × 540",async()=>{
+  const width=960,height=540;
+  const surface=document.createElement("canvas");surface.width=width;surface.height=height;
+  const gl=surface.getContext("webgl2",{antialias:true,alpha:false});expect(gl).toBeTruthy();
+  const context=gl!,driver=renderer(context);
+  try{
+    const workers=Array.from({length:500},(_,i)=>({...idle,id:"fixture-"+i,title:"Рабочее место "+i}));
+    const positions=rooms(workers.map(w=>w.id));
+    const extent=Math.max(3,...positions.map(p=>Math.hypot(p.x,p.z)+2.5));
+    const scale=Math.min(width,height)*.46/extent;
+    const scene=buildScene(workers,undefined,scale,positions);
+    expect(scene.positions).toHaveLength(500);
+    expect(buildScene(workers,undefined,scale*4,positions).instances.length).toBeGreaterThan(scene.instances.length);
+    driver.update(scene.instances);
+    const frame=()=>new Promise<number>(resolve=>requestAnimationFrame(resolve));
+    const intervals:number[]=[],costs:number[]=[],pixel=new Uint8Array(4);
+    let last=0;
+    for(let n=0;n<40;n++){
+      const tick=await frame(),before=performance.now();
+      driver.draw(width,height,scale,Math.PI/4+n*.006,extent+3);
+      context.readPixels(width/2,height/2,1,1,context.RGBA,context.UNSIGNED_BYTE,pixel);
+      if(n>=4){intervals.push(tick-last);costs.push(performance.now()-before);}
+      last=tick;
+    }
+    expect(context.getError()).toBe(context.NO_ERROR);
+    function measure(values:number[]){
+      const sorted=[...values].sort((a,b)=>a-b),p=(n:number)=>sorted[Math.ceil(values.length*n)-1];
+      return {samples:values.length,p50:p(.50),p95:p(.95),p99:p(.99),max:sorted.at(-1)};
+    }
+    const ext=context.getExtension("WEBGL_debug_renderer_info");
+    const measuredFps=1000*intervals.length/intervals.reduce((sum,v)=>sum+v,0);
+    console.info("SOBOL_OFFICE_GL_PROFILE "+JSON.stringify({profile:"component",seed:4387,width,height,deviceScaleFactor:devicePixelRatio,workers:workers.length,
+      instances:scene.instances.length/9,renderer:context.getParameter(ext?ext.UNMASKED_RENDERER_WEBGL:context.RENDERER),
+      userAgent:navigator.userAgent,cpuThreads:navigator.hardwareConcurrency,clock:"performance.now",frameMs:measure(intervals),
+      gpuSynchronizedDrawMs:measure(costs),measuredFps,targetFps:30}));
+    expect(measuredFps).toBeGreaterThanOrEqual(30);
+  }finally{driver.dispose();context.getExtension("WEBGL_lose_context")?.loseContext();}
+},30000);

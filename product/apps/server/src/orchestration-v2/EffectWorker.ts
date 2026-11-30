@@ -1,3 +1,4 @@
+import { OfficeActivationWorker } from "../sobol/officeActivationWorker.ts";
 import { CommandId, type RunId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -109,6 +110,7 @@ export const layerExecutor: Layer.Layer<
 > = Layer.effect(
   OrchestrationEffectExecutorV2,
   Effect.gen(function* () {
+    const office = yield* Effect.serviceOption(OfficeActivationWorker);
     const runFinalization = yield* RunFinalizationService.RunFinalizationService;
     const resourceCleanup = yield* ResourceCleanupService.ResourceCleanupService;
     const checkpointRollback = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
@@ -163,6 +165,18 @@ export const layerExecutor: Layer.Layer<
       execute: Effect.fn("OrchestrationEffectExecutorV2.execute")(function (effect, options) {
         const willRetry = options?.willRetry ?? false;
         switch (effect.request.type) {
+          case "sobol.order.seal":
+          case "sobol.scope.stop":
+          case "sobol.scope.activate": {
+            const job = effect.request;
+            const activation = Option.isNone(office) ? Effect.fail(new Error("Missing native Office activation runtime"))
+              : job.type==="sobol.order.seal" ? office.value.seal(effect.threadId)
+              : job.type==="sobol.scope.stop" ? office.value.stop(effect.threadId,job.run,effect.commandId)
+              : office.value.run(job.operationId,willRetry);
+            return activation.pipe(Effect.mapError(cause => new OrchestrationEffectExecutionError({
+              effectId:effect.id,effectType:job.type,cause,
+            })));
+          }
           case "provider-runtime.continue": {
             const sourceRunId = effect.request.sourceRunId;
             return continueRestartedRun({

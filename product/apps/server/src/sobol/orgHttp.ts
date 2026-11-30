@@ -1,4 +1,10 @@
+import { stageOfficeInput } from "./officeStageInput.ts";
+import * as Context from "effect/Context";
+import {ProviderRegistry} from "../provider/ProviderRegistry.ts";
+import {nativeSelectionCatalog} from "./nativeModelSelection.ts";
 import {provisionDelegation} from "./officeDelegation.ts";
+import {ownerCutover} from "./officeHostAuthority.ts";
+import {OfficeFault} from "./officeAuthority.ts";
 import {openOfficeBudget} from "./officeBudget.ts";
 import { submitReattestation } from "./reviewReattest.ts";
 import * as ByteSize from "effect/ByteSize";
@@ -60,12 +66,20 @@ export const layer = HttpRouter.add(
         ByteSize.bytes(limit),
       ),
       Effect.flatMap((body) =>
-        isRecord(body) && body.op==="control.delegationProfile"
+        isRecord(body) && body.op==="control.stageInput"
+          ? stageOfficeInput(sql,sessionId,body)
+          : isRecord(body) && typeof body.op==="string" && ["cutover.target","cutover.status","cutover.retire","cutover.activate"].includes(body.op)
+          ? sql.withTransaction(execute(sql,ownerCutover(sessionId,body)))
+          : isRecord(body) && body.op==="control.delegationProfile"
           ? sql.withTransaction(execute(sql,provisionDelegation(sessionId,body)))
           : isRecord(body) && body.op==="control.fund"
           ? sql.withTransaction(execute(sql,openOfficeBudget(sessionId,body)))
           : isRecord(body) && (body.op === "control.grant" || body.op === "control.revoke")
-          ? sql.withTransaction(execute(sql,provisionProgram(sessionId,body)))
+          ? Effect.gen(function*(){
+              const needsCatalog=body.op==="control.grant"&&Array.isArray(body.permissions)&&body.permissions.some(p=>typeof p==="string"&&p.startsWith("sobol:model:select:"));
+              const providers=needsCatalog?yield* Effect.withFiber(f=>Context.getOrUndefined(f.context,ProviderRegistry)?.getProviders??Effect.succeed([])):[];
+              return yield* sql.withTransaction(execute(sql,provisionProgram(sessionId,body,new Set(nativeSelectionCatalog(providers).keys()))));
+            })
           : isRecord(body) && body.op === "review.reattest"
           ? submitReattestation(sql, body)
           : isRecord(body) && body.op === "review.submit"
@@ -75,9 +89,11 @@ export const layer = HttpRouter.add(
         ),
       ),
       Effect.map((value) => reply(200, value)),
-      Effect.catch(() =>
-        Effect.succeed(reply(409, { error: "organization_command_rejected" })),
-      ),
+      Effect.catch(error => {
+        const cause=error instanceof OfficeFault ? error :
+          typeof error==="object" && error!==null && "cause" in error && error.cause instanceof OfficeFault ? error.cause : null;
+        return Effect.succeed(reply(cause?.code==="FORBIDDEN"?403:409,{error:cause?.code??"organization_command_rejected"}));
+      }),
     );
   }),
 );

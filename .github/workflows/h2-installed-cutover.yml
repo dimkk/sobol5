@@ -1,0 +1,98 @@
+name: Installed native cutover
+on:
+  workflow_call:
+    inputs:
+      runtime_sha256: {type: string, required: true}
+      generation: {type: string, required: true}
+      extractor_sha256: {type: string, required: true}
+permissions:
+  contents: read
+  actions: read
+jobs:
+  physical-installation:
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [donor, receiver]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 37
+    env:
+      VERIFIER: platform/greenfield/qualification/handoff2
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: engineering-runtime-linux-x64
+          path: ${{ runner.temp }}/incoming-runtime
+      - name: Start verified product on this machine
+        env:
+          RUNTIME_SHA: ${{ inputs.runtime_sha256 }}
+          EXTRACTOR_SHA: ${{ inputs.extractor_sha256 }}
+          GENERATION: ${{ inputs.generation }}
+          ROLE: ${{ matrix.role }}
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d /tmp/sobol-cutover-XXXXXXXX)
+          echo "CUTOVER_WORK=$work" >> "$GITHUB_ENV"
+          nohup env -u GH_TOKEN bash "$VERIFIER/start_cutover.sh" "$ROLE" "$RUNTIME_SHA" "$GENERATION" "$EXTRACTOR_SHA" "$work" \
+            < /dev/null > "$work/supervisor.log" 2>&1 &
+          echo "$!" > "$work/supervisor.pid"
+      - name: Await the receiver's actual reservation
+        if: matrix.role == 'receiver'
+        run: python3 "$VERIFIER/host_exchange.py" wait target
+      - name: Publish native receiver reservation
+        if: matrix.role == 'receiver'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: h2-cutover-target-${{ github.run_attempt }}
+          path: ${{ env.CUTOVER_WORK }}/exchange/out/target.json
+          if-no-files-found: error
+      - name: Supply receiver reservation and await source retirement
+        if: matrix.role == 'donor'
+        run: |
+          python3 "$VERIFIER/host_exchange.py" receive target
+          python3 "$VERIFIER/host_exchange.py" wait source
+          python3 "$VERIFIER/host_exchange.py" pack portable
+      - name: Publish donor's authenticated portable bytes
+        if: matrix.role == 'donor'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: h2-cutover-portable-${{ github.run_attempt }}
+          path: ${{ env.CUTOVER_WORK }}/staged/
+          if-no-files-found: error
+      - name: Publish donor's independently pinned seal and manifest
+        if: matrix.role == 'donor'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: h2-cutover-source-${{ github.run_attempt }}
+          path: ${{ env.CUTOVER_WORK }}/exchange/out/source.json
+          if-no-files-found: error
+      - name: Deliver source and await native activation on the reserved installation
+        if: matrix.role == 'receiver'
+        run: |
+          python3 "$VERIFIER/host_exchange.py" receive portable
+          python3 "$VERIFIER/host_exchange.py" receive source
+          python3 "$VERIFIER/host_exchange.py" wait activated
+      - name: Publish witnessed recipient activation and competing-target refusal
+        if: matrix.role == 'receiver'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: h2-cutover-activated-${{ github.run_attempt }}
+          path: ${{ env.CUTOVER_WORK }}/exchange/out/activated.json
+          if-no-files-found: error
+      - name: Supply active receiver receipt to the original donor before its final reboot
+        if: matrix.role == 'donor'
+        run: python3 "$VERIFIER/host_exchange.py" receive activated
+      - name: Require installed program to complete all local and peer checks
+        run: python3 "$VERIFIER/host_exchange.py" wait end
+      - name: Retain checked phases and first counterexample
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: h2-installed-${{ matrix.role }}-${{ github.run_attempt }}
+          path: ${{ env.CUTOVER_WORK }}/receipt.json
+          if-no-files-found: warn

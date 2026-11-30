@@ -1,0 +1,77 @@
+import { CommandId, MessageId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
+import { attachNativeWorkspace, terminalWorkspace } from "./officeNativeAdmission.ts";
+import { prepareOfficeWorktree, sealOfficeWorktree } from "./officeWorktree.ts";
+import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
+import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
+import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
+import { execute } from "./orgRuntime.ts";
+import { OfficeFault, rows, type Program } from "./officeAuthority.ts";
+import { readActivation, releasePreparedActivation, failPendingActivation } from "./officeActivation.ts";
+import { nativeSelectionCatalog } from "./nativeModelSelection.ts";
+import { notifyOfficeCommit } from "./officeSignal.ts";
+
+export class OfficeActivationWorker extends Context.Service<OfficeActivationWorker,{
+  seal:(thread:string)=>Effect.Effect<void,unknown>;
+  stop:(thread:string,run:string,command:string)=>Effect.Effect<void,unknown>;
+  run:(operation:string,willRetry:boolean)=>Effect.Effect<void,unknown>
+}>()("sobol/OfficeActivationWorker") {}
+export const activationWorkerLayer=Layer.effect(OfficeActivationWorker,Effect.gen(function*(){
+  const sql=yield* SqlClient.SqlClient, launch=yield* ThreadLaunchService, orchestrator=yield* OrchestratorV2, registry=yield* ProviderRegistry;
+  const tx=<T>(g:Program<T>)=>sql.withTransaction(execute(sql,g));
+  const lookup=(id:string)=>Effect.flatMap(registry.getProviders,providers=>tx(readActivation(id,nativeSelectionCatalog(providers))));
+  const process=Effect.fn("sobol.activateNativeOrders")(function*(id:string) {
+    const current=yield* lookup(id);
+    if(!current)return;
+    if(current.a.status==="preparing"){
+      for (const j of current.jobs) {
+        if(j.prepared)continue;
+        if(!(yield* lookup(id)))return;
+        const worktreePath=yield* Effect.tryPromise(()=>prepareOfficeWorktree(String(j.thread),j.tree_oid===null?null:String(j.tree_oid)));
+        yield* launch.launch({commandId:CommandId.make(String(j.create_id)),threadId:ThreadId.make(String(j.thread)),
+          projectId:ProjectId.make(String(j.project)),title:String(j.title),generateTitle:false,titleRenamed:true,
+          workspaceStrategy:{type:"existing_worktree",worktreePath,branch:"main"},modelSelection:{instanceId:ProviderInstanceId.make(String(j.instance)),model:String(j.model)},
+          runtimeMode:"approval-required",interactionMode:"default",createdBy:"user",creationSource:"server"});
+        yield* sql`UPDATE sobol_control_native_orders SET prepared=1 WHERE thread=${String(j.thread)}`;
+      }
+      const catalog=nativeSelectionCatalog(yield* registry.getProviders);
+      yield* tx(releasePreparedActivation(id,catalog));
+      yield* Effect.sync(notifyOfficeCommit);
+    }
+    for (const j of current.jobs) {
+      if(j.settled)continue;
+      if(j.submitted || j.attempt)return;
+      if(!(yield* lookup(id)))return;
+      // Command and message IDs were committed with the authorized intent. T3
+      // replays its existing receipt if the worker loses its acknowledgement.
+      yield* orchestrator.dispatch({type:"message.dispatch",commandId:CommandId.make(String(j.dispatch_id)),
+        threadId:ThreadId.make(String(j.thread)),messageId:MessageId.make(String(j.message)),text:String(j.prompt),
+        attachments:[],dispatchMode:{type:"queue_after_active"},createdBy:"user",creationSource:"server"});
+      yield* sql`UPDATE sobol_control_native_orders SET submitted=1 WHERE thread=${String(j.thread)}`;
+      return;
+    }
+  });
+  const stop = Effect.fn("sobol.interruptNativeOrder")(function*(thread:string,run:string,command:string){
+    const [active]=yield* sql`SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id=${thread} AND run_id=${run}
+      AND status IN ('preparing','queued','starting','waiting','running')`;
+    if(active)yield* orchestrator.dispatch({type:"run.interrupt",commandId:CommandId.make(command),
+      threadId:ThreadId.make(thread),runId:RunId.make(run),holdQueue:true,reason:"Sobol work-order scope was paused."});
+  });
+  const seal = Effect.fn("sobol.sealNativeOrder")(function*(thread:string){
+    const current=yield* tx(terminalWorkspace(thread));
+    if(!current)return;
+    const snapshot=yield* Effect.tryPromise(()=>sealOfficeWorktree(thread,current.tree));
+    yield* tx(attachNativeWorkspace(thread,snapshot));
+    yield* Effect.sync(notifyOfficeCommit);
+  });
+  return OfficeActivationWorker.of({seal,stop,run:(id,willRetry)=>process(id).pipe(Effect.catch(error=>{
+    if(willRetry && !(error instanceof OfficeFault))return Effect.fail(error);
+    return tx((function*():Program<void>{
+      const [a]=yield* rows("SELECT * FROM sobol_control_activations WHERE id=?",id);
+      if(a)yield* failPendingActivation(a,error instanceof OfficeFault?error.code:"TEMPORARILY_UNAVAILABLE");
+    })()).pipe(Effect.tap(()=>Effect.sync(notifyOfficeCommit)));
+  }))});
+}));

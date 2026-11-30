@@ -346,6 +346,9 @@ jobs:
 
   independent-offline-install:
     needs: [native, worker]
+    outputs:
+      manifest_sha: ${{ steps.install.outputs.manifest_sha }}
+      signer_sha: ${{ steps.install.outputs.signer_sha }}
     if: ${{ !cancelled() && needs.native.outputs.runtime_sha != '' && needs.worker.outputs.oci_sha != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -362,8 +365,10 @@ jobs:
         with:
           name: engineering-worker-oci-linux-x64
           path: ${{ runner.temp }}/incoming-worker
-      - name: Start the delivered programs on another offline Linux host
+      - name: Start the delivered programs on the first independent Linux host
+        id: install
         env:
+          SOBOL_H2_HANDOVER_ROLE: donor
           RUNTIME_SHA: ${{ needs.native.outputs.runtime_sha }}
           GENERATION_SHA: ${{ needs.native.outputs.generation }}
           OCI_SHA: ${{ needs.worker.outputs.oci_sha }}
@@ -380,10 +385,68 @@ jobs:
           name: installed-office-mcp-verdict
           path: ${{ runner.temp }}/installed-office-mcp.json
           if-no-files-found: warn
+      - name: Transfer the public signed organizational export
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: handoff-organizational-export
+          path: ${{ runner.temp }}/qualified-handoff
+          retention-days: 7
+          if-no-files-found: error
       - name: Retain independent shipping evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: engineering-second-linux-host-verdict
+          path: ${{ runner.temp }}/offline-receiver.json
+          if-no-files-found: error
+
+  independent-recover-installed:
+    needs: [native, worker, independent-offline-install]
+    if: ${{ !cancelled() && needs.independent-offline-install.result == 'success' && needs.independent-offline-install.outputs.manifest_sha != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: engineering-runtime-linux-x64
+          path: ${{ runner.temp }}/incoming-runtime
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: engineering-worker-oci-linux-x64
+          path: ${{ runner.temp }}/incoming-worker
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: handoff-organizational-export
+          path: ${{ runner.temp }}/incoming-handoff
+      - name: Recover the pinned organization onto a distinct installed host
+        env:
+          SOBOL_H2_HANDOVER_ROLE: recipient
+          SOBOL_H2_INCOMING: ${{ runner.temp }}/incoming-handoff
+          SOBOL_H2_MANIFEST_SHA: ${{ needs.independent-offline-install.outputs.manifest_sha }}
+          SOBOL_H2_SIGNER_SHA: ${{ needs.independent-offline-install.outputs.signer_sha }}
+          RUNTIME_SHA: ${{ needs.native.outputs.runtime_sha }}
+          GENERATION_SHA: ${{ needs.native.outputs.generation }}
+          OCI_SHA: ${{ needs.worker.outputs.oci_sha }}
+          EXTRACTOR_SHA: ${{ needs.native.outputs.extractor_sha }}
+        run: |
+          bash platform/greenfield/ops/recovery/qualify_delivered.sh \
+            "$RUNNER_TEMP/incoming-runtime/sobol-engineering-linux-x64.tar.gz" \
+            "$RUNNER_TEMP/incoming-worker/worker.oci.tar" "$RUNTIME_SHA" "$GENERATION_SHA" "$OCI_SHA" \
+            "$RUNNER_TEMP/offline-receiver.json" "$EXTRACTOR_SHA"
+      - name: Retain the installed application's independent receipt
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: installed-cross-host-recovery-verdict
+          path: ${{ runner.temp }}/installed-office-mcp.json
+          if-no-files-found: warn
+      - name: Retain independent shipping evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: engineering-recovered-linux-host-verdict
           path: ${{ runner.temp }}/offline-receiver.json
           if-no-files-found: error
 
@@ -446,3 +509,25 @@ jobs:
           path: ${{ runner.temp }}/independently-graded-siblings
           if-no-files-found: error
           retention-days: 14
+
+  installed-native-cutover:
+    needs: native
+    if: ${{ !cancelled() && needs.native.outputs.runtime_sha != '' }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/h2-installed-cutover.yml
+    with:
+      runtime_sha256: ${{ needs.native.outputs.runtime_sha }}
+      generation: ${{ needs.native.outputs.generation }}
+      extractor_sha256: ${{ needs.native.outputs.extractor_sha }}
+
+  installed-office-browser-profile:
+    needs: native
+    if: ${{ !cancelled() && needs.native.outputs.runtime_sha != '' && needs.native.outputs.generation != '' && needs.native.outputs.extractor_sha != '' }}
+    uses: ./.github/workflows/h2-office-browser-profile.yml
+    with:
+      runtime_sha256: ${{ needs.native.outputs.runtime_sha }}
+      generation: ${{ needs.native.outputs.generation }}
+      extractor_sha256: ${{ needs.native.outputs.extractor_sha }}
+

@@ -28,7 +28,8 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 import { captureVisibleUpdate } from "../sobol/visibleTranscript.ts";
-import { portablePrompt } from "../sobol/orgRuntime.ts";
+import { admitOfficeNativeTurn, settleOfficeNativeUsage, terminalWorkspace } from "../sobol/officeNativeAdmission.ts";
+import { execute, portablePrompt } from "../sobol/orgRuntime.ts";
 import { assertOrdinaryNativeTurn, bindProfile } from "../sobol/admission.ts";
 import type { SobolIntent, SobolTurn } from "../sobol/intent.ts";
 
@@ -474,6 +475,16 @@ const layerBase: Layer.Layer<
             yield* captureVisibleUpdate(sql, event.threadId, event.payload.messageId);
           }
         }
+        const changedRuns = new Set(storedEvents.flatMap(({event}) =>
+          event.type === "run.updated" || event.type === "run-attempt.updated" || event.type === "provider-turn.updated" ? [event.threadId] : [],
+        ));
+        for (const thread of changedRuns) {
+          const next=yield* execute(sql, settleOfficeNativeUsage(thread));
+          if(yield* execute(sql,terminalWorkspace(thread)))yield* effectOutbox.enqueue([{id:"sobol.seal."+thread,
+            threadId:thread,commandId:CommandId.make("sobol.seal."+thread),request:{type:"sobol.order.seal"}}]);
+          if (next) yield* effectOutbox.enqueue([{id:"sobol.activate.after."+thread,threadId:ThreadId.make(next.thread),
+            commandId:CommandId.make(next.operation),request:{type:"sobol.scope.activate",operationId:next.operation}}]);
+        }
         const sequence = storedEvents.at(-1)?.sequence;
         if (sequence !== undefined) {
           const batch = yield* CurrentProviderBatch;
@@ -617,7 +628,11 @@ const layerBase: Layer.Layer<
               }
             }
 
-            if (input.ordinaryNativeTurn) yield* assertOrdinaryNativeTurn(sql, input.ordinaryNativeTurn);
+            let officeAdmitted=false;
+            if (input.ordinaryNativeTurn) {
+              yield* assertOrdinaryNativeTurn(sql, input.ordinaryNativeTurn);
+              officeAdmitted=yield* execute(sql, admitOfficeNativeTurn(input.ordinaryNativeTurn));
+            }
             const normalized = yield* normalizeEvents(
               input.guardPendingUserInputCancellations === true
                 ? yield* guardUserInputCancellations(input.events)
@@ -628,6 +643,8 @@ const layerBase: Layer.Layer<
               events: normalized,
             });
             const outcomes = yield* applyStoredEvents(storedEvents);
+            if(officeAdmitted && input.ordinaryNativeTurn?.nativeMessageId)
+              yield* captureVisibleUpdate(sql,input.threadId,input.ordinaryNativeTurn.nativeMessageId);
             let sobolContext = "";
             if (input.sobolBinding !== undefined) {
               const sequence = storedEvents.at(-1)?.sequence;

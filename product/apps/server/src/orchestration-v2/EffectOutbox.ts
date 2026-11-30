@@ -34,6 +34,9 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { forkParked } from "../serverActivation.ts";
 
 export const OrchestrationEffectRequestV2 = Schema.Union([
+  Schema.Struct({type: Schema.Literal("sobol.order.seal")}),
+  Schema.Struct({type: Schema.Literal("sobol.scope.stop"), run: Schema.String}),
+  Schema.Struct({type: Schema.Literal("sobol.scope.activate"), operationId: Schema.String}),
   Schema.Struct({
     type: Schema.Literal("provider-runtime.continue"),
     sourceRunId: RunId,
@@ -148,6 +151,9 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
 export type OrchestrationEffectRequestV2 = typeof OrchestrationEffectRequestV2.Type;
 
 export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
+  "sobol.order.seal",
+  "sobol.scope.stop",
+  "sobol.scope.activate",
   "provider-runtime.continue",
   "provider-session.detach",
   "provider-thread.rollback",

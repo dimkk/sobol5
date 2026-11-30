@@ -1,0 +1,141 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import test from "node:test";
+import { orgSchema } from "./orgSchema.ts";
+import { officeSchema } from "./officeSchema.ts";
+import { nativeHistorySchema, publishNative } from "./officeNativeHistory.ts";
+import { officeProgram } from "./officeProgram.ts";
+import { openOfficeBudget } from "./officeBudget.ts";
+import { officeBudgetSchema } from "./officeBudgetSchema.ts";
+import { officeBranchSchema } from "./officeBranchSchema.ts";
+import { officeRestoreSchema } from "./officeRestoreSchema.ts";
+import { officeHostSchema } from "./officeHostSchema.ts";
+import { ownerCutover } from "./officeHostAuthority.ts";
+import { orgTransaction, historicalOrgGraph, orgAdmissionProgram, instanceId, runOrg, type OrgQuery, type OrgRow } from "./orgTime.ts";
+import { hash } from "./officeAuthority.ts";
+
+const call=<T>(db:DatabaseSync, program:Generator<OrgQuery,T,OrgRow[]>)=>{
+  db.exec("BEGIN IMMEDIATE");
+  try { const value=runOrg(db,null,program);db.exec("COMMIT");return value; }
+  catch(error){db.exec("ROLLBACK");throw error;}
+};
+function install(path:string) {
+  const db=new DatabaseSync(path);
+  db.exec("PRAGMA foreign_keys=ON");
+  for(const query of [...orgSchema,...officeSchema,...officeBranchSchema,...nativeHistorySchema,...officeRestoreSchema,...officeHostSchema,...officeBudgetSchema])db.exec(query);
+  db.exec(`CREATE TABLE auth_sessions(session_id TEXT,subject TEXT,scopes TEXT,expires_at TEXT,revoked_at TEXT);
+    INSERT INTO auth_sessions VALUES ('owner','desktop-bootstrap','["access:write"]','2100-01-01',NULL),
+      ('paired','paired-client','["access:write"]','2100-01-01',NULL)`);
+  return db;
+}
+const whole=(organizationId:string,branchId:string)=>({organizationId,branchId,rootId:null,extent:"subtree" as const});
+const invoke=(db:DatabaseSync,input:unknown,session="owner")=>JSON.parse(JSON.stringify(call(db,ownerCutover(session,input))));
+const status=(db:DatabaseSync,scope:ReturnType<typeof whole>)=>invoke(db,{op:"cutover.status",scope});
+const stamp=(db:DatabaseSync,scope:ReturnType<typeof whole>)=>{
+  const r=status(db,scope);
+  return {branchRevision:r.branchRevision,activationGeneration:r.generation,policyRevision:r.policyRevision};
+};
+function command(db:DatabaseSync, branch:string, op:string, args:object={}) {
+  return orgTransaction(db,{op,branch,...(op==="init"?{}:{request:randomUUID()}),...args});
+}
+function appendControl(db:DatabaseSync,branch:string,rev:number,op:string) {
+  const operation=randomUUID();
+  db.prepare(`INSERT INTO sobol_control_commits(branch,rev,generation,policy,recorded,principal,request,operation_id,digest,operation,subject,event_type)
+    VALUES(?,?,0,1,'2030-01-01T00:00:00Z','installation-owner',?,?,'retained',?,NULL,'operation.changed')`).run(branch,rev,randomUUID(),operation,op);
+  return operation;
+}
+
+test("receiver-bound retirement survives restart; a second clean host and old source cannot consume it",()=>{
+  const dir=mkdtempSync(join(tmpdir(),"sobol-cutover-")),sourcePath=join(dir,"a.sqlite"),targetPath=join(dir,"b.sqlite");
+  let a=install(sourcePath),b=install(targetPath);const c=install(join(dir,"c.sqlite"));
+  try {
+    const branch="source",org="org",local=whole(org,branch);
+    command(a,branch,"init");
+    a.prepare("INSERT INTO sobol_control_branches(branch,org,name,creator) VALUES(?,?,?,?)").run(branch,org,"Source","installation-owner");
+    command(a,branch,"put",{expected:0,entity:{key:org,kind:"organization",parent:null}});
+    command(a,branch,"put",{expected:1,entity:{key:"job",kind:"order",parent:org}});
+    command(a,branch,"pause",{expected:2,scope:"subtree",root:null});
+    call(a,publishNative(branch));
+    const targetRequest={op:"cutover.target",requestId:randomUUID()};
+    const target=invoke(b,targetRequest);assert.deepEqual(invoke(b,targetRequest),target);
+    assert.throws(()=>invoke(b,{op:"cutover.target",requestId:randomUUID()},"paired"),/Installation owner/);
+    const native=command(a,branch,"checkpoint",{expected:3,scope:"subtree",root:null});
+    const snapshot=orgTransaction(a,{op:"export",checkpoint:native.checkpoint});
+    const sourceGraph=runOrg(a,null,historicalOrgGraph(branch));
+    const nativeDigest=String(native.checkpoint),checkpointId="checkpoint-one",pointDigest="sha256:"+hash(["point",nativeDigest]);
+    const manifestDigest="sha256:"+hash(["manifest",nativeDigest,pointDigest]);
+    const sourceSeq=Number(a.prepare("SELECT MAX(seq) seq FROM sobol_control_commits").get()!.seq);
+    // 145 is the only writer of this provenance in the product. Its own
+    // transport suite covers physical assets and independent manifest checks.
+    a.prepare("INSERT INTO sobol_control_points VALUES(?,?,?,?,?,?,?,?,?,?,?)").run(checkpointId,branch,null,"subtree",sourceSeq,sourceGraph.at,nativeDigest,pointDigest,"whole","{}",appendControl(a,branch,sourceGraph.at,"checkpoint.create"));
+    a.prepare("INSERT INTO sobol_control_exports VALUES(?,?,?,?)").run(manifestDigest,branch,checkpointId,appendControl(a,branch,sourceGraph.at,"state.export"));
+    const dest=whole("dest","recovered");
+    function restored(db:DatabaseSync){
+      command(db,dest.branchId,"restore",{snapshot});
+      db.prepare("INSERT INTO sobol_control_branches(branch,org,name,creator) VALUES(?,?,?,?)").run(dest.branchId,dest.organizationId,"Recovered","installation-owner");
+      command(db,dest.branchId,"pause",{expected:0,scope:"subtree",root:null});
+      const authority=a.prepare("SELECT id FROM sobol_control_authority").get()!.id;
+      db.prepare("INSERT INTO sobol_control_restores VALUES(?,?,?,?,?,?,?,?,?,?,?)").run(dest.branchId,authority,org,branch,sourceGraph.namespace,sourceSeq,sourceGraph.at,checkpointId,pointDigest,nativeDigest,manifestDigest);
+    }
+    restored(b);restored(c);
+    assert.equal(status(b,dest).phase,"restore-awaiting-cutover");
+    assert.throws(()=>command(b,dest.branchId,"resume",{expected:1,root:null,scope:"subtree"}),/host authority fenced/);
+    const retire={op:"cutover.retire",scope:local,expected:stamp(a,local),target,manifestDigest};
+    assert.throws(()=>invoke(a,{...retire,expected:{...retire.expected,activationGeneration:999}}),/generation changed/);
+    assert.throws(()=>invoke(a,{...retire,manifestDigest:"sha256:"+"a".repeat(64)}),/whole-organization checkpoint/);
+    const job=instanceId(sourceGraph.namespace,"job");
+    a.exec("CREATE TABLE sobol_model_attempts(work_order_id TEXT,state TEXT)");
+    a.prepare("INSERT INTO sobol_model_attempts VALUES(?,'unknown')").run(job);
+    assert.throws(()=>invoke(a,retire),/settled reservations/);
+    a.prepare("UPDATE sobol_model_attempts SET state='settled' WHERE work_order_id=?").run(job);
+    const receipt=invoke(a,retire);assert.deepEqual(invoke(a,retire),receipt);
+    const budgetScope=whole(dest.organizationId,"receiving-base");
+    command(b,budgetScope.branchId,"init");
+    b.prepare("INSERT INTO sobol_control_branches(branch,org,name,creator) VALUES(?,?,?,'installation-owner')").run(budgetScope.branchId,dest.organizationId,"Receiving owner root");
+    command(b,budgetScope.branchId,"put",{expected:0,entity:{key:dest.organizationId,kind:"organization",parent:null}});
+    const scopeStamp=stamp(b,budgetScope);
+    const opening=call(b,openOfficeBudget("owner",{op:"control.fund",scope:budgetScope,expected:scopeStamp,
+      requestId:randomUUID(),authorizationRef:{id:"receiver-funding",digest:"sha256:"+"c".repeat(64)},amount:{money:null,tokens:100,wallTimeMs:null},
+      tariff:{inputTokenMinorUnits:0,outputTokenMinorUnits:0}})) as {budgetId:string;budgetRevision:number};
+    const allocation=()=>({scope:budgetScope,expected:stamp(b,budgetScope),requestId:randomUUID(),args:{
+      sourceScope:budgetScope,sourceBudgetId:opening.budgetId,sourceBudgetRevision:opening.budgetRevision,
+      targetScope:dest,targetExpected:stamp(b,dest),amount:{money:null,tokens:25,wallTimeMs:null}}});
+    const owner={channel:"office",sessionId:"owner"} as const;
+    const allocate=(input:ReturnType<typeof allocation>)=>JSON.parse(JSON.stringify(call(b,officeProgram(owner,"budget.allocate",input))));
+    assert.equal(allocate(allocation()).error.code,"SCOPE_MISMATCH");
+    const currentB=stamp(b,dest);
+    const activate={op:"cutover.activate",scope:dest,expected:currentB,seal:receipt.seal,expectedSealDigest:receipt.sealDigest};
+    assert.throws(()=>invoke(b,{...activate,expectedSealDigest:"sha256:"+"f".repeat(64)}),/digest does not match/);
+    assert.throws(()=>invoke(c,{...activate,expected:stamp(c,dest)}),/different installation/);
+    assert.throws(()=>invoke(b,activate,"paired"),/Installation owner/);
+    const ok=invoke(b,activate);assert.equal(ok.phase,"paused");assert.ok(ok.generation>currentB.activationGeneration);
+    assert.deepEqual(invoke(b,activate),ok);
+    assert.equal(status(b,dest).phase,"receiver-authorized");
+    assert.equal(b.prepare("SELECT count(*) n FROM sobol_control_grants").get()!.n,0);
+    const transfer=allocation(),funded=allocate(transfer);
+    assert.equal(funded.status,"succeeded");assert.deepEqual(allocate(transfer),funded);
+    const remaining=(scope:typeof dest)=>{
+      const graph=runOrg(b,null,historicalOrgGraph(scope.branchId));
+      return [...graph.nodes.values()].filter(e=>e.kind==="budget" && e.state==="funded").map(e=>JSON.parse(e.text!).officeBudget.limit.tokens);
+    };
+    assert.deepEqual(remaining(budgetScope),[75]);assert.deepEqual(remaining(dest),[25]);
+    const bg=runOrg(b,null,historicalOrgGraph(dest.branchId)),receiverJob=instanceId(bg.namespace,"job");
+    assert.equal(runOrg(b,null,orgAdmissionProgram(receiverJob)).reason,"paused");
+    command(b,dest.branchId,"resume",{expected:bg.at,scope:"subtree",root:null});
+    assert.equal(runOrg(b,null,orgAdmissionProgram(receiverJob)).allowed,true);
+    a.close();b.close();a=new DatabaseSync(sourcePath);b=new DatabaseSync(targetPath);
+    assert.equal(status(a,local).phase,"source-retired");assert.equal(status(a,local).sealDigest,receipt.sealDigest);
+    assert.equal(status(b,dest).phase,"receiver-authorized");
+    assert.equal(runOrg(a,null,orgAdmissionProgram(job)).reason,"source-retired");
+    assert.throws(()=>command(a,branch,"resume",{expected:sourceGraph.at,scope:"subtree",root:null}),/host authority fenced/);
+    assert.throws(()=>a.prepare("INSERT INTO sobol_control_grants VALUES('old',?,'','sobol:control',0)").run(branch),/host authority fenced/);
+    const cTarget=invoke(c,{op:"cutover.target",requestId:randomUUID()});
+    assert.throws(()=>invoke(a,{...retire,expected:stamp(a,local),target:cTarget}),/permanently retired/);
+    assert.deepEqual(invoke(a,retire),receipt);
+    assert.throws(()=>a.prepare("DELETE FROM sobol_host_retirements WHERE branch=?").run(branch),/immutable host authority/);
+  } finally {a.close();b.close();c.close();rmSync(dir,{recursive:true,force:true});}
+});

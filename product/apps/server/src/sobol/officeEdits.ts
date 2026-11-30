@@ -22,6 +22,12 @@ function* mutableOrder(g:Graph,order:Entity){
   const [table]=yield* rows("SELECT 1 FROM sqlite_schema WHERE name='sobol_bindings'");
   if(table&&(yield* rows("SELECT 1 FROM sobol_bindings WHERE work_order_id=? LIMIT 1",instanceId(g.namespace,order.key))).length)
     fail("UNSUPPORTED_CAPABILITY","The order already has native execution evidence.");
+  const id=instanceId(g.namespace,order.key);
+  const tables=yield* rows("SELECT name FROM sqlite_schema WHERE name IN ('sobol_control_native_orders','sobol_control_delegate_bounds')");
+  if(tables.some(t=>t.name==="sobol_control_native_orders")&&(yield* rows("SELECT 1 FROM sobol_control_native_orders WHERE order_id=? LIMIT 1",id)).length)
+    fail("BINDING_STALE","The native activation already owns this work order.");
+  if(tables.some(t=>t.name==="sobol_control_delegate_bounds")&&(yield* rows("SELECT 1 FROM sobol_control_delegate_bounds WHERE work=? OR parent=? LIMIT 1",id,id)).length)
+    fail("FORBIDDEN","The native delegation has a pinned parent and assignee.");
   if([...g.nodes.values()].some(e=>contains(g,order.key,e.key)&&e.kind==="acceptance"))
     fail("CRITERIA_CHANGED","Reviewed work is frozen.");
 }
@@ -103,8 +109,17 @@ export function* editOffice(op:SobolOperation,input:unknown,g:Graph,scope:Scope)
   const data=metadata(order);
   if("assigneeId" in a){
     const assignee=selected(g,scope,a.assigneeId,"matryoshka");
-    return saved(scope,yield* writeOfficeDefinition(g,{...order,text:content({...data,assigneeId:a.assigneeId}),
-      links:[...byRel(order,"assigned"),{rel:"assigned",to:assignee.key}]}),"workOrder","workOrder.changed");
+    const links=byRel(order,"assigned");
+    if(order.parent&&g.nodes.get(order.parent)?.kind==="order"&&!links.some(l=>l.rel==="parent-order"))links.push({rel:"parent-order",to:order.parent});
+    if(order.parent!==assignee.key){
+      for(const node of g.nodes.values())if(node.key!==order.key&&contains(g,order.key,node.key)){
+        if(node.kind==="order")yield* mutableOrder(g,node);
+        if(["budget","lease","authority","effect","workspace","session"].includes(node.kind))
+          fail("BINDING_STALE","An execution or budget association is pinned to this work order.");
+      }
+    }
+    return saved(scope,yield* writeOfficeDefinition(g,{...order,parent:assignee.key,text:content({...data,assigneeId:a.assigneeId}),
+      links:[...links,{rel:"assigned",to:assignee.key}]}),"workOrder","workOrder.changed");
   }
   if(a.title!==undefined)data.title=a.title;
   if(a.description!==undefined)data.description=a.description;

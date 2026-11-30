@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { stdin, stdout } from "node:process";
 
@@ -18,6 +18,25 @@ function send(data) {
   stdout.write(JSON.stringify(data) + "\n");
 }
 
+async function ownerRpc(page, tag, payload) {
+  return page.evaluate(({ tag, payload }) => new Promise((resolve, reject) => {
+    const url = new URL("/ws?orchestrationProtocol=2", location.href);
+    url.protocol = "ws:";
+    const socket = new WebSocket(url);
+    const timer = setTimeout(() => { socket.close(); reject(new Error("native owner RPC timed out")); }, 12000);
+    socket.onopen = () => socket.send(JSON.stringify({ _tag: "Request", id: "1", tag, payload, headers: [] }));
+    socket.onerror = () => { clearTimeout(timer); reject(new Error("native owner websocket failed")); };
+    socket.onmessage = async ({ data }) => {
+      const parsed = JSON.parse(typeof data === "string" ? data : await data.text());
+      const reply = (Array.isArray(parsed) ? parsed : [parsed]).find(r => r._tag === "Exit" && r.requestId === "1");
+      if (!reply) return;
+      clearTimeout(timer);
+      socket.close();
+      resolve(reply.exit);
+    };
+  }), { tag, payload });
+}
+
 const browser = await chromium.launch({
   executablePath, headless: true,
   args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
@@ -25,7 +44,7 @@ const browser = await chromium.launch({
 let phase = "browser-owner-pairing";
 try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
-  const { origin, bootstrap, bootstrapOnly, restored } = await receive();
+  const { origin, bootstrap, bootstrapOnly, restored, rpcOnly } = await receive();
   const session = await context.request.post(origin + "/api/auth/browser-session", {
     data: { credential: bootstrap }, maxRedirects: 0,
   });
@@ -44,7 +63,17 @@ try {
     return { requestId: fields["Запрос"], operationId: fields["Операция"],
       commitSeq: Number(fields["Фиксация"]), digest: fields["Отпечаток"] };
   }
-  if (restored) {
+  if (rpcOnly) {
+    phase = "native-office-owner-read";
+    await page.goto(origin + "/api/auth/session");
+    send({ ready: true });
+    for (;;) {
+      const frame = await receive();
+      if (frame.stop) break;
+      const exit = await ownerRpc(page, frame.tag, frame.payload);
+      send({ exit });
+    }
+  } else if (restored) {
     phase = "restored-fixed-cut-rendering";
     const url = new URL("/office/" + encodeURIComponent(restored.scope.organizationId), origin);
     url.searchParams.set("branch", restored.scope.branchId);
@@ -97,11 +126,17 @@ try {
     assert(glAvailable, "installed scene did not use a working WebGL2 context");
     const table = page.getByRole("table");
     await table.waitFor({ state: "visible" });
+    let profile;
+    if (!bootstrapOnly) {
+      const { startOfficeProfile } = await import("./office_browser_profile.mjs");
+      profile = await startOfficeProfile({ browser, context, page, scope, origin, outputDirectory: dirname(screenshotPath) });
+    }
     send({ scope, created, forcedWebGlLossReachedTable: true });
 
     if (!bootstrapOnly) {
       phase = "live-table-observes-mcp-write";
-      const { orderTitle, orderId, writeSeq } = await receive();
+      const { orderTitle, orderId, writeSeq, startedNs, acknowledgedNs } = await receive();
+      await profile.observedExternal({ writeSeq, orderId, startedNs, acknowledgedNs });
       // Keep the tab untouched. An MCP write must appear through its regular live feed.
       await table.getByRole("button", { name: orderTitle, exact: true }).waitFor();
       assert((await table.innerText()).includes(orderId), "Office row identifies a different order");
@@ -130,7 +165,9 @@ try {
       await click("Подтвердить");
       const paused = await receipt();
       assert(paused.commitSeq > writeSeq);
-      send({ paused, fixedCut: created.commitSeq });
+      const fanout = await profile.finish({ pausedSeq: paused.commitSeq });
+      await profile.close();
+      send({ paused, fixedCut: created.commitSeq, fanout });
     }
   }
 } catch (error) {

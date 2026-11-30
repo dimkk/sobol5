@@ -1,4 +1,5 @@
-import { createHash, createPublicKey } from "node:crypto";
+import { createHash } from "node:crypto";
+import { installedVerifierKeys } from "./reviewVerifierKeys.ts";
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { isAbsolute } from "node:path";
@@ -51,13 +52,17 @@ export async function prepareReview(
     blob(dir, cmd.inputOid, 262144),
     readFile(trust),
   ]);
-  const key = createPublicKey(pem);
-  if (key.asymmetricKeyType !== "ed25519") throw new Error("unsupported_verifier_key");
-  const spki = key.export({ format: "der", type: "spki" }).toString("base64");
+
   const receipt: unknown = JSON.parse(receiptBytes.toString());
   if (!receiptBytes.equals(Buffer.from(canonical(receipt))))
     throw new Error("noncanonical_verdict");
-  const proof = signed(receipt, spki);
+  let accepted: { spki: string; proof: ReturnType<typeof signed> } | undefined;
+  for (const spki of installedVerifierKeys(pem)) {
+    try { accepted = { spki, proof: signed(receipt, spki) }; break; }
+    catch { /* Another installed independent signer may own this verdict. */ }
+  }
+  if (!accepted) throw new Error("invalid_verifier_proof");
+  const { proof, spki } = accepted;
   if (
     proof.artifact !== shaBytes(artifact) ||
     proof.criteria !== shaBytes(criteria) ||

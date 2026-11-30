@@ -1,3 +1,4 @@
+import {visibleMembers} from "./organization";
 import { describe, expect, it } from "vite-plus/test";
 import { ancestry, officeSearch, rooms, type Entity } from "./model";
 import { buildScene, floorPoint, project } from "./scene";
@@ -76,4 +77,14 @@ it("maps floor hits back to the same office location through a rotated camera",(
     expect(picked.x).toBeCloseTo(-3.5,8);
     expect(picked.z).toBeCloseTo(12,8);
   }
+});
+
+it("keeps an interior worker inside its recursive module while showing project roots and the advisor",()=>{
+  const org={...entity("org"),kind:"organization" as const,role:null};
+  const module={...entity("module","org"),kind:"organization" as const,role:null};
+  const advisor={...entity("advisor","org"),role:"advisor" as const};
+  const worker=entity("worker","module");
+  const input=[org,module,advisor,worker];
+  expect(visibleMembers(input,null,"advisor").map(e=>e.id)).toEqual(["org","module","advisor"]);
+  expect(visibleMembers(input,"module","advisor").map(e=>e.id)).toEqual(["module","worker"]);
 });

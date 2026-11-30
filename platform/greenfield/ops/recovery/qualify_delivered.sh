@@ -3,6 +3,10 @@
 set -euo pipefail
 [[ ${GITHUB_ACTIONS:-} == true && $# == 7 ]]
 runtime=$(realpath "$1"); archive=$(realpath "$2"); expected_tar=$3; generation=$4; expected_oci=$5; output=$(realpath -m "$6"); expected_extractor=$7
+role=${SOBOL_H2_HANDOVER_ROLE:-none}
+case "$role" in none|donor|recipient) ;; *) exit 2 ;; esac
+manifest_sha=${SOBOL_H2_MANIFEST_SHA:-}
+signer_sha=${SOBOL_H2_SIGNER_SHA:-}
 tools=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d /tmp/s5kit-XXXXXXXX)
 store=$(mktemp -d /tmp/s5oc-XXXXXXXX)
@@ -25,7 +29,9 @@ install -m 444 "$bootstrap" "$work/extract.py"
 # The receiver owns its driver and oracle. They stay outside the artifact.
 verifier="$work/independent"
 install -d -m 755 "$verifier" "$verifier/driver"
-install -m 444 "$tools/../../qualification/handoff2/"{installed.py,native_mcp.py,office_mcp_scenario.py,installed_office.mjs} "$verifier/"
+install -m 444 "$tools/../../qualification/handoff2/"{installed.py,native_mcp.py,office_mcp_scenario.py,installed_office.mjs,handoff_host.py,rendezvous.py,execution_scenario.py,office_browser_profile.mjs,tally_grader.mjs,tally_grading.py} "$verifier/"
+install -m 444 "$tools/../../qualification/handoff2/fixtures/organization.fixture.v1.json" "$tools/../../worker/fixtures/shared-canvas.mjs" "$verifier/"
+install -m 444 "$tools/../../production-repair/contract.py" "$verifier/tally_contract.py"
 install -m 444 "$tools/../../qualification/owner-ui/"{package.json,package-lock.json} "$verifier/driver/"
 npm ci --prefix "$verifier/driver" --ignore-scripts --no-fund --no-audit
 install -m 444 "$tools/../../qualification/handoff2/contracts/mcp-tool-catalog.v1.json" "$verifier/catalog.json"
@@ -34,6 +40,15 @@ test -x "$chromium"
 sudo useradd --no-create-home --home-dir "$work/home" --user-group "$user"; created=1
 mkdir -m 700 "$work/home"; chmod 711 "$work"; sudo chown "$user:$user" "$work/home"
 chmod 444 "$work/runtime.tar.gz"
+if [[ "$role" == recipient ]]; then
+  [[ "$manifest_sha" =~ ^[0-9a-f]{64}$ && "$signer_sha" =~ ^[0-9a-f]{64}$ ]]
+  incoming=$(realpath -e "${SOBOL_H2_INCOMING:?missing receiver handoff}")
+  mkdir -m 755 "$work/handoff"
+  for name in portable.json manifest.json signer.pem signature.bin; do
+    [[ -f "$incoming/$name" && ! -L "$incoming/$name" ]]
+    install -m 444 "$incoming/$name" "$work/handoff/$name"
+  done
+fi
 sudo unshare --mount --net -- bash -euc '
   mount --make-rprivate /
   ip link set lo up
@@ -44,11 +59,30 @@ sudo unshare --mount --net -- bash -euc '
       cd "$HOME/kit"
       python3 -I platform/greenfield/ops/recovery/verify_toolkit.py generation --expect "$3"
       python3 -B platform/greenfield/ops/recovery/runtime_generation.py health generation --expect "$3" --owner-tools "$HOME/kit/platform/greenfield/ops/organization" > "$HOME/health.json"
+      transfer=()
+      if [[ "$5" == donor ]]; then transfer=(--transport-out "$HOME/handoff-export"); fi
+      if [[ "$5" == recipient ]]; then transfer=(--transport-in "$1/handoff" --manifest-sha256 "$6" --signer-sha256 "$7"); fi
       python3 -B "$1/independent/installed.py" --kit "$HOME/kit" --archive "$1/runtime.tar.gz" \
         --runtime-sha256 "$2" --generation "$3" --chromium "$4" --playwright-root "$1/independent/driver" \
-        --catalog "$1/independent/catalog.json" --output "$HOME/office-mcp.json"
-    '\'' _ "$1" "$3" "$4" "$5"
-' _ "$work" "$user" "$expected_tar" "$generation" "$chromium"
+        --catalog "$1/independent/catalog.json" --output "$HOME/office-mcp.json" "${transfer[@]}"
+    '\'' _ "$1" "$3" "$4" "$5" "$6" "$7" "$8"
+' _ "$work" "$user" "$expected_tar" "$generation" "$chromium" "$role" "$manifest_sha" "$signer_sha"
+if [[ "$role" == donor ]]; then
+  outbox="$(dirname "$output")/qualified-handoff"
+  mkdir -m 700 "$outbox"
+  for name in portable.json manifest.json signer.pem signature.bin; do
+    sudo test -f "$work/home/handoff-export/$name"
+    if sudo test -L "$work/home/handoff-export/$name"; then exit 1; fi
+    sudo cat "$work/home/handoff-export/$name" > "$outbox/$name"
+  done
+  for pair in manifest:manifest.json signer:signer.pem; do
+    kind=${pair%%:*}; name=${pair#*:}
+    actual=$(sha256sum "$outbox/$name" | cut -d" " -f1)
+    recorded=$(sudo jq -er --arg key "${kind}Sha256" '.hostExport[$key]' "$work/home/office-mcp.json")
+    [[ "$recorded" == "$actual" ]]
+    echo "${kind}_sha=$actual" >> "$GITHUB_OUTPUT"
+  done
+fi
 # A different rootless store is selected explicitly for this physical receiving host.
 # The Actions user has configured subordinate UIDs for rootless Podman. Use the
 # delivered operator code, copied out of the private health user's verified kit.

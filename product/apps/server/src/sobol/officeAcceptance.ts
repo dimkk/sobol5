@@ -1,5 +1,6 @@
-import {createPublicKey,randomUUID} from "node:crypto";
+import {randomUUID} from "node:crypto";
 import {readFileSync} from "node:fs";
+import {installedVerifierKeys} from "./reviewVerifierKeys.ts";
 import {isAbsolute} from "node:path";
 import type {SobolInput,SobolOutput} from "@t3tools/contracts/sobol-office";
 import {acceptedBinding, authorOfficeDraft, canonical, historicalOrgGraph, instanceId, parseInstanceId, recordOfficeReviewMarker, type Graph, type OrgRow} from "./orgTime.ts";
@@ -7,6 +8,7 @@ import {authorize,contains,fail,hash,keyOf,OfficeFault,rows,type Actor,type Prog
 import {fact,reviewCommandId,shaBytes,canonical as reviewCanonical,type ReviewFact} from "./reviewProof.ts";
 import {isRecord} from "./intent.ts";
 import {reviewObject} from "./officeReviewObjects.ts";
+import {signedRepairImages} from "./officeSignedAssets.ts";
 import type {Change} from "./officeProgram.ts";
 
 type Entity=NonNullable<ReturnType<Graph["nodes"]["get"]>>;
@@ -50,8 +52,12 @@ export function* criteriaVersion(g:Graph,e:Entity):Program<{id:string;revision:n
   if(!row || !Number.isSafeInteger(row.revision))return fail("HISTORY_UNAVAILABLE","Original criteria revision is unavailable.");
   return {id:id(g,e),digest,revision:Number(row.revision)};
 }
+function producerOutput(e:Entity){
+  return e.kind==="artifact" && e.state!=="input" && meta(e).role!=="input";
+}
 function* source(g:Graph,s:Scope,args:ReviewRequest,fresh:boolean) {
   const order=selected(g,s,args.producerWorkOrderId,"order"),item=selected(g,s,args.artifactRef.id,"artifact"),criteria=selected(g,s,args.criteriaRef.id,"criteria");
+  if(!producerOutput(item))return fail("EVIDENCE_INVALID","A staged input cannot be accepted as a produced result.");
   if(owningOrder(g,item).key!==order.key || owningOrder(g,criteria).key!==order.key)
     return fail("EVIDENCE_INVALID","The native result or criteria belong to another work order.");
   const object=reviewObject(oid(item,"artifact"),12*1024*1024,fresh);
@@ -101,7 +107,7 @@ function* independent(g:Graph,producer:Entity,reviewer:Entity,record:ReviewFact)
   if(match)return fail("LINEAGE_ACCEPTANCE_FORBIDDEN","Native delegation places the reviewer in the producer's lineage.");
   return String(b.worker_id);
 }
-function* nativeReview(eventId:string) {
+export function* nativeReview(eventId:string) {
   const [row]=yield* rows(`SELECT e.event_id,e.payload_json,e.metadata_json,e.occurred_at,e.correlation_id,e.command_id,r.sobol_command_digest
     FROM orchestration_events e JOIN orchestration_command_receipts r ON r.command_id=e.command_id AND r.result_sequence=e.sequence
     WHERE e.event_id=? AND e.event_type='sobol.review.recorded' AND e.aggregate_kind='sobol' AND r.command_type='sobol.review.submit'
@@ -120,8 +126,7 @@ function requireVerifier(spki:string) {
   try{
     const path=process.env.SOBOL_VERIFIER_PUBLIC_KEY;
     if(!path||!isAbsolute(path))throw Error("key");
-    const key=createPublicKey(readFileSync(path)).export({format:"der",type:"spki"}).toString("base64");
-    if(key!==spki)throw Error("key");
+    if(!installedVerifierKeys(readFileSync(path)).includes(spki))throw Error("key");
   }catch{return fail("EVIDENCE_INVALID","The signing identity is outside installed verifier authority.");}
 }
 
@@ -183,12 +188,13 @@ export function* recordAcceptance(actor:Actor,g:Graph,scope:Scope,args:Args<"acc
   requireVerifier(active.record.spki);
   if(args.signedEvidenceRef.digest!=="sha256:"+active.proof.proof || (active.proof.decision==="accepted"?"accepted":"rejected")!==args.verdict)
     return fail("EVIDENCE_INVALID","The signed verdict or evidence digest differs.");
-  const result=yield* recordOfficeReviewMarker(g,order.key,reviewer.key,active.decision.key,args.signedEvidenceRef.id,args.signedEvidenceRef.digest,active.cmd.receiptOid,args.verdict);
+  const images=active.proof.decision==="repair"?signedRepairImages(active.proof.evidence):[];
+  const result=yield* recordOfficeReviewMarker(g,order.key,reviewer.key,active.decision.key,args.signedEvidenceRef.id,args.signedEvidenceRef.digest,active.cmd.receiptOid,args.verdict,images.map(a=>a.oid));
   yield* rows("INSERT INTO sobol_office_review_records VALUES(?,?,?,?,?,?)",String(result.id),String(result.digest),reviewer.origin!,args.signedEvidenceRef.id,active.decision.origin!,active.reviewerIdentityRef);
   return {scope,rev:Number(result.at),kind:"acceptance",id:String(result.id),key:result.key,digest:"sha256:"+result.digest,event:"acceptance.recorded",phase:null};
 }
 
-function* readDecision(g:Graph,s:Scope,marker:Entity) {
+export function* readDecision(g:Graph,s:Scope,marker:Entity) {
   const [row]=yield* rows(`SELECT r.*,q.producer_origin,q.artifact_origin,q.criteria_origin,q.artifact_digest,q.criteria_digest,q.criteria_revision
     FROM sobol_office_review_records r JOIN sobol_office_review_requests q ON q.review_origin=r.review_origin WHERE r.marker_origin=?`,marker.origin!);
   if(!row||row.marker_digest!==hash(marker))return fail("NOT_FOUND","Independent decision is unavailable at this cut.");
@@ -257,7 +263,7 @@ export function* artifactView(g:Graph,s:Scope,args:Args<"artifact.get">,visible:
 export function* orderEvidence(g:Graph,s:Scope,e:Entity,visible:Set<string>) {
   const resultRefs:Ref[]=[];
   let acceptanceState:Extract<SobolOutput<"workOrders.list">,{data:unknown}>["data"]["items"][number]["acceptanceState"]="none";
-  const artifacts=[...g.nodes.values()].filter(i=>i.kind==="artifact" && !(i.key.startsWith("n.")&&!i.refs.some(ref=>ref.kind==="artifact")) && visible.has(i.key)&&contains(g,e.key,i.key)&&owningOrder(g,i).key===e.key);
+  const artifacts=[...g.nodes.values()].filter(i=>producerOutput(i) && !(i.key.startsWith("n.")&&!i.refs.some(ref=>ref.kind==="artifact")) && visible.has(i.key)&&contains(g,e.key,i.key)&&owningOrder(g,i).key===e.key);
   if(artifacts.length>20)return fail("PAYLOAD_TOO_LARGE","A work order exceeds this contract's artifact count.");
   for(const item of artifacts){
     try{
@@ -274,4 +280,14 @@ export function* orderEvidence(g:Graph,s:Scope,e:Entity,visible:Set<string>) {
     }catch(error){if(!(error instanceof OfficeFault))throw error;acceptanceState="unavailable";}
   }
   return {resultRefs,acceptanceState};
+}
+
+/** Resolve a resource descriptor at its already selected cut on the same connection. */
+export function* resolveArtifactResource(actor:Actor,scope:Scope,graph:Graph,subjectId:string):Program<Ref>{
+  const [branch]=yield* rows("SELECT * FROM sobol_control_branches WHERE branch=? AND org=?",scope.branchId,scope.organizationId);
+  if(!branch || scope.branchId!==graph.branch)return fail("FORBIDDEN","Artifact scope is unavailable.");
+  yield* authorize(actor,branch,scope,"sobol:evidence:read",yield* historicalOrgGraph(scope.branchId));
+  yield* authorize(actor,branch,scope,"sobol:evidence:read",graph);
+  const entity=selected(graph,scope,subjectId,"artifact");
+  return {id:id(graph,entity),digest:reviewObject(oid(entity,"artifact"),12*1024*1024,true).digest};
 }

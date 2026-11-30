@@ -1,6 +1,7 @@
 import {requestAcceptance,recordAcceptance} from "./officeAcceptance.ts";
 import {commitTransfer,type TransferProof} from "./officePortable.ts";
 import {recordOfficeDecision} from "./officeAttention.ts";
+import {activationReceipt,cancelOfficeActivations,enqueueOfficeActivation} from "./officeActivation.ts";
 import { configureOfficeBranch, type ModelCatalog } from "./officeModels.ts";
 import {delegateOffice} from "./officeDelegation.ts";
 import {transferBudget} from "./officeBudget.ts";
@@ -61,6 +62,7 @@ function* mutate(op:SobolOperation,intent:Intent,g:Graph,scope:Scope,actor:Actor
   if(editOperations.has(op))return yield* editOffice(op,intent.args,g,scope);
   const root=keyOf(g,scope.rootId);
   if(op==="scope.pause"){
+    yield* cancelOfficeActivations(g,scope);
     const pause=yield* orgProgram({op:"pause",branch:g.branch,root,scope:scope.extent,expected:g.at,request:"control."+randomUUID()});
     if(Number(pause.at)!==g.at)yield* rows("UPDATE sobol_control_branches SET generation=generation+1 WHERE branch=?",g.branch);
     return {scope,rev:Number(pause.at),kind:"scope",id:scope.rootId??g.branch,key:root,digest:null,event:"scope.paused",phase:"paused"};
@@ -109,7 +111,9 @@ function validated(op:SobolOperation,payload:unknown){
   if(Buffer.byteLength(JSON.stringify(result))>65536)fail("PAYLOAD_TOO_LARGE","Response exceeds transport byte budget.");
   return result;
 }
-export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unknown,catalog:ModelCatalog=new Map(),verifiedRoots:ReadonlySet<string>=new Set(),transferProof?:TransferProof):Program<unknown>{
+export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unknown,catalog:ModelCatalog=new Map(),verifiedRoots:ReadonlySet<string>=new Set(),prepared?:TransferProof|string,workspaceRoot?:string):Program<unknown>{
+  const transferProof=typeof prepared==="string"?undefined:prepared;
+  workspaceRoot??=typeof prepared==="string"?prepared:undefined;
   const spec=sobolOperation(op);
   if(!spec)fail("INVALID_ARGUMENT","Unknown operation.");
   const parsed=parseSobolInput(op,input),intent=parsed as unknown as Intent,scope=intent.scope;
@@ -131,7 +135,7 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
   }
   const digest="sha256:"+createHash("sha256").update(canonicalSobolIntent(op,parsed)).digest("hex");
   const [prior]=yield* rows("SELECT receipt,digest FROM sobol_control_commits WHERE principal=? AND request=?",actor.principal,intent.requestId);
-  if(prior?.digest===digest)return validated(op,JSON.parse(String(prior.receipt)));
+  if(prior?.digest===digest)return validated(op,yield* activationReceipt(String(prior.receipt)));
   const operationId=randomUUID(),recordedAt=new Date().toISOString();
   const current=g&&branch?{policyRevision:policy,branchRevision:g.at,activationGeneration:Number(branch.generation)}:null;
   const audit={actorRef:actor.principal,channel:caller.channel,causationRequestId:intent.requestId,operation:op,
@@ -154,6 +158,7 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
     else if (op === "result.transfer") result = yield* transferOfficeResult(actor,parsed as SobolInput<"result.transfer">,g!,verifiedRoots);
     else if (op === "checkpoint.create") result = yield* createOfficePoint(actor,parsed as SobolInput<"checkpoint.create">,branch!,g!,operationId,recordedAt,verifiedRoots);
     else if (op === "branch.fork") result = yield* forkOfficePoint(actor,parsed as SobolInput<"branch.fork">,branch!,g!,operationId,verifiedRoots);
+    else if(op==="scope.resume")result=yield* enqueueOfficeActivation(g!,scope!,intent,actor,operationId,policy,{catalog,workspaceRoot,caller});
     else if (op==="state.export" || op==="state.restore") result=yield* commitTransfer(actor,op,parsed,branch!,g!,operationId,transferProof);
     else result = yield* mutate(op,intent,g!,scope!,actor,branch!,catalog);
   }catch(e){

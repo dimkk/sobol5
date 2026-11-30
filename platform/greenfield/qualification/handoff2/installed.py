@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 import os
+import re
 import secrets
 import signal
 import sqlite3
@@ -39,13 +40,26 @@ def launch(kit, generation, exercise_provider):
     import runtime_health as runner
     with tempfile.TemporaryDirectory(prefix="h2-receiver-") as temporary, contextlib.ExitStack() as stack:
         state = Path(temporary)
-        home, project, env = runner.config(runtime, state)
+        if (runtime / "bin/opencode-fixture").is_file():
+            home, project, env = runner.config(runtime, state, opencode=runtime / "bin/opencode", engineering=False)
+        else:
+            home, project, env = runner.config(runtime, state)
         witness = None
         if exercise_provider:
             from native_inference import deterministic_provider
-            witness = stack.enter_context(deterministic_provider("4387"))
+            routes = {}
+            def respond(request, ordinal):
+                actual = json.dumps(request.get("messages", []), ensure_ascii=False)
+                matches = [route for order_id, route in routes.items() if order_id in actual]
+                if len(matches) > 1:
+                    raise ValueError("fixture capsule named multiple actively routed work orders")
+                return matches[0](request, ordinal) if matches else None
+            witness = stack.enter_context(deterministic_provider("4387", reply_to_request=respond))
+            witness.routes = routes
             settings_file = home / "userdata/settings.json"
             settings = json.loads(settings_file.read_bytes())
+            if settings["providerInstances"]["opencode"]["config"]["binaryPath"] != str(runtime / "bin/opencode"):
+                raise AssertionError("ordinary T3 selected a different packaged OpenCode executable")
             controls = {"OPENCODE_CONFIG_CONTENT": json.dumps(witness.config),
                         "OPENCODE_DISABLE_MODELS_FETCH": "1", "OPENCODE_DISABLE_AUTOUPDATE": "1",
                         "OPENCODE_DISABLE_FFF": "1"}
@@ -92,7 +106,7 @@ def launch(kit, generation, exercise_provider):
         if session["subject"] != "mcp-client" or not session["token"] or not session["sessionId"]:
             raise RuntimeError("native CLI did not issue an identified MCP client credential")
         yield (origin, secret, session["sessionId"], Mcp(origin, session["token"]),
-               home / "userdata/statev2.sqlite", crash_and_restart, test_standard_turn, lambda: len(witness.request_digests) if witness else 0)
+               home / "userdata/statev2.sqlite", crash_and_restart, test_standard_turn, lambda: len(witness.request_digests) if witness else 0, witness)
 
 
 
@@ -102,14 +116,20 @@ def physical_turn(executable, home, project, env, witness):
     def invoke(arguments):
         return subprocess.run([*executable, *arguments, "--base-dir", home], check=True,
                               cwd=project, env=env, stdout=subprocess.PIPE, text=True, timeout=150)
-    invoke(["project", "add", project])
+    try:
+        project_output = invoke(["project", "add", project]).stdout
+    except subprocess.CalledProcessError:
+        project_output = invoke(["project", "rename", project, "Qualification workspace"]).stdout
+    project_id = re.search(r"\b[0-9a-f]{8}-[0-9a-f-]{27}\b", project_output, re.I)
+    if not project_id:
+        raise AssertionError("native CLI did not identify the installed T3 project")
     answer = json.loads(invoke(["thread", "start", "--provider", "opencode", "--model", witness.selection,
                                 "--wait", "--json", project, witness.prompt]).stdout)
     if answer.get("status") != "completed" or answer.get("reply") != witness.response:
         raise AssertionError("installed T3 did not retain the deterministic provider's exact response")
     if len(witness.request_digests) != 1 or not answer.get("runId") or not answer.get("threadId"):
         raise AssertionError("native turn does not match exactly one physical provider request")
-    return {"seed": 4387, "nativeRun": answer["runId"], "nativeThread": answer["threadId"],
+    return {"seed": 4387, "nativeProject": project_id.group(), "nativeRun": answer["runId"], "nativeThread": answer["threadId"],
             "requestSha256": witness.request_digests[0], "physicalRequests": 1,
             "responseSha256": hashlib.sha256(witness.response.encode()).hexdigest(),
             "providerModel": witness.selection, "scope": "ordinary-T3-thread"}
@@ -120,7 +140,7 @@ def run(args):
         raise ValueError("runtime tar differs from the producing job's digest")
     service = launch(args.kit.resolve(strict=True), args.generation,
                      bool(args.playwright_root and args.catalog and not args.historical_control and not args.transport_in))
-    with service as (origin, secret, session_id, mcp, database, crash_and_restart, standard_turn, provider_count):
+    with service as (origin, secret, session_id, mcp, database, crash_and_restart, standard_turn, provider_count, witness):
         def attempts():
             with contextlib.closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
                 return db.execute("SELECT COUNT(*) FROM sobol_model_attempts").fetchone()[0]
@@ -148,7 +168,7 @@ def run(args):
             specs = specs if isinstance(specs, list) else specs["operations"]
             state = database.parents[2]
             if args.transport_in:
-                if not args.manifest_sha256 or not args.signer_sha256:
+                if not args.rendezvous and (not args.manifest_sha256 or not args.signer_sha256):
                     raise ValueError("recovery needs independent manifest and signer digest inputs")
                 from handoff_host import accept_export
                 observation = accept_export(args, origin, secret, session_id, mcp, state, specs)
@@ -164,6 +184,12 @@ def run(args):
             raise AssertionError("Control-plane observations issued unexpected inference")
         observation["controlPlaneModelAttempts"] = after - before
         observation["controlPlaneProviderRequests"] = provider_count() - physical_before
+        if witness:
+            from execution_scenario import exercise
+            active_mcp = Mcp(origin, mcp.token)
+            active_mcp.initialize()
+            observation["fundedNativeWorkOrder"] = exercise(args, origin, secret, session_id, active_mcp, specs,
+                    database, standard, witness, observation["testedScope"])
     return {"schema": "sobol.h2.installed-probe.v1", "runtimeSha256": args.runtime_sha256,
             "generation": args.generation, "nativeToolCount": len(catalog), **observation}
 
@@ -181,6 +207,7 @@ def main():
     transport = parser.add_mutually_exclusive_group()
     transport.add_argument("--transport-out", type=Path)
     transport.add_argument("--transport-in", type=Path)
+    parser.add_argument("--rendezvous", type=Path, help="public receipt exchange directory for two simultaneously running hosts")
     parser.add_argument("--manifest-sha256")
     parser.add_argument("--signer-sha256")
     parser.add_argument("--output", type=Path, required=True)
@@ -193,7 +220,7 @@ def main():
         stack = traceback.extract_tb(exc.__traceback__)
         location = stack[-1]
         phase = next((frame.name for frame in reversed(stack)
-                      if Path(frame.filename).name in {"installed.py", "office_mcp_scenario.py", "native_mcp.py", "handoff_host.py"}), "launch")
+                      if Path(frame.filename).name in {"installed.py", "office_mcp_scenario.py", "native_mcp.py", "handoff_host.py", "rendezvous.py"}), "launch")
         finding = {"schema": "sobol.h2.receiver-counterexample.v1", "disposition": "hold",
                    "runtimeSha256": args.runtime_sha256, "generation": args.generation,
                    "completed": args.verified, "phase": phase, "errorType": type(exc).__name__, "file": Path(location.filename).name,

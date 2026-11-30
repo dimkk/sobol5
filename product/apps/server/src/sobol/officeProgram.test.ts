@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {randomUUID} from "node:crypto";
+import {createHash,randomUUID} from "node:crypto";
 import {mkdtempSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
@@ -11,13 +11,18 @@ import {nativeHistorySchema} from "./officeNativeHistory.ts";
 import {delegationProgram,delegationSchema} from "./delegation.ts";
 import {provisionDelegation} from "./officeDelegation.ts";
 import {officeDelegationSchema} from "./officeDelegationSchema.ts";
+import {officeUsageSchema} from "./officeUsageSchema.ts";
+import {officeBranchSchema} from "./officeBranchSchema.ts";
 import {officeBudgetSchema} from "./officeBudgetSchema.ts";
 import {chargeOfficeAttempt,openOfficeBudget} from "./officeBudget.ts";
+import {nativeSelectionId} from "./nativeModelSelection.ts";
 import {provisionProgram} from "./officeProvision.ts";
 import {officeSchema} from "./officeSchema.ts";
+import {observeOfficeFrames,readOfficeFrame} from "./officeStream.ts";
+import {notifyOfficeCommit} from "./officeSignal.ts";
 import {officeProgram} from "./officeProgram.ts";
 import {type OfficeCaller} from "./officeAuthority.ts";
-import {orgAdmissionProgram,orgTransaction,recordOrgDecisionProgram,runOrg} from "./orgTime.ts";
+import {captureOrgNativeProgram,orgAdmissionProgram,orgTransaction,recordOrgDecisionProgram,runOrg} from "./orgTime.ts";
 
 const owner:OfficeCaller={channel:"office",sessionId:"owner"};
 const ownerMcp:OfficeCaller={channel:"mcp",sessionId:"owner"};
@@ -27,7 +32,7 @@ const create=(name="Research")=>({requestId:randomUUID(),expected:{policyRevisio
 function install(path=":memory:"){
   const db=new DatabaseSync(path);
   db.exec("PRAGMA foreign_keys=ON");
-  for(const statement of [...orgSchema,...officeSchema,...nativeHistorySchema,...officeBudgetSchema])db.exec(statement);
+  for(const statement of [...orgSchema,...officeSchema,...officeBranchSchema,...nativeHistorySchema,...officeBudgetSchema,...officeUsageSchema])db.exec(statement);
   db.exec(`CREATE TABLE auth_sessions(session_id TEXT PRIMARY KEY,subject TEXT,scopes TEXT,expires_at TEXT,revoked_at TEXT);
     INSERT INTO auth_sessions VALUES ('owner','desktop-bootstrap','["access:write"]','2100-01-01',NULL),
       ('paired','paired-client','["access:write"]','2100-01-01',NULL)`);
@@ -303,5 +308,138 @@ test("delegated action classes and child funding narrow the existing D1 escrow a
       args:{...args,bounds:{...args.bounds,allowedActionClasses:["request_review"]}}});
     assert.equal(refused.error.code,"FORBIDDEN");
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sobol_delegation_grants WHERE parent_order=?").get(parent)?.n,1);
+  }finally{db.close();}
+});
+
+test("stream survives a native write between snapshot and catch-up, resumes once and detects invalid cursors",async()=>{
+  const db=install();
+  try{
+    const created=call(db,owner,"organization.create",create()),scope=created.resultRef.scope;
+    let injected=false;
+    const input={scope,afterCommitSeq:created.commitSeq};
+    const frames=observeOfficeFrames(input,async(selector,start,cursor)=>{
+      const frame=runOrg(db,null,readOfficeFrame(owner,selector,start,cursor));
+      if(!injected){
+        injected=true;
+        call(db,ownerMcp,"workOrder.create",draft(scope,created.branchRevision));
+        notifyOfficeCommit();
+      }
+      return frame;
+    });
+    const initial=(await frames.next()).value;
+    assert.equal(initial?.kind,"events");if(initial?.kind!=="events")throw Error("Missing initial events");
+    assert.deepEqual(initial.events,[]);
+    const delta=(await frames.next()).value;
+    assert.equal(delta?.kind,"events");if(delta?.kind!=="events")throw Error("Missing stream delta");
+    assert.equal(delta.events.length,1);assert.equal(delta.events[0]!.type,"workOrder.changed");
+    await frames.return();
+    const resume={scope,afterCommitSeq:delta.deliveredThroughCommitSeq,cursor:delta.cursor,grantEpoch:delta.grantEpoch,
+      bindingEpoch:delta.bindingEpoch,serverEpoch:delta.serverEpoch};
+    const frame=runOrg(db,null,readOfficeFrame(owner,resume,resume.afterCommitSeq,undefined));
+    assert.equal(frame.reason,null);assert.deepEqual(frame.page.data.events,[]);
+    assert.equal(runOrg(db,null,readOfficeFrame(owner,{...resume,cursor:"broken"},resume.afterCommitSeq,undefined)).reason,"expired");
+    assert.equal(runOrg(db,null,readOfficeFrame(owner,{...resume,serverEpoch:randomUUID()},resume.afterCommitSeq,undefined)).reason,"epoch_changed");
+    db.exec("UPDATE sobol_control_authority SET policy=policy+1");
+    assert.equal(runOrg(db,null,readOfficeFrame(owner,resume,resume.afterCommitSeq,undefined)).reason,"policy_changed");
+    db.prepare("UPDATE auth_sessions SET revoked_at='2030-01-01' WHERE session_id=?").run("owner");
+    assert.throws(()=>runOrg(db,null,readOfficeFrame(owner,resume,resume.afterCommitSeq,undefined)),/expired or revoked/);
+  }finally{db.close();}
+});
+
+test("reassigning a draft changes its actual native home, preserves its logical parent and retains every pause fence",()=>{
+  const db=install();
+  try{
+    const c=call(db,owner,"organization.create",create()),scope=c.resultRef.scope;
+    const cas=()=>{const r=call(db,owner,"branches.list",live(scope));return {branchRevision:r.readPoint.branchRevision,policyRevision:1,activationGeneration:r.data.items[0].activationGeneration};};
+    const edit=(op:SobolOperation,args:unknown)=>call(db,owner,op,{requestId:randomUUID(),scope,expected:cas(),args});
+    const before=call(db,owner,"organization.get",live(scope)).data;
+    const advisor=before.advisorId,org=before.entities.find((e:{kind:string})=>e.kind==="organization").id;
+    const worker=edit("structure.change",{action:"create_matryoshka",parentId:org,name:"Reviewer",definitionRef:{id:"reviewer",digest:"sha256:"+"b".repeat(64)}}).resultRef.id;
+    const parent=edit("workOrder.create",draft(scope,3).args).resultRef.id;
+    const child=edit("workOrder.create",{...draft(scope,3).args,parentWorkOrderId:parent}).resultRef.id;
+    assert.equal(edit("workOrder.assign",{workOrderId:child,assigneeId:worker}).status,"succeeded");
+    const home=call(db,owner,"entity.get",live(scope,{entityId:child})).data;
+    assert.equal(home.entity.parentId,worker);assert.equal(home.workOrder.parentWorkOrderId,parent);assert.equal(home.workOrder.assigneeId,worker);
+    assert.equal(call(db,owner,"scope.pause",{requestId:randomUUID(),scope:{...scope,rootId:worker},expected:cas(),args:{reason:"Hold this team"}}).status,"succeeded");
+    const denied=edit("workOrder.assign",{workOrderId:child,assigneeId:advisor});
+    assert.equal(denied.error.code,"PAUSED");assert.equal(call(db,owner,"entity.get",live(scope,{entityId:child})).data.entity.parentId,worker);
+  }finally{db.close();}
+});
+
+test("an organization wallet pays a specific worker and preserves its true charge on every fixed cut",()=>{
+  const db=install();
+  try{
+    const c=call(db,owner,"organization.create",create()),scope=c.resultRef.scope;
+    const advisor=call(db,owner,"organization.get",live(scope)).data.advisorId;
+    const work=call(db,owner,"workOrder.create",{...draft(scope,3),args:{...draft(scope,3).args,assigneeId:advisor}});
+    const tx=<T>(p:Parameters<typeof runOrg<T>>[2]):T=>{
+      db.exec("BEGIN IMMEDIATE");try{const value=runOrg<T>(db,null,p);db.exec("COMMIT");return value;}catch(e){db.exec("ROLLBACK");throw e;}
+    };
+    tx(openOfficeBudget("owner",{op:"control.fund",scope,expected:{policyRevision:1,activationGeneration:0,branchRevision:work.branchRevision},
+      requestId:randomUUID(),authorizationRef:{id:"root-wallet",digest:"sha256:"+"3".repeat(64)},amount:{money:{currency:"XTS",minorUnits:100},tokens:50,wallTimeMs:null},
+      tariff:{inputTokenMinorUnits:1,outputTokenMinorUnits:2}}));
+    tx(chargeOfficeAttempt(work.resultRef.id,"order-attribution","reserve"));
+    const pending=call(db,owner,"resources.get",live(scope,{groupBy:"matryoshka"}));
+    assert.equal(pending.data.groups[0].subjectId,advisor);assert.equal(pending.data.groups[0].metrics.reserved.minorUnits,100);
+    assert.equal(pending.data.groups[0].limit,null);
+    tx(chargeOfficeAttempt(work.resultRef.id,"order-attribution","settle",3,4));
+    const orderScope={...scope,rootId:work.resultRef.id,extent:"self"};
+    const orders=call(db,owner,"resources.get",live(scope,{groupBy:"workOrder"}));
+    assert.equal(orders.data.groups[0].subjectId,work.resultRef.id);assert.equal(orders.data.groups[0].metrics.spent.minorUnits,11);
+    assert.equal(orders.data.total.spent.minorUnits,11);assert.equal(orders.data.total.tokens,7);
+    assert.equal(call(db,owner,"resources.get",live(orderScope,{groupBy:"organization"})).data.total.spent.minorUnits,11);
+    const retained=call(db,owner,"resources.get",{scope,readPoint:{mode:"at",branchId:scope.branchId,commitSeq:pending.readPoint.commitSeq},args:{groupBy:"workOrder"}});
+    assert.equal(retained.data.groups[0].metrics.spent.minorUnits,0);assert.equal(retained.data.total.reserved.minorUnits,100);
+    assert.throws(()=>db.exec("UPDATE sobol_control_charge_evidence SET amount='{}'"),/immutable scoped usage evidence/);
+  }finally{db.close();}
+});
+
+test("owner selection grants require an exact native instance and model, survive acknowledgement loss and revoke offline",()=>{
+  const db=install();
+  try{
+    db.prepare("UPDATE auth_sessions SET subject=?,scopes=? WHERE session_id='paired'").run("mcp-client",'["orchestration:read","orchestration:operate"]');
+    const created=call(db,owner,"organization.create",create()),scope=created.resultRef.scope;
+    const selected=nativeSelectionId({instanceId:"dispatch-a",model:"runtime/model-1"}),other=nativeSelectionId({instanceId:"dispatch-b",model:"runtime/model-1"});
+    const req={op:"control.grant",requestId:randomUUID(),scope,expected:{policyRevision:1},target:{sessionId:"paired"},permissions:["sobol:model:select:"+selected]};
+    function provision(cmd:unknown,catalog:ReadonlySet<string>){
+      db.exec("BEGIN IMMEDIATE");try{const out=runOrg(db,null,provisionProgram("owner",cmd,catalog));db.exec("COMMIT");return JSON.parse(JSON.stringify(out));}
+      catch(e){db.exec("ROLLBACK");throw e;}
+    }
+    assert.throws(()=>provision(req,new Set([other])),/selected native model is unavailable/);
+    assert.throws(()=>provision({...req,permissions:["sobol:model:select:runtime/model-1"]},new Set([selected])),/Invalid explicit/);
+    const first=provision(req,new Set([selected,other]));
+    assert.deepEqual(provision(req,new Set()),first);
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM sobol_control_grants WHERE permission=?").get("sobol:model:select:"+selected)?.count,1);
+    provision({...req,op:"control.revoke",requestId:randomUUID(),expected:{policyRevision:first.policyRevision}},new Set());
+    assert.equal(db.prepare("SELECT COUNT(*) AS count FROM sobol_control_grants WHERE permission=?").get("sobol:model:select:"+selected)?.count,0);
+  }finally{db.close();}
+});
+
+test("an Office self read projects the exact captured native plan, stable steps and earlier generations",()=>{
+  const db=install();
+  try{
+    const c=call(db,owner,"organization.create",create()),scope=c.resultRef.scope;
+    const w=call(db,owner,"workOrder.create",draft(scope,3)),work=w.resultRef.id;
+    const self={...scope,rootId:work,extent:"self"};
+    db.exec("CREATE TABLE sobol_model_attempts(work_order_id,generation,attempt_id,state); CREATE TABLE sobol_tool_reservations(work_order_id,generation,invocation_id); CREATE TABLE sobol_plan_versions(work_order_id,generation,revision,digest); CREATE TABLE sobol_plan_blobs(digest,body)");
+    function record(generation:number,revision:number,text:string){
+      const body=JSON.stringify({steps:[{text,verify:"Read the test output"}]}),digest=createHash("sha256").update(body).digest("hex");
+      db.exec("BEGIN IMMEDIATE");
+      try{db.prepare("INSERT INTO sobol_plan_blobs VALUES (?,?)").run(digest,body);
+        db.prepare("INSERT INTO sobol_plan_versions VALUES (?,?,?,?)").run(work,generation,revision,digest);
+        runOrg(db,null,captureOrgNativeProgram(work));db.exec("COMMIT");}
+      catch(e){db.exec("ROLLBACK");throw e;}
+      return "sha256:"+digest;
+    }
+    const firstDigest=record(1,2,"Run first model's checks"),initial=call(db,owner,"plan.get",live(self,{workOrderId:work}));
+    assert.equal(initial.data.planVersion,2);assert.equal(initial.data.planRef.digest,firstDigest);
+    assert.equal(initial.data.steps[0].text,"Run first model's checks");
+    const secondDigest=record(2,1,"Run fresh generation");
+    const changed=call(db,owner,"plan.get",live(self,{workOrderId:work}));
+    assert.equal(changed.data.planVersion,1);assert.equal(changed.data.planRef.digest,secondDigest);
+    assert.notEqual(initial.data.steps[0].id,changed.data.steps[0].id);
+    const old=call(db,owner,"plan.get",{scope:self,readPoint:{mode:"at",branchId:scope.branchId,commitSeq:initial.readPoint.commitSeq},args:{workOrderId:work}});
+    assert.deepEqual(old.data,initial.data);
+    assert.deepEqual(call(db,owner,"workOrders.list",live(self)).data.items[0].planRef,changed.data.planRef);
   }finally{db.close();}
 });

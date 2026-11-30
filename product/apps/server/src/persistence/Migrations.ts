@@ -1,3 +1,12 @@
+import Migration0140 from "./Migrations/140_SobolOfficeBranches.ts";
+import Migration0141 from "./Migrations/141_SobolPublication.ts";
+import Migration0142 from "./Migrations/142_SobolNativeActivation.ts";
+import Migration0143 from "./Migrations/143_SobolFunding.ts";
+import Migration0144 from "./Migrations/144_SobolOfficeAcceptance.ts";
+import Migration0145 from "./Migrations/145_SobolOfficeRestores.ts";
+import Migration0147 from "./Migrations/147_SobolOfficeDelegation.ts";
+import Migration0148 from "./Migrations/148_SobolHostCutover.ts";
+import Migration0149 from "./Migrations/149_SobolOfficeUsage.ts";
 import * as Migrator from "effect/sql/Migrator";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -140,12 +149,6 @@ import Migration0127 from "./Migrations/127_SobolReview.ts";
 import Migration0129 from "./Migrations/129_SobolLocalModel.ts";
 import Migration0128 from "./Migrations/128_SobolDelegation.ts";
 import Migration0138 from "./Migrations/138_SobolHealthRepair.ts";
-import Migration0140 from "./Migrations/140_SobolOfficeBranches.ts";
-import Migration0141 from "./Migrations/141_SobolPublication.ts";
-import Migration0143 from "./Migrations/143_SobolFunding.ts";
-import Migration0144 from "./Migrations/144_SobolOfficeAcceptance.ts";
-import Migration0145 from "./Migrations/145_SobolOfficeRestores.ts";
-import Migration0147 from "./Migrations/147_SobolOfficeDelegation.ts";
 import Migration0139 from "./Migrations/139_SobolOfficeControl.ts";
 import Migration0136 from "./Migrations/136_SobolLocalRepairModel.ts";
 import Migration0134 from "./Migrations/134_SobolScopedLineEdit.ts";
@@ -288,10 +291,13 @@ const migrationEntries = [
   [139, "SobolOfficeControl", Migration0139],
   [140, "SobolOfficeBranches", Migration0140],
   [141, "SobolPublication", Migration0141],
+  [142, "SobolNativeActivation", Migration0142],
   [143, "SobolFunding", Migration0143],
   [144, "SobolOfficeAcceptance", Migration0144],
   [145, "SobolOfficeRestores", Migration0145],
   [147, "SobolOfficeDelegation", Migration0147],
+  [148, "SobolHostCutover", Migration0148],
+  [149, "SobolOfficeUsage", Migration0149],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

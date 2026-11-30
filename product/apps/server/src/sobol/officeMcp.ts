@@ -1,9 +1,10 @@
+import {readOfficeSubject} from "./officeResource.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { McpSchema } from "effect/ai";
 import type * as SqlClient from "effect/sql/SqlClient";
 import {
-  decodeSobolResource, parseSobolWire, type SobolOperation,
+  decodeSobolResource, parseSobolResourcePayload, type SobolOperation,
 } from "@t3tools/contracts/sobol-office";
 import * as Invocation from "../mcp/McpInvocationContext.ts";
 import { officeTransportFailure } from "./officeIngress.ts";
@@ -15,7 +16,7 @@ const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 type Caller = Parameters<typeof officeRequest>[1];
-const currentCaller = (writes: boolean): Effect.Effect<Caller, McpSchema.InvalidParams> =>
+export const currentCaller = (writes: boolean): Effect.Effect<Caller, McpSchema.InvalidParams> =>
   Effect.withFiber((fiber) => {
     // The native HTTP middleware authenticates each invocation. Sender headers, arguments
     // and resource locators are never used to construct an organization caller.
@@ -25,6 +26,10 @@ const currentCaller = (writes: boolean): Effect.Effect<Caller, McpSchema.Invalid
       threadId: scope.thread.threadId,
       ...scope.sobolOffice,
       providerInstanceId: scope.thread.providerInstanceId,
+    });
+    if (scope?.thread && !scope.thread.subagent) return Effect.succeed<Caller>({
+      channel: "mcp", threadId: scope.thread.threadId, providerInstanceId: scope.thread.providerInstanceId,
+      registryCredentialId: scope.thread.providerSessionId,
     });
     if (!scope?.client || scope.client.linked || (writes && scope.client.access === "read-only")) {
       return Effect.fail(invalid("FORBIDDEN"));
@@ -69,18 +74,17 @@ export const readSobolResource = (sql: SqlClient.SqlClient, operation: SobolOper
     const descriptor = yield* Effect.try({
       try: () => decodeSobolResource(uri), catch: () => invalid("INVALID_ARGUMENT"),
     });
-    // Resolving descriptors for immutable artifacts and checkpoints requires a scoped lookup.
-    if (!Object.hasOwn(subjectArgument, descriptor.kind)) return yield* invalid("UNSUPPORTED_CAPABILITY");
     const arg = subjectArgument[descriptor.kind as keyof typeof subjectArgument];
-    const snapshot = yield* officeRequest(sql, caller, operation, {
+    const lookup = descriptor.kind==="artifact" || descriptor.kind==="checkpoint" ? readOfficeSubject(sql,caller,descriptor) : officeRequest(sql, caller, operation, {
       scope: descriptor.scope,
       readPoint: descriptor.readPoint,
       args: arg === null ? {} : { [arg]: descriptor.subjectId },
-    }).pipe(Effect.mapError((error) => invalid(officeTransportFailure(error))));
+    });
+    const snapshot=yield* lookup.pipe(Effect.mapError((error)=>invalid(officeTransportFailure(error))));
     if (!record(snapshot) || snapshot.error != null) return yield* invalid("RESOURCE_UNAVAILABLE");
     const payload = { descriptor, kind: descriptor.kind, snapshot };
     yield* Effect.try({
-      try: () => parseSobolWire("ResourcePayload", payload),
+      try: () => parseSobolResourcePayload(payload),
       catch: () => internal("INVALID_RESOURCE"),
     });
     const response = McpSchema.ReadResourceResult.make({

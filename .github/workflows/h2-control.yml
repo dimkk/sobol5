@@ -31,7 +31,7 @@ jobs:
           pnpm --filter 't3...' --filter '@t3tools/web...' install --frozen-lockfile --reporter=append-only
       - name: Exercise public Office transactions on native SQLite
         working-directory: product
-        run: node --test apps/server/src/sobol/officeProgram.test.ts apps/server/src/sobol/officeBranches.test.ts apps/server/src/sobol/officeBranches.native.test.ts apps/server/src/sobol/officePortable.test.ts
+        run: node --test apps/server/src/sobol/officeProgram.test.ts apps/server/src/sobol/officeBranches.test.ts apps/server/src/sobol/officeBranches.native.test.ts apps/server/src/sobol/officePortable.test.ts apps/server/src/sobol/officeAcceptance.native.test.ts apps/server/src/sobol/officeTransfer.native.test.ts apps/server/src/sobol/officeActivation.test.ts apps/server/src/sobol/officeHostCutover.test.ts
       - name: Compare generated fixed-cut fork schedules with an independent order-membership model
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: product

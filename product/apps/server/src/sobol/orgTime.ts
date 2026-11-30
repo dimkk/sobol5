@@ -1,3 +1,4 @@
+import { hostFenceReason } from "./officeHostGuard.ts";
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
@@ -731,6 +732,7 @@ function* nativeObservations(
           "native-plan",
           [p.generation, p.revision],
           canonical({
+            generation: p.generation,
             revision: p.revision,
             orderOrigin: nodes.get(parent)!.origin,
             sha256: p.digest,
@@ -759,7 +761,7 @@ function* append(
     value,
   );
 }
-function possible(g: Graph, e: Entity, revoking = false) {
+function possible(g: Graph, e: Entity, revoking = false, definitionMove = false) {
   const old = g.nodes.get(e.key);
   if (old && old.kind !== e.kind) fail("origin kind is immutable");
   if (
@@ -769,8 +771,19 @@ function possible(g: Graph, e: Entity, revoking = false) {
     fail("scope paused");
   if (old && old.parent !== e.parent) {
     const subtree = select(g.nodes, e.key, "subtree");
-    for (const f of g.fences.values())
-      if (f.root === null || subtree.has(f.root)) fail("nested scope paused");
+    if(definitionMove) {
+      const moved=new Map(g.nodes).set(e.key,e);
+      // Check the original hierarchy for cycles before traversing the update.
+      if(e.parent!==null&&subtree.has(e.parent))fail("cyclic hierarchy");
+      for(const fence of g.fences.values()){
+        if(fence.root===null)continue;
+        const before=select(g.nodes,fence.root,fence.scope),after=select(moved,fence.root,fence.scope);
+        for(const key of subtree.keys())if(before.has(key)!==after.has(key))fail("nested scope paused");
+      }
+    } else {
+      for (const f of g.fences.values())
+        if (f.root === null || subtree.has(f.root)) fail("nested scope paused");
+    }
   }
   if (e.parent !== null && !g.nodes.has(e.parent)) fail("missing parent");
   let parent = e.parent;
@@ -922,6 +935,7 @@ function* save(
   externalOrigin = false,
   revoking = false,
   verifiedPublication = false,
+  definitionMove = false,
 ) {
   const known = g.nodes.get(input.key);
   if (/^p\.[a-f0-9]{38}$/.test(input.key) && !verifiedPublication &&
@@ -935,7 +949,7 @@ function* save(
   const e = { ...input, origin };
   if (known?.kind === "message" && canonical(e) !== canonical(known))
     fail("append a message correction with its own origin");
-  possible(g, e, revoking);
+  possible(g, e, revoking, definitionMove);
   yield* preserveBoundModel(g, e);
   const hash = digest(e);
   yield* unique("versions", hash, canonical(e));
@@ -998,7 +1012,7 @@ export function* writeOfficeDefinition(g:Graph, entity:Entity) {
     || entity.model!==old?.model || entity.state!==old?.state
     || canonical(entity.refs)!==canonical(old?.refs??[]) || entity.origin!==old?.origin)
     fail("unsupported office definition");
-  return yield* save(g,parseEntity(entity),false,true);
+  return yield* save(g,parseEntity(entity),false,true,false,true);
 }
 export function* recordOfficeBudget(g:Graph,key:string,parent:string|null,body:string) {
   const known=g.nodes.get(key);
@@ -1246,6 +1260,35 @@ function* retainOrganizationPoint(g: Graph, p: Point): Program<Reply> {
   return { branch: p.branch, at: p.at, checkpoint, entities: body.entities.length, nativeCoverage: p.nativeCoverage };
 }
 
+// Called inside the native attempt writer, or after its terminal workspace was
+// observed twice and pinned by the host. Only this issuer can attach the bytes.
+export const officeFileKey=(order:string,name:string,oid:string,input=false)=>(input?"i.":"r.")+digest([order,name,oid]).slice(0,38);
+export function* recordNativeOrderWorkspace(g:Graph,order:string,workspace:string,tree?:string,files:readonly {name:string;oid:string}[]=[],input=false){
+  if(g.nodes.get(order)?.kind!=="order" || (tree!==undefined&&!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(tree)))fail("invalid native work order workspace");
+  const prior=g.nodes.get(workspace);
+  if(prior && (prior.kind!=="workspace" || prior.parent!==order))fail("native work order workspace conflict");
+  const ws:Entity={...prior,key:workspace,kind:"workspace",parent:order,links:prior?.links??[],
+    refs:tree?[{kind:"workspace-tree",oid:tree}]:[],state:tree?"sealed":"unsealed"};
+  let current=g;
+  if(!prior || canonical(ws)!==canonical(prior)){
+    const point=yield* save(current,ws,false,true);
+    current=yield* graph(g.branch,point.at);
+  }
+  for(const file of files){
+    if((!input&&!file.name.startsWith("results/"))||!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(file.oid))fail("invalid native result file");
+    const key=officeFileKey(order,file.name,file.oid,input);
+    const artifact:Entity={key,kind:"artifact",parent:order,links:[],refs:[{kind:"artifact",oid:file.oid}],state:input?"input":"produced",
+      text:JSON.stringify({officeV1:{title:Array.from(file.name).slice(0,160).join(""),path:file.name,role:input?"input":"result"}})};
+    const known=current.nodes.get(key);
+    if(known){
+      if(canonical({...artifact,origin:known.origin})!==canonical(known))fail("conflicting native result artifact");
+      continue;
+    }
+    const point=yield* save(current,artifact,false,true);
+    current=yield* graph(g.branch,point.at);
+  }
+  return current.at;
+}
 export function* retainHistoricalOfficePoint(g: Graph, root: string | null, scope: Scope) {
   return yield* retainOrganizationPoint(g, {
     branch: g.branch, namespace: g.namespace, at: g.at, root, scope,
@@ -1801,6 +1844,8 @@ export function* orgAdmissionProgram(id: string): Program<OrgAdmission> {
   if (!resolved)
     return { tracked: true, allowed: false, reason: "invalid-instance" };
   const { branch, key } = resolved;
+  const hostReason = yield* hostFenceReason(branch);
+  if (hostReason) return {tracked:true,allowed:false,branch,key,reason:hostReason};
   const g = yield* graph(branch),
     e = g.nodes.get(key);
   if (!e || e.kind !== "order")
@@ -1960,7 +2005,7 @@ export function orgTransaction(db: DatabaseSync, command: unknown): Reply {
 
 /** An inert publication of an independently verified review. Native d.* identities
  * already reject generic puts. A recorded verdict can arrive after execution pauses. */
-export function* recordOfficeReviewMarker(graph:Graph,producer:string,reviewer:string,decision:string,eventId:string,evidenceDigest:string,receiptOid:string,verdict:"accepted"|"rejected"){
+export function* recordOfficeReviewMarker(graph:Graph,producer:string,reviewer:string,decision:string,eventId:string,evidenceDigest:string,receiptOid:string,verdict:"accepted"|"rejected",imageOids:readonly string[]=[]){
   const order=graph.nodes.get(producer),reviewOrder=graph.nodes.get(reviewer),signed=graph.nodes.get(decision);
   if(order?.kind!=="order" || reviewOrder?.kind!=="order" || producer===reviewer ||
     !signed?.refs.some(ref=>ref.kind==="evidence"&&ref.oid===receiptOid) ||
@@ -1969,6 +2014,6 @@ export function* recordOfficeReviewMarker(graph:Graph,producer:string,reviewer:s
   if(graph.nodes.has(key))fail("review identity already exists");
   return yield* save(graph,parseEntity({key,kind:"decision",parent:producer,
     links:[{rel:"native-review",to:decision},{rel:"review-order",to:reviewer}],
-    refs:[{kind:"evidence",oid:receiptOid}],state:verdict,text:canonical({officeV1:{review:{id:eventId,digest:evidenceDigest}}})
+    refs:[{kind:"evidence",oid:receiptOid},...imageOids.map(oid=>({kind:"review-image",oid}))],state:verdict,text:canonical({officeV1:{review:{id:eventId,digest:evidenceDigest}}})
   }),false,true);
 }

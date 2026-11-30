@@ -12,9 +12,8 @@ export function floorPoint(horizontal:number,vertical:number,angle:number) {
   const depth = -vertical / Math.sin(elevation);
   return {x:horizontal*Math.cos(angle)+depth*Math.sin(angle),z:-horizontal*Math.sin(angle)+depth*Math.cos(angle)};
 }
-export function buildScene(entities: readonly Entity[], selected?: string) {
-  const positions = rooms(entities.map((e) => e.id)),
-    byId = new Map(entities.map((e) => [e.id, e]));
+export function buildScene(entities:readonly Entity[], selected?:string, pixelsPerUnit=Infinity, positions=rooms(entities.map(e=>e.id))) {
+  const byId = new Map(entities.map((e) => [e.id, e]));
   const data: number[] = [];
   const wood = [0.66, 0.47, 0.32],
     wall = [0.39, 0.53, 0.63],
@@ -43,6 +42,19 @@ export function buildScene(entities: readonly Entity[], selected?: string) {
       2.64,
       selected === entity.id ? [0.91, 0.73, 0.36] : [0.23, 0.32, 0.37],
     );
+    const jacket =
+      entity.executionState === "blocked" || entity.executionState === "failed"
+        ? [0.91, 0.55, 0.26]
+        : entity.executionState === "running" || entity.executionState === "active"
+          ? [0.23, 0.72, 0.62]
+          : [0.42, 0.54, 0.64];
+    // At this projected size Claw3D's individual keys and joints occupy a fraction of one pixel.
+    // Keep the workstation footprint, working surface and state-coloured occupant until zoomed in.
+    if(pixelsPerUnit<9 && selected!==entity.id){
+      box(0.27,0.38,-0.19,1.45,0.15,0.65,wood);
+      if(entity.kind!=="organization")box(-0.35,0.44,0.54,0.30,0.86,0.24,jacket);
+      continue;
+    }
     box(0, 0.26, -1.3, 3.12, 0.52, 0.06, wall);
     box(-1.53, 0.26, 0, 0.06, 0.52, 2.64, wall);
     box(0.27, 0.41, -0.19, 1.45, 0.1, 0.65, wood);
@@ -55,12 +67,6 @@ export function buildScene(entities: readonly Entity[], selected?: string) {
     box(0.36, 0.477, -0.04, 0.27, 0.022, 0.105, light);
     box(0.36, 0.495, -0.04, 0.23, 0.008, 0.08, dark);
     if (entity.kind === "organization") continue;
-    const jacket =
-      entity.executionState === "blocked" || entity.executionState === "failed"
-        ? [0.91, 0.55, 0.26]
-        : entity.executionState === "running" || entity.executionState === "active"
-          ? [0.23, 0.72, 0.62]
-          : [0.42, 0.54, 0.64];
     // Standing AgentModel from the pinned Claw3D release. Convert its group-local
     // cuboids to the office instance buffer, preserving the joint offsets.
     function character(x:number,y:number,z:number,w:number,h:number,d:number,color:number[]) {
