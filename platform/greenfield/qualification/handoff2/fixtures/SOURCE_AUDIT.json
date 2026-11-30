@@ -1,0 +1,296 @@
+{
+  "status": "SOURCE_REVIEW_ONLY",
+  "pins": {
+    "sobol5_main": "0ed478c56a39ec1a075a7f9b2b55e416a1404394",
+    "sobol5_pr14": "d4520384715425f2e4af4e73fb1b10225d4fd919",
+    "initial_audit_pr14": "bcc4c4bd6c562aa4702854ed6a34a0788c85feba",
+    "t3_upstream": "c16ad0ce179d46c0ae335e6547e81d1cc3522fda",
+    "t3_effective_tree": "647817c95e33edba5fffcd2d236c6d9234596cc9",
+    "opencode_upstream": "7badd5f1ff817201dc1f46e6fe59b90d72dea32b",
+    "opencode_effective_tree": "5a5778398c1c6166a594e759b027da5b7fcb3d60"
+  },
+  "sourceFiles": [
+    {
+      "repository": "dimkk/sobol5",
+      "commit": "d4520384715425f2e4af4e73fb1b10225d4fd919",
+      "path": "platform/greenfield/candidate.lock.json",
+      "sha256": "4b350d8824f34e63cd0abe0afa4567a31a6818372809c5bb58ea42aaa620c75a",
+      "url": "https://github.com/dimkk/sobol5/blob/d4520384715425f2e4af4e73fb1b10225d4fd919/platform/greenfield/candidate.lock.json",
+      "inspection": "targeted code/read/delta"
+    },
+    {
+      "repository": "dimkk/sobol5",
+      "commit": "d4520384715425f2e4af4e73fb1b10225d4fd919",
+      "path": "platform/greenfield/native-smoke/fixture.py",
+      "sha256": "53b13153fbe3446b16b3637fceab8a32fb5d97467948661e75d49197b1bb1be2",
+      "url": "https://github.com/dimkk/sobol5/blob/d4520384715425f2e4af4e73fb1b10225d4fd919/platform/greenfield/native-smoke/fixture.py",
+      "inspection": "targeted code/read/delta"
+    },
+    {
+      "repository": "dimkk/sobol5",
+      "commit": "d4520384715425f2e4af4e73fb1b10225d4fd919",
+      "path": "platform/greenfield/native-smoke/run.py",
+      "sha256": "8d59d0d94f50e0d1dd96e4ebbe26c5f628a001db2923cce51d25c1d75991255f",
+      "url": "https://github.com/dimkk/sobol5/blob/d4520384715425f2e4af4e73fb1b10225d4fd919/platform/greenfield/native-smoke/run.py",
+      "inspection": "targeted code/read/delta"
+    },
+    {
+      "repository": "dimkk/sobol5",
+      "commit": "d4520384715425f2e4af4e73fb1b10225d4fd919",
+      "path": "platform/greenfield/native-smoke/mcp_witness.py",
+      "sha256": "77f1b10d4b30cc94e135a461d88b069f8fc8907ce7a5516e6fe17d485398c05a",
+      "url": "https://github.com/dimkk/sobol5/blob/d4520384715425f2e4af4e73fb1b10225d4fd919/platform/greenfield/native-smoke/mcp_witness.py",
+      "inspection": "targeted code/read/delta"
+    },
+    {
+      "repository": "dimkk/sobol5",
+      "commit": "d4520384715425f2e4af4e73fb1b10225d4fd919",
+      "path": "platform/greenfield/native-smoke/org_branch.py",
+      "sha256": "f3bf6d0f75de89c5e14a14a5086bb8f5c03f3a096b6b84211b8f99f884e3d220",
+      "url": "https://github.com/dimkk/sobol5/blob/d4520384715425f2e4af4e73fb1b10225d4fd919/platform/greenfield/native-smoke/org_branch.py",
+      "inspection": "targeted code/read/delta"
+    },
+    {
+      "repository": "dimkk/sobol5",
+      "commit": "d4520384715425f2e4af4e73fb1b10225d4fd919",
+      "path": "platform/greenfield/native-smoke/org_parallel.py",
+      "sha256": "d85fbc885095993cf845467bd846680415f09a28def01644545f5f8fae55128c",
+      "url": "https://github.com/dimkk/sobol5/blob/d4520384715425f2e4af4e73fb1b10225d4fd919/platform/greenfield/native-smoke/org_parallel.py",
+      "inspection": "targeted code/read/delta"
+    },
+    {
+      "repository": "dimkk/sobol5",
+      "commit": "d4520384715425f2e4af4e73fb1b10225d4fd919",
+      "path": "platform/greenfield/ops/organization/grant.py",
+      "sha256": "7ced95494ab9898ee8152ade123fbfda157dac1ae91f306f3e7d03e26f2f2c81",
+      "url": "https://github.com/dimkk/sobol5/blob/d4520384715425f2e4af4e73fb1b10225d4fd919/platform/greenfield/ops/organization/grant.py",
+      "inspection": "targeted code/read/delta"
+    },
+    {
+      "repository": "dimkk/sobol5",
+      "commit": "d4520384715425f2e4af4e73fb1b10225d4fd919",
+      "path": "platform/greenfield/production-repair/README.md",
+      "sha256": "d8b3c78ce6a6405c4b368c9f96392ad349fb8968b2cf63e071d2f89e6175ce06",
+      "url": "https://github.com/dimkk/sobol5/blob/d4520384715425f2e4af4e73fb1b10225d4fd919/platform/greenfield/production-repair/README.md",
+      "inspection": "targeted code/read/delta"
+    },
+    {
+      "repository": "dimkk/sobol5",
+      "commit": "d4520384715425f2e4af4e73fb1b10225d4fd919",
+      "path": "platform/greenfield/production-repair/trial.py",
+      "sha256": "6dbefb1088c1d2d8cf7b0d504717d8b515502c4ca8744a98db8331a5eee0d266",
+      "url": "https://github.com/dimkk/sobol5/blob/d4520384715425f2e4af4e73fb1b10225d4fd919/platform/greenfield/production-repair/trial.py",
+      "inspection": "targeted code/read/delta"
+    },
+    {
+      "repository": "dimkk/sobol5",
+      "commit": "d4520384715425f2e4af4e73fb1b10225d4fd919",
+      "path": "platform/greenfield/production-repair/contract.py",
+      "sha256": "378ecf032c19f220ffca7e7b796f42e0eacb8bdde14c61526df4cb04c6e12254",
+      "url": "https://github.com/dimkk/sobol5/blob/d4520384715425f2e4af4e73fb1b10225d4fd919/platform/greenfield/production-repair/contract.py",
+      "inspection": "targeted code/read/delta"
+    },
+    {
+      "repository": "dimkk/sobol5",
+      "commit": "d4520384715425f2e4af4e73fb1b10225d4fd919",
+      "path": "platform/greenfield/production-repair/grader.py",
+      "sha256": "c6ac922be7a77a87797bfa6f4824e15fd78e20a9751bb52128c866ae947f52b2",
+      "url": "https://github.com/dimkk/sobol5/blob/d4520384715425f2e4af4e73fb1b10225d4fd919/platform/greenfield/production-repair/grader.py",
+      "inspection": "targeted code/read/delta"
+    },
+    {
+      "repository": "dimkk/sobol5",
+      "commit": "d4520384715425f2e4af4e73fb1b10225d4fd919",
+      "path": "platform/greenfield/production-repair/graph_product.py",
+      "sha256": "0d5df6d42d96bf0946694fef39034ff8646c287b84b2ded3b1d6e05d0db3b6c4",
+      "url": "https://github.com/dimkk/sobol5/blob/d4520384715425f2e4af4e73fb1b10225d4fd919/platform/greenfield/production-repair/graph_product.py",
+      "inspection": "targeted code/read/delta"
+    },
+    {
+      "repository": "dimkk/sobol5",
+      "commit": "d4520384715425f2e4af4e73fb1b10225d4fd919",
+      "path": "platform/greenfield/production-repair/open_weight.py",
+      "sha256": "3a141c17ebf8079f678c5cf6e50242e53cd2f67dddf1a9be8493e2969778f176",
+      "url": "https://github.com/dimkk/sobol5/blob/d4520384715425f2e4af4e73fb1b10225d4fd919/platform/greenfield/production-repair/open_weight.py",
+      "inspection": "targeted code/read/delta"
+    },
+    {
+      "repository": "dimkk/sobol5",
+      "commit": "d4520384715425f2e4af4e73fb1b10225d4fd919",
+      "path": "platform/greenfield/qualification/organization/qualify.py",
+      "sha256": "464d4e9f5af5f8a558086a337797a0781801171d0588300a3bf158fe6e5e0bf3",
+      "url": "https://github.com/dimkk/sobol5/blob/d4520384715425f2e4af4e73fb1b10225d4fd919/platform/greenfield/qualification/organization/qualify.py",
+      "inspection": "targeted code/read/delta"
+    },
+    {
+      "repository": "dimkk/sobol5",
+      "commit": "d4520384715425f2e4af4e73fb1b10225d4fd919",
+      "path": "platform/greenfield/qualification/organization/criteria.json",
+      "sha256": "dbed414f5da56dda7a1291e8f3f96b0002b8168382e1dd260a14ab3324be43d2",
+      "url": "https://github.com/dimkk/sobol5/blob/d4520384715425f2e4af4e73fb1b10225d4fd919/platform/greenfield/qualification/organization/criteria.json",
+      "inspection": "targeted code/read/delta"
+    },
+    {
+      "repository": "dimkk/sobol5",
+      "commit": "d4520384715425f2e4af4e73fb1b10225d4fd919",
+      "path": "platform/greenfield/patches/opencode/0002-model-attempt.patch",
+      "sha256": "36e8d6eb130fa0d1bccff2d73b96ce3ea2f34af72caeee0c7aaea3e5e226a8c0",
+      "url": "https://github.com/dimkk/sobol5/blob/d4520384715425f2e4af4e73fb1b10225d4fd919/platform/greenfield/patches/opencode/0002-model-attempt.patch",
+      "inspection": "targeted code/read/delta"
+    },
+    {
+      "repository": "dimkk/sobol5",
+      "commit": "d4520384715425f2e4af4e73fb1b10225d4fd919",
+      "path": "platform/greenfield/patches/t3/0006a-provider-instance-grants.patch",
+      "sha256": "ae434d92894302e3f29b1329f70654363357f747aeebcf2565526413daa838ce",
+      "url": "https://github.com/dimkk/sobol5/blob/d4520384715425f2e4af4e73fb1b10225d4fd919/platform/greenfield/patches/t3/0006a-provider-instance-grants.patch",
+      "inspection": "targeted code/read/delta"
+    },
+    {
+      "repository": "dimkk/sobol5",
+      "commit": "d4520384715425f2e4af4e73fb1b10225d4fd919",
+      "path": "platform/greenfield/patches/t3/0006c-deliver-portable-context.patch",
+      "sha256": "697df54bd45e233ef377962e87962e0309f4e7fb4f07e997191150466a2aebcc",
+      "url": "https://github.com/dimkk/sobol5/blob/d4520384715425f2e4af4e73fb1b10225d4fd919/platform/greenfield/patches/t3/0006c-deliver-portable-context.patch",
+      "inspection": "targeted code/read/delta"
+    },
+    {
+      "repository": "dimkk/sobol5",
+      "commit": "d4520384715425f2e4af4e73fb1b10225d4fd919",
+      "path": "platform/greenfield/patches/t3/0008-scoped-delegation.patch",
+      "sha256": "e3574f53298c81e07fa969d1c09537c7750548b79b68fbc5aa9be53ca051b0a2",
+      "url": "https://github.com/dimkk/sobol5/blob/d4520384715425f2e4af4e73fb1b10225d4fd919/platform/greenfield/patches/t3/0008-scoped-delegation.patch",
+      "inspection": "targeted code/read/delta"
+    },
+    {
+      "repository": "pingdotgg/t3code + Sobol patches",
+      "effectiveTree": "647817c95e33edba5fffcd2d236c6d9234596cc9",
+      "path": "apps/server/src/sobol/intent.ts",
+      "sha256": "830eaf66c4b7657fb53634267698dfe5382391cb346e548a75d632f3c744050c",
+      "inspection": "targeted assembled source"
+    },
+    {
+      "repository": "pingdotgg/t3code + Sobol patches",
+      "effectiveTree": "647817c95e33edba5fffcd2d236c6d9234596cc9",
+      "path": "apps/server/src/sobol/modelAdmission.ts",
+      "sha256": "4fc7e6f644defdc906ea349b45b85d006006581368c2e98cf163b5d28b2f2807",
+      "inspection": "targeted assembled source"
+    },
+    {
+      "repository": "pingdotgg/t3code + Sobol patches",
+      "effectiveTree": "647817c95e33edba5fffcd2d236c6d9234596cc9",
+      "path": "apps/server/src/sobol/fixturePolicyV1.ts",
+      "sha256": "00fe3be5c20ded8c14fd3615670943939227d367e30e1fe9abf4923d314b383b",
+      "inspection": "targeted assembled source"
+    },
+    {
+      "repository": "pingdotgg/t3code + Sobol patches",
+      "effectiveTree": "647817c95e33edba5fffcd2d236c6d9234596cc9",
+      "path": "apps/server/src/sobol/delegation.ts",
+      "sha256": "61df00f20988eb988780585de13c7cedb97be0b317b2904e4de916a6e0cc5c53",
+      "inspection": "targeted assembled source"
+    },
+    {
+      "repository": "pingdotgg/t3code + Sobol patches",
+      "effectiveTree": "647817c95e33edba5fffcd2d236c6d9234596cc9",
+      "path": "apps/server/src/sobol/planFormat.ts",
+      "sha256": "e4391059875cf436f0a0710b4131004fad27ec142f960094f77b20aeaf5ffe10",
+      "inspection": "targeted assembled source"
+    },
+    {
+      "repository": "pingdotgg/t3code + Sobol patches",
+      "effectiveTree": "647817c95e33edba5fffcd2d236c6d9234596cc9",
+      "path": "packages/provider-opencode/src/server/v2/OpenCode2Server.ts",
+      "sha256": "32e7630f0f11691f4503c75877b29a8d38a00b5d3b35abc198e129979bb07890",
+      "inspection": "targeted assembled source"
+    },
+    {
+      "repository": "anomalyco/opencode",
+      "commit": "7badd5f1ff817201dc1f46e6fe59b90d72dea32b",
+      "path": "packages/core/src/effect/app-node-platform.ts",
+      "sha256": "6642f895c4b7900816d4e6fc426dd1808d3d5cb58733bfe1c613968447c3fd53",
+      "url": "https://github.com/anomalyco/opencode/blob/7badd5f1ff817201dc1f46e6fe59b90d72dea32b/packages/core/src/effect/app-node-platform.ts",
+      "inspection": "read via GitHub connector, saved source"
+    },
+    {
+      "repository": "anomalyco/opencode",
+      "commit": "7badd5f1ff817201dc1f46e6fe59b90d72dea32b",
+      "path": "packages/core/src/session/model-request.ts",
+      "sha256": "be1f64c053e4a6d863fb633e644dd4832ec1e67c9a0aa14638f96a87f99444d4",
+      "url": "https://github.com/anomalyco/opencode/blob/7badd5f1ff817201dc1f46e6fe59b90d72dea32b/packages/core/src/session/model-request.ts",
+      "inspection": "read via GitHub connector, saved source"
+    },
+    {
+      "repository": "anomalyco/opencode",
+      "commit": "7badd5f1ff817201dc1f46e6fe59b90d72dea32b",
+      "path": "packages/ai/src/providers/openai-compatible.ts",
+      "sha256": "650e50af64c88ecd61e959d98165469d4c3da4c298a1e49d06b92b610cfd8b6a",
+      "url": "https://github.com/anomalyco/opencode/blob/7badd5f1ff817201dc1f46e6fe59b90d72dea32b/packages/ai/src/providers/openai-compatible.ts",
+      "inspection": "read via GitHub connector, saved source"
+    },
+    {
+      "repository": "anomalyco/opencode",
+      "commit": "7badd5f1ff817201dc1f46e6fe59b90d72dea32b",
+      "path": "packages/ai/src/protocols/openai-compatible-chat.ts",
+      "sha256": "b92c7b091615666f5d49e2ac419df949565b8e6e5ac5a482618197178fc4168d",
+      "url": "https://github.com/anomalyco/opencode/blob/7badd5f1ff817201dc1f46e6fe59b90d72dea32b/packages/ai/src/protocols/openai-compatible-chat.ts",
+      "inspection": "read via GitHub connector, saved source"
+    },
+    {
+      "repository": "anomalyco/opencode + Sobol patches",
+      "effectiveTree": "5a5778398c1c6166a594e759b027da5b7fcb3d60",
+      "path": "packages/core/src/session/sobol-model-attempt.ts",
+      "sha256": "962f5dd9271f0355a2dc12648422dc955a2bb99cfabd7b03896d840001559e66",
+      "inspection": "targeted final assembled source"
+    },
+    {
+      "repository": "anomalyco/opencode + Sobol patches",
+      "effectiveTree": "5a5778398c1c6166a594e759b027da5b7fcb3d60",
+      "path": "packages/core/src/session/model-request.ts",
+      "sha256": "081952b859b55384cde6fbd04f5502cee7a0e4a09bba2a3c6a8946be070f91ba",
+      "inspection": "targeted final assembled source"
+    },
+    {
+      "repository": "anomalyco/opencode + Sobol patches",
+      "effectiveTree": "5a5778398c1c6166a594e759b027da5b7fcb3d60",
+      "path": "packages/core/src/effect/app-node-platform.ts",
+      "sha256": "a66c7de3854f0c9d6de652a83c8f2331256c5eba4721ca3383acbbece4e8e196",
+      "inspection": "targeted final assembled source"
+    }
+  ],
+  "currentEvidenceNotExecutedHere": [
+    "native-smoke and Pair source checks",
+    "production-repair and graph_product source checks",
+    "qualification/organization producer+restore source checks"
+  ],
+  "physicalPath": [
+    "T3 native auth/orchestration",
+    "readProviderIntent/providerGrant",
+    "OpenCode2Server.serverEnvironment per provider",
+    "SessionModelRequest.prepare",
+    "OpenAICompatible.configure/OpenAICompatibleChat.route",
+    "sobolModelHttp/sendFixtureAttempt",
+    "model.reserve via actual T3 /api/sobol/v1/admit",
+    "actual HTTP POST loopback /v1/chat/completions",
+    "native parser/tool loop",
+    "model.settle only proven usage"
+  ],
+  "requiredImplementation": [
+    "Real Office, typed organization.create, 36 canonical Office/MCP operations, feedback-to-native-continuation and admission-visible full workflow connected to T3; unavailable components yield BLOCKED.",
+    "Существующие per-provider immutable grants обобщены на bounded fixture-организацию через штатную активацию; global A1 fallback не обслуживает параллельные роли.",
+    "Existing guarded physical HTTP path получает versioned seeded response scripts и различимые fault observations; reserve/settle и неизвестные попытки не обходятся.",
+    "Полная checkpoint closure и activation/cutover свежей установки доступны через продуктовый путь; восстановление остаётся неактивным до новых grants.",
+    "Тестовый logical clock имеет согласованный серверный seam, включая SQL delegation checks, если запускается виртуальный deadline-профиль; обычные E2E используют реальные auth/transport часы.",
+    "Public events/readPoints/receipts позволяют наблюдать barrier без записи в SQL; precommit crash seam только синхронизирует реальный transaction, не подменяет результат."
+  ],
+  "currentLimitations": [
+    "default single A1 exists but latest Pair uses immutable per-provider grants",
+    "bounded two-provider Pair is not full arbitrary-organization harness",
+    "fixture HTTP buffers SSE and collapses faults into403; no current full streaming/retry conformance",
+    "SQL delegation expiry uses unixepoch; no coherent virtual domain-clock seam",
+    "scripted repair does not prove independent model diagnosis",
+    "domain CLI qualifier does not prove Office/MCP product E2E",
+    "historical bcc4 portable context failure is not current-head runtime evidence"
+  ],
+  "productHarnessExecuted": false
+}
