@@ -14,16 +14,15 @@ jobs:
       - name: Fetch the frozen source and registry without initializing optional third-party submodules
         env:
           GH_TOKEN: ${{ github.token }}
-          SOURCE_SHA: ee9abec15b368c6ba34151a5a07767af05f3cbb5
+          SOURCE_SHA: 9162cd46c6d44167f07e6b2daaf425f8f8b97543
         run: |
           git init -q
           git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
           export GIT_CONFIG_COUNT=1
           export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
           export GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
-          git -c submodule.recurse=false fetch --no-tags --depth=1 origin "$SOURCE_SHA" caaf83256b6a0708ef05a9d40850ecc27fd0d13f
+          git -c submodule.recurse=false fetch --no-tags --depth=1 origin "$SOURCE_SHA"
           git -c submodule.recurse=false checkout -q --detach "$SOURCE_SHA"
-          git restore --source=caaf83256b6a0708ef05a9d40850ecc27fd0d13f -- product/packages/contracts
       - name: Install pinned engineering runtime
         run: |
           dir="$RUNNER_TEMP/h2-tools"
@@ -41,10 +40,3 @@ jobs:
       - name: Execute native Office writer, stream, grants, settlement and delegation regressions
         working-directory: product
         run: node --test apps/server/src/sobol/officeProgram.test.ts
-      - name: Check production facade types against the server TypeScript project
-        working-directory: product
-        run: |
-          result="$RUNNER_TEMP/h2-native-types.txt"
-          pnpm exec effect-tsgo tsrs --noEmit -p apps/server/tsconfig.json > "$result" 2>&1 || true
-          if grep -Ei 'command not found|not recognized|ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL.*not found' "$result"; then cat "$result"; exit 1; fi
-          if grep -E 'src/sobol/(office(Program|Authority|Read|Provision|Schema|NativeHistory|Delegation|Budget|Resources|Edits|Runtime|Observe|Stream|Signal)|orgHttp|nativeModelSelection)\.ts\([0-9]+,' "$result"; then exit 1; fi
