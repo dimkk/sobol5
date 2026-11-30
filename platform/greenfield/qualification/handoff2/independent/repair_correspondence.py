@@ -258,6 +258,12 @@ def semantic(o, terminal, phases, ops, graph, grades, modeled):
         require(grants and all(g["permissions"] and g["scope"]["rootId"] and g["scope"]["branchId"] == o["aliases"]["branch"]
                                for g in grants), "native actor used an unbounded grant")
         permissions.append([{"operation":g["operation"],"scope":c.normalize(g["scope"]), "permissions":sorted(g["permissions"])} for g in grants])
+    sealed = {}
+    for slot in ("rejection", "acceptance"):
+        publisher = o["awards"][slot]["nativeFinalization"]
+        sequence = [r["receipt"] for r in publisher.get("rejectedCommands", [])] + [publisher["receipt"]]
+        sealed[slot] = [{"status":r["status"],"errorCode":r["error"]["code"] if r["error"] else None,
+                         "published":r["resultRef"] is not None} for r in sequence]
     capabilities = effective_grant(o, terminal)
     assets = {}
     for name, entry in o["assets"]["retained"].items():
@@ -266,7 +272,7 @@ def semantic(o, terminal, phases, ops, graph, grades, modeled):
                                             o["aliases"], escrow["childEnvelope"]["units"])
     role_relation = {k:c.normalize(v) for k,v in sorted(c.by_role.items())}
     summary = {"roles":role_relation, "organization":c.normalize(org), "nativeOrderHistory":native_history, "currentAssignments":assignments, "commands":commands,
-               "ownerGrant":c.normalize(capabilities),"nativeGrants":permissions,
+               "ownerGrant":c.normalize(capabilities),"nativeGrants":permissions,"reviewPublications":sealed,
                "routes":c.normalize(modeled),"producerEscrow":c.normalize({k:escrow[k] for k in
                     ("childEnvelope","parentEnvelope","childMoneyLimit")}), "delegationProfile":profile,"assets":assets,
                "gradeArtifacts":{k:{"program":v["artifact"],"clientNormalizedViewport":v["normalizedPng"]}
