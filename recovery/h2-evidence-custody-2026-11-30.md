@@ -51,3 +51,17 @@ A separate fresh review of the original 374af2f9 delivered bytes signed PASS for
 The three-world start metrics, nine rejected surface substitutions and two physical Office form controls were separately retained for 10a3. The partial observations stop at their recorded boundary. [Bounded observations](https://github.com/dimkk/sobol5/tree/14da0ac683e61641241e5f005bd944ddf3a71f7a/recovery/h2-candidate-observations/10a3b9b3/surface-controls).
 
 Raw candidate archive requests remain discoverable under recovery/h2-retention-57fb8656, recovery/h2-retention-117e6d83, recovery/h2-retention-5737e9dd and recovery/h2-retention-62db23da. A queued job has no verified custody outcome. Re-run the source-specific capture once producer jobs finish to pick up late published ZIPs. A stable source snapshot for the sixth product composition is recovery/h2-source-62db23da. Linux candidate 46461630712 at 117e6d83 failed to build its native ELF; retain that run’s OCI and available diagnostics. [Native producer log](https://github.com/dimkk/sobol5/actions/runs/46461630712/job/141999141805).
+
+## Recent candidate and compiled ELF custody
+
+| Source | Private draft | Original runtime / ELF asset | Original OCI asset | Receipt pack | Re-read inventory |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 57fb8656 | 463704494 | 813695550 | 813691660 | 813696990 | 813697045 |
+| 117e6d83 | 463699074 | Build failed | 813673974 | 813675546 | 813675643 |
+| 2ece652f, standalone compiled OpenCode | 463707008 | 813697439 | — | 813697955 | 813698022 |
+
+The native tar shipped from 57fb8656 has SHA256 200025f5bad7d81fcf7544dd95377a51735626407f5d2ce0dc58b604f02e5f96, generation 03d2175ff4066920b6feeca13513881c610b07d7e0cfcdf854f9df41492dae64, extractor 691b4628b72b9466adcf70cfad1020f2faff89685bbe0cd88a02c310007f4bc7. Its worker OCI tar SHA256 is 2f1e4bd73f54ba66092155f7766d2ff9be2a4af8d532c14c27ca55ee69d223f0. [Verified asset readback](https://github.com/dimkk/sobol5/actions/runs/46467455149/job/142019912753).
+
+The same 57fb8656 producer later froze subject e59ff0e5ee970802f1e4d10d93c40ca31f488be3d54efbc708cbee713a2ec78f, manifest b3a6c7b4276e729ea4bc479d9f8db1b25891332efcc585c37d2e0fd476cd4d84. Complete original ZIP 15403802927, SHA256 54f9cabe42cc923314a7b72f3d87592d9e06b83a33a51b5a3b7fa3dabe50e76a. It was requested for the next readback batch. [Freeze](https://github.com/dimkk/sobol5/actions/runs/46460347486/job/142023369600).
+
+The OpenCode binary in 2ece652f has SHA256 e9768a86d8d9da32a310946dd067f7c2a57da708c9cdd87e891d89c63e9fdc51, from the actual 249268400-byte executable. ELF ZIP 15402131390 and transport evidence ZIP 15402056496 were retained unchanged. [Verified archive job](https://github.com/dimkk/sobol5/actions/runs/46469328249/job/142026595483). The later strengthened 374af2f9 lifecycle rehearsal signed three pass outcomes independently. [Original signed ZIP and public verification metadata](https://github.com/dimkk/sobol5/tree/4466a4ac2e976fab1f8aa451f5bfeea6eccf1698/recovery/h2-candidate-observations/374af2f9/lifecycle/repeated/15402344810).
