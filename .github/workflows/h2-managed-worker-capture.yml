@@ -1,0 +1,32 @@
+name: Managed producer worker capture
+on:
+  pull_request:
+    paths:
+      - 'platform/greenfield/worker/**'
+      - 'platform/greenfield/patches/opencode-native/0003-managed-worker-capture.patch'
+      - 'product/apps/server/src/sobol/officeWorker*.ts'
+      - '.github/workflows/h2-managed-worker-capture.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  rootless-worker-observation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Load digest-pinned worker and observe sealed producer bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 platform/greenfield/worker/worker.py prepare
+          mkdir -p "$RUNNER_TEMP/worker-observation"
+          python3 platform/greenfield/worker/qualify_capture.py "$RUNNER_TEMP/worker-observation/worker-observation.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: managed-worker-observation
+          path: ${{ runner.temp }}/worker-observation/
+          if-no-files-found: error

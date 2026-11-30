@@ -49,9 +49,17 @@ def publish_donor(work):
                            check=True, stdout=target)
 
 
-def terminal_publication_failure(jobs, label, run, attempt):
+def artifact_name(label, attempt, variant):
+    if variant not in ("", "api", "mcp", "office"):
+        raise ValueError("unknown installed E2E-03 surface")
+    prefix = f"{variant}-" if variant else ""
+    return f"h2-cutover-{prefix}{label}-{attempt}"
+
+
+def terminal_publication_failure(jobs, label, run, attempt, variant=""):
     role, upload = PUBLICATIONS[label]
-    peers = [job for job in jobs if job["name"].split(" / ")[-1] == f"physical-installation ({role})"
+    peer = f"physical-installation ({role}, {variant})" if variant else f"physical-installation ({role})"
+    peers = [job for job in jobs if job["name"].split(" / ")[-1] == peer
              and job.get("run_id") == int(run) and job.get("run_attempt") == int(attempt)]
     if len(peers) != 1:
         return None
@@ -67,7 +75,7 @@ def terminal_publication_failure(jobs, label, run, attempt):
         return None
     first_failed = next((step["name"] for step in steps if step["conclusion"] in FAILED), None)
     return {"schema": "sobol.cutover.peer-failure.v1", "runId": int(run), "attempt": int(attempt),
-            "expectedArtifact": f"h2-cutover-{label}-{attempt}", "peer": role, "jobId": job["id"],
+            "expectedArtifact": artifact_name(label, attempt, variant), "peer": role, "jobId": job["id"],
             "jobName": job["name"], "jobConclusion": job["conclusion"], "firstFailedStep": first_failed,
             "publicationStep": upload, "publicationConclusion": publication["conclusion"]}
 
@@ -76,7 +84,8 @@ def receive_artifact(work, label):
     repo = os.environ["GITHUB_REPOSITORY"]
     run = os.environ["GITHUB_RUN_ID"]
     attempt = os.environ["GITHUB_RUN_ATTEMPT"]
-    name = f"h2-cutover-{label}-{attempt}"
+    variant = os.environ.get("CUTOVER_SURFACE", "")
+    name = artifact_name(label, attempt, variant)
     route = f"repos/{repo}/actions/runs/{run}/artifacts?per_page=100&name={name}"
     jobs_route = f"repos/{repo}/actions/runs/{run}/attempts/{attempt}/jobs?per_page=100"
     until = time.monotonic() + 960
@@ -92,7 +101,7 @@ def receive_artifact(work, label):
                 jobs = json.loads(gh_api(jobs_route))["jobs"]
             except (subprocess.SubprocessError, ValueError, KeyError):
                 jobs = []
-            failure = terminal_publication_failure(jobs, label, run, attempt)
+            failure = terminal_publication_failure(jobs, label, run, attempt, variant)
             if failure:
                 public = work / "public"
                 public.mkdir(exist_ok=True)
@@ -167,6 +176,8 @@ def attest_effect(work):
     entry=effect["entry"]
     if (body!=exact or target!=record["nativeCutover"]["target"] or not re.fullmatch(r"sha256:[0-9a-f]{64}",str(body["effectDigest"]))
             or pins["sealDigest"]!=record["nativeCutover"]["sealDigest"] or effect["deliveries"]!=1
+            or effect["uniqueEffects"]!=1 or not entry["applied"] or effect["entries"]!=[entry]
+            or effect["businessReceipts"]!=[{"businessId":body["operationId"],"actionDigest":body["actionDigest"],"applied":True}]
             or entry["operationId"]!=body["operationId"] or entry["method"]!="POST"
             or entry["path"]!="/effects/"+body["operationId"] or effect["decision"]!="already_applied_do_not_repeat"
             or hashlib.sha256(canonical(entry)+b"\n").hexdigest()!=effect["ledgerSha256"]):
@@ -235,7 +246,7 @@ def sign_native_reviews(work, decisions):
         if len(raw)>131072:
             raise ValueError("unexpected independent grading request size")
         packet=json.loads(raw)
-        subprocess.run(["sudo","-u","sobol-cutover","--","python3","-I",here/"verify_grading_input.py"],
+        subprocess.run(["sudo","-u",f"#{(work / 'home').lstat().st_uid}","--","python3","-I",here/"verify_grading_input.py"],
                        input=raw,check=True,timeout=15)
         received=work/"reviewer"/(slot+".mjs")
         received.write_bytes(base64.b64decode(packet["artifactBase64"],validate=True))

@@ -29,6 +29,7 @@ def index_reports(subject, runtime, paths, definitions, destination):
         source, = definitions.glob(f"{name}-*.json")
         definition = object_record(source, pin)
         scenarios[name] = {"definition":pin, "seed":definition["seed"],
+                           "worlds":{variant:[] for variant in definition["surfaces"]},
                            "steps":{step["id"]:[] for step in definition["steps"]}}
     reports = {}
     destination.mkdir(exist_ok=False)
@@ -45,7 +46,34 @@ def index_reports(subject, runtime, paths, definitions, destination):
             continue
         reports[pin] = {"schema":record["schema"], "phase":record.get("phase"), "reason":record.get("reason"),
                         "sources":[coordinate]}
-        for pointer, observed in entries(record):
+        nodes = list(entries(record))
+        worlds = {}
+        for pointer, world in nodes:
+            if world.get("schema") != "sobol.h2.scenario-variant-world.v1":
+                continue
+            scenario, variant = world.get("scenarioId"), world.get("variant")
+            require(scenario in scenarios and variant in scenarios[scenario]["worlds"]
+                    and world.get("fixtureSha256") == DEFINITIONS[scenario]
+                    and world.get("runtimeSha256") == runtime["tarSha256"]
+                    and world.get("generation") == runtime["generation"]
+                    and world.get("role") in ("donor", "receiver", "experiment", "standalone")
+                    and all(re.fullmatch(r"[a-f0-9]{64}", str(world.get(key)))
+                            for key in ("bootSha256", "installationSha256")), "invalid installed world identity")
+            digest = sha(canonical(world))
+            worlds[digest] = (scenario, variant)
+            scenarios[scenario]["worlds"][variant].append({"report":pin,"pointer":pointer,"sha256":digest})
+        for pointer, observed in nodes:
+            if observed.get("schema") == "sobol.h2.scenario-variant-world.v1":
+                continue
+            if observed.get("schema") == "sobol.h2.repair-world.v1":
+                require(observed.get("scenarioId") == "E2E-01" and
+                        worlds.get(observed.get("worldSha256")) == ("E2E-01", observed.get("variant")),
+                        "repair terminal belongs to another installation")
+                for key, step, data in (("terminal", "S20", "data"), ("comparison", "S21", "observation")):
+                    part = observed.get(key, {})
+                    require(part.get("step") == step and isinstance(part.get(data), dict)
+                            and part.get("sha256") == sha(canonical(part[data])), "invalid repair terminal content")
+                continue
             scenario, step = observed.get("scenarioId"), observed.get("stepId")
             label = observed.get("phase")
             if not scenario and isinstance(label,str):
@@ -55,6 +83,9 @@ def index_reports(subject, runtime, paths, definitions, destination):
             if scenario is None and step is None:
                 continue
             require(scenario in scenarios and step in scenarios[scenario]["steps"], "unknown installed step label")
+            if observed.get("schema") == "sobol.h2.scenario-variant-operation.v1":
+                require(worlds.get(observed.get("worldSha256")) == (scenario, observed.get("surface")),
+                        "installed operation belongs to another world")
             scenarios[scenario]["steps"][step].append({"report":pin, "pointer":pointer, "surface":observed.get("surface")})
     result = {"format":"sobol.installed-step-inventory.v1","subject":subject,"runtimeSha256":runtime["tarSha256"],
               "generation":runtime["generation"],"reports":reports,"scenarios":scenarios}

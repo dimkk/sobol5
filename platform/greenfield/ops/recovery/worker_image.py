@@ -155,25 +155,38 @@ def restore(archive, expected, store):
             require(not (store / sub).is_symlink(), "unsafe local store path")
         require(engine("info", "--format", "{{.Host.Security.Rootless}}").stdout.strip() == "true",
                 "selected engine is not rootless")
-        # Reopen from a private frozen copy. Protect the verification/load pair
-        # from concurrent modification of a transported archive.
-        with tempfile.TemporaryDirectory(dir=store, prefix=".load-") as tmp:
-            retained = Path(tmp) / "image.tar"
-            shutil.copyfile(archive, retained)
-            result = validate(retained, pin, arch)
-            require(result["archiveSha256"] == expected, "transport bytes changed during restore")
-            if engine("image", "exists", pin, check=False).returncode:
-                engine("image", "load", "--input", str(retained))
-        actual = json.loads(engine("image", "inspect", pin).stdout)[0]
-        require(actual["Id"].removeprefix("sha256:") == pin[7:] and actual["Architecture"] == arch
-                and actual["Os"] == "linux", "loaded worker identity differs")
-        return {**result, "scope": "dedicated-rootless-store", "containersStarted": 0}
+        return load_verified(archive, expected, engine, store, "dedicated-rootless-store")
+
+
+def load_verified(archive, expected, engine, scratch, scope):
+    pin, arch = lock()
+    # Validate a private snapshot, then use that same file for the offline load.
+    with tempfile.TemporaryDirectory(dir=scratch, prefix=".oci-load-") as tmp:
+        retained = Path(tmp) / "image.tar"
+        shutil.copyfile(archive, retained)
+        result = validate(retained, pin, arch)
+        require(result["archiveSha256"] == expected, "transport bytes changed during restore")
+        exists = engine("image", "exists", pin, check=False).returncode
+        require(exists in (0, 1), "cannot query selected local image store")
+        if exists == 1:
+            engine("image", "load", "--input", str(retained))
+    actual = json.loads(engine("image", "inspect", pin).stdout)[0]
+    require(actual["Id"].removeprefix("sha256:") == pin[7:] and actual["Architecture"] == arch
+            and actual["Os"] == "linux", "loaded worker identity differs")
+    return {**result, "scope": scope, "containersStarted": 0}
+
+
+def install(archive, expected):
+    worker.local_rootless()
+    def engine(*args, **kwargs):
+        return worker.engine(*args, timeout=600, **kwargs)
+    return load_verified(archive, expected, engine, None, "receiving-account-rootless-store")
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     cmds = p.add_subparsers(dest="action", required=True)
-    for action in ("retain", "verify", "restore"):
+    for action in ("retain", "verify", "restore", "install"):
         sub = cmds.add_parser(action)
         sub.add_argument("archive", type=Path)
         if action != "retain":
@@ -184,6 +197,8 @@ def main():
     try:
         if args.action == "retain":
             result = retain(args.archive)
+        elif args.action == "install":
+            result = install(args.archive, args.expect)
         elif args.action == "restore":
             result = restore(args.archive, args.expect, args.store)
         else:

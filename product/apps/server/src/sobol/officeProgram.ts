@@ -1,3 +1,4 @@
+import {bootstrapPermit} from "./officeBootstrapPermit.ts";
 import {requestAcceptance,recordAcceptance} from "./officeAcceptance.ts";
 import {checkAdvisorOperation} from "./officeAdvisorGrant.ts";
 import {commitTransfer,type TransferProof} from "./officePortable.ts";
@@ -43,11 +44,11 @@ function* branchFor(s:Scope):Program<OrgRow>{
   if(!r)fail("FORBIDDEN","Scope is unavailable.");
   return r;
 }
-function* bootstrap(actor:Actor,intent:Intent):Program<Change>{
+function* bootstrap(creator:string,intent:Intent):Program<Change>{
   const args=intent.args as SobolInput<"organization.create">["args"];
   const org=randomUUID(),branch=randomUUID(),advisor=randomUUID(),base="control."+randomUUID();
   yield* orgProgram({op:"init",branch});
-  yield* rows("INSERT INTO sobol_control_branches(branch,org,name,creator,advisor) VALUES(?,?,?,?,?)",branch,org,args.name,actor.principal,advisor);
+  yield* rows("INSERT INTO sobol_control_branches(branch,org,name,creator,advisor) VALUES(?,?,?,?,?)",branch,org,args.name,creator,advisor);
   const put=(expected:number,key:string,entity:unknown)=>orgProgram({op:"put",branch,expected,request:base+"."+key,entity});
   yield* put(0,"org",{key:org,kind:"organization",parent:null,text:JSON.stringify({officeV1:{title:args.name}})});
   yield* put(1,"advisor",{key:advisor,kind:"matryoshka",parent:org,
@@ -129,11 +130,12 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
   const branch=scope?yield* branchFor(scope):null;
   const g=scope?yield* historicalOrgGraph(scope.branchId):null;
   let resume:ResumeAuthority|undefined;
+  const permit=op==="organization.create"?yield* bootstrapPermit(actor,caller,parsed):null;
   if(scope&&branch&&g){
     if(op==="scope.resume")resume=yield* authorizeResume(actor,branch,scope,g);
     else yield* authorize(actor,branch,scope,spec.neededPermission,g);
   }
-  else if(op!=="organization.create"||!actor.owner)fail("FORBIDDEN","Installation owner is required.");
+  else if(op!=="organization.create"||(!permit&&!actor.owner))fail("FORBIDDEN","Installation owner is required.");
   if(actor.workOrder && scope && g)yield* checkAdvisorOperation(actor,g,scope,op,parsed);
   if(spec.kind==="query"){
     let out;
@@ -142,7 +144,9 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
     return validated(op,out);
   }
   const digest="sha256:"+createHash("sha256").update(canonicalSobolIntent(op,parsed)).digest("hex");
-  const [prior]=yield* rows("SELECT receipt,digest FROM sobol_control_commits WHERE principal=? AND request=?",actor.principal,intent.requestId);
+  const [prior]=permit?.operation
+    ? yield* rows("SELECT receipt,digest FROM sobol_control_commits WHERE operation_id=?",String(permit.operation))
+    : yield* rows("SELECT receipt,digest FROM sobol_control_commits WHERE principal=? AND request=?",actor.principal,intent.requestId);
   if(prior?.digest===digest)return validated(op,yield* activationReceipt(String(prior.receipt)));
   const operationId=randomUUID(),recordedAt=new Date().toISOString();
   const current=g&&branch?{policyRevision:policy,branchRevision:g.at,activationGeneration:Number(branch.generation)}:null;
@@ -162,7 +166,7 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
     if(op==="workOrder.delegate")result=yield* delegateOffice(actor,g!,scope!,intent.args as SobolInput<"workOrder.delegate">["args"],policy);
     else if(op==="budget.allocate"||op==="budget.adjust")
       result=yield* transferBudget(actor,g!,scope!,intent.args as SobolInput<"budget.allocate">["args"]|SobolInput<"budget.adjust">["args"],policy);
-    else if (op === "organization.create") result = yield* bootstrap(actor,intent);
+    else if (op === "organization.create") result = yield* bootstrap(permit?String(permit.issuer):actor.principal,intent);
     else if (op === "result.transfer") result = yield* transferOfficeResult(actor,parsed as SobolInput<"result.transfer">,g!,verifiedRoots);
     else if (op === "checkpoint.create") result = yield* createOfficePoint(actor,parsed as SobolInput<"checkpoint.create">,branch!,g!,operationId,recordedAt,verifiedRoots);
     else if (op === "branch.fork") result = yield* forkOfficePoint(actor,parsed as SobolInput<"branch.fork">,branch!,g!,operationId,verifiedRoots);
@@ -192,6 +196,11 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
     resultRef:{kind:result!.kind,id:result!.id,scope:target,commitSeq:seq,branchRevision:rev,digest:result!.digest}};
   const response=validated(op,out);
   yield* rows("UPDATE sobol_control_commits SET receipt=? WHERE seq=?",JSON.stringify(response),seq);
+  if(permit && !fault){
+    const bound=yield* rows("UPDATE sobol_control_bootstrap_permits SET operation=? WHERE request=? AND operation IS NULL RETURNING request",
+      operationId,intent.requestId);
+    if(!bound.length)fail("IDEMPOTENCY_CONFLICT","Bootstrap approval already names another operation.");
+  }
   yield* rows("DELETE FROM sobol_control_pending WHERE branch=?",target.branchId);
   return response;
 }

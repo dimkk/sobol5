@@ -71,7 +71,7 @@ def observe_settlement(database, order, activation, until, approval=None):
     raise TimeoutError("native attempt did not reach matching terminal run, attempt and Sobol budget settlement")
 
 
-def seed_topology(fixture, scope, mcp, protocol, read, *, owner_write=None):
+def seed_topology(fixture, scope, mcp, protocol, read, *, owner_write=None, expected_actor="installation-owner"):
     nodes = fixture["organization"]["nodes"]
     edges = fixture["organization"]["dependencies"]
     root = read("organization.get", scope)["data"]
@@ -82,7 +82,7 @@ def seed_topology(fixture, scope, mcp, protocol, read, *, owner_write=None):
     def mutate(op, arguments):
         payload = {"scope": scope, "requestId": request_id(), "expected": branch_expected(read, scope), "args": arguments}
         receipt = owner_write(op, payload) if owner_write else mcp.call(protocol(op), payload)
-        if owner_write and receipt["audit"]["actorRef"] != "installation-owner":
+        if owner_write and receipt["audit"]["actorRef"] != expected_actor:
             raise AssertionError("frozen topology mutation lacks the installed owner identity")
         if receipt["status"] != "succeeded":
             raise AssertionError("native topology action did not commit " + op)
@@ -218,6 +218,9 @@ def stage_fixture_assets(origin, owner, http, scope, order, files, read, *, purp
                          for path, body in files.items()]}
     if purpose:
         command["purpose"] = purpose
+        if purpose=="managed-work-plan":
+            command["workerPreview"]={"runtime":"node","entry":"app.mjs","args":["/state/score.json","41073"],
+                                      "url":"http://127.0.0.1:41073/"}
     receipt = owner_command(origin, owner, http, command)
     if purpose and receipt.get("purpose") != purpose:
         raise AssertionError("installed owner input lost its explicit managed plan purpose")
@@ -228,7 +231,7 @@ def stage_fixture_assets(origin, owner, http, scope, order, files, read, *, purp
     return receipt
 
 
-def delegate_fixture_work(args, origin, bootstrap, database, witness, scope, ids, draft, opening, read, owner_op, owner, http, files):
+def delegate_fixture_work(args, origin, bootstrap, database, witness, scope, ids, draft, opening, read, owner_op, owner, http, files, *, surface, actor):
     from advisor_scenario import native_office_actor
     from signed_scenario import instance_key
 
@@ -239,8 +242,9 @@ def delegate_fixture_work(args, origin, bootstrap, database, witness, scope, ids
             raise AssertionError(op + " refused the explicit owner preparation: " + str(receipt.get("error")))
         return receipt
 
-    work = owner_op("Command", "workOrder.create", draft)
-    if work["status"] != "succeeded" or work["audit"]["actorRef"] != "installation-owner":
+    surface.prepare("S07","workOrder.create",scope)
+    work = surface.invoke("S07","workOrder.create",{**draft,"expected":branch_expected(read,scope)})
+    if work["status"] != "succeeded" or work["audit"]["actorRef"] != actor:
         raise AssertionError("the installed owner did not issue the work to keeper_product")
     parent = work["resultRef"]["id"]
     parent_scope = {**scope, "rootId": parent}
@@ -259,15 +263,18 @@ def delegate_fixture_work(args, origin, bootstrap, database, witness, scope, ids
     approved = ["mkdir -p results && cp app.mjs results/app.mjs",
                 "sed -i 's/) + 2;/) + 1;/' app.mjs && cp app.mjs results/app.mjs"]
     actions = [hashlib.sha256(canonical(["shell", command])).hexdigest() for command in approved]
+    read_actions = [hashlib.sha256(canonical(action)).hexdigest() for action in (
+        ["shell","cat /state/sobol-feedback.json"],["shell","cat app.mjs"],
+        ["browser_screenshot","http://127.0.0.1:41073/"])]
     def inspect(order):
         return owner_command(origin, owner, http, {"op": "delegation.inspect", "branch": scope["branchId"],
                              "order": instance_key(order)})
     owner_command(origin, owner, http, {"op": "delegation.fund", "branch": scope["branchId"],
                   "request": request_id(), "expected": branch_expected(read, scope)["branchRevision"],
-                  "order": instance_key(parent), "units": 24, "actions": actions})
+                  "order": instance_key(parent), "units": 24, "actions": [*actions,*read_actions]})
     profile = owner_command(origin, owner, http, {"op": "control.delegationProfile", "branchId": scope["branchId"],
                   "parentWorkOrderId": parent, "expectedPolicyRevision": branch_expected(read, scope)["policyRevision"],
-                  "requestId": request_id(), "attemptUnits": 12, "actionClasses": {"read": [], "produce": actions}})
+                  "requestId": request_id(), "attemptUnits": 12, "actionClasses": {"read": read_actions, "produce": actions}})
     args_for_child = {"title": "Build the shared tally", "description": draft["args"]["description"],
                       "assigneeId": ids["builder"], "parentWorkOrderId": parent, "criteriaRef": prior["criteriaRef"],
                       "bounds": {"targetScope": {**scope, "rootId": ids["builder"]},
@@ -324,12 +331,43 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
             "commandId": request_id(), "projectId": standard["nativeProject"], "defaultModelSelection": model})
     if project["id"] != standard["nativeProject"] or project["defaultModelSelection"] != model:
         raise AssertionError("native project did not retain the selected registered model")
-    # Native owner can read its old installation's current policy after grants changed.
-    policy = owner_op("Query", "capabilities.get", {"scope": previous_scope, "args": {},
-                      "readPoint": {"mode": "live"}})["data"]["policyRevision"]
+    from scenario_surface import ScenarioSurface
+    presented = "session:" + hashlib.sha256(canonical(session_id)).hexdigest()
+    actor = presented if args.scenario_variant=="mcp" else "installation-owner"
+    def provision(selected, permissions):
+        row = owner_op("Query","capabilities.get",{"scope":selected,"args":{},"readPoint":{"mode":"live"}})["data"]
+        with contextlib.closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db:
+            known={permission for (permission,) in db.execute(
+                "SELECT permission FROM sobol_control_grants WHERE principal=? AND branch=? AND root='' AND epoch=0",
+                (presented,selected["branchId"]))}
+        missing=sorted(set(permissions)-known)
+        if missing:
+            change_grant(origin, owner, http, session_id, selected, row["policyRevision"], "control.grant", missing)
+    surface=ScenarioSurface(args,origin,bootstrap,database,mcp,specs,owner_op,grant_mcp=provision,scenario_id="E2E-01")
+    surface.prepare("S02","capabilities.get",previous_scope)
+    authenticated=surface.invoke("S02","capabilities.get",{"scope":previous_scope,"args":{},"readPoint":{"mode":"live"}})
+    grant=authenticated["data"]
+    if not grant["availableOperations"] or not isinstance(grant["policyRevision"],int):
+        raise AssertionError("selected native surface did not authenticate a usable grant")
+    args.verified.append({"phase":"E2E-01.S02","variant":surface.variant,"actorRef":actor,
+                          "grantDigest":"sha256:"+hashlib.sha256(canonical(grant)).hexdigest(),"capabilities":grant})
+    policy=grant["policyRevision"]
     definition = {"id": "native-qualification-advisor", "digest": "sha256:" + hashlib.sha256(b"advisor 4387").hexdigest()}
-    created = owner_op("Command", "organization.create", {"requestId": request_id(), "expected": {"policyRevision": policy},
-                      "args": {"name": fixture["organization"]["name"], "initialState": "paused", "advisorDefinitionRef": definition}})
+    request={"requestId":request_id(),"expected":{"policyRevision":policy},
+             "args":{"name":fixture["organization"]["name"],"initialState":"paused","advisorDefinitionRef":definition}}
+    surface.prepare("S05","organization.create",None)
+    consent=None
+    if surface.variant=="mcp":
+        consent=owner_command(origin,owner,http,{"op":"control.approveBootstrap","targetSessionId":session_id,"input":request})
+        if consent["request"]!=request["requestId"] or consent["recipient"]!=presented or consent["revoked"] or consent["operation"]:
+            raise AssertionError("owner issued a different single-use native MCP approval")
+    created=surface.invoke("S05","organization.create",request)
+    if created["status"]!="succeeded" or created["audit"]["actorRef"]!=actor:
+        raise AssertionError("selected native surface failed to create the new organization under the approved identity")
+    if consent:
+        if mcp.call(here("organization.create"),request)!=created:
+            raise AssertionError("lost bootstrap acknowledgement created a second organization")
+    args.verified.append({"phase":"E2E-01.S05","variant":surface.variant,"receipt":created,"bootstrapApproval":consent})
     scope = created["resultRef"]["scope"]
     model_id = "t3." + hashlib.sha256(canonical(["opencode", witness.selection])).hexdigest()
     owner_cap = owner_op("Query", "capabilities.get", {"scope": scope, "args": {}, "readPoint": {"mode": "live"}})["data"]
@@ -342,8 +380,10 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
     change_grant(origin, owner, http, session_id, scope, owner_cap["policyRevision"], "control.grant", [*allowed, "sobol:model:select:" + model_id])
     if model_id not in read("capabilities.get", scope)["data"]["allowedModelIds"]:
         raise AssertionError("scoped native MCP did not receive its separately authorized registered selection")
-    ids, topology = seed_topology(fixture, scope, mcp, here, read,
-                                  owner_write=lambda op, payload: owner_op("Command", op, payload))
+    def structure_write(op,payload):
+        surface.prepare("S06",op,scope)
+        return surface.invoke("S06",op,{**payload,"expected":branch_expected(read,scope)})
+    ids, topology = seed_topology(fixture, scope, mcp, here, read,owner_write=structure_write,expected_actor=actor)
     args.verified.append({"phase":"frozen-native-fixture-topology", **topology})
     opening = owner_command(origin, owner, http, {"op": "control.fund", "requestId": request_id(), "scope": scope,
              "expected": branch_expected(read, scope), "authorizationRef": {"id": "deterministic-4387", "digest": definition["digest"]},
@@ -357,7 +397,7 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
                          "required": True}]}}, "assigneeId": ids["keeper_product"], "parentWorkOrderId": None, "priority": "normal"}}
     files = frozen_seed(args)
     child_scope, delegation = delegate_fixture_work(args, origin, bootstrap, database, witness, scope, ids, draft,
-                                                 opening, read, owner_op, owner, http, files)
+                                                 opening, read, owner_op, owner, http, files, surface=surface, actor=actor)
     order = child_scope["rootId"]
     steps = [{"id":"appearance","text":"Adjust the tally appearance",
               "verify":"Capture both rendered clients; independent grading checks pointer behavior."}]
@@ -375,7 +415,10 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
     before = len(witness.request_digests)
     command = {"scope": child_scope, "requestId": request_id(), "expected": branch_expected(read, child_scope),
                "args": {"reason": "Start the explicitly funded deterministic native work order"}}
-    ack = mcp.call(here("scope.resume"), command)
+    surface.prepare("S10","scope.resume",child_scope)
+    command["expected"]=branch_expected(read,child_scope)
+    ack = surface.invoke("S10","scope.resume",command)
+    command["requestId"]=ack["requestId"]
     if ack["status"] not in {"accepted", "running", "succeeded"} or not ack["operationId"]:
         raise AssertionError("native owner did not admit the funded work order")
     args.verified.append({"phase": "funded-native-order-submitted", "workOrder": order,
@@ -438,7 +481,7 @@ def exercise(args, origin, bootstrap, session_id, mcp, specs, database, standard
     if args.rendezvous:
         from signed_scenario import repair_and_review
         reviewed = repair_and_review(args,origin,bootstrap,database,mcp,here,read,witness,scope,order,ids,files,
-                                     staged,settled,product,plan,draft,session_id,[*allowed,"sobol:model:select:"+model_id])
+                                     staged,settled,product,plan,draft,session_id,[*allowed,"sobol:model:select:"+model_id],surface=surface)
         args.verified.append(reviewed)
     return {"phase": "funded-organizational-native-work-order", "organizationScope":scope, "seed": 4387, "keeperDelegation":delegation, "signedRepair":reviewed,
             "workOrderId": order, "runtimeId": settled["thread"], "runId": settled["run"],

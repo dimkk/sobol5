@@ -1,16 +1,17 @@
 """Observe a real loopback response-loss effect without sharing the product database."""
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+import re
 from pathlib import Path
-import socket
 import tempfile
+import sqlite3
 import threading
 import urllib.request
 import time
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from handoff_host import canonical
 
@@ -18,10 +19,12 @@ from handoff_host import canonical
 @contextmanager
 def lost_ack_witness():
     """The external ledger commits every physical delivery, including duplicates."""
-    gate = threading.Lock()
-    operation = str(uuid4())
+    operation = str(uuid5(NAMESPACE_URL,"sobol:h2:E2E-03:9001:external_effect_once"))
     with tempfile.TemporaryDirectory(prefix="sobol-independent-effect-") as directory:
-        ledger = Path(directory) / "deliveries.jsonl"
+        ledger = Path(directory) / "witness.sqlite"
+        with closing(sqlite3.connect(ledger)) as db, db:
+            db.execute("CREATE TABLE effects(business_id TEXT PRIMARY KEY, receipt BLOB NOT NULL)")
+            db.execute("CREATE TABLE deliveries(ordinal INTEGER PRIMARY KEY, entry BLOB NOT NULL)")
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *_):
                 pass
@@ -31,32 +34,52 @@ def lost_ack_witness():
                     return
                 fact = {"operationId":operation,"method":"POST","path":self.path,
                         "bodySha256":hashlib.sha256(b"").hexdigest(),"observedNs":time.monotonic_ns()}
-                with gate:
-                    with ledger.open("ab") as stream:
-                        stream.write(canonical(fact) + b"\n")
-                        stream.flush()
-                        os.fsync(stream.fileno())
+                receipt = {"businessId":operation,"actionDigest":declaration["actionDigest"],"applied":True}
+                with closing(sqlite3.connect(ledger)) as db, db:
+                    db.execute("BEGIN IMMEDIATE")
+                    applied = db.execute("INSERT OR IGNORE INTO effects VALUES(?,?)",(operation,canonical(receipt))).rowcount
+                    fact["applied"] = bool(applied)
+                    db.execute("INSERT INTO deliveries(entry) VALUES(?)",(canonical(fact),))
+                if not applied:
+                    # F-14 drops the first response only. This ledger still records
+                    # a repeated physical delivery even if the external effect deduplicates.
+                    self.send_response(200)
+                    self.send_header("Content-Length","0")
+                    self.end_headers()
+                    return
+                # Keep the committed application without acknowledging it. The
+                # real bounded client must reach curl's deadline with zero reply bytes.
                 self.close_connection = True
-                self.connection.shutdown(socket.SHUT_RDWR)
-                self.connection.close()
+                self.connection.settimeout(8)
+                try:
+                    while self.connection.recv(1):
+                        pass
+                except (TimeoutError, ConnectionResetError):
+                    pass
         with ThreadingHTTPServer(("127.0.0.1",0), Handler) as server:
             endpoint = f"http://127.0.0.1:{server.server_port}/effects/{operation}"
             command = "curl --silent --show-error --max-time 3 --request POST " + endpoint
             declaration = {"operationId":operation,
                            "actionDigest":"sha256:" + hashlib.sha256(canonical(["command_execution",command])).hexdigest()}
-            def attest():
-                with gate:
-                    raw = ledger.read_bytes() if ledger.exists() else b""
-                entries = [json.loads(row) for row in raw.splitlines()]
-                if len(entries)!=1 or entries[0]["operationId"]!=operation:
-                    raise AssertionError("independent external ledger did not record exactly one physical application")
+            def inspect():
+                with closing(sqlite3.connect(ledger.as_uri()+"?mode=ro",uri=True)) as db:
+                    db.execute("BEGIN")
+                    entries = [json.loads(row[0]) for row in db.execute("SELECT entry FROM deliveries ORDER BY ordinal")]
+                    effects = [json.loads(row[0]) for row in db.execute("SELECT receipt FROM effects ORDER BY business_id")]
+                raw = b"".join(canonical(row)+b"\n" for row in entries)
                 return {"operationId":operation,"actionDigest":declaration["actionDigest"],"deliveries":len(entries),
-                        "ledgerSha256":hashlib.sha256(raw).hexdigest(),"entry":entries[0],
-                        "decision":"already_applied_do_not_repeat"}
+                        "uniqueEffects":len(effects),"businessReceipts":effects,"entries":entries,
+                        "ledgerSha256":hashlib.sha256(raw).hexdigest()}
+            def attest():
+                observed=inspect()
+                if observed["deliveries"]!=1 or observed["uniqueEffects"]!=1 or not observed["entries"][0]["applied"]:
+                    raise AssertionError("physical invocations and actual unique applications must both equal one: "+
+                                         str((observed["deliveries"],observed["uniqueEffects"])))
+                return {**observed,"entry":observed["entries"][0],"decision":"already_applied_do_not_repeat"}
             worker=threading.Thread(target=server.serve_forever,daemon=True)
             worker.start()
             try:
-                yield {"endpoint":endpoint,"declaration":declaration,"command":command,"attest":attest}
+                yield {"endpoint":endpoint,"declaration":declaration,"command":command,"attest":attest,"inspect":inspect}
             finally:
                 server.shutdown()
                 worker.join(5)
@@ -70,6 +93,10 @@ def source_order(args, origin, secret, session_id, mcp, state, specs, standard, 
     from office_mcp_scenario import administrative_token, change_grant, owner_command, request_id
     from rendezvous import owner_rpc, public_rpc
     import base64
+    from transfer_surface import admission_snapshot, connect, observe_control, product_command, stopped_effect_workspace
+    surface = connect(args, origin, secret, state, mcp, session_id, specs, role="donor")
+    args.transfer_surface = surface
+    args.external_effect_witness = open_witness["attest"]
     catalog={spec["operation"]:spec for spec in specs}
     def read(op,scope,point=None,arguments=None,page=None):
         query={"scope":scope,"args":arguments or {},"readPoint":point or {"mode":"live"}}
@@ -79,6 +106,10 @@ def source_order(args, origin, secret, session_id, mcp, state, specs, standard, 
     def write(op,scope,arguments):
         return mcp.call(catalog[op]["mcpName"],{"scope":scope,"args":arguments,
             "requestId":request_id(),"expected":branch_expected(read,scope)})
+    def action(step, op, scope, arguments):
+        receipt, _ = product_command(surface, step, op, scope, arguments, lambda: branch_expected(read,scope),
+                                     lambda payload: mcp.call(catalog[op]["mcpName"],payload))
+        return receipt
     http=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
     owner=administrative_token(origin,secret,http)
     cap=owner_rpc(args,origin,secret,"Query","capabilities.get",{"scope":previous,"args":{},"readPoint":{"mode":"live"}})["data"]
@@ -121,13 +152,45 @@ def source_order(args, origin, secret, session_id, mcp, state, specs, standard, 
             return {"name":tool,"arguments":arguments}
         result=[m for m in request["messages"] if m.get("role")=="tool"]
         if len(delivered)==1 and result and "error" not in delivered[0]:
-            delivered.append({"ordinal":number,"outcome":hashlib.sha256(canonical(result[-1])).hexdigest()})
+            tool_bytes = canonical(result[-1])
+            outcome = re.search(rb"curl: [(]28[)] [a-zA-Z0-9., :()-]{1,180}", tool_bytes)
+            if not outcome:
+                raise AssertionError("native shell did not report a genuine bounded external timeout")
+            fact = open_witness["attest"]()
+            elapsed_ms = (time.monotonic_ns()-fact["entry"]["observedNs"])//1_000_000
+            if elapsed_ms > 20000:
+                raise AssertionError("external timeout result exceeded the frozen observation window")
+            native_point = read("organization.get",scope)["readPoint"]
+            view = owner_command(origin,owner,http,{"op":"view","branch":scope["branchId"],"root":None,"scope":"subtree","at":native_point["branchRevision"]})
+            unknown = [item for item in view["entities"] if item["kind"]=="effect" and item["state"]=="unknown"
+                       and json.loads(item["text"]).get("operationId")==declaration["operationId"]]
+            if len(unknown)!=1:
+                raise AssertionError("timed-out external operation has no single canonical unknown obligation")
+            delivered.append({"ordinal":number,"outcome":hashlib.sha256(tool_bytes).hexdigest(),
+                              "clientDiagnostic":outcome.group(0).decode(),"elapsedFromApplicationMs":elapsed_ms,
+                              "observedNs":time.monotonic_ns(),"nativeEffect":unknown[0]["id"],"cut":native_point})
             return "FIXTURE_EFFECT_UNKNOWN_RECONCILE"
         delivered.append({"error":"unexpected duplicate physical attempt"})
         return "Stopped at an unexpected effect boundary."
+    if surface:
+        frozen_seed = next(row for row in args.verified if row["phase"]=="frozen-native-fixture-topology")
+        signed_repair = next(row for row in args.verified if row.get("phase")=="funded-organizational-native-work-order")
+        accepted = signed_repair["signedRepair"]["final"]
+        if signed_repair["organizationScope"] != scope or accepted["receipt"]["status"]!="succeeded":
+            raise AssertionError("external order must run inside the independently accepted source organization")
+        observe_control(surface,"S01","scenario.seed_organization",{"scope":scope,"effectWorkOrder":order,
+                    "topology":frozen_seed,"acceptanceReceipt":accepted["receipt"],"criteria":accepted["criteriaRef"],
+                    "artifact":accepted["artifactRef"],"producer":accepted["producer"],"reviewer":accepted["reviewer"]})
+    observe_control(surface,"S02","witness.start",{"endpoint":open_witness["endpoint"],"operationId":declaration["operationId"],
+            "ledger":"separate durable application and invocation ledger","method":"POST"})
+    observe_control(surface,"S03","witness.arm_fault",{"operationId":declaration["operationId"],"response":"withhold until bounded peer closes",
+            "authorizedActionDigest":declaration["actionDigest"]})
     witness.routes[order]=model
+    observe_control(surface,"S04","provider.arm_fault",{"workOrderId":order,"scope":local_scope,"intentSha256":hashlib.sha256(intent).hexdigest(),
+            "actionDigest":declaration["actionDigest"],"providerSelection":witness.selection})
     try:
-        issued=write("scope.resume",local_scope,{"reason":"One authorized declared external effect"})
+        issued=action("S05","scope.resume",local_scope,{"reason":"One authorized declared external effect"})
+        resume_return_ns = time.monotonic_ns()
         approvals=[]
         def approve(row):
             if delivered and not approvals:
@@ -136,9 +199,18 @@ def source_order(args, origin, secret, session_id, mcp, state, specs, standard, 
         physical=open_witness["attest"]()
         if len(delivered)!=2 or "outcome" not in delivered[1]:
             raise AssertionError("T3 did not return the lost external reply to its ordinary provider")
-        paused=write("scope.pause",scope,{"reason":"Preserve the unknown external delivery before host transfer"})
+        if delivered[1]["observedNs"]-resume_return_ns > 20_000_000_000:
+            raise AssertionError("S06 did not observe the unknown obligation within the frozen 20 second wait")
+        observe_control(surface,"S06","runtime.await",{"nativeOutcome":delivered[1],"externalReceipt":physical,
+                "nativeRun":native["run"],"nativeAttempt":native["attempt"],"knowledge":"unknown",
+                "elapsedAfterResumeMs":max(0,(delivered[1]["observedNs"]-resume_return_ns)//1_000_000)})
+        paused=action("S07","scope.pause",scope,{"reason":"Preserve the unknown external delivery before host transfer"})
         if paused["status"]!="succeeded":
             raise AssertionError("whole active source could not be paused for physical export")
+        fence = admission_snapshot(state,scope["branchId"])
+        if fence["runningThreads"] or fence["openReservations"] or not any(a[0]==native["thread"] for a in fence["nativeAttempts"]):
+            raise AssertionError("whole source fence did not retain the completed effect and drain its actual holds")
+        sealed_workspace = stopped_effect_workspace(state,order,native["thread"])
         # Carry an actual pending obligation with its own portable input. Finished
         # source work and its already-applied external action must remain historical.
         obligation=write("workOrder.create",scope,{"title":"Verify the transferred recovery descriptor",
@@ -168,11 +240,19 @@ def source_order(args, origin, secret, session_id, mcp, state, specs, standard, 
         # remains unresolved when viewed from its exact source generation.
         return scope, {"workOrderId":order,"effectId":effects[0]["id"],"effectOrigin":effects[0]["originId"],
                       "run":native["run"],"attempt":native["attempt"],"thread":native["thread"],
-                      "pauseSeq":paused["commitSeq"],"nativeTool":delivered,"physical":physical,
+                      "sessionFingerprints":session_fingerprints(session_id,native),
+                      "pauseSeq":paused["commitSeq"],"admissionFence":fence,"stoppedWorkspace":sealed_workspace,"nativeTool":delivered,"physical":physical,
                       "pending":{"origin":pending["originId"],"tree":portable["tree"],"inputOid":portable["inputs"][0]["oid"],
                                  "inputSha256":digest,"descriptor":descriptor}}
     finally:
         witness.routes.pop(order,None)
+
+
+def session_fingerprints(session_id, native):
+    ids = {"externalMcp":session_id,"nativeWorker":native["native_session"],"workerProvider":native["provider_session"]}
+    if not all(isinstance(value,str) and value for value in ids.values()):
+        raise AssertionError("running work order lacks a fresh native session identifier")
+    return {key:hashlib.sha256(value.encode()).hexdigest() for key,value in ids.items()}
 
 
 def reconcile_receiver(args,origin,secret,owner,http,target,read,record,restored_entities):
@@ -201,16 +281,21 @@ def reconcile_receiver(args,origin,secret,owner,http,target,read,record,restored
     verified=owner_command(origin,owner,http,stage)
     if verified["decisionRequestId"]!=issue["id"] or verified["effectOrigin"]!=source["effectOrigin"]:
         raise AssertionError("receiving owner admitted evidence for another obligation")
-    decision={"scope":target,"requestId":request_id(),"expected":branch_expected(read,target),
-              "args":{"decisionRequestId":issue["id"],"decision":"approved","rationale":"Applied once; retain the result and do not repeat.",
-                      "evidenceRefs":[verified["evidenceRef"]],"deferUntil":None}}
-    receipt=owner_rpc(args,origin,secret,"Command","decision.record",decision)
-    if receipt["status"]!="succeeded" or owner_rpc(args,origin,secret,"Command","decision.record",decision)!=receipt:
+    decision={"decisionRequestId":issue["id"],"decision":"approved","rationale":"Applied once; retain the result and do not repeat.",
+              "evidenceRefs":[verified["evidenceRef"]],"deferUntil":None}
+    from transfer_surface import product_command, receipt_query
+    surface = getattr(args, "transfer_surface", None)
+    native = lambda payload: owner_rpc(args,origin,secret,"Command","decision.record",payload)
+    receipt, dispatched = product_command(surface, "S18", "decision.record", target, decision,
+                                           lambda: branch_expected(read,target), native)
+    checked = (receipt_query(surface, {"scope":target, "args":{"requestId":dispatched["requestId"]},
+                                      "readPoint":{"mode":"live"}})["data"]["receipt"] if surface else native(dispatched))
+    if receipt["status"]!="succeeded" or checked!=receipt:
         raise AssertionError("receiver did not idempotently discharge its independently witnessed obligation")
     left=owner_rpc(args,origin,secret,"Query","attention.list",query)["data"]["items"]
     if any(r["subjectId"]==entity["id"] and r["id"]==issue["id"] for r in left):
         raise AssertionError("acknowledged receiver reconciliation left the original decision open")
-    return {"phase":"independent-restored-effect-reconciliation","scenarioId":"E2E-03","stepId":"S18","surface":"api",
+    return {"phase":"independent-restored-effect-reconciliation","scenarioId":"E2E-03","stepId":"S18","surface":surface.variant if surface else "api",
             "coverage":"partial","receipt":receipt,"commitSeq":receipt["commitSeq"],"nativeEffect":entity["id"],
             "operationId":physical["operationId"],"evidenceRef":verified["evidenceRef"],"uniqueEffects":1}
 
@@ -251,6 +336,17 @@ def resume_receiver(args,origin,secret,owner,http,mcp,session_id,scope,seed,read
               "amount":{"money":{"currency":"XTS","minorUnits":20000},"tokens":20000,"wallTimeMs":None}})
     if allocation["status"]!="succeeded":
         raise AssertionError("restored installation did not receive its own budget")
+    def fresh_wallets():
+        result = {}
+        for label, area, cap in (("opening",seed,80000),("restored",scope,20000)):
+            view = read("resources.get",area)["data"]
+            limits = [row["limit"] for row in view["groups"] if row["limit"]]
+            if (sum(item["money"]["minorUnits"] for item in limits) != cap or
+                    sum(item["tokens"] for item in limits) != cap or any(item["money"]["currency"] != "XTS" for item in limits)):
+                raise AssertionError("the funding source and fresh restored allocation do not conserve their total limits")
+            result[label] = {"limit":cap,"metrics":view["total"]}
+        return result
+    opening_balances = fresh_wallets()
     physical=[]
     command="sha256sum recovery-context.json && cat recovery-context.json"
     def restored_call(request, ordinal):
@@ -278,7 +374,11 @@ def resume_receiver(args,origin,secret,owner,http,mcp,session_id,scope,seed,read
         return "FIXTURE_RESTORED_FRESH_SESSION"
     local.routes[order["id"]]=restored_call
     try:
-        issued=call("scope.resume",scope,{"reason":"Verify the pending portable obligation after external reconciliation"})
+        from transfer_surface import product_command
+        surface = getattr(args, "transfer_surface", None)
+        issued, _ = product_command(surface, "S20", "scope.resume", scope,
+                {"reason":"Verify the pending portable obligation after external reconciliation"},
+                lambda: branch_expected(read,scope), lambda payload: mcp.call(name("scope.resume"),payload))
         approvals=[]
         def approve(row):
             if physical and not approvals:
@@ -286,6 +386,9 @@ def resume_receiver(args,origin,secret,owner,http,mcp,session_id,scope,seed,read
         completed=observe_settlement(args.receiver_database,order["id"],issued["operationId"],time.monotonic()+140,approve)
         if len(physical)!=2 or "observedDescriptorSha256" not in physical[-1]:
             raise AssertionError("fresh B turn did not physically read the exact archived workspace")
+        fresh_sessions = session_fingerprints(session_id,completed)
+        if set(source["sessionFingerprints"].values()) & set(fresh_sessions.values()):
+            raise AssertionError("cold receiver retained a source credential session or native worker session")
         if {source["thread"],source["run"],source["attempt"]}&{completed["thread"],completed["run"],completed["attempt"]}:
             raise AssertionError("cold receiver reused source execution identifiers")
         with contextlib.closing(sqlite3.connect(args.receiver_database.as_uri()+"?mode=ro",uri=True)) as db:
@@ -297,9 +400,30 @@ def resume_receiver(args,origin,secret,owner,http,mcp,session_id,scope,seed,read
         pinned=prompt.get("reviewInput") or {}
         if prompt.get("workspaceTree")!=pending["tree"] or pinned.get("oid")!=pending["inputOid"] or pinned.get("digest")!="sha256:"+pending["inputSha256"]:
             raise AssertionError("T3 receiving context differs from the sealed source obligation")
+        closing_balances = fresh_wallets()
+        with contextlib.closing(sqlite3.connect(args.receiver_database.as_uri()+"?mode=ro",uri=True)) as db:
+            charges = db.execute("""SELECT c.attempt,c.settlement,p.input_rate,p.output_rate FROM sobol_control_charges c
+                  JOIN sobol_control_native_prices p ON p.attempt=c.attempt WHERE c.branch=? ORDER BY c.attempt""",
+                  (scope["branchId"],)).fetchall()
+        spent = tokens = 0
+        for _, settlement, input_rate, output_rate in charges:
+            used_input,used_output = json.loads(settlement)
+            tokens += used_input + used_output
+            spent += used_input*input_rate + used_output*output_rate
+        metrics = closing_balances["restored"]["metrics"]
+        if (not charges or min(tokens,spent)<=0 or max(tokens,spent)>20000 or
+                metrics["spent"]!={"currency":"XTS","minorUnits":spent} or metrics["reserved"]!={"currency":"XTS","minorUnits":0}
+                or metrics["tokens"]!=tokens or closing_balances["opening"]["metrics"]["spent"]!=opening_balances["opening"]["metrics"]["spent"]):
+            raise AssertionError("fresh restored usage, tariff, released reservations and opening balance did not reconcile")
+        args.verified.append({"phase":"reconciled-receiver-budget","scenarioId":"E2E-03","stepId":"S20",
+                "surface":surface.variant if surface else "mcp","coverage":"operation_and_assertions",
+                "receipt":issued,"funding":funding["budgetId"],"allocation":allocation["operationId"],
+                "freshBinding":{"run":completed["run"],"attempt":completed["attempt"],"thread":completed["thread"]},
+                "opening":opening_balances,"closing":closing_balances,"settledCharges":charges})
         return {"phase":"restored-fresh-native-run","order":order["id"],"run":completed["run"],"attempt":completed["attempt"],
                 "thread":completed["thread"],"providerRequestSha256":[local.request_digests[i["ordinal"]-1] for i in physical],
                 "workspaceTree":pending["tree"],"readDescriptorSha256":pending["inputSha256"],"physicalRequests":2,
+                "sourceSessionFingerprints":source["sessionFingerprints"],"receiverSessionFingerprints":fresh_sessions,
                 "allocation":allocation["operationId"],"issued":issued["operationId"],"sourceExternalEffectResubmitted":False}
     finally:
         local.routes.pop(order["id"],None)

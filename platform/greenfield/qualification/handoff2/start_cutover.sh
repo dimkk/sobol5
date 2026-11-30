@@ -4,9 +4,23 @@ role=$1
 runtime_sha=$2
 generation=$3
 extractor_sha=$4
-case "$role" in donor|receiver|experiment) ;; *) exit 2 ;; esac
+case "$role" in donor|receiver|experiment|repair) ;; *) exit 2 ;; esac
 work=$5
+variant=${CUTOVER_SURFACE:-}
+experiment_surface=${EXPERIMENT_SURFACE:-api}
+case "$experiment_surface" in api|mcp|office) ;; *) exit 2 ;; esac
+case "$variant" in ""|api|mcp|office) ;; *) exit 2 ;; esac
+scenario=$experiment_surface
+oci_sha=${SOBOL_WORKER_OCI_SHA:-}
+if [[ "$role" == repair ]]; then
+  scenario=${SOBOL_SCENARIO_VARIANT:?fresh repair requires an independent scenario variant}
+  case "$scenario" in api|mcp|office) ;; *) exit 2 ;; esac
+  [[ "$oci_sha" =~ ^[a-f0-9]{64}$ ]]
+elif [[ -n "$oci_sha" ]]; then
+  [[ "$oci_sha" =~ ^[a-f0-9]{64}$ ]]
+fi
 user="sobol-cutover"
+if [[ "$role" == repair ]]; then user="sobol-recv-repair"; fi
 finish() {
   rc=$?
   if sudo -u "$user" -- test -s "$work/home/receipt.json"; then
@@ -16,20 +30,38 @@ finish() {
       '{schema:"sobol.h2.receiver-counterexample.v1",disposition:"hold",runtimeSha256:$digest,generation:$generation,phase:$phase,exitCode:$code}' > "$work/receipt.json"
   fi
   mkdir -p "$work/public"
-  for name in office-fanout.json receipt.png signed-transfer-views/office-visual-decision.json \
+  if sudo -u "$user" -- test -s "$work/home/oci.json"; then
+    sudo -u "$user" -- cat "$work/home/oci.json" | jq --arg sha "$runtime_sha" --arg generation "$generation" \
+      '. + {runtimeSha256:$sha, generation:$generation}' > "$work/public/installed-worker-store.json"
+  elif sudo -u "$user" -- test -s "$work/home/oci-image.json"; then
+    sudo -u "$user" -- cat "$work/home/oci-image.json" | jq --arg sha "$runtime_sha" --arg generation "$generation" \
+      '. + {runtimeSha256:$sha, generation:$generation, workerBrowserQualification:"incomplete"}' \
+      > "$work/public/installed-worker-store.json"
+  fi
+  for name in clean-install.json oci-image.json oci.json browser.txt office-fanout.json receipt.png signed-transfer-views/office-visual-decision.json \
       signed-transfer-views/compare-provenance.png signed-transfer-views/compare-cost-split.png \
       signed-transfer-views/independent-review.png signed-transfer-views/staged-transfer.png \
       receipt.defective.grader/observed.json receipt.defective.grader/tally.png \
       receipt.fixed.grader/observed.json receipt.fixed.grader/tally.png \
       receipt.branch-{a,b}.grader/{observed.json,tally.png} \
       historical-replay/office-historical-replay.json historical-replay/replay-{L1,L2,L3}-{3d,graph,table}.png \
-      historical-replay/replay-speed-{1,4,10}.png; do
+      historical-replay/replay-speed-{1,4,10}.png restored-replay/r{1,2}-{space,table}.png; do
     if sudo -u "$user" -- test -s "$work/home/$name"; then
       mkdir -p "$work/public/$(dirname "$name")"
       sudo -u "$user" -- cat "$work/home/$name" > "$work/public/$name"
     fi
   done
   for slot in a b; do
+    if [[ -s $work/reviewer/$slot.pub ]]; then
+      cp -- "$work/reviewer/$slot.pub" "$work/public/reviewer-$slot.pub"
+    fi
+    for name in observed.json tally.png; do
+      source="$work/reviewer/grading-$slot/$name"
+      if [[ -s "$source" ]]; then
+        mkdir -p "$work/public/grading-$slot"
+        cp -- "$source" "$work/public/grading-$slot/$name"
+      fi
+    done
     if [[ -s $work/reviewer/grading-$slot/verdict.json ]]; then
       cp -- "$work/reviewer/grading-$slot/verdict.json" "$work/public/reviewer-$slot-verdict.json"
     fi
@@ -48,10 +80,23 @@ trap finish EXIT
 install -d -m 755 "$work/independent" "$work/independent/driver" "$work/exchange" "$work/exchange/in" "$work/handoff"
 chmod 711 "$work"
 sudo useradd --no-create-home --home-dir "$work/home" --user-group "$user"
-sudo install -d -m 700 -o "$user" -g "$user" "$work/home"
+sudo install -d -m 700 -o "$user" -g "$user" "$work/home" "$work/run"
+if [[ -n "$oci_sha" ]]; then
+  for mapping in /etc/subuid /etc/subgid; do
+    awk -F: -v user="$user" '$1 == user && $3 >= 65536 { found=1 } END {exit !found}' "$mapping"
+  done
+fi
 sudo install -d -m 755 -o "$user" -g "$user" "$work/exchange/out"
 here=$(cd "$(dirname "$0")" && pwd)
+recovery="$here/../../ops/recovery"
 bash "$here/stage_receiver.sh" "$work/independent"
+if [[ -n "$oci_sha" ]]; then
+  src=${SOBOL_WORKER_OCI_PATH:-"$RUNNER_TEMP/incoming-worker/worker.oci.tar"}
+  [[ -f "$src" && ! -L "$src" ]]
+  mv -- "$src" "$work/worker.oci.tar"
+  chmod 444 "$work/worker.oci.tar"
+  install -m 444 "$recovery/qualify_receiver_worker.sh" "$work/independent/"
+fi
 install -m 444 "$here/fixtures/organization.fixture.v1.json" "$here/../../worker/fixtures/shared-canvas.mjs" "$work/independent/"
 install -m 444 "$here/../../production-repair/contract.py" "$work/independent/tally_contract.py"
 install -m 444 "$here/contracts/mcp-tool-catalog.v1.json" "$work/independent/catalog.json"
@@ -75,28 +120,29 @@ cat "$work/reviewer/"{a,b}.pub >> "$work/independent/receiver-public.pem"
 chmod 444 "$work/independent/receiver-public.pem"
 chrome=$(command -v google-chrome || command -v chromium)
 phase=isolated-installation
-set +e
-sudo unshare --mount --net -- bash -euc '
-  mount --make-rprivate /
-  ip link set lo up
-  mount -t tmpfs -o size=1m tmpfs /home/runner
-  cd "$1/home"
-  exec setpriv --reuid="$2" --regid="$2" --init-groups --no-new-privs \
-    env -i HOME="$1/home" PATH=/usr/bin:/bin /bin/bash -euc '\''
-      work=$1
-      python3 -I "$work/extract.py" extract "$work/runtime.tar.gz" "$2" "$HOME/kit" >/dev/null
-      cd "$HOME/kit"
-      case "$5" in
-        receiver) transfer=(--transport-in "$work/handoff") ;;
-        donor) transfer=(--transport-out "$HOME/export") ;;
-        experiment) transfer=(--branch-experiment) ;;
-      esac
-      exec python3 -B "$work/independent/installed.py" --kit "$HOME/kit" --archive "$work/runtime.tar.gz" \
-        --runtime-sha256 "$2" --generation "$3" --chromium "$4" --playwright-root "$work/independent/driver" \
-        --catalog "$work/independent/catalog.json" --output "$HOME/receipt.json" --rendezvous "$work/exchange" "${transfer[@]}"
-    '\'' _ "$1" "$3" "$4" "$5" "$6"
-' _ "$work" "$user" "$runtime_sha" "$generation" "$chrome" "$role" &
-pid=$!
-wait "$pid"
-rc=$?
-exit "$rc"
+# Older cutover jobs predate shipped worker provisioning. Their receiver keeps
+# its original no-new-privileges restriction. Rootless newuidmap/newgidmap are
+# needed solely for the explicitly supplied OCI path.
+if [[ -z "$oci_sha" ]]; then export SOBOL_RECEIVER_NO_NEW_PRIVILEGES=1; fi
+bash "$recovery/receiver_namespace.sh" "$work" "$user" "$work" "$runtime_sha" "$generation" \
+  "$chrome" "$role" "$variant" "$scenario" "$oci_sha" <<'RECEIVER'
+work=$1
+export SOBOL_E2E03_SURFACE=$6 SOBOL_SCENARIO_VARIANT=$7
+[[ $(ls /sys/class/net) == lo ]]
+python3 -I "$work/extract.py" extract "$work/runtime.tar.gz" "$2" "$HOME/kit" >/dev/null
+cd "$HOME/kit"
+if [[ -n "$8" ]]; then
+  python3 -I platform/greenfield/ops/recovery/verify_toolkit.py generation --expect "$3"
+  bash "$work/independent/qualify_receiver_worker.sh" "$work/worker.oci.tar" "$8" \
+    "$HOME/kit/generation/worker/worker.py" "$HOME/kit/platform/greenfield/ops/recovery/worker_image.py" "$HOME"
+fi
+case "$5" in
+  receiver) scenario_args=(--transport-in "$work/handoff") ;;
+  donor) scenario_args=(--transport-out "$HOME/export") ;;
+  experiment) scenario_args=(--branch-experiment) ;;
+  repair) scenario_args=(--fresh-repair --scenario-variant "$SOBOL_SCENARIO_VARIANT") ;;
+esac
+exec python3 -B "$work/independent/installed.py" --kit "$HOME/kit" --archive "$work/runtime.tar.gz" \
+  --runtime-sha256 "$2" --generation "$3" --chromium "$4" --playwright-root "$work/independent/driver" \
+  --catalog "$work/independent/catalog.json" --output "$HOME/receipt.json" --rendezvous "$work/exchange" "${scenario_args[@]}"
+RECEIVER

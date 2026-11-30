@@ -3,6 +3,8 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
+import { admitWorkerCapture } from "./officeWorkerCapture.ts";
+import { admitManagedTool } from "./officeNativeTool.ts";
 import { admitManagedPlan } from "./officeNativePlan.ts";
 import { admit } from "./admission.ts";
 import { admitNativePhysical } from "./officePhysicalAdmission.ts";
@@ -39,7 +41,11 @@ export const layer = HttpRouter.add(
             ? admitNativePhysical(sql, request.headers.authorization!, body)
             : ["office.plan.capture","office.plan.record","office.plan.receipt"].includes(String(body.kind))
               ? admitManagedPlan(sql,request.headers.authorization!,body)
-              : admit(sql, request.headers.authorization, body)
+              : body.kind==="office.worker.report" || body.kind==="office.worker.screenshot"
+                ? admitWorkerCapture(sql,request.headers.authorization!,body)
+                : body.kind==="office.tool.check" || body.kind==="office.tool.reserve"
+                  ? admitManagedTool(sql,request.headers.authorization!,body)
+                  : admit(sql, request.headers.authorization, body)
           : Effect.fail("invalid_sobol_admission"),
       ),
       Effect.map((reply) =>
@@ -47,7 +53,7 @@ export const layer = HttpRouter.add(
           ? HttpServerResponse.jsonUnsafe(reply, { headers: { "cache-control": "no-store" } })
           : "error" in reply
             ? HttpServerResponse.jsonUnsafe(reply, {
-                status: reply.error === "stale_plan" ? 409 : 404,
+                status: reply.error === "tool_forbidden" ? 403 : reply.error === "stale_plan" ? 409 : 404,
                 headers: { "cache-control": "no-store" },
               })
             : denied(),

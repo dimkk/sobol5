@@ -395,6 +395,7 @@ jobs:
           path: |
             ${{ runner.temp }}/installed-office-mcp.json
             ${{ runner.temp }}/installed-delivery-controls.json
+            ${{ runner.temp }}/installed-worker-store.json
           if-no-files-found: warn
       - name: Transfer the public signed organizational export
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -452,7 +453,9 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: installed-cross-host-recovery-verdict
-          path: ${{ runner.temp }}/installed-office-mcp.json
+          path: |
+            ${{ runner.temp }}/installed-office-mcp.json
+            ${{ runner.temp }}/installed-worker-store.json
           if-no-files-found: warn
       - name: Retain independent shipping evidence
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -522,8 +525,8 @@ jobs:
           retention-days: 14
 
   installed-native-cutover:
-    needs: native
-    if: ${{ !cancelled() && needs.native.outputs.runtime_sha != '' }}
+    needs: [native, worker]
+    if: ${{ !cancelled() && needs.native.outputs.runtime_sha != '' && needs.worker.outputs.oci_sha != '' }}
     permissions:
       contents: read
       actions: read
@@ -532,6 +535,44 @@ jobs:
       runtime_sha256: ${{ needs.native.outputs.runtime_sha }}
       generation: ${{ needs.native.outputs.generation }}
       extractor_sha256: ${{ needs.native.outputs.extractor_sha }}
+      worker_sha256: ${{ needs.worker.outputs.oci_sha }}
+
+  installed-transfer-variants:
+    needs: [native, worker]
+    if: ${{ !cancelled() && needs.native.outputs.runtime_sha != '' && needs.worker.outputs.oci_sha != '' }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/h2-installed-transfer-variants.yml
+    with:
+      runtime_sha256: ${{ needs.native.outputs.runtime_sha }}
+      generation: ${{ needs.native.outputs.generation }}
+      extractor_sha256: ${{ needs.native.outputs.extractor_sha }}
+      worker_sha256: ${{ needs.worker.outputs.oci_sha }}
+
+  installed-repair-variants:
+    needs: [native, worker]
+    if: ${{ !cancelled() && needs.native.outputs.runtime_sha != '' && needs.worker.outputs.oci_sha != '' }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/h2-installed-repair-variants.yml
+    with:
+      runtime_sha256: ${{ needs.native.outputs.runtime_sha }}
+      generation: ${{ needs.native.outputs.generation }}
+      extractor_sha256: ${{ needs.native.outputs.extractor_sha }}
+      worker_sha256: ${{ needs.worker.outputs.oci_sha }}
+
+  installed-experiment-parity:
+    needs: [native, installed-native-cutover]
+    if: ${{ !cancelled() && needs.native.outputs.runtime_sha != '' }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/h2-experiment-parity.yml
+    with:
+      runtime_sha256: ${{ needs.native.outputs.runtime_sha }}
+      generation: ${{ needs.native.outputs.generation }}
 
   installed-office-browser-profile:
     needs: native
@@ -559,6 +600,9 @@ jobs:
       - independent-offline-install
       - independent-recover-installed
       - installed-native-cutover
+      - installed-transfer-variants
+      - installed-repair-variants
+      - installed-experiment-parity
       - installed-office-browser-profile
     runs-on: ubuntu-24.04
     permissions: {}
@@ -575,7 +619,7 @@ jobs:
 
           installed = {
               "independent-offline-install", "independent-recover-installed",
-              "installed-native-cutover", "installed-office-browser-profile",
+              "installed-native-cutover", "installed-office-browser-profile", "installed-transfer-variants", "installed-repair-variants", "installed-experiment-parity",
           }
           jobs = json.loads(os.environ["JOBS"])
           full = os.environ["SOBOL_EXPORT_OFFLINE"] == "1"
@@ -644,6 +688,15 @@ jobs:
       subject: ${{ needs.handoff2-release-subject.outputs.subject }}
       manifest: ${{ needs.handoff2-release-subject.outputs.manifest }}
 
+  handoff2-intent-review:
+    needs: handoff2-release-subject
+    uses: ./.github/workflows/h2-native-contract-review.yml
+    with:
+      family: intent
+      source: ${{ github.event.pull_request.head.sha || github.sha }}
+      subject: ${{ needs.handoff2-release-subject.outputs.subject }}
+      manifest: ${{ needs.handoff2-release-subject.outputs.manifest }}
+
   handoff2-mcp-review:
     needs: [handoff2-release-subject, native]
     uses: ./.github/workflows/h2-mcp-release-review.yml
@@ -700,7 +753,7 @@ jobs:
       generation: ${{ needs.native.outputs.generation }}
 
   handoff2-release-assessment:
-    needs: [handoff2-release-subject, independent-offline-install, handoff2-mutation-review, handoff2-graph-review, handoff2-delivery-review, handoff2-mcp-review, handoff2-mcp-browser-review, handoff2-mcp-branches-review, handoff2-physical-review, handoff2-lifecycle-review, handoff2-contract-review, installed-native-cutover]
+    needs: [handoff2-release-subject, independent-offline-install, handoff2-mutation-review, handoff2-graph-review, handoff2-delivery-review, handoff2-mcp-review, handoff2-mcp-browser-review, handoff2-mcp-branches-review, handoff2-physical-review, handoff2-lifecycle-review, handoff2-contract-review, handoff2-intent-review, installed-native-cutover, installed-transfer-variants, installed-repair-variants]
     if: ${{ !cancelled() && needs.handoff2-release-subject.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -725,7 +778,7 @@ jobs:
           pattern: installed-office-mcp-verdict
           merge-multiple: true
           path: ${{ runner.temp }}/counterexample
-      - if: ${{ needs.installed-native-cutover.result == 'success' || needs.installed-native-cutover.result == 'failure' }}
+      - if: ${{ needs.installed-native-cutover.result == 'success' || needs.installed-native-cutover.result == 'failure' || needs.installed-transfer-variants.result == 'success' || needs.installed-transfer-variants.result == 'failure' || needs.installed-repair-variants.result == 'success' || needs.installed-repair-variants.result == 'failure' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           pattern: h2-installed-*-${{ github.run_attempt }}
@@ -750,6 +803,11 @@ jobs:
         with:
           name: ${{ needs.handoff2-contract-review.outputs.review_artifact }}
           path: ${{ runner.temp }}/contract-receipts
+      - if: ${{ needs.handoff2-intent-review.outputs.review_sha256 != '' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.handoff2-intent-review.outputs.review_artifact }}
+          path: ${{ runner.temp }}/intent-receipts
       - if: ${{ needs.handoff2-mcp-review.outputs.review_sha256 != '' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -785,6 +843,8 @@ jobs:
           LIFECYCLE_TRUST: ${{ needs.handoff2-lifecycle-review.outputs.trust_sha256 }}
           CONTRACT_REVIEW: ${{ needs.handoff2-contract-review.outputs.review_sha256 }}
           CONTRACT_TRUST: ${{ needs.handoff2-contract-review.outputs.trust_sha256 }}
+          INTENT_REVIEW: ${{ needs.handoff2-intent-review.outputs.review_sha256 }}
+          INTENT_TRUST: ${{ needs.handoff2-intent-review.outputs.trust_sha256 }}
           MCP_REVIEW: ${{ needs.handoff2-mcp-review.outputs.review_sha256 }}
           MCP_TRUST: ${{ needs.handoff2-mcp-review.outputs.trust_sha256 }}
           MCP_BROWSER_REVIEW: ${{ needs.handoff2-mcp-browser-review.outputs.review_sha256 }}
@@ -820,6 +880,9 @@ jobs:
           if [[ -n "$CONTRACT_REVIEW" ]]; then
             args+=(--review contract "$RUNNER_TEMP/contract-receipts" "$CONTRACT_REVIEW" "$CONTRACT_TRUST")
           fi
+          if [[ -n "$INTENT_REVIEW" ]]; then
+            args+=(--review intent "$RUNNER_TEMP/intent-receipts" "$INTENT_REVIEW" "$INTENT_TRUST")
+          fi
           if [[ -n "$MCP_REVIEW" ]]; then
             args+=(--review mcp "$RUNNER_TEMP/mcp-receipts" "$MCP_REVIEW" "$MCP_TRUST")
           fi
@@ -845,7 +908,7 @@ jobs:
           if [[ -f "$RUNNER_TEMP/counterexample/installed-office-mcp.json" ]]; then
             sources+=("$RUNNER_TEMP/counterexample/installed-office-mcp.json")
           fi
-          for role in donor receiver experiment; do
+          for role in donor receiver experiment experiment-mcp experiment-office api-donor api-receiver mcp-donor mcp-receiver office-donor office-receiver repair-api repair-mcp repair-office; do
             folder="$RUNNER_TEMP/cutover-observations/h2-installed-$role-$GITHUB_RUN_ATTEMPT"
             if [[ -f "$folder/receipt.json" ]]; then sources+=("$folder/receipt.json"); fi
           done

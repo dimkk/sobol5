@@ -17,6 +17,7 @@ from handoff_host import branch_expected,canonical,public_snapshot,verify_inacti
 from native_mcp import NoRedirect
 from office_mcp_scenario import administrative_token,change_grant,owner_browser,owner_command,receive,request_id
 from rendezvous import owner_rpc
+from scenario_surface import ScenarioSurface
 from signed_scenario import instance_key
 
 
@@ -62,6 +63,15 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
         out=domain("Command",op,envelope(scope,arguments))
         if out.get("status") not in {"succeeded","accepted","running"}:
             raise AssertionError("canonical owner operation failed: "+op+" "+str((out.get("error") or {}).get("code")))
+        return out
+    def grant_surface(scope,permissions):
+        policy=read("capabilities.get",scope)["data"]["policyRevision"]
+        return change_grant(origin,owner,http,session_id,scope,policy,"control.grant",permissions)
+    surface=ScenarioSurface(args,origin,secret,database,mcp,specs,domain,grant_mcp=grant_surface,scenario_id="E2E-02",role="experiment")
+    def variant_write(step,op,scope,arguments):
+        out=surface.invoke(step,op,envelope(scope,arguments))
+        if out.get("status") not in {"succeeded","accepted","running"}:
+            raise AssertionError(f"{step} did not commit the owner operation via {surface.variant}")
         return out
     class OwnerWriter:
         def call(self,tool,payload):
@@ -143,13 +153,14 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
                      "expected":branch_expected(read,scope)["branchRevision"],"entity":{"key":key,"parent":instance_key(ids["research"]),
                      "kind":"instruction","text":"Retain both clients and their persisted identities when comparing the experiment.",
                      "links":[],"refs":[]}})
+        surface.prepare("S02","checkpoint.create",study)
         current=read("organization.get",scope)
         point={"mode":"at","branchId":scope["branchId"],"commitSeq":current["readPoint"]["commitSeq"]}
-        checkpoint=write("checkpoint.create",study,{"fromReadPoint":point,"label":"Seed 8017 research complete scope",
+        checkpoint=variant_write("S02","checkpoint.create",study,{"fromReadPoint":point,"label":"Seed 8017 research complete scope",
                               "continuation":"portable","closureRequired":True})
         ref={k:checkpoint["resultRef"][k] for k in ("id","digest")}
         args.verified.append({"phase":"research-portable-checkpoint","scenarioId":"E2E-02","stepId":"S02",
-                              "surface":"api","coverage":"operation_and_assertions","readPoint":point,"receipt":checkpoint})
+                              "surface":surface.variant,"coverage":"operation_and_assertions","readPoint":point,"receipt":checkpoint})
         source_data=members(study,point)
         before_neighbor=read("entity.get",product_scope,point,{"entityId":product_work})["data"]
         keeper_grant=keeper.grant(keeper_scope,[by_op["workOrder.update"]["neededPermission"]])
@@ -238,6 +249,8 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
         strategy=target_by_origin[strategy_origin]
         rights=sorted({by_op[k]["neededPermission"] for k in ("branch.configure","scope.resume","budget.allocate","compare","organization.get","operation.get","branches.list","resources.get")}|{"sobol:model:select:"+selections[1]})
         actor.grant(child,rights)
+        surface.prepare("S15","scope.pause",child)
+        surface.prepare("S17","scope.resume",child)
         configured=actor.call("branch.configure",envelope(child,{"targetBranchId":child["branchId"],"modelId":selections[1],
                                          "strategyRef":{"id":strategy["id"],"digest":"sha256:"+defined["digest"].removeprefix("sha256:")}}))
         if configured["status"]!="succeeded":
@@ -272,7 +285,7 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
             write("budget.allocate",child,{"sourceScope":child,"targetScope":{**child,"rootId":follow},
                 "sourceBudgetId":target_fund,"sourceBudgetRevision":2,
                 "targetExpected":branch_expected(read,child),"amount":amount(5000)})
-            return write("scope.pause",child,{"reason":"Pause the experiment while both physical requests are present"})
+            return variant_write("S15","scope.pause",child,{"reason":"Pause the experiment while both physical requests are present"})
         # Observe on independently authenticated Office and external MCP channels.
         child_policy=read("capabilities.get",child)["data"]["policyRevision"]
         change_grant(origin,owner,http,session_id,child,child_policy,"control.grant",observer_rights)
@@ -311,7 +324,7 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
         child_plan=read("plan.get",child,arguments={"workOrderId":follow})["data"]
         resumed_wire=PhysicalRequestWitness(database,follow,witness,[])
         next_job,child_artifact=build_result(args,origin,secret,database,witness,child,follow,child_plan,
-            lambda:write("scope.resume",child,{"reason":"Complete the pre-funded pending research with its remaining amount"}),
+            lambda:variant_write("S17","scope.resume",child,{"reason":"Complete the pre-funded pending research with its remaining amount"}),
             read,source_bytes,"b",resumed_wire)
         if next_job["thread"] in (race["source"]["thread"],race["child"]["thread"]) or next_job["model"]!=witness.alternate_selection:
             raise AssertionError("continued experiment reused an old session or the wrong model")
@@ -322,7 +335,7 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
         cumulative=read("resources.get",child)
         if total_limit(cumulative)!=child_limit:
             raise AssertionError("the resumed research received a renewed allowance")
-        args.verified.append({"phase":"measured-branch-physical-costs","scenarioId":"E2E-02","stepId":"S17","surface":"api",
+        args.verified.append({"phase":"measured-branch-physical-costs","scenarioId":"E2E-02","stepId":"S17","surface":surface.variant,
                               "coverage":"partial","organizationLimit":total,"childResources":cumulative,"wireRequests":wire_prices})
         # The review module is outside the forked research subtree. Provision the
         # experiment's own reviewer from the fixture definition under its remapped root.
@@ -335,7 +348,11 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
             source_bytes,criteria,staged,source_plan,main_job,main_artifact,read,write)
         accepted_child=grade_result(args,origin,secret,owner,http,database,witness,child,follow,branch_reviewer,"b",
             source_bytes,criteria,child_good,child_plan,next_job,child_artifact,read,write)
-        accepted=compare_and_transfer(args,origin,secret,actor,mcp,by_op,study,child,accepted_main,accepted_child,read,write)
+        surface.prepare("S20","result.transfer",study)
+        if surface.variant=="mcp":
+            grant_surface(child,["sobol:history:read","sobol:evidence:read"])
+        accepted=compare_and_transfer(args,origin,secret,actor,mcp,by_op,study,child,accepted_main,accepted_child,read,
+            lambda op,target,arguments:variant_write("S20",op,target,arguments))
         args.verified.append({"phase":"independent-accepted-branch-results",**accepted})
         final_cost=read("resources.get",child)["data"]
         if sum(g["limit"]["money"]["minorUnits"] for g in final_cost["groups"] if g["limit"] and g["limit"]["money"])!=20000:

@@ -1,0 +1,328 @@
+diff --git a/packages/core/src/session/context.ts b/packages/core/src/session/context.ts
+index c3e710b48b9ea2bf9e91ecfd9af14d17fe4f174d..35655c9c8609daa369d72b2abca0ea00a190775e 100644
+--- a/packages/core/src/session/context.ts
++++ b/packages/core/src/session/context.ts
+@@ -36,6 +36,7 @@ import { AgentNotFoundError } from "./error.js"
+ import { SessionHistory } from "./history.js"
+ import { InstructionEntry } from "./instruction-entry.js"
+ import { SessionMessage } from "./message.js"
++import * as Physical from "./native-physical.js"
+ import { SessionModelRequest } from "./model-request.js"
+ import { SessionRunnerModel } from "./runner/model.js"
+ import { SessionSchema } from "./schema.js"
+@@ -180,6 +181,18 @@ const layer = Layer.effect(
+       )
+       const fallbackRef = session.model ?? agent.info.model
+       const policyModel = selected?.info ?? (fallbackRef && Model.Info.default(fallbackRef.providerID, fallbackRef.id))
++      const selectedTools=modelTools({
++          model: policyModel,
++          websearch: hasWebSearch,
++          fullCodeMode: fullCodeMode && Tool.codeModeAvailable(policy),
++        })
++      if(Physical.configured() && !session.parentID) {
++        // Discovery may also inspect a session before its dispatch marker exists.
++        // The actual request still requires the signed marker in SessionModelRequest.
++        let grant:ReturnType<typeof Physical.marker>|undefined
++        try {grant=Physical.marker(session.id)} catch {}
++        if(grant?.mode==="managed" && grant.managedWorkPlan)selectedTools.direct.add("shell")
++      }
+       const tools = yield* registry.snapshot(policy, {
+         services,
+         // `opencode://` reaches this server's own API, which a confined workspace environment must not.
+@@ -189,11 +202,7 @@ const layer = Layer.effect(
+         ).pipe(Context.add(Location.Service, location)),
+         ...(codeModeAgents ? { agents: Context.make(CodeModeAgents.Service, agentRunner) } : {}),
+         // An agent that can't run `execute` (such as explore) keeps every tool direct, so give it the flag-off policy.
+-        tools: modelTools({
+-          model: policyModel,
+-          websearch: hasWebSearch,
+-          fullCodeMode: fullCodeMode && Tool.codeModeAvailable(policy),
+-        }),
++        tools: selectedTools,
+       })
+       const cwd = yield* sessionCwd.current(session.id)
+       const loaded = yield* Effect.all(
+diff --git a/packages/core/src/session/managed-tool.ts b/packages/core/src/session/managed-tool.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..28b1b660d8e4e59b8a63b87627e9d88b9b63054a
+--- /dev/null
++++ b/packages/core/src/session/managed-tool.ts
+@@ -0,0 +1,34 @@
++import {createHash} from "node:crypto"
++import type {Capture} from "./managed-plan.js"
++
++const nativeFetch=globalThis.fetch.bind(globalThis)
++export class NativeToolRefused extends Error {}
++export function inManagedCatalog(c:Capture,name:string) {
++  if(name==="recordPlan")return true
++  if(c.requiresPlan)return false
++  if(name==="shell" || (name==="browser_screenshot" && c.grant.workerCapture===true))return true
++  const server=c.grant.officeMcpServer
++  if(!server)return false
++  const prefix=server.replace(/[^a-zA-Z0-9_-]/g,"_")+"_sobol_"
++  return name.startsWith(prefix) && /^[a-z][a-z0-9_]*$/.test(name.slice(prefix.length))
++}
++
++// Only a denial from the native writer may be presented to the producer as the D1 refusal.
++export async function check(c:Capture,invocation:string,command:string,phase:"check"|"reserve",signal:AbortSignal) {
++  const g=c.grant
++  const actionDigest=createHash("sha256").update(JSON.stringify(["shell",command])).digest("hex")
++  const r=await nativeFetch(g.endpoint,{method:"POST",redirect:"error",
++    signal:AbortSignal.any([signal,AbortSignal.timeout(5000)]),
++    headers:{authorization:"Bearer "+g.bearer,"content-type":"application/json"},
++    body:JSON.stringify({kind:"office.tool."+phase,rootSession:g.rootSession,sessionID:g.rootSession,
++      turnAttempt:g.turnAttempt,model:g.model,context:c.context,invocation,tool:"shell",input:{command}})})
++  const data=await r.json()
++  if(!data || data.context!==c.context || data.invocation!==invocation || data.actionDigest!==actionDigest ||
++    data.workOrderId!==g.workOrderId || data.generation!==g.generation || data.sessionID!==g.rootSession ||
++    data.turnAttempt!==g.turnAttempt || typeof data.thread!=="string" || !data.thread)throw Error("Native tool acknowledgement differs")
++  const id="managed-tool."+createHash("sha256").update(JSON.stringify([data.thread,g.turnAttempt,invocation])).digest("hex")
++  if(r.status===403 && data.allowed===false && data.error==="tool_forbidden" && data.eventId===id)
++    throw new NativeToolRefused("SOBOL_TOOL_FORBIDDEN")
++  if(r.status!==200 || data.allowed!==true || (phase==="check"?data.phase!=="checked":data.phase!=="reserved"||data.eventId!==id))
++    throw Error("Native tool admission unavailable")
++}
+diff --git a/packages/core/src/session/model-request.ts b/packages/core/src/session/model-request.ts
+index 79bfc99d0f89ac66336ec988399da06f67240df9..b27dfe41be3156ea76830c3c163ceb5d2b2874e7 100644
+--- a/packages/core/src/session/model-request.ts
++++ b/packages/core/src/session/model-request.ts
+@@ -39,6 +39,7 @@ import { Permission } from "../permission.js"
+ import { PluginHooks } from "../plugin/hooks.js"
+ import { QuestionTool } from "../tool/plugin/question.js"
+ import { Tool } from "../tool.js"
++import * as ManagedTool from "./managed-tool.js"
+ import * as Plan from "./managed-plan.js"
+ import * as Physical from "./native-physical.js"
+ import { SessionStore } from "./store.js"
+@@ -321,6 +322,7 @@ export const layer = Layer.effect(
+       const entries = Object.entries(shaped.options)
+       let generation = Object.fromEntries(entries.filter(([k]) => GENERATION_KEYS.has(k))) as GenerationOptionsFields
+       const providerOptions = Object.fromEntries(entries.filter(([k]) => !GENERATION_KEYS.has(k)))
++      let finiteProducer=false
+       let snapshot: Plan.Capture | undefined
+       let managed: ReturnType<typeof Physical.physical> | undefined
+       if (Physical.configured()) {
+@@ -336,6 +338,8 @@ export const layer = Layer.effect(
+         }
+         const grant = Physical.marker(root.id)
+         if (grant.mode === "managed") {
++          finiteProducer=grant.managedWorkPlan===true
++          if(grant.managedWorkPlan && session.id!==grant.rootSession)throw new Error("A bound producer cannot delegate an unsigned native model session")
+           if(grant.managedWorkPlan && kind==="primary" && session.id===grant.rootSession) {
+             if(input.agent!=="build" || !input.assistantMessageID)throw new Error("Missing signed producer request context")
+             const context=input.assistantMessageID
+@@ -350,8 +354,8 @@ export const layer = Layer.effect(
+         }
+       }
+       for(const [alias,tool] of hooked) {
+-        if(tool.name==="recordPlan" ? !snapshot || alias!=="recordPlan" : snapshot?.requiresPlan ||
+-           (tool.name==="browser_screenshot" && (!snapshot?.grant.workerCapture || alias!=="browser_screenshot"))) hooked.delete(alias)
++        if(finiteProducer && !snapshot || (snapshot ? alias!==tool.name || !ManagedTool.inManagedCatalog(snapshot,alias) :
++           tool.name==="recordPlan" || tool.name==="browser_screenshot")) hooked.delete(alias)
+       }
+       if(snapshot?.requiresPlan && !hooked.has("recordPlan"))throw new Error("Missing required managed plan tool")
+       const managedMessages=snapshot?[...shaped.messages,Message.user(Plan.capsule(snapshot))]:shaped.messages
+@@ -490,7 +494,7 @@ export const layer = Layer.effect(
+         // including declines a tool rethrew and its wrapper attached to a Tool.Error, as Promise
+         // plugin tools do.
+         executeTool: (call: Parameters<Prepared["executeTool"]>[0]) =>
+-          (snapshot && !hooked.has(call.call.name) ? new Tool.Error({message:"Tool outside this managed request"}) :
++          (finiteProducer && !hooked.has(call.call.name) ? new Tool.Error({message:"Tool outside this managed request"}) :
+            tools.execute({ ...call, definitions: hooked })).pipe(
+             Effect.provideService(Plan.Current,snapshot),
+             Effect.catchCauseFilter(
+diff --git a/packages/core/src/tool.ts b/packages/core/src/tool.ts
+index 5465acf09c1205da22c51fcffac7d5be258cbab1..25024e8c64d658ca397211f59fc010e50ffaf693 100644
+--- a/packages/core/src/tool.ts
++++ b/packages/core/src/tool.ts
+@@ -2,6 +2,8 @@ export * as Tool from "./tool.js"
+ export { CallID, Content, Error, FileContent, TextContent } from "@opencode/schema/tool"
+ export type { Calls, Context, Info, Metadata, Namespace, Options, Result } from "@opencode/schema/tool"
+ 
++import * as ManagedPlan from "./session/managed-plan.js"
++import {inManagedCatalog} from "./session/managed-tool.js"
+ import { ToolDefinition, type ToolCall } from "@opencode/ai/effect"
+ import type { CodeMode } from "@opencode/codemode"
+ import { Tool } from "@opencode/schema/tool"
+@@ -189,6 +191,9 @@ const layer = Layer.effect(
+         "session.id": context.sessionID,
+         "gen_ai.agent.name": context.agent,
+       })
++      const bound=yield* ManagedPlan.Current
++      if(bound && (!inManagedCatalog(bound,name) || context.codemode || (yield* CodeModeTool.Parent)))
++        return yield* new Tool.Error({message:"Nested or unbound producer tool"})
+       const execution = yield* execute(tool, input, { ...context, tool: calls(reachable, context) }).pipe(
+         Effect.map((value) => ({ value })),
+         Effect.catchTag("Tool.Error", (failure) => Effect.succeed({ failure })),
+@@ -427,6 +432,10 @@ const layer = Layer.effect(
+               const initialName = input.definitions?.get(input.call.name)?.name ?? input.call.name
+               const initial = initialName === "execute" && codemode ? codemode.tool : direct.get(initialName)
+               const event = yield* beforeExecute(input.call.name, initial, input.call.input, context)
++              const bound=yield* ManagedPlan.Current
++              if(bound && (event.tool!==input.call.name || !initial || !inManagedCatalog(bound,event.tool) ||
++                !input.definitions?.has(event.tool) || context.sessionID!==bound.grant.rootSession || context.messageID!==bound.context))
++                return yield* new Tool.Error({message:"Tool differs from its issued native request"})
+               const requested = input.definitions?.get(event.tool)
+               // Preserve session context removal and alias resolution, now after the repair hook.
+               if (!requested && input.definitions && (direct.has(event.tool) || codemode?.tool.name === event.tool))
+diff --git a/packages/core/src/tool/plugin/shell.ts b/packages/core/src/tool/plugin/shell.ts
+index 636019d6c7cebb3ea81afd03669935fb2caebc6f..58b6e4876c9fb9afb137c32dada3e3866d8dcbfa 100644
+--- a/packages/core/src/tool/plugin/shell.ts
++++ b/packages/core/src/tool/plugin/shell.ts
+@@ -18,6 +18,9 @@ import { NonNegativeInt } from "../../schema.js"
+ import { Session } from "../../session.js"
+ import { SessionMessage } from "../../session/message.js"
+ import { SessionSchema } from "../../session/schema.js"
++import * as ManagedPlan from "../../session/managed-plan.js"
++import * as ManagedTool from "../../session/managed-tool.js"
++import * as ManagedWorker from "../../session/managed-worker.js"
+ import { Shell } from "../../shell.js"
+ import { ShellPermissions } from "../../shell/permissions.js"
+ import { ShellSelect } from "../../shell/select.js"
+@@ -316,10 +319,14 @@ export const Plugin = {
+     const permission = yield* Permission.Service
+     const flags = yield* Flag.Service
+ 
++    const admit=(bound:ManagedPlan.Capture,id:string,command:string,phase:"check"|"reserve")=>
++      Effect.tryPromise({try:signal=>ManagedTool.check(bound,id,command,phase,signal),
++        catch:error=>new ToolFailure({message:error instanceof ManagedTool.NativeToolRefused?error.message:"Native tool admission unavailable"})})
++
+     const prepare = Effect.fn("ShellTool.prepare")(function* (
+       invocation: ShellCreateBefore,
+       context: Tool.Context,
+-      requested: { readonly cwd: string; readonly target: FileAccess.Target },
++      requested: { readonly cwd: string; readonly target: FileAccess.Target; readonly command:string; readonly shell:string },
+     ) {
+       const workingDirectory = yield* currentWorkingDirectory
+       // Resolved before the hooks ran; only a hook that moved the working directory needs it resolved again. It always
+@@ -335,6 +342,13 @@ export const Plugin = {
+                   : requested.target,
+               kind: "directory",
+             })
++      const bound=yield* ManagedPlan.Current
++      if(bound) {
++        if(invocation.command!==requested.command || invocation.cwd!==requested.cwd || target.absolute!==workingDirectory.absolute ||
++          target.environment.id!==workingDirectory.environment.id || invocation.shell!==requested.shell)
++          return yield* Effect.fail(new ToolFailure({message:"Managed shell invocation changed after authorization"}))
++        yield* admit(bound,context.id,invocation.command,"check")
++      }
+       invocation.cwd = target.absolute
+       const timeout = invocation.timeout
+       const requests = yield* ShellPermissions.requests(access, {
+@@ -366,6 +380,7 @@ export const Plugin = {
+       )
+       if (workdir !== "directory")
+         return yield* Effect.fail(new Error(`Working directory is not a directory: ${target.absolute}`))
++      if(bound)yield* admit(bound,context.id,invocation.command,"reserve")
+       return timeout
+     })
+ 
+@@ -438,6 +453,21 @@ export const Plugin = {
+               Effect.gen(function* () {
+                 // Listens for the user's stop for the whole call, starting before the command does, so a stop always
+                 // reaches this tool through `cancel` instead of interrupting it, even while the command starts.
++                const bound=yield* ManagedPlan.Current
++                if(bound){
++                  if(context.sessionID!==bound.grant.rootSession || context.messageID!==bound.context || context.agent!=="build" ||
++                    !context.id || context.codemode || background || input.workdir!==undefined)
++                    return yield* new ToolFailure({message:"Invalid managed foreground shell context"})
++                  if(input.command===ManagedWorker.reportCommand && bound.grant.workerCapture===true){
++                    yield* admit(bound,context.id,input.command,"check")
++                    yield* permission.assert({action:"shell",resources:[input.command],save:[],metadata:{},...Permission.invocation(context)})
++                    yield* admit(bound,context.id,input.command,"reserve")
++                    const start=yield* Clock.currentTimeMillis
++                    const output=yield* restore(Effect.tryPromise({try:signal=>ManagedWorker.readReport(bound.grant,context.id,signal),
++                      catch:()=>new ToolFailure({message:"Authenticated worker report unavailable"})}))
++                    return {status:"completed" as const,truncated:false,exit:0,output,wallTimeSeconds:((yield* Clock.currentTimeMillis)-start)/1000}
++                  }
++                }
+                 const stopped = yield* Deferred.make<void>()
+                 const listener = context.cancel
+                   ? yield* context.cancel.pipe(
+@@ -455,7 +485,7 @@ export const Plugin = {
+                 // An automation's code has nobody to hear how a backgrounded command ends. There a timeout stops the
+                 // command and fails the call, and the command gets no job the session could move to the background or
+                 // be told about.
+-                const timeoutBackgrounds = !background && context.automation === undefined
++                const timeoutBackgrounds = !bound && !background && context.automation === undefined
+                 return yield* Effect.gen(function* () {
+                   const workingDirectory = yield* currentWorkingDirectory
+                   // The same default `Shell.create` gives the hooks, so `prepare` can tell whether one moved it.
+@@ -470,6 +500,7 @@ export const Plugin = {
+                       stoppedBeforeStart,
+                     ),
+                   )
++                  const shellPath=yield* compatibleShell
+                   const info = yield* shell.create(
+                     {
+                       command: input.command,
+@@ -478,7 +509,7 @@ export const Plugin = {
+                       // hooks run. A hook may move the directory; today that cannot change the environment.
+                       environment: target.environment,
+                       timeout,
+-                      shell: yield* compatibleShell,
++                      shell: shellPath,
+                       // The call in the transcript that started the command, so clients can tell whose it is.
+                       metadata: {
+                         sessionID: context.sessionID,
+@@ -500,7 +531,7 @@ export const Plugin = {
+                         invocation.env.OPENCODE_SESSION_ID = context.sessionID
+                         // Asking for permission can take a while; a stop then ends the call before any command starts.
+                         finalTimeout = yield* restore(
+-                          Effect.raceFirst(prepare(invocation, context, { cwd, target }), stoppedBeforeStart),
++                          Effect.raceFirst(prepare(invocation, context, { cwd, target, command:input.command, shell:shellPath }), stoppedBeforeStart),
+                         )
+                         // A foreground timeout moves the command to the background instead of stopping it.
+                         if (timeoutBackgrounds) invocation.timeout = 0
+diff --git a/packages/core/test/session/native-bounded-tool.test.ts b/packages/core/test/session/native-bounded-tool.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..aca6546f739f892d83e2411d4a243f1ad1e92c40
+--- /dev/null
++++ b/packages/core/test/session/native-bounded-tool.test.ts
+@@ -0,0 +1,46 @@
++import test from "node:test"
++import assert from "node:assert/strict"
++import {createHash} from "node:crypto"
++import {createServer} from "node:http"
++import {once} from "node:events"
++import type {AddressInfo} from "node:net"
++import {check,inManagedCatalog,NativeToolRefused} from "../../src/session/managed-tool.ts"
++import type {Capture} from "../../src/session/managed-plan.ts"
++
++test("actual local writer acknowledgements bind the physical action before any execution",async () => {
++  const sha=(s:string)=>createHash("sha256").update(s).digest("hex")
++  let variant="ok",calls=0
++  const server=createServer(async(req,res)=>{
++    let raw=""
++    for await(const b of req)raw+=b
++    const msg=JSON.parse(raw)
++    assert.equal(req.headers.authorization,"Bearer "+"1".repeat(64))
++    const denied=variant!=="ok"; calls++
++    const receipt={thread:"thread",workOrderId:"order",generation:3,turnAttempt:msg.turnAttempt,
++      sessionID:msg.sessionID,context:msg.context,invocation:msg.invocation,
++      actionDigest:sha(JSON.stringify(["shell",msg.input.command])),allowed:!denied,
++      ...(!denied?{phase:msg.kind==="office.tool.check"?"checked":"reserved"}:{error:"tool_forbidden"}),
++      eventId:"managed-tool."+sha(JSON.stringify(["thread",msg.turnAttempt,msg.invocation]))}
++    if(variant==="wrong")receipt.eventId="managed-tool."+sha("unrelated")
++    res.writeHead(denied?403:200,{"content-type":"application/json"});res.end(JSON.stringify(receipt))
++  })
++  server.listen(0,"127.0.0.1")
++  await once(server,"listening")
++  try {
++    const capture:Capture={context:"assistant",requiresPlan:false,revision:2,digest:"9".repeat(64),steps:[],
++      grant:{protocol:"sobol.native-physical.v1",mode:"managed",bearer:"1".repeat(64),rootSession:"session",model:"model",
++        workOrderId:"order",turnAttempt:"turn",generation:3,officeMcpServer:"signed-1",managedWorkPlan:true,
++        endpoint:"http://127.0.0.1:"+(server.address() as AddressInfo).port+"/api/sobol/v1/admit"}}
++    const signal=new AbortController().signal
++    for(const name of ["shell","recordPlan","signed-1_sobol_entity_get"])assert.equal(inManagedCatalog(capture,name),true)
++    for(const name of ["execute","shell_alias","other_sobol_entity_get","browser_screenshot"])assert.equal(inManagedCatalog(capture,name),false)
++    assert.equal(inManagedCatalog({...capture,requiresPlan:true},"shell"),false)
++    await check(capture,"call","cat app.mjs","check",signal)
++    await check(capture,"call","cat app.mjs","reserve",signal)
++    variant="refused"
++    await assert.rejects(check(capture,"no","unapproved","check",signal),NativeToolRefused)
++    variant="wrong"
++    await assert.rejects(check(capture,"no","unapproved","check",signal),e=>e instanceof Error && !(e instanceof NativeToolRefused))
++    assert.equal(calls,4)
++  } finally {server.closeAllConnections();server.close();await once(server,"close")}
++})

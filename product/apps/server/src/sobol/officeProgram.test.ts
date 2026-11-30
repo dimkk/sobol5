@@ -1,3 +1,5 @@
+import {nativeToolAdmission} from "./officeNativeTool.ts";
+import {parseInstallationAssets,installationAssetOwner,retainInstallationAssets} from "./officeInstallationAssets.ts";
 import assert from "node:assert/strict";
 import {execFileSync} from "node:child_process";
 import {createHash,randomUUID} from "node:crypto";
@@ -33,7 +35,8 @@ import {officeSchema} from "./officeSchema.ts";
 import {observeOfficeFrames,readOfficeFrame} from "./officeStream.ts";
 import {notifyOfficeCommit} from "./officeSignal.ts";
 import {officeProgram} from "./officeProgram.ts";
-import {type OfficeCaller} from "./officeAuthority.ts";
+import {bootstrapPermitSchema,provisionBootstrap} from "./officeBootstrapPermit.ts";
+import {hash,type OfficeCaller} from "./officeAuthority.ts";
 import {historicalOrgGraph,instanceId,officeFileKey,recordNativeOrderWorkspace,captureOrgNativeProgram,orgAdmissionProgram,orgTransaction,recordOrgDecisionProgram,runOrg} from "./orgTime.ts";
 
 const owner:OfficeCaller={channel:"office",sessionId:"owner"};
@@ -724,7 +727,7 @@ test("a bound module keeper delegates from its own order with a narrowed escrow 
     const amount=(n:number)=>({money:{minorUnits:n,currency:"XTS"},tokens:n,wallTimeMs:null});
     tx(openOfficeBudget("owner",{op:"control.fund",scope:parentScope,requestId:randomUUID(),expected:cas(),
       authorizationRef:{id:"owner-budget",digest:"sha256:"+"e".repeat(64)},amount:amount(100),tariff:{inputTokenMinorUnits:1,outputTokenMinorUnits:1}}));
-    const action="a".repeat(64);
+    const action=createHash("sha256").update(JSON.stringify(["shell","cat app.mjs"])).digest("hex");
     tx(delegationProgram({op:"delegation.fund",branch:scope.branchId,request:"owner-native-root",expected:cas().branchRevision,order:key(parent),units:16,actions:[action]}));
     tx(provisionDelegation("owner",{op:"control.delegationProfile",branchId:scope.branchId,requestId:randomUUID(),
       expectedPolicyRevision:cas().policyRevision,parentWorkOrderId:parent,attemptUnits:12,actionClasses:{produce:[action]}}));
@@ -845,7 +848,27 @@ test("a bound module keeper delegates from its own order with a narrowed escrow 
     assert.deepEqual(read(),{revision:2,steps:planBody.steps,digest:"sha256:"+sha});
     assert.deepEqual(call(db,owner,"plan.get",live(childScope,{workOrderId:child})).data.planRef.digest,"sha256:"+sha);
 
+    db.exec(`CREATE TABLE orchestration_events(
+      sequence INTEGER PRIMARY KEY AUTOINCREMENT, event_id TEXT NOT NULL UNIQUE, aggregate_kind TEXT NOT NULL,
+      stream_id TEXT NOT NULL, stream_version INTEGER NOT NULL, event_type TEXT NOT NULL, occurred_at TEXT NOT NULL,
+      command_id TEXT, causation_event_id TEXT, correlation_id TEXT, actor_kind TEXT NOT NULL,
+      payload_json TEXT NOT NULL, metadata_json TEXT NOT NULL, application_event_version INTEGER NOT NULL DEFAULT 1,
+      UNIQUE(aggregate_kind,stream_id,stream_version))`);
+    const tool=(command:string,invocation:string,kind="office.tool.check",extra:Record<string,unknown>={}):{allowed:boolean;phase?:string;error?:string}=>
+      tx(nativeToolAdmission(grant.bearer,{...identity,kind,context:"assistant-two",invocation,tool:"shell",input:{command},...extra}));
+    assert.deepEqual(tool("cat app.mjs","old-post","office.tool.check",{context:"assistant-one"}),{allowed:false});
+    assert.deepEqual(tool("cat app.mjs","wrong-actor","office.tool.check",{sessionID:"other"}),{allowed:false});
+    assert.equal(tool("cat app.mjs","real-call").phase,"checked");
+    const deny=tool("echo forbidden","refused-call");
+    assert.equal(deny.error,"tool_forbidden");
+    assert.deepEqual(tool("echo forbidden","refused-call"),deny);
+    assert.deepEqual(tool("cat app.mjs","refused-call","office.tool.reserve"),{allowed:false});
+    assert.equal(tool("cat app.mjs","real-call","office.tool.reserve").phase,"reserved");
+    assert.deepEqual(tool("cat app.mjs","real-call","office.tool.reserve"),{allowed:false});
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM orchestration_events WHERE aggregate_kind='sobol-managed-tool'").get()?.n,2);
+    assert.equal(tool("cat app.mjs","later-revoked").phase,"checked");
     guardian(org.advisorId);
+    assert.throws(()=>tool("cat app.mjs","later-revoked","office.tool.reserve"),/Stale managed producer/);
     assert.equal(boundActor(),undefined);
     assert.equal(tx(nativeOfficeActor(turn.threadId,turn.providerInstanceId,turn.mcpCredentialId!,true)),undefined);
     guardian(keeper);
@@ -897,4 +920,79 @@ test("a bound module keeper delegates from its own order with a narrowed escrow 
     }
 
   } finally { db.close(); }
+});
+
+test("MC-28 owner bootstrap permit is for one registered writable client and one canonical intent",()=>{
+  const db=install();
+  try {
+    for(const q of bootstrapPermitSchema)db.exec(q);
+    for(const [id,scope] of [["delegate","orchestration:operate"],["other","orchestration:operate"],["observer","orchestration:read"]])
+      db.prepare("INSERT INTO auth_sessions VALUES(?, 'mcp-client', ?, '2100-01-01',NULL)").run(id,JSON.stringify([scope]));
+    const caller={channel:"mcp" as const,sessionId:"delegate"};
+    const first=create("Isolated paused instance");
+    const invoke=(input=first,subject:OfficeCaller=caller)=>call(db,subject,"organization.create",input);
+    const grant=(input=first,subject="delegate",session="owner",op="control.approveBootstrap")=>{
+      db.exec("BEGIN IMMEDIATE");
+      try { const out=runOrg(db,null,provisionBootstrap(session,{op,targetSessionId:subject,input}));
+        db.exec("COMMIT");return out; }
+      catch(e){db.exec("ROLLBACK");throw e;}
+    };
+    assert.throws(()=>invoke(),/approval/);
+    assert.throws(()=>grant(first,"delegate","paired"),/owner approval/);
+    assert.throws(()=>grant(first,"owner"),/native MCP client/);
+    assert.throws(()=>grant(first,"observer"),/native MCP client/);
+    assert.throws(()=>grant({...first,expected:{policyRevision:999}}),/policy changed/);
+    const granted=grant();
+    assert.deepEqual(grant(),granted);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sobol_control_branches").get()?.n,0);
+    assert.throws(()=>invoke(first,{channel:"mcp",sessionId:"other"}),/current approval/);
+    assert.throws(()=>invoke(first,{channel:"office",sessionId:"delegate"}),/current approval/);
+    assert.throws(()=>invoke({...first,args:{...first.args,name:"Substitute"}}),/intent differs/);
+    assert.throws(()=>grant(first,"other"),/different recipient/);
+    const cancelled=create("Denied after revocation");
+    grant(cancelled);grant(cancelled,"delegate","owner","control.revokeBootstrap");
+    assert.throws(()=>invoke(cancelled),/current approval/);
+    const ended=create("Denied after credential revocation");
+    grant(ended,"other");db.prepare("UPDATE auth_sessions SET revoked_at='2026-11-30' WHERE session_id='other'").run();
+    assert.throws(()=>invoke(ended,{channel:"mcp",sessionId:"other"}),/expired or revoked/);
+    const allowed=invoke();
+    assert.equal(allowed.status,"succeeded");assert.equal(allowed.audit.channel,"mcp");
+    assert.equal(allowed.audit.actorRef,"session:"+hash("delegate"));
+    assert.deepEqual(invoke(),allowed);
+    assert.deepEqual(invoke(first,owner),allowed);
+    assert.equal(db.prepare("SELECT creator FROM sobol_control_branches WHERE branch=?").get(allowed.resultRef.scope.branchId)?.creator,"installation-owner");
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sobol_control_branches").get()?.n,1);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sobol_control_grants").get()?.n,0);
+    const graph=runOrg(db,null,historicalOrgGraph(allowed.resultRef.scope.branchId));
+    assert.equal(graph.fences.size,1);
+    assert.equal([...graph.nodes.values()].filter(n=>n.kind==="budget").length,0);
+    assert.throws(()=>call(db,caller,"organization.get",live(allowed.resultRef.scope)),/Permission is unavailable/);
+    assert.throws(()=>invoke(create("Second unapproved organization")),/approval/);
+    assert.throws(()=>db.prepare("UPDATE sobol_control_bootstrap_permits SET operation=NULL WHERE request=?").run(first.requestId),/immutable/);
+    grant(first,"delegate","owner","control.revokeBootstrap");
+    assert.throws(()=>invoke(),/current approval/);
+    assert.deepEqual(invoke(first,owner),allowed);
+  } finally {db.close();}
+});
+
+test("the installation owner imports immutable native Git bytes before the first organization",async()=>{
+  const db=install(),dir=mkdtempSync(join(tmpdir(),"sobol-pre-org-input-"));
+  try{
+    const counts=()=>["sobol_control_branches","sobol_control_commits","sobol_control_grants"].map(table=>
+      db.prepare("SELECT count(*) AS n FROM "+table).get()?.n);
+    assert.deepEqual(counts(),[0,0,0]);
+    assert.throws(()=>runOrg(db,null,installationAssetOwner("paired")),/requires the owner/);
+    runOrg(db,null,installationAssetOwner("owner"));
+    const file={path:"nested/input",contentBase64:Buffer.from("original bytes").toString("base64"),executable:false};
+    const body={op:"control.importAssets",files:[file]};
+    assert.throws(()=>parseInstallationAssets({...body,scope:{}}),/nonempty/);
+    assert.throws(()=>parseInstallationAssets({...body,files:[{...file,path:"../outside"}]}),/Invalid native input/);
+    const files=parseInstallationAssets(body);
+    execFileSync("git",["init","-q","--bare",dir]);
+    const receipt=await retainInstallationAssets(files,dir);
+    assert.equal(execFileSync("git",["--git-dir",dir,"rev-parse","refs/sobol/assets/"+receipt.tree]).toString().trim(),receipt.tree);
+    assert.deepEqual(execFileSync("git",["--git-dir",dir,"show",receipt.tree+":"+file.path]),Buffer.from("original bytes"));
+    assert.deepEqual(await retainInstallationAssets(files,dir),receipt);
+    assert.deepEqual(counts(),[0,0,0]);
+  }finally{db.close();rmSync(dir,{recursive:true,force:true});}
 });

@@ -39,7 +39,7 @@ export function* managedPlanInput(job:OrgRow):Program<boolean>{
   return !!optIn;
 }
 
-function* producer(job:OrgRow){
+export function* managedProducer(job:OrgRow){
   const actor=yield* nativeOfficeActor(String(job.thread),String(job.instance),String(job.credential_id));
   if(actor?.workOrder!==job.order_id)return invalid("Stale managed producer.");
   const graph=yield* historicalOrgGraph(String(job.branch));
@@ -74,7 +74,7 @@ export function* nativeWorkPlan(bearer:string,b:Record<string,unknown>){
   if(!job)return denied;
   const enabled=yield* managedPlanInput(job);
   if(!enabled)return b.kind==="office.plan.capture"?{allowed:true,enabled:false}:denied;
-  const graph=yield* producer(job),thread=String(job.thread);
+  const graph=yield* managedProducer(job),thread=String(job.thread);
   const [prior]=yield* rows("SELECT * FROM sobol_control_plan_snapshots WHERE thread=? AND context=?",thread,b.context);
   const live=current(graph,String(job.order_key));
   if(b.kind==="office.plan.capture"){

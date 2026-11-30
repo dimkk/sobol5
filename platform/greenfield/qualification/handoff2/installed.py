@@ -50,7 +50,7 @@ def digest(path):
 
 
 @contextlib.contextmanager
-def launch(kit, generation, exercise_provider, *, route_provider=True, alternate_model=None):
+def launch(kit, generation, exercise_provider, *, route_provider=True, alternate_model=None, fresh=None, separate_instances=False):
     operators = kit / "platform/greenfield/ops/recovery"
     runtime = kit / "generation"
     subprocess.run([sys.executable, "-I", operators / "verify_toolkit.py", runtime,
@@ -62,11 +62,15 @@ def launch(kit, generation, exercise_provider, *, route_provider=True, alternate
     import runtime_health as runner
     with tempfile.TemporaryDirectory(prefix="h2-receiver-") as temporary, contextlib.ExitStack() as stack:
         state = Path(temporary)
+        database = state / "t3/userdata/statev2.sqlite"
+        if fresh is not None and (any(state.iterdir()) or database.exists()):
+            raise ValueError("repair installation already contains state")
         if (runtime / "bin/opencode-fixture").is_file():
             home, project, env = runner.config(runtime, state, opencode=runtime / "bin/opencode", engineering=False)
         else:
             home, project, env = runner.config(runtime, state)
         witness = None
+        count_requests = lambda: 0
         if exercise_provider:
             from native_inference import deterministic_provider
             routes = {}
@@ -75,8 +79,15 @@ def launch(kit, generation, exercise_provider, *, route_provider=True, alternate
             fixture_options = {"reply_to_request": respond} if route_provider else {}
             if alternate_model:
                 fixture_options["alternate_model"] = alternate_model
-            fixture = deterministic_provider("4387", **fixture_options)
-            witness = stack.enter_context(fixture)
+            if separate_instances:
+                from native_inference import deferred_providers
+                config, count_requests, witness, activate = stack.enter_context(deferred_providers("4387", respond))
+                if witness.config is not config:
+                    raise AssertionError("provider configuration differs from the physical observer")
+            else:
+                fixture = deterministic_provider("4387", **fixture_options)
+                witness = stack.enter_context(fixture)
+                count_requests = lambda: len(witness.request_digests)
             witness.routes = routes
             if route_provider:
                 # These bounded, scripted turns bill nominal usage independent of the native tool catalogue.
@@ -89,11 +100,39 @@ def launch(kit, generation, exercise_provider, *, route_provider=True, alternate
             settings = json.loads(settings_file.read_bytes())
             if settings["providerInstances"]["opencode"]["config"]["binaryPath"] != str(runtime / "bin/opencode"):
                 raise AssertionError("ordinary T3 selected a different packaged OpenCode executable")
-            controls = {"OPENCODE_CONFIG_CONTENT": json.dumps(witness.config),
-                        "OPENCODE_DISABLE_MODELS_FETCH": "1", "OPENCODE_DISABLE_AUTOUPDATE": "1",
-                        "OPENCODE_DISABLE_FFF": "1"}
-            settings["providerInstances"]["opencode"]["environment"] = [
-                {"name": key, "value": value} for key, value in controls.items()]
+            primary = settings["providerInstances"]["opencode"]
+            if separate_instances:
+                witness.instance_id, witness.alternate_instance_id = "opencode", "opencode_alt"
+                selections = {witness.instance_id:witness.selection, witness.alternate_instance_id:witness.alternate_selection}
+                configurations = {}
+                for instance, selection in selections.items():
+                    provider_id, model = selection.split("/",1)
+                    provider = witness.config["providers"][provider_id]
+                    if set(provider["models"]) != {model}:
+                        raise AssertionError("local instance does not have exactly one frozen model")
+                    configurations[instance] = {**witness.config, "model":selection, "providers":{provider_id:provider},
+                        "policies":[{"action":"provider.use","resource":"*","effect":"deny"},
+                                    {"action":"provider.use","resource":provider_id,"effect":"allow"}]}
+                def activate_profiles():
+                    endpoints = {(d["providerId"],d["model"]):d for d in activate()}
+                    profiles = [{**endpoints[tuple(selection.split("/",1))], "instanceId":instance, "selection":selection}
+                                for instance, selection in selections.items()]
+                    if len(endpoints) != 2 or len({p["port"] for p in profiles}) != 2:
+                        raise AssertionError("the two registered instances share an endpoint")
+                    witness.profiles = profiles
+                    return profiles
+                if fresh is not None:
+                    fresh.start_providers = activate_profiles
+                else:
+                    activate_profiles()
+            else:
+                configurations = {"opencode":witness.config}
+            for instance, configuration in configurations.items():
+                controls = {"OPENCODE_CONFIG_CONTENT":json.dumps(configuration),
+                            "OPENCODE_DISABLE_MODELS_FETCH":"1", "OPENCODE_DISABLE_AUTOUPDATE":"1",
+                            "OPENCODE_DISABLE_FFF":"1"}
+                settings["providerInstances"][instance] = {
+                    **primary, "environment":[{"name":key,"value":value} for key,value in controls.items()]}
             settings_file.write_text(json.dumps(settings))
         trusted = Path(__file__).with_name("receiver-public.pem")
         if trusted.is_file():
@@ -118,7 +157,30 @@ def launch(kit, generation, exercise_provider, *, route_provider=True, alternate
             runner.read_when_ready(proc, urllib.request.Request(origin + "/api/auth/session"), log)
             return proc
 
+        if os.path.lexists(database):
+            raise AssertionError("native database already exists before the first service start")
         proc = start()
+        if database.is_symlink() or not database.is_file():
+            raise AssertionError("the ready native server did not create its regular SQLite database")
+        with (state / "clean-first-launch.json").open("x") as proof:
+            json.dump({"schema":"sobol.h2.clean-first-launch.v1","databaseExistedBeforeLaunch":False,
+                       "firstNativePid":proc.pid,"databaseCreatedByLaunch":True,"generation":generation}, proof)
+        if fresh is not None:
+            from handoff_host import machine
+            counts = initial_organization_counts(database)
+            counts["providerRequests"] = count_requests()
+            if any(counts.values()):
+                raise ValueError("fresh installation already contains organization or provider activity")
+            receipt = {"format":"sobol.h2.clean-install.v1", **machine(origin),
+                       "databaseAbsentBeforeInstall":True, "initialCounts":counts,
+                       "runtimeSha256":fresh.runtime_sha256, "generationSha256":generation}
+            name = "clean-install.json"
+            path = fresh.output.with_name(name)
+            with path.open("x", encoding="utf-8") as stream:
+                json.dump(receipt, stream, sort_keys=True)
+                stream.write("\n")
+            fresh.installation = {**receipt, "originalReceiptPath":name, "originalReceiptSha256":digest(path)}
+            fresh.native_project = lambda: register_project(argv[:2], home, project, env)
 
         def crash_and_restart():
             nonlocal proc
@@ -138,30 +200,48 @@ def launch(kit, generation, exercise_provider, *, route_provider=True, alternate
         if session["subject"] != "mcp-client" or not session["token"] or not session["sessionId"]:
             raise RuntimeError("native CLI did not issue an identified MCP client credential")
         yield (origin, secret, session["sessionId"], Mcp(origin, session["token"]),
-               home / "userdata/statev2.sqlite", crash_and_restart, test_standard_turn, lambda: len(witness.request_digests) if witness else 0, witness)
+               database, crash_and_restart, test_standard_turn, count_requests, witness)
 
+
+
+def initial_organization_counts(database):
+    tables = {"branches":"sobol_control_branches", "grants":"sobol_control_grants", "commits":"sobol_control_commits",
+              "nativeOrders":"sobol_control_native_orders", "activations":"sobol_control_activations",
+              "charges":"sobol_control_charges", "modelAttempts":"sobol_model_attempts"}
+    with contextlib.closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+        db.execute("BEGIN")
+        return {key:db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] for key, table in tables.items()}
+
+
+def native_cli(executable, arguments, home, project, env):
+    return subprocess.run([*executable, *arguments, "--base-dir", home], check=True, cwd=project,
+                          env=env, stdout=subprocess.PIPE, text=True, timeout=150)
+
+
+def register_project(executable, home, project, env):
+    try:
+        output = native_cli(executable, ["project", "add", project], home, project, env).stdout
+    except subprocess.CalledProcessError:
+        output = native_cli(executable, ["project", "rename", project, "Qualification workspace"], home, project, env).stdout
+    project_id = re.search(r"\b[0-9a-f]{8}-[0-9a-f-]{27}\b", output, re.I)
+    if not project_id:
+        raise AssertionError("native CLI did not identify the installed T3 project")
+    return project_id.group()
 
 
 def physical_turn(executable, home, project, env, witness):
     if witness is None:
         raise ValueError("missing loopback deterministic provider")
+    project_id = register_project(executable, home, project, env)
     def invoke(arguments):
-        return subprocess.run([*executable, *arguments, "--base-dir", home], check=True,
-                              cwd=project, env=env, stdout=subprocess.PIPE, text=True, timeout=150)
-    try:
-        project_output = invoke(["project", "add", project]).stdout
-    except subprocess.CalledProcessError:
-        project_output = invoke(["project", "rename", project, "Qualification workspace"]).stdout
-    project_id = re.search(r"\b[0-9a-f]{8}-[0-9a-f-]{27}\b", project_output, re.I)
-    if not project_id:
-        raise AssertionError("native CLI did not identify the installed T3 project")
+        return native_cli(executable, arguments, home, project, env)
     answer = json.loads(invoke(["thread", "start", "--provider", "opencode", "--model", witness.selection,
                                 "--wait", "--json", project, witness.prompt]).stdout)
     if answer.get("status") != "completed" or answer.get("reply") != witness.response:
         raise AssertionError("installed T3 did not retain the deterministic provider's exact response")
     if len(witness.request_digests) != 1 or not answer.get("runId") or not answer.get("threadId"):
         raise AssertionError("native turn does not match exactly one physical provider request")
-    return {"seed": 4387, "nativeProject": project_id.group(), "nativeRun": answer["runId"], "nativeThread": answer["threadId"],
+    return {"seed": 4387, "nativeProject": project_id, "nativeRun": answer["runId"], "nativeThread": answer["threadId"],
             "requestSha256": witness.request_digests[0], "physicalRequests": 1,
             "responseSha256": hashlib.sha256(witness.response.encode()).hexdigest(),
             "providerModel": witness.selection, "scope": "ordinary-T3-thread"}
@@ -172,7 +252,7 @@ def run(args):
         raise ValueError("runtime tar differs from the producing job's digest")
     service = launch(args.kit.resolve(strict=True), args.generation,
                      bool(args.playwright_root and args.catalog and not args.historical_control and (not args.transport_in or args.rendezvous)),
-                     alternate_model="inert-alt" if args.branch_experiment else None)
+                     fresh=args if args.fresh_repair else None, separate_instances=args.fresh_repair or args.branch_experiment)
     with service as (origin, secret, session_id, mcp, database, crash_and_restart, standard_turn, provider_count, witness):
         def attempts():
             with contextlib.closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
@@ -200,6 +280,27 @@ def run(args):
             specs = json.loads(args.catalog.read_bytes())
             specs = specs if isinstance(specs, list) else specs["operations"]
             state = database.parents[2]
+            if args.fresh_repair:
+                from repair_scenario import exercise_fresh
+                standard = {"nativeProject":args.native_project()}
+                report = exercise_fresh(args, origin, secret, session_id, mcp, specs, database,
+                                        standard, witness, installation=args.installation, providers=args.start_providers)
+                from handoff_host import canonical
+                if (not isinstance(report, dict) or report.get("schema") != "sobol.h2.repair-world.v1"
+                        or report.get("scenarioId") != "E2E-01" or report.get("variant") != args.scenario_variant):
+                    raise AssertionError("installed repair returned a different scenario or surface")
+                for name, step, payload in (("terminal", "S20", "data"), ("comparison", "S21", "observation")):
+                    part = report[name]
+                    if (part.get("step") != step or not isinstance(part.get(payload), dict)
+                            or part.get("sha256") != hashlib.sha256(canonical(part[payload])).hexdigest()):
+                        raise AssertionError("installed repair terminal observations do not reproduce")
+                if not any(row.get("schema") == "sobol.h2.scenario-variant-operation.v1" and row.get("stepId") == "S20"
+                           and row.get("worldSha256") == report.get("worldSha256")
+                           and row.get("surface") == args.scenario_variant for row in args.verified):
+                    raise AssertionError("installed repair did not reach a fixed terminal read on this installation")
+                return {"schema":"sobol.h2.installed-repair.v1", "runtimeSha256":args.runtime_sha256,
+                        "generation":args.generation, "variant":args.scenario_variant, "terminal":report,
+                        "verified":args.verified}
             if args.branch_experiment:
                 from experiment_scenario import exercise_experiment
                 standard = standard_turn()
@@ -315,7 +416,9 @@ def main():
     parser.add_argument("--playwright-root", type=Path)
     parser.add_argument("--catalog", type=Path, help="independent frozen Handoff 2 operation catalog")
     transport = parser.add_mutually_exclusive_group()
+    transport.add_argument("--fresh-repair", action="store_true")
     transport.add_argument("--branch-experiment", action="store_true")
+    parser.add_argument("--scenario-variant", choices=("api","mcp","office"), default=os.getenv("SOBOL_SCENARIO_VARIANT","api"))
     transport.add_argument("--transport-out", type=Path)
     transport.add_argument("--transport-in", type=Path)
     parser.add_argument("--rendezvous", type=Path, help="public receipt exchange directory for two simultaneously running hosts")
@@ -325,6 +428,8 @@ def main():
     args = parser.parse_args()
     args.verified = []
     try:
+        if args.fresh_repair and (args.historical_control or not all((args.chromium, args.playwright_root, args.catalog, args.rendezvous))):
+            raise ValueError("fresh repair requires a packaged installation, physical Office and external reviewers")
         result = run(args)
     except Exception as exc:
         # Keep tokens, server logs, process arguments and payloads off the retained receipt.
