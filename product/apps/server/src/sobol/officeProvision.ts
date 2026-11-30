@@ -3,7 +3,7 @@ import { refreshNativeMcpPolicy } from "./officeNativeAdmission.ts";
 import {publishNative} from "./officeNativeHistory.ts";
 import { newOfficeId } from "./officePlatform.ts";
 import {sobolOperations} from "@t3tools/contracts/sobol-office";
-import {officeRecordedAt, authorize,boundPermission,contains,fail,hash,identify,keyOf,rows,type Program,type Scope,type OfficeCaller} from "./officeAuthority.ts";
+import {officeRecordedAt, authorize,boundPermission,officeGrantFits,fail,hash,identify,keyOf,rows,type Program,type Scope,type OfficeCaller} from "./officeAuthority.ts";
 import {historicalOrgGraph} from "./orgTime.ts";
 import {isRecord} from "./intent.ts";
 
@@ -55,8 +55,6 @@ export function* provisionProgram(sessionId:string,cmd:unknown,registeredModels:
   const recipient=yield* identify(target,true);
   if(recipient.owner)fail("FORBIDDEN","Installation owner scope cannot be delegated this way.");
   const root=keyOf(g,scope.rootId);
-  if(recipient.workOrder&&!contains(g,keyOf(g,recipient.workOrder),root))
-    fail("FORBIDDEN","Grant exceeds the bound work-order subtree.");
   if(cmd.op==="control.grant"&&!recipient.write&&cmd.permissions.some(p=>!p.endsWith(":read")))
     fail("FORBIDDEN","The native session is read-only.");
   for(const permission of cmd.permissions){
@@ -64,6 +62,7 @@ export function* provisionProgram(sessionId:string,cmd:unknown,registeredModels:
       if(selectionPermission(permission)&&!registeredModels.has(permission.slice(selectionPrefix.length)))
         fail("MODEL_NOT_ALLOWED","The selected native model is unavailable in the current catalog.");
       yield* boundPermission(recipient,permission);
+      if(!(yield* officeGrantFits(recipient,branch,g,root,permission)))fail("FORBIDDEN","Grant exceeds the bound work-order subtree or advisor assignment.");
     }
     const args=[recipient.principal,scope.branchId,root??"",permission,recipient.epoch] as const;
     if(cmd.op==="control.grant")

@@ -87,7 +87,7 @@ export function* nativeOfficeActor(thread:string,instance:string,credential:stri
     yield* authorize(issuer,branch,activationScope(bound,g),sobolOperation("scope.resume")!.neededPermission,g);
     if(!issuer.owner)yield* authorize(issuer,branch,{...activationScope(bound,g),rootId:String(bound.order_id),extent:"self"},"sobol:model:select:"+String(bound.model_id),g);
   }
-  return {owner:false,write:true,principal:"native:"+String(bound.thread),epoch:Number(bound.generation)+1,workOrder:String(bound.order_id)};
+  return {owner:false,write:true,principal:"native:"+String(bound.thread),epoch:Number(bound.generation)+1,workOrder:String(bound.order_id),homeBranch:String(bound.branch)};
 }
 
 export function* nativeOwnerProvisioningActor(thread:string,instance:string,providerSession:string):Program<Actor|undefined>{

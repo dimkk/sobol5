@@ -1,14 +1,14 @@
 import { nativeOfficeActor, nativeOwnerProvisioningActor } from "./officeNativeAdmission.ts";
 import { officeDigestHex } from "./officePlatform.ts";
 import {hostFenceReason} from "./officeHostGuard.ts";
-import {canonical,instanceId,parseInstanceId,type OrgQuery,type OrgRow,type Graph} from "./orgTime.ts";
+import {canonical,historicalOrgGraph,instanceId,parseInstanceId,type OrgQuery,type OrgRow,type Graph} from "./orgTime.ts";
 
 export type OfficeCaller = {channel:"office"|"mcp";sessionId:string}
   | {channel:"mcp";threadId:string;providerInstanceId:string;registryCredentialId:string}
   | {channel:"mcp";threadId:string;providerInstanceId:string;providerSessionId:string;nativeSessionId?:string;generation?:number;workOrderId?:string};
 export type Program<T> = Generator<OrgQuery,T,OrgRow[]>;
 export type Scope = {organizationId:string;branchId:string;rootId:string|null;extent:"self"|"subtree"};
-export type Actor = {principal:string;owner:boolean;epoch:number;write:boolean;workOrder?:string};
+export type Actor = {principal:string;owner:boolean;epoch:number;write:boolean;workOrder?:string;homeBranch?:string};
 // The standalone SQLite executor throws the same typed fault before an Effect runtime exists.
 // @effect-diagnostics-next-line extendsNativeError:off
 export class OfficeFault extends Error {
@@ -99,6 +99,38 @@ export function* boundPermission(actor:Actor,permission:string):Program<void>{
   if(bound && !JSON.parse(String(bound.classes)).includes(classForPermission(permission)))
     fail("FORBIDDEN","Delegated native work does not admit this action class.");
 }
+const advisorReads=new Set(["sobol:read","sobol:history:read","sobol:resources:read"]);
+
+// Owner provisioning can address an enrolled advisor's research mandate. Each
+// use rechecks its current assigned work, the issuer's exact stored grant and,
+// for a child, the immutable receipt of the same principal's own scoped fork.
+export function* officeGrantFits(actor:Actor,branch:OrgRow,g:Graph,root:string|null,permission:string):Program<boolean>{
+  if(!actor.workOrder)return true;
+  const order=parseInstanceId(actor.workOrder);
+  if(!order)return false;
+  if(order.namespace===g.namespace&&g.nodes.has(order.key)&&contains(g,order.key,root))return true;
+  if(!actor.homeBranch)return false;
+  const [home]=yield* rows("SELECT branch,org,advisor FROM sobol_control_branches WHERE branch=?",actor.homeBranch);
+  if(!home?.advisor||home.org!==branch.org)return false;
+  const source=yield* historicalOrgGraph(actor.homeBranch);
+  if(source.namespace!==order.namespace)return false;
+  const work=source.nodes.get(order.key),advisor=source.nodes.get(String(home.advisor));
+  const assignment=work?.links.filter(link=>link.rel==="assigned");
+  if(work?.kind!=="order"||advisor?.kind!=="matryoshka"||assignment?.length!==1||assignment[0]!.external||assignment[0]!.to!==advisor.key)return false;
+  const module=(key:string|null)=>{const node=key===null?undefined:source.nodes.get(key);return node?.kind==="organization"&&node.parent!==null;};
+  if(g.branch===actor.homeBranch)return module(root)&&(advisorReads.has(permission)||permission==="sobol:branch:fork"||permission==="sobol:budget:allocate");
+  if(!advisorReads.has(permission)&&!["sobol:branch:configure","sobol:budget:allocate","sobol:control"].includes(permission)&&
+     !/^sobol:model:select:t3\.[a-f0-9]{64}$/.test(permission))return false;
+  const [origin]=yield* rows(`SELECT p.root FROM sobol_control_lineage l
+    JOIN sobol_control_points p ON p.id=l.checkpoint_id AND p.branch=l.parent_branch
+    JOIN sobol_control_commits c ON c.operation_id=l.publication_id AND c.branch=l.branch AND c.operation='branch.fork'
+    WHERE l.branch=? AND l.parent_branch=? AND c.principal=? AND json_extract(c.receipt,'$.status')='succeeded'`,
+    g.branch,actor.homeBranch,actor.principal);
+  if(!origin||origin.root===null||!source.nodes.has(String(origin.root)))return false;
+  const parents=yield* rows("SELECT root FROM sobol_control_grants WHERE branch=? AND principal=? AND epoch=? AND permission='sobol:branch:fork'",
+    actor.homeBranch,actor.principal,actor.epoch);
+  return parents.some(p=>typeof p.root==="string"&&module(p.root)&&contains(source,p.root,String(origin.root)));
+}
 export function* authorize(actor:Actor,branch:OrgRow,scope:Scope,permission:string,g:Graph):Program<void>{
   yield* boundPermission(actor,permission);
   if(!actor.write && !permission.endsWith(":read"))fail("FORBIDDEN","The native session is read-only.");
@@ -109,5 +141,9 @@ export function* authorize(actor:Actor,branch:OrgRow,scope:Scope,permission:stri
     actor.principal,scope.branchId,actor.epoch,permission);
   if(!grants.length)fail("FORBIDDEN","Permission is unavailable.");
   const key=keyOf(g,scope.rootId);
-  if(!grants.some(grant=>contains(g,grant.root===""?null:String(grant.root),key)))fail("FORBIDDEN","Permission is unavailable.");
+  for(const grant of grants){
+    const root=grant.root===""?null:String(grant.root);
+    if(contains(g,root,key)&&(!actor.homeBranch||(yield* officeGrantFits(actor,branch,g,root,permission))))return;
+  }
+  fail("FORBIDDEN","Permission is unavailable.");
 }
