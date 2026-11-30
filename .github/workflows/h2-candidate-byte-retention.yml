@@ -1,19 +1,19 @@
-name: Preserve pinned H2 candidate bytes
+name: Preserve current H2 candidate byte inventory
 on:
   push:
-    branches: [recovery/h2-candidate-byte-retention]
+    branches: ['recovery/h2-retention-*']
     paths: ['.github/workflows/h2-candidate-byte-retention.yml','recovery/h2-candidate-archive/**']
 permissions: {}
-concurrency: {group: capture-h2-pinned-candidate, cancel-in-progress: false}
+concurrency: {group: 'pinned-h2-archive-${{ github.ref_name }}', cancel-in-progress: false}
 jobs:
   archive:
-    if: github.repository == 'dimkk/sobol5' && github.ref == 'refs/heads/recovery/h2-candidate-byte-retention'
+    if: github.repository == 'dimkk/sobol5' && startsWith(github.ref, 'refs/heads/recovery/h2-retention-')
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     permissions: {actions: read, contents: write}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with: {sparse-checkout: recovery/h2-candidate-archive, persist-credentials: false}
-      - name: Verify every source archive and re-download it from the evidence draft
+      - name: Capture run originals, check nested native and OCI bytes, then re-download the draft assets
         env: {GH_TOKEN: '${{ github.token }}'}
         run: python3 -B recovery/h2-candidate-archive/archive.py
