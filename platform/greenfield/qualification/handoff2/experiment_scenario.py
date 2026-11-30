@@ -305,7 +305,7 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
             raise AssertionError("the advisor could not configure its fresh authorized experiment")
         args.verified.append({"phase":"advisor-configures-fresh-fork","scenarioId":"E2E-02","stepId":"S10","surface":"mcp_native",
                               "coverage":"operation_and_assertions","model":selections[1],"strategy":strategy["id"],"receipt":configured})
-        allocated=actor.call("budget.allocate",envelope(study,{"sourceScope":study,"targetScope":child,
+        allocation_request,allocated=actor.call_fresh("budget.allocate",envelope(study,{"sourceScope":study,"targetScope":child,
                   "sourceBudgetId":wallet["resultRef"]["id"],"sourceBudgetRevision":1,
                   "targetExpected":branch_expected(read,child),"amount":amount(20000)}))
         if allocated["status"]!="succeeded":
@@ -315,7 +315,8 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
         if child_limit!=pricing["experimentAllocationMinorUnits"] or total_limit(source_funds)+child_limit!=pricing["rootBudgetMinorUnits"]:
             raise AssertionError("cross-branch funding created or lost part of the original authorization")
         args.verified.append({"phase":"conserved-research-funding","scenarioId":"E2E-02","stepId":"S11","surface":"mcp_native",
-                              "coverage":"operation_and_assertions","receipt":allocated,"source":source_funds,"child":child_funds})
+                              "coverage":"operation_and_assertions","request":allocation_request,"receipt":allocated,
+                              "source":source_funds,"child":child_funds})
         args.verified.append({"phase":"native-advisor-configures-portable-fork","sourceCut":point,"child":child,
               "checkpoint":ref,"plan":authored["operationId"],"workspaceTree":staged["tree"],"calls":list(actor.calls),
               "childOpening":allocated["resultRef"],"sourceWalletXTS":20000})
