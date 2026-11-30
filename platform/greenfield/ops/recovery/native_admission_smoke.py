@@ -58,6 +58,9 @@ class Receiver(BaseHTTPRequestHandler):
     def do_POST(self):
         state = self.server.case
         raw = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        if state["bearer"].encode() in raw:
+            state["leaked"] = True
+            return self.reply(403, b'{}')
         if self.path == "/api/sobol/v1/admit":
             if self.headers.get("Authorization") != "Bearer " + state["bearer"]:
                 return self.reply(403, b'{}')
@@ -97,7 +100,7 @@ class Receiver(BaseHTTPRequestHandler):
 
         if self.path != "/v1/chat/completions":
             return self.reply(404, b'{}')
-        if state["bearer"].encode() in raw or any(state["bearer"] in v for v in self.headers.values()):
+        if any(state["bearer"] in v for v in self.headers.values()):
             state["leaked"] = True
             return self.reply(403, b'{}')
         digest = hashlib.sha256(raw).hexdigest()
