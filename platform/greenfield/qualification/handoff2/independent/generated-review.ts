@@ -7,7 +7,7 @@ import {McpInvocationContext} from "../mcp/McpInvocationContext.ts";
 import {EnvironmentId} from "@t3tools/contracts";
 import {execFileSync} from "node:child_process";
 import {generateKeyPairSync,randomUUID,sign} from "node:crypto";
-import {mkdtempSync,rmSync,writeFileSync} from "node:fs";
+import {mkdtempSync,readFileSync,rmSync,writeFileSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import * as Effect from "effect/Effect";
@@ -20,6 +20,7 @@ import {orgSchema} from "./orgSchema.ts";
 import {officeSchema} from "./officeSchema.ts";
 import {nativeHistorySchema} from "./officeNativeHistory.ts";
 import {officeAcceptanceSchema} from "./officeAcceptanceSchema.ts";
+import {officeBranchSchema} from "./officeBranchSchema.ts";
 import type {Scope} from "./officeAuthority.ts";
 import {organizationCommand} from "./orgRuntime.ts";
 import {officeRequest} from "./officeRuntime.ts";
@@ -37,6 +38,15 @@ let state=seed>>>0;
 function draw(){state^=state<<13;state^=state>>>17;state^=state<<5;return state>>>0;}
 function shuffle<T>(items:T[]){for(let i=items.length-1;i>0;i--){const j=draw()%(i+1);[items[i],items[j]]=[items[j]!,items[i]!];}return items;}
 const receipts:unknown[]=[];
+const fixtureUrl = new URL("../../../../../platform/greenfield/qualification/handoff2/fixtures/generated-campaign.v1.json",import.meta.url);
+const fixture=readFileSync(fixtureUrl);
+const config=JSON.parse(fixture.toString()).generator;
+assert.equal(config.algorithm,"xorshift32-v1");
+assert.ok(config.seedSet.includes(seed) && count<=config.sequencesPerSeed);
+const inputs={fixtureSha256:shaBytes(fixture),driverSha256:shaBytes(readFileSync(new URL(import.meta.url))),
+  methods:Object.fromEntries(["officeRuntime","officeMcp","officeIngress","officeRead","officeCompare","orgTime","officeAcceptance","review"].map(module=>
+    [module,shaBytes(readFileSync(new URL("./"+module+".ts",import.meta.url)))]))};
+let counterexample:Record<string,unknown>={seed};
 const json=(value:unknown)=>JSON.parse(JSON.stringify(value));
 const marker=(name:string,phase:string)=>writeSync(2,"SOBOL_TRACE "+phase+" "+name+"\n");
 const session={environmentId:EnvironmentId.make("local"),capabilities:new Set<never>(),issuedAt:1,requestNamespace:"audit",thread:undefined,client:{sessionId:"owner",label:"Reference-model receipt",access:"full-access" as const}};
@@ -70,7 +80,7 @@ for(let ordinal=0;ordinal<count;ordinal++){
   try{
     await Effect.runPromise(Effect.gen(function*(){
       const sql=yield* setup;
-      for(const statement of [...orgSchema,...officeSchema,...nativeHistorySchema,...officeAcceptanceSchema])yield* sql.unsafe(statement);
+      for(const statement of [...orgSchema,...officeSchema,...nativeHistorySchema,...officeAcceptanceSchema,...officeBranchSchema])yield* sql.unsafe(statement);
       yield* migration127;yield* migration128;
       yield* sql.unsafe(`CREATE TABLE auth_sessions(session_id TEXT PRIMARY KEY,subject TEXT,scopes TEXT,expires_at TEXT,revoked_at TEXT)`);
       yield* sql.unsafe(`INSERT INTO auth_sessions VALUES ('owner','desktop-bootstrap','["access:write"]','2100-01-01',NULL)`);
@@ -146,6 +156,7 @@ for(let ordinal=0;ordinal<count;ordinal++){
       steps.push(valid);
       let final;
       for(const [index,d] of steps.entries()){
+        counterexample={seed,ordinal,index,preconditions:d,completed:json(schedule)};
         const expected=modelVerdict(d), label="review-"+seed+"-"+ordinal+"-"+index;
         const signedAt=yield* at();
         if(d.descendant)yield* put("reviewer-agent","matryoshka","producer-agent");
@@ -155,7 +166,7 @@ for(let ordinal=0;ordinal<count;ordinal++){
           assert.equal(yield* at(),signedAt,label+" invalid signature advanced graph");
           const emitted=yield* sql<{n:number}>`SELECT count(*) AS n FROM orchestration_events WHERE event_type='sobol.review.recorded' AND json_extract(payload_json,'$.record.command.key')=${"proof"+index}`;
           assert.equal(emitted[0]!.n,0);
-          schedule.push({index,expected,observed:"SIGNATURE_REFUSED",signedAt});continue;
+          schedule.push({index,preconditions:d,expected,observed:"SIGNATURE_REFUSED",signedAt});continue;
         }
         const signedEvidenceRef=yield* signed;
         if(d.descendant)yield* put("reviewer-agent","matryoshka","org");
@@ -177,7 +188,7 @@ for(let ordinal=0;ordinal<count;ordinal++){
         assert.equal(correlated.length,1);
         assert.equal(correlated[0].id,ack.operationId);assert.equal(correlated[0].branchRevision,ack.branchRevision);
         assert.equal(correlated[0].audit.channel,origin);
-        schedule.push({index,expected,observed:actual,rev,commitSeq:ack.commitSeq,origin,operationId:ack.operationId,point:events.readPoint,coverage:events.coverage});
+        schedule.push({index,preconditions:d,expected,observed:actual,requestId:write.requestId,signedEvidenceRef,rev,commitSeq:ack.commitSeq,origin,operationId:ack.operationId,point:events.readPoint,coverage:events.coverage});
         if(expected==="succeeded")final=ack;
       }
       assert.ok(final);
@@ -199,12 +210,36 @@ for(let ordinal=0;ordinal<count;ordinal++){
       assert.equal(historical.coverage.history.lastCommitSeq,amendedHead.readPoint.commitSeq);
       assert.ok(historical.coverage.history.lastCommitSeq>original.coverage.history.lastCommitSeq);
       assert.deepEqual(historical.coverage,{...original.coverage,history:{...original.coverage.history,lastCommitSeq:amendedHead.readPoint.commitSeq}});
-      receipts.push({ordinal,schedule,accepted:acceptanceId,artifactRef,criteriaRef,fixedCommit:final.commitSeq,amendmentInvalidatedLiveOnly:true});
+      counterexample={seed,ordinal,stage:"fixed replay and compare",accepted:acceptanceId,fixedCut:final.commitSeq,
+        newCut:amendedHead.readPoint.commitSeq};
+      const left={scope,readPoint:point(final.commitSeq)},right={scope,readPoint:point(amendedHead.readPoint.commitSeq)};
+      const cmp=yield* parity("compare",{...left,args:{left,right,dimensions:["results"]}},"fixed-compare-"+ordinal);
+      assert.deepEqual(cmp.data.leftReadPoint,original.readPoint);
+      assert.deepEqual(cmp.data.rightReadPoint,amendedHead.readPoint);
+      const delta=cmp.data.items.filter((i:{change:string})=>i.change==="changed");
+      assert.equal(delta.length,1);
+      assert.equal(delta[0].leftId,artifactRef.id);assert.equal(delta[0].rightId,artifactRef.id);
+      assert.deepEqual(delta[0].dimensions,["results"]);
+      const replayLabel="fixed-replay-"+ordinal;
+      marker(replayLabel,"begin");
+      let replayDigest;
+      try{
+        const fixed=yield* org({op:"replay",branch,at:original.readPoint.branchRevision});
+        const repeated=yield* org({op:"replay",branch,at:original.readPoint.branchRevision});
+        assert.deepEqual(repeated,fixed);
+        const pinnedResult=(fixed.entities as Array<{key:string;refs:unknown}>).find(e=>e.key==="result");
+        assert.deepEqual(pinnedResult?.refs,[{kind:"artifact",oid:artifactOid}]);
+        replayDigest=shaBytes(canonical(fixed));
+      }finally{marker(replayLabel,"end");}
+      receipts.push({ordinal,schedule,replayDigest,compared:delta,accepted:acceptanceId,artifactRef,criteriaRef,fixedCommit:final.commitSeq,amendmentInvalidatedLiveOnly:true});
     }).pipe(Effect.scoped,Effect.provide(NodeSqlite.layer({filename:join(dir,"state.sqlite")}))));
+  }catch(error){
+    writeFileSync(output+".failure.json",JSON.stringify({source:process.env.SOURCE_SHA,inputs,counterexample,error:String(error),stack:error instanceof Error?error.stack:undefined},null,2)+"\n");
+    throw error;
   }finally{
     for(const [i,k]of ["SOBOL_ORG_GIT_DIR","SOBOL_VERIFIER_PUBLIC_KEY","SOBOL_PLAN_PROFILE"].entries()){if(previous[i]===undefined)delete process.env[k];else process.env[k]=previous[i];}
     rmSync(dir,{recursive:true,force:true});
   }
 }
-writeFileSync(output,JSON.stringify({version:1,candidate:process.env.SOURCE_SHA,seed,count,receipts},null,2)+"\n");
-console.log("Native review histories",seed,count,"transitions",count*6,"read windows",count*8);
+writeFileSync(output,JSON.stringify({version:1,candidate:process.env.SOURCE_SHA,seed,count,inputs,receipts},null,2)+"\n");
+console.log("Native review histories",seed,count,"transitions",count*6,"read windows",count*10);

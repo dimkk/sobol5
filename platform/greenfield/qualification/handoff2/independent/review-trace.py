@@ -33,7 +33,7 @@ with trace.open() as stream:
 assert active is None
 control = windows.pop("positive")
 assert {row[0] for row in control} >= {"connect", "execve"}, control
-assert len(windows) == data["count"] * 8, len(windows)
+assert len(windows) == data["count"] * 10, len(windows)
 for label, actual in windows.items():
     assert actual == [], (label, actual)
 result = {"candidate": data["candidate"], "seed":data["seed"], "sequences":data["count"], "windows":len(windows),
