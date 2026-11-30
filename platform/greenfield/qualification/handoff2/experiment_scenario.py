@@ -13,7 +13,7 @@ from advisor_scenario import native_office_actor
 from branch_barrier import overlap_and_pause
 from execution_scenario import approve_bounded_command, output_artifact, producer_script, seed_topology
 from experiment_results import build_result, compare_and_transfer, grade_result
-from handoff_host import branch_expected,canonical,public_snapshot
+from handoff_host import branch_expected,canonical,public_snapshot,verify_inactive_branch
 from native_mcp import NoRedirect
 from office_mcp_scenario import administrative_token,change_grant,owner_browser,owner_command,receive,request_id
 from rendezvous import owner_rpc
@@ -158,7 +158,7 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
                               "pendingWorkOrder":product_work,"targetScope":keeper_scope,
                               "requestId":keeper_grant["requestId"],"policyRevision":keeper_grant["policyRevision"],
                               "commitSeq":keeper_grant["commitSeq"]})
-        new_title="Product obligation advanced after the frozen research cut"
+        new_title="Verify the saved product tally on two independent clients after the next restart"
         updated=keeper.call("workOrder.update",envelope(keeper_scope,{"workOrderId":product_work,"title":new_title}))
         if updated["status"]!="succeeded" or updated["commitSeq"]<=point["commitSeq"]:
             raise AssertionError("the product guardian did not advance the neighboring live module")
@@ -216,6 +216,7 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
                               "recoveredBranches":1,"nativeCalls":actor.calls[-2:]})
         if read("resources.get",child)["data"]["groups"]:
             raise AssertionError("the newly forked research scope inherited active funds")
+        child_authority=verify_inactive_branch(database,child)
         from office_mcp_scenario import assert_denied
         assert_denied(mcp,by_op["organization.get"]["mcpName"],query(child),"FORBIDDEN")
         inherited=members(child)
@@ -231,7 +232,8 @@ def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,stand
         args.verified.append({"phase":"advisor-fork-identity-and-authority","scenarioId":"E2E-02","stepId":"S08",
                               "surface":"mcp_native","coverage":"partial","receipt":recovered,"remappedMembers":len(remap),
                               "sourceProjectionSha256":hashlib.sha256(canonical(source_before)).hexdigest(),
-                              "inheritedFundingGroups":0,"sourceObserverDenied":True,"branchesForStableRequest":1})
+                              "inheritedFundingGroups":0,"authorityCounts":child_authority,
+                              "sourceObserverDenied":True,"branchesForStableRequest":1})
         alternate=remap[primary]
         strategy=target_by_origin[strategy_origin]
         rights=sorted({by_op[k]["neededPermission"] for k in ("branch.configure","scope.resume","budget.allocate","compare","organization.get","operation.get","branches.list","resources.get")}|{"sobol:model:select:"+selections[1]})
