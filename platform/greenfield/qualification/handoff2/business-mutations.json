@@ -1,0 +1,74 @@
+[
+  {
+    "id": "MUT-01",
+    "source": "orgTime.ts",
+    "match": "if (r.kind === \"pause\") fences.set(String(r.subject), f);",
+    "replacement": "if (r.kind === \"pause\") fences.delete(String(r.subject));",
+    "testFile": "officeBranches.test.ts",
+    "testName": "a fixed cut forks into a paused unfunded branch, and a lost acknowledgement cannot create another child",
+    "assertion": "child pause survived replay"
+  },
+  {
+    "id": "MUT-02",
+    "source": "officeBranches.ts",
+    "match": "return {scope:target,rev:Number(pause.at),kind:\"branch\"",
+    "replacement": "return {scope,rev:Number(pause.at),kind:\"branch\"",
+    "testFile": "officeBranches.test.ts",
+    "testName": "a fixed cut forks into a paused unfunded branch, and a lost acknowledgement cannot create another child",
+    "assertion": "fork receipt names an independent branch"
+  },
+  {
+    "id": "MUT-03",
+    "source": "officeRead.ts",
+    "match": "parentId:e.parent&&visible.has(e.parent)?instanceId(g.namespace,e.parent):null",
+    "replacement": "parentId:e.parent&&visible.has(e.parent)?g.nodes.get(e.parent)?.origin??null:null",
+    "testFile": "officeBranches.test.ts",
+    "testName": "a fixed cut forks into a paused unfunded branch, and a lost acknowledgement cannot create another child",
+    "assertion": "fork internal edges point into the child namespace"
+  },
+  {
+    "id": "MUT-04",
+    "source": "officeProgram.ts",
+    "match": "if(prior?.digest===digest)return",
+    "replacement": "if(prior?.digest===digest && false)return",
+    "testFile": "officeProgram.test.ts",
+    "testName": "one bootstrap survives a lost acknowledgement, restart and a change of transport",
+    "assertion": "lost response returns the committed receipt"
+  },
+  {
+    "id": "MUT-05/transaction",
+    "source": "officeProgram.ts",
+    "match": "yield* rows(\"RELEASE office_transition\");",
+    "replacement": "yield* rows(\"RELEASE office_transition\");\n  yield* rows(\"COMMIT\");\n  yield* rows(\"BEGIN IMMEDIATE\");",
+    "testFile": "officeProgram.test.ts",
+    "testName": "failure after entity writes cannot commit half a draft or acknowledgement",
+    "assertion": "failed receipt rolls back the entity write"
+  },
+  {
+    "id": "MUT-05/revision",
+    "source": "officeProgram.ts",
+    "match": "current && intent.expected.branchRevision!==current.branchRevision",
+    "replacement": "current && intent.expected.branchRevision>current.branchRevision",
+    "testFile": "officeProgram.test.ts",
+    "testName": "frozen org cut, native pause guard, operation log and CAS share one writer",
+    "assertion": "prior branch revision is rejected"
+  },
+  {
+    "id": "MUT-07",
+    "source": "officeBudget.ts",
+    "match": "a.reserved=calc(a.reserved,hold,1);",
+    "replacement": "a.reserved=calc(a.reserved,0,1);",
+    "testFile": "officeProgram.test.ts",
+    "testName": "owner opening, delegated balances, unknown reservations and lossless settlement",
+    "assertion": "physical attempt reserves the exact amount"
+  },
+  {
+    "id": "MUT-11",
+    "source": "officeProgram.ts",
+    "match": "...base,commitSeq:seq,branchRevision:rev,status:",
+    "replacement": "...base,commitSeq:op===\"checkpoint.create\"?rev:seq,branchRevision:rev,status:",
+    "testFile": "officeBranches.test.ts",
+    "testName": "a fixed cut forks into a paused unfunded branch, and a lost acknowledgement cannot create another child",
+    "assertion": "checkpoint reports the canonical commit sequence"
+  }
+]

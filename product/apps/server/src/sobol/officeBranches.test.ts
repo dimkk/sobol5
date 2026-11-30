@@ -42,6 +42,7 @@ test("a fixed cut forks into a paused unfunded branch, and a lost acknowledgemen
     const point = call("checkpoint.create",command);
     assert.equal(point.status,"succeeded");
     assert.ok(point.resultRef?.digest);
+    assert.equal(point.commitSeq,db.prepare("SELECT MAX(seq) AS n FROM sobol_control_commits").get()?.n,"checkpoint reports the canonical commit sequence");
     assert.ok(point.commitSeq>org.commitSeq);
     assert.equal(point.branchRevision,org.branchRevision);
     assert.deepEqual(call("checkpoint.create",command),point);
@@ -62,13 +63,15 @@ test("a fixed cut forks into a paused unfunded branch, and a lost acknowledgemen
     assert.deepEqual(call("branch.fork",fork),child);
     assert.ok(child.resultRef);
     const childScope = child.resultRef.scope;
-    assert.notEqual(childScope.branchId,scope.branchId);
+    assert.notEqual(childScope.branchId,scope.branchId,"fork receipt names an independent branch");
     const read = (s:typeof scope) => ({scope:s,readPoint:{mode:"live"},args:{}});
     const old = call("organization.get",read(scope)), next = call("organization.get",read(childScope));
     assert.ok("data" in old && "data" in next);
     assert.equal(old.readPoint.branchRevision,late.branchRevision);
     assert.equal(next.data.entities.length,2);
-    assert.ok(next.data.entities.every(e=>e.executionState==="paused"));
+    assert.ok(next.data.entities.every(e=>e.executionState==="paused"),"child pause survived replay");
+    const linked=next.data.entities.filter(e=>e.parentId!==null);
+    assert.ok(linked.length>0 && linked.every(e=>next.data.entities.some(p=>p.id===e.parentId)),"fork internal edges point into the child namespace");
     assert.ok(next.data.entities.every(e=>old.data.entities.some(x=>x.originId===e.originId && x.id!==e.id)));
     const listed = call("branches.list",{...read(scope),args:{parentBranchId:scope.branchId}});
     assert.ok("data" in listed);

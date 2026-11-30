@@ -57,7 +57,7 @@ test("one bootstrap survives a lost acknowledgement, restart and a change of tra
     assert.equal(created.status,"succeeded");assert.equal(created.branchRevision,3);
     db.close();db=new DatabaseSync(path);
     const same=call(db,ownerMcp,"organization.create",input);
-    assert.deepEqual(same,created);
+    assert.deepEqual(same,created,"lost response returns the committed receipt");
     assert.equal(db.prepare("SELECT COUNT(*) n FROM sobol_org_branches").get()?.n,1);
     assert.equal(call(db,ownerMcp,"organization.create",{...input,args:{...input.args,name:"Other"}}).error.code,"IDEMPOTENCY_CONFLICT");
     assert.deepEqual(call(db,owner,"operation.get",live(scope,{requestId:input.requestId})).data.receipt,created);
@@ -79,6 +79,7 @@ test("frozen org cut, native pause guard, operation log and CAS share one writer
     assert.deepEqual(call(db,owner,"workOrder.create",input),work);
     assert.equal(runOrg(db,null,orgAdmissionProgram(work.resultRef.id)).reason,"paused");
     const stale=call(db,ownerMcp,"workOrder.create",{...input,requestId:randomUUID()});
+    assert.equal(stale.status,"rejected","prior branch revision is rejected");
     assert.equal(stale.error.code,"STALE_REVISION");
     assert.equal(stale.branchRevision,5);assert.ok(stale.commitSeq>work.commitSeq);
     const current=call(db,owner,"workOrders.list",live(scope));
@@ -100,7 +101,7 @@ test("failure after entity writes cannot commit half a draft or acknowledgement"
     db.exec("CREATE TRIGGER crash_before_ack BEFORE INSERT ON sobol_control_commits BEGIN SELECT RAISE(ABORT,'injected crash'); END");
     const input=draft(scope,3);
     assert.throws(()=>call(db,owner,"workOrder.create",input),/injected crash/);
-    assert.equal(db.prepare("SELECT MAX(rev) AS rev FROM sobol_org_events").get()?.rev,3);
+    assert.equal(db.prepare("SELECT MAX(rev) AS rev FROM sobol_org_events").get()?.rev,3,"failed receipt rolls back the entity write");
     db.exec("DROP TRIGGER crash_before_ack");
     const result=call(db,owner,"workOrder.create",input);
     assert.equal(result.status,"succeeded");assert.equal(result.branchRevision,5);
@@ -154,7 +155,7 @@ test("owner opening, delegated balances, unknown reservations and lossless settl
     assert.equal(allocate.status,"succeeded");
     native(chargeOfficeAttempt(order.resultRef.id,"first","reserve"));
     const hold=call(db,owner,"resources.get",live(target)).data.total;
-    assert.equal(hold.reserved.minorUnits,50);assert.equal(hold.spent.minorUnits,0);
+    assert.equal(hold.reserved.minorUnits,50,"physical attempt reserves the exact amount");assert.equal(hold.spent.minorUnits,0);
     assert.throws(()=>native(chargeOfficeAttempt(order.resultRef.id,"second","reserve")),/exhausted/);
     native(chargeOfficeAttempt(order.resultRef.id,"first","settle",17,5));
     native(chargeOfficeAttempt(order.resultRef.id,"first","settle",17,5));
