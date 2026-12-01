@@ -1,64 +1,16 @@
 {
-  "source": "7d2d094e7f49d50beb751952a5488740e666dc7a",
-  "run": 46591491141,
-  "workflow": "Clean installed lifecycle transfer",
-  "scope": "signed-cold-transfer",
+  "source": "8420e47d099e406b1a23a3f54d1d559b60ec8a11",
+  "run": 46592227191,
+  "workflow": "Handoff 2 detached assessment",
+  "scope": "reviewed-dcdc-assessment",
   "artifacts": [
     {
-      "id": 15460325308,
-      "name": "h2-cutover-target-1",
-      "bytes": 266,
-      "zip": "8a0f19b8b64732c8540fc105b9668b606b71142caf4dc2ac29eb7b4b10468800",
-      "sha": "7d2d094e7f49d50beb751952a5488740e666dc7a",
-      "run": 46591491141
-    },
-    {
-      "id": 15460270513,
-      "name": "h2-installed-donor-1",
-      "bytes": 3533,
-      "zip": "4503930fe0fcb853230ea8ccc40c530390dc94498464e940af0739cec7bc8573",
-      "sha": "7d2d094e7f49d50beb751952a5488740e666dc7a",
-      "run": 46591491141
-    },
-    {
-      "id": 15460215540,
-      "name": "h2-cutover-portable-1",
-      "bytes": 4832,
-      "zip": "324c9abc7f77ad0a004f056dfa0f9fbbdc3f2047144ece06d9a09c6da9d516a8",
-      "sha": "7d2d094e7f49d50beb751952a5488740e666dc7a",
-      "run": 46591491141
-    },
-    {
-      "id": 15460130777,
-      "name": "h2-cutover-activated-1",
-      "bytes": 2544,
-      "zip": "c01b7c17fa939daaf118fd15aae31503b07b7024148f4d57ba7234e1eae4c9da",
-      "sha": "7d2d094e7f49d50beb751952a5488740e666dc7a",
-      "run": 46591491141
-    },
-    {
-      "id": 15459886429,
-      "name": "h2-installed-receiver-1",
-      "bytes": 4332,
-      "zip": "eabadb6525e4f6b2ad2bd5aa8330a1020819c89c85198fa7140e95d5ba79a757",
-      "sha": "7d2d094e7f49d50beb751952a5488740e666dc7a",
-      "run": 46591491141
-    },
-    {
-      "id": 15459587397,
-      "name": "h2-cutover-source-1",
-      "bytes": 868,
-      "zip": "daf8093a790a813069fe6d7f70afd14b771024380c3b9194ecc0ffc6f1efc1d9",
-      "sha": "7d2d094e7f49d50beb751952a5488740e666dc7a",
-      "run": 46591491141
-    },
-    {
-      "id": 15459109581,
-      "name": "installed-clean-life05-review-1",
-      "bytes": 4198,
-      "zip": "074837bac3018f5cdbbaa5e4d393f60754457dbf83e2db056f895671412415e2",
-      "sha": "7d2d094e7f49d50beb751952a5488740e666dc7a",
-      "run": 46591491141
+      "id": 15459478253,
+      "name": "h2-dcdc-assessment-1",
+      "bytes": 24204,
+      "zip": "75ce3f85c2278a1b0327ffcf532b000734e4504f2411be6ec9459a685bed4ba8",
+      "sha": "8420e47d099e406b1a23a3f54d1d559b60ec8a11",
+      "run": 46592227191
     }
   ]
 }

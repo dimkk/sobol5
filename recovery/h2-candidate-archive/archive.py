@@ -113,7 +113,15 @@ def capture_snapshot():
             inventory[item["id"]]=item
     require(set(checkpoints)<=set(inventory),"externally pinned artifact missing")
     scope = REQUEST.get("scope", "complete")
-    require(scope in {"complete", "installation-bytes", "issued-assessment", "pressure-profile", "signed-pressure", "visual-profile", "signed-cold-transfer"}, "unknown archival scope")
+    require(scope in {"complete", "installation-bytes", "issued-assessment", "pressure-profile", "signed-pressure", "visual-profile", "signed-cold-transfer", "reviewed-dcdc-assessment"}, "unknown archival scope")
+    if scope == "reviewed-dcdc-assessment":
+        ids = list(checkpoints.values())
+        require(expected_workflow == "Handoff 2 detached assessment" and run["path"] == ".github/workflows/h2-dcdc-assessment.yml"
+                and run["head_branch"] == "qualification/h2-dcdc-assessment" and run["event"] == "push"
+                and run["status"] == "completed" and run["conclusion"] == "success" and len(ids) == 1
+                and ids[0]["name"] == "h2-dcdc-assessment-"+str(run["run_attempt"]) and ids[0]["bytes"] <= 4 << 20,
+                "unexpected independent dcdc assessment")
+        return [inventory[ids[0]["id"]]]
     if scope == "signed-cold-transfer":
         attempt = run["run_attempt"]
         names = {name+"-"+str(attempt) for name in ("h2-cutover-target", "h2-cutover-portable", "h2-cutover-source",
