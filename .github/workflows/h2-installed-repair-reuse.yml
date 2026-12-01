@@ -1,4 +1,4 @@
-name: Reuse installed repair subject
+name: Replay frozen installed MCP
 on:
   push:
     branches: [qualification/h2-262df27b-installed-reuse-20261201]
@@ -6,106 +6,262 @@ permissions:
   contents: read
   actions: read
 jobs:
-  repair:
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: [api, mcp, office]
+  pin_originals:
+    if: github.repository == 'dimkk/sobol5'
     runs-on: ubuntu-24.04
-    timeout-minutes: 37
-    env:
-      VERIFIER: platform/greenfield/qualification/handoff2
-      SOBOL_SCENARIO_VARIANT: ${{ matrix.variant }}
-      RUNTIME_SHA: dca51773fe86c5b30c08d4a28ffa41f076fefdfd6be2d354b96b62410b4b6cd9
-      GENERATION: 7671113fcd1badca851a8e10d8719cc5986f7852f5f02ef272381a77e11e054a
-      EXTRACTOR_SHA: db248f033888639db3ed77d95cf2a578b673747346ac20a2d2b3e6a7622738e6
-      SOBOL_WORKER_OCI_SHA: 9fd5952374123e0e80afe929337211c5ecd7ee97481941ab599d8f77eba80caa
+    timeout-minutes: 30
+    outputs:
+      source: ${{ steps.pin.outputs.source }}
+      subject: ${{ steps.pin.outputs.subject }}
+      manifest: ${{ steps.pin.outputs.manifest }}
+      runtime: ${{ steps.pin.outputs.runtime }}
+      generation: ${{ steps.pin.outputs.generation }}
+      extractor: ${{ steps.pin.outputs.extractor }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - name: Pin both exported originals and the frozen subject to the source run
+      - name: Verify the original artifact bytes and frozen coordinates
+        id: pin
         env:
           GH_TOKEN: ${{ github.token }}
+          PRODUCER_RUN: '46563230153'
+          SOURCE: 1383f934fe7ab6df323de1b5ab0a1fa44c2dfd6f
+          PINS: '{"productTree":"8fd4880554036a5380dc10b584bd798cdb269058","artifacts":{"runtime":{"id":15447706967,"zipSha256":"4931157bb8efc789b6558d8b7f5c00a218607dd4656efd8d2052e40d63f0e772"},"frozen":{"id":15446413657,"zipSha256":"af086080a7fd00927ab8eaa7b2a01d8475f659d15b3d1f69c31eb6eb67825ab2"}},"worker":"ad7a80eb3f2b547c46fd6db7edb4c2e0c0544c1d366de3b5b5c58d31f160e7a7","runtime":"ffcd8ea6cb8614911ed357be7fa44cce9531628779fbcfd85baef986bd9d0b35","extractor":"db248f033888639db3ed77d95cf2a578b673747346ac20a2d2b3e6a7622738e6","generation":"68ba1fd705328297a1321b829d4ffd85f21173d86048464783244807c24d804b","subject":"15461d93cd807a1ed790c5649e6e00364b417753029a3b2b0473f062203bdcc3","manifest":"1086e390ae1b95803ca720af5164a2e834f19eaeee5b4832bfe612a9d0001b0e"}'
+        shell: bash
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import json, os, subprocess
           from pathlib import Path
-          run, source = 46560643610, "d6a9ff784cfbb49b322ad32e879512c188478cf8"
-          pins = [(15445762810, "engineering-runtime-linux-x64", "20aaef300c3ca6967b0a0fcf692d3042e4a29f984dc6c8849d2583345ed152a2"),
-                  (15445822304, "engineering-worker-oci-linux-x64", "7ba18fccf64d11ac55ae0bb952b9ffe3436a77ff4e564d9de9ea5ba1755cd280"),
-                  (15446600723, "h2-release-subject", "2b01c23efc95b1a6b058ff19bce353d37900a141d1cadae31caf7b56d0632599")]
-          originals = []
-          for aid, name, sha in pins:
-              item = json.loads(subprocess.check_output(["gh","api",f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/artifacts/{aid}"]))
-              assert (item["id"],item["name"],item["digest"],item["expired"]) == (aid,name,"sha256:"+sha,False)
-              assert (item["workflow_run"]["id"],item["workflow_run"]["head_sha"]) == (run,source)
-              originals.append({"id":aid,"name":name,"zipSha256":sha})
-          lineage = {"source":source,"exportRun":run,"subject":"d1856292b7d10000c1d4a09280b32a989c29564bf7bc4ceca2f95c74f1bfbd80",
-                     "manifest":"c9dfebbb0933e757976ba0c2879ae1d4db543833312bd4853ef73a7fd3688ff3","originals":originals,
-                     "verifierSource":os.environ["GITHUB_SHA"],"verifierRun":os.environ["GITHUB_RUN_ID"],"variant":os.environ["SOBOL_SCENARIO_VARIANT"]}
-          Path(os.environ["RUNNER_TEMP"],"reuse-source.json").write_text(json.dumps(lineage,sort_keys=True)+"\n")
+          import hashlib, json, os, shutil, subprocess, tarfile, zipfile
+          
+          src = os.environ["SOURCE"]
+          run = int(os.environ["PRODUCER_RUN"])
+          repo = os.environ["GITHUB_REPOSITORY"]
+          expected = json.loads(os.environ["PINS"])
+          root = Path(os.environ["RUNNER_TEMP"])
+          def require(test, message):
+              if not test:
+                  raise ValueError(message)
+          def call(*args):
+              return json.loads(subprocess.check_output(["gh", "api", *args]))
+          def file_sha(path):
+              with path.open("rb") as stream:
+                  return hashlib.file_digest(stream, "sha256").hexdigest()
+          def digest(data):
+              return hashlib.sha256(data).hexdigest()
+          
+          producer = call(f"repos/{repo}/actions/runs/{run}")
+          require((producer["head_sha"], producer["name"], producer["head_branch"]) ==
+                  (src, "Linux candidate", "qualification/offline-bundle"), "unexpected producer")
+          raw = ["sobol-engineering-linux-x64.tar.gz", "extract_kit.py", "delivery.json", "README.md"]
+          jobs = [("runtime", "engineering-runtime-linux-x64", raw), ("frozen", "h2-release-subject", ["h2-release-subject.tar"])]
+          for label, name, members in jobs:
+              item = expected["artifacts"][label]
+              api = f"repos/{repo}/actions/artifacts/{item['id']}"
+              meta = call(api)
+              require((meta["id"], meta["name"], meta["digest"], meta["expired"], meta["workflow_run"]["id"], meta["workflow_run"]["head_sha"]) ==
+                      (item["id"], name, "sha256:"+item["zipSha256"], False, run, src), "artifact origin or digest differs")
+              directory = root / label
+              directory.mkdir()
+              zipped = directory.with_suffix(".zip")
+              with zipped.open("xb") as stream:
+                  subprocess.run(["gh","api",api+"/zip"], stdout=stream, check=True)
+              require(zipped.stat().st_size == meta["size_in_bytes"] and file_sha(zipped) == item["zipSha256"], "downloaded original differs")
+              with zipfile.ZipFile(zipped) as archive:
+                  require(sorted(archive.namelist()) == sorted(members), "unexpected original ZIP inventory")
+                  for member in members:
+                      with archive.open(member) as inp, (directory/member).open("xb") as out:
+                          shutil.copyfileobj(inp, out, 1 << 20)
+              zipped.unlink()
+          
+          runtime = root/"runtime"
+          delivery_bytes = (runtime/"delivery.json").read_bytes()
+          delivery = json.loads(delivery_bytes)
+          require(delivery["format"] == "sobol.offline-delivery.v1" and delivery["generation"] == expected["generation"], "wrong generation")
+          require(file_sha(runtime/raw[0]) == delivery["tarSha256"] == expected["runtime"], "runtime tar differs")
+          require((runtime/raw[0]).stat().st_size == delivery["tarBytes"], "runtime size differs")
+          require(file_sha(runtime/"extract_kit.py") == delivery["extractorSha256"] == expected["extractor"], "extractor differs")
+          with tarfile.open(root/"frozen/h2-release-subject.tar") as arch:
+              def obj(name, pin=None):
+                  members = [x for x in arch if x.name.removeprefix("./") == name]
+                  require(len(members) == 1 and members[0].isfile() and members[0].size < 32 << 20, "invalid frozen "+name)
+                  data = arch.extractfile(members[0]).read()
+                  if pin:
+                      require(digest(data) == pin, "digest differs for "+name)
+                  return json.loads(data)
+              anchors = obj("anchors.json")
+              for field in ("subject", "manifest"):
+                  require(anchors[field] == expected[field], "unexpected frozen "+field)
+              manifest = obj("dossier/manifest.json", expected["manifest"])
+              require(manifest["subject"] == expected["subject"] and manifest["receipts"] == [], "wrong frozen manifest")
+              subject = obj("dossier/subject.json", expected["subject"])
+              inputs = subject["inputs"]
+              require(inputs["runtimeDelivery"] == digest(delivery_bytes) and inputs["runtimeClosure"] == expected["generation"], "dossier and archive differ")
+              def subject_input(key):
+                  return obj("dossier/objects/"+inputs[key], inputs[key])
+              scope = subject_input("migrationScope")
+              require(scope["source"] == src and scope["productTree"] == expected["productTree"] and scope["productionActivated"] is False, "wrong migration scope")
+              require(subject_input("workerDelivery")["restore"]["archiveSha256"] == expected["worker"], "wrong worker coordinate")
+          
+          lineage = {"source":src, "producerRun":run, "replayRun":int(os.environ["GITHUB_RUN_ID"]),
+                     "replayAttempt":int(os.environ["GITHUB_RUN_ATTEMPT"]), "workflowSource":os.environ["GITHUB_SHA"],
+                     "observerSource":src, "signerSource":src, **expected}
+          (root/"mcp-replay-lineage.json").write_text(json.dumps(lineage, sort_keys=True, indent=2)+"\n")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              for key in ("subject", "manifest", "generation", "runtime", "extractor"):
+                  print(f"{key}={expected[key]}", file=out)
+              print(f"source={src}", file=out)
           PY
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: engineering-runtime-linux-x64
-          path: ${{ runner.temp }}/incoming-runtime
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: 46560643610
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+          path: ${{ runner.temp }}/runtime
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: engineering-worker-oci-linux-x64
-          path: ${{ runner.temp }}/incoming-worker
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: 46560643610
-      - name: Start a new offline installation and its independent reviewers
-        run: |
-          set -euo pipefail
-          work=$(mktemp -d /tmp/s5kit-XXXXXXXX)
-          echo "CUTOVER_WORK=$work" >> "$GITHUB_ENV"
-          export CUTOVER_WORK="$work"
-          cp "$RUNNER_TEMP/reuse-source.json" "$work/reuse-source.json"
-          nohup bash "$VERIFIER/start_cutover.sh" repair "$RUNTIME_SHA" "$GENERATION" "$EXTRACTOR_SHA" "$work" \
-            </dev/null >"$work/supervisor.log" 2>&1 &
-          nohup python3 "$VERIFIER/host_exchange.py" grade reviews </dev/null >"$work/reviewer-control.log" 2>&1 &
-      - name: Require a completed fresh repair world
-        run: |
-          set -euo pipefail
-          python3 "$VERIFIER/host_exchange.py" wait end
-          [[ $(cat "$CUTOVER_WORK/end") == 0 ]]
-          python3 - "$CUTOVER_WORK/receipt.json" "$SOBOL_SCENARIO_VARIANT" <<'PY'
-          import json, sys
-          from pathlib import Path
-          receipt = json.loads(Path(sys.argv[1]).read_bytes())
-          if receipt.get("schema") != "sobol.h2.installed-repair.v1":
-              raise SystemExit("fresh repair did not produce an installed repair receipt")
-          if receipt.get("variant") != sys.argv[2]:
-              raise SystemExit("fresh repair receipt names a different owner surface")
-          PY
-      - name: Preserve original observations from this installation
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+          name: h2-release-subject
+          path: ${{ runner.temp }}/frozen
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: h2-installed-repair-${{ matrix.variant }}-${{ github.run_attempt }}
-          path: |
-            ${{ env.CUTOVER_WORK }}/receipt.json
-            ${{ env.CUTOVER_WORK }}/reuse-source.json
-            ${{ env.CUTOVER_WORK }}/public/
-            ${{ env.CUTOVER_WORK }}/supervisor.log
-            ${{ env.CUTOVER_WORK }}/reviewer-control.log
+          name: mcp-replay-lineage
+          path: ${{ runner.temp }}/mcp-replay-lineage.json
           if-no-files-found: error
           retention-days: 30
-  parity:
-    needs: [repair]
-    if: ${{ !cancelled() }}
-    permissions:
-      contents: read
-      actions: read
-    uses: ./.github/workflows/h2-repair-parity.yml
+          compression-level: 0
+
+  core:
+    needs: pin_originals
+    uses: ./.github/workflows/h2-mcp-release-review.yml
     with:
-      source: d6a9ff784cfbb49b322ad32e879512c188478cf8
-      verifier_source: ${{ github.sha }}
-      generation: 7671113fcd1badca851a8e10d8719cc5986f7852f5f02ef272381a77e11e054a
-      runtime_sha256: dca51773fe86c5b30c08d4a28ffa41f076fefdfd6be2d354b96b62410b4b6cd9
-      worker_sha256: 9fd5952374123e0e80afe929337211c5ecd7ee97481941ab599d8f77eba80caa
+      source: ${{ needs.pin_originals.outputs.source }}
+      subject: ${{ needs.pin_originals.outputs.subject }}
+      manifest: ${{ needs.pin_originals.outputs.manifest }}
+      runtime: ${{ needs.pin_originals.outputs.runtime }}
+      generation: ${{ needs.pin_originals.outputs.generation }}
+      extractor: ${{ needs.pin_originals.outputs.extractor }}
+
+  branches:
+    needs: pin_originals
+    uses: ./.github/workflows/h2-installed-mcp-branches.yml
+    with:
+      group: branches
+      source: ${{ needs.pin_originals.outputs.source }}
+      subject: ${{ needs.pin_originals.outputs.subject }}
+      manifest: ${{ needs.pin_originals.outputs.manifest }}
+      runtime: ${{ needs.pin_originals.outputs.runtime }}
+      generation: ${{ needs.pin_originals.outputs.generation }}
+      extractor: ${{ needs.pin_originals.outputs.extractor }}
+
+  scale:
+    needs: pin_originals
+    uses: ./.github/workflows/h2-installed-mcp-branches.yml
+    with:
+      group: scale
+      source: ${{ needs.pin_originals.outputs.source }}
+      subject: ${{ needs.pin_originals.outputs.subject }}
+      manifest: ${{ needs.pin_originals.outputs.manifest }}
+      runtime: ${{ needs.pin_originals.outputs.runtime }}
+      generation: ${{ needs.pin_originals.outputs.generation }}
+      extractor: ${{ needs.pin_originals.outputs.extractor }}
+
+  browser:
+    needs: pin_originals
+    uses: ./.github/workflows/h2-installed-mcp-browser.yml
+    with:
+      source: ${{ needs.pin_originals.outputs.source }}
+      subject: ${{ needs.pin_originals.outputs.subject }}
+      manifest: ${{ needs.pin_originals.outputs.manifest }}
+      runtime: ${{ needs.pin_originals.outputs.runtime }}
+      generation: ${{ needs.pin_originals.outputs.generation }}
+      extractor: ${{ needs.pin_originals.outputs.extractor }}
+
+  assess:
+    needs: [pin_originals, core, branches, scale, browser]
+    if: ${{ !cancelled() && needs.pin_originals.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ needs.pin_originals.outputs.source }}
+          persist-credentials: false
+          sparse-checkout: platform/greenfield
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: h2-release-subject
+          path: ${{ runner.temp }}/incoming-frozen
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: mcp-replay-lineage
+          path: ${{ runner.temp }}/lineage
+      - if: ${{ needs.core.outputs.review_artifact != '' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.core.outputs.review_artifact }}
+          path: ${{ runner.temp }}/review-core
+      - if: ${{ needs.branches.outputs.review_artifact != '' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.branches.outputs.review_artifact }}
+          path: ${{ runner.temp }}/review-branches
+      - if: ${{ needs.scale.outputs.review_artifact != '' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.scale.outputs.review_artifact }}
+          path: ${{ runner.temp }}/review-scale
+      - if: ${{ needs.browser.outputs.review_artifact != '' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.browser.outputs.review_artifact }}
+          path: ${{ runner.temp }}/review-browser
+      - name: Verify signed packages against the original frozen subject
+        env:
+          SUBJECT: ${{ needs.pin_originals.outputs.subject }}
+          MANIFEST: ${{ needs.pin_originals.outputs.manifest }}
+          LANES: ${{ toJSON(needs) }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir frozen
+          python3 -m tarfile --filter data -e incoming-frozen/h2-release-subject.tar frozen
+          python3 - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          src = Path(os.environ["GITHUB_WORKSPACE"],"platform/greenfield")
+          needs = json.loads(os.environ["LANES"])
+          args = ["python3","-B",str(src/"ops/release/review_handoff2_install.py"),"frozen",
+                  str(src/"qualification/handoff2/contracts/mcp-tool-catalog.v1.json"),"assessed",
+                  "--subject",os.environ["SUBJECT"],"--manifest",os.environ["MANIFEST"]]
+          scopes = {"core":"mcp","branches":"mcp-branches","scale":"mcp-scale","browser":"mcp-browser"}
+          for lane, scope in scopes.items():
+              outputs = needs[lane]["outputs"]
+              if outputs.get("review_artifact"):
+                  args += ["--review",scope,"review-"+lane,outputs["review_sha256"],outputs["trust_sha256"]]
+          subprocess.run(args, check=True)
+          Path("assessed/replay-lineage.json").write_bytes(Path("lineage/mcp-replay-lineage.json").read_bytes())
+          Path("assessed/replay-jobs.json").write_text(json.dumps({lane:needs[lane] for lane in scopes},sort_keys=True)+"\n")
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mcp-replay-assessment
+          path: ${{ runner.temp }}/assessed
+          retention-days: 30
+          if-no-files-found: error
+      - name: Require pass for every criterion in the four original mandates
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          result = json.loads((Path(os.environ['RUNNER_TEMP'])/'assessed/assessment.json').read_bytes())
+          ids = ['MC-01','MC-04','MC-05','MC-25','MC-28','MC-09','MC-10','MC-30','MC-16','MC-17']
+          outcomes = {i:result['verified'].get(i,{}).get('outcome','missing') for i in ids}
+          print(json.dumps(outcomes,sort_keys=True))
+          if set(outcomes.values()) != {'pass'}:
+              raise SystemExit('One or more scoped MCP criteria remain open')
+          PY

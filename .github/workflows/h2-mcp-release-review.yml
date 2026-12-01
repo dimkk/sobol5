@@ -81,6 +81,7 @@ jobs:
           mv "$RUNNER_TEMP/runtime/sobol-engineering-linux-x64.tar.gz" "$work/runtime.tar.gz"
           cp "$RUNNER_TEMP/runtime/extract_kit.py" "$work/"
           cp -R platform/greenfield/qualification/handoff2 "$work/handoff2"
+          install -m 444 "$work/handoff2/fixtures/organization.fixture.v1.json" "$work/handoff2/"
           chmod 755 "$work"
           sudo unshare --mount --net -- bash -euc '
             mount --make-rprivate /
