@@ -30,6 +30,18 @@ def approve_bounded_command(args, origin, bootstrap, row, command, approved):
         raise AssertionError("native approval does not identify the exact running producer attempt")
     command_item = next((x for x in items if x["type"]=="command_execution" and x["input"]==command and (
         x.get("parentItemId")==event["id"] or event.get("parentItemId")==x["id"])), None)
+    # Keep the original public item identities independently of the final repair verdict.
+    # A textual match or a missing association cannot establish the #120 parent binding.
+    exact_commands = [x for x in items if x["type"]=="command_execution" and x["input"]==command]
+    args.verified.append({"phase":"installed-bounded-native-approval","requestId":rid,
+                          "threadId":row["thread"],"runId":row["run"],"runAttemptId":turn["runAttemptId"],
+                          "providerTurnId":turn["id"],"approvalItemId":event["id"],
+                          "approvalParentItemId":event.get("parentItemId"),
+                          "expectedCommandSha256":hashlib.sha256(command.encode()).hexdigest(),
+                          "exactCommandItems":[{"id":x["id"],"parentItemId":x.get("parentItemId"),
+                                                "providerTurnId":x.get("providerTurnId")} for x in exact_commands],
+                          "matchedCommandItemId":command_item["id"] if command_item else None,
+                          "exactTextMatch":any(event.get(k)==command for k in ("prompt","reason","title"))})
     if not command_item and not any(event.get(k)==command for k in ("prompt","reason","title")):
         raise AssertionError("native approval does not identify the exact bounded fixture command")
     public_rpc(args, origin, bootstrap, "orchestration.dispatchCommand", {"type":"runtime-request.respond",
@@ -471,9 +483,14 @@ def _exercise(args, origin, bootstrap, session_id, mcp, specs, database, standar
                           "advisor":check_advisor_creation(database,created,advisor),"wrongDigest":denied})
     scope = created["resultRef"]["scope"]
     model_id = "t3." + hashlib.sha256(canonical(["opencode", witness.selection])).hexdigest()
-    owner_cap = owner_op("Query", "capabilities.get", {"scope": scope, "args": {}, "readPoint": {"mode": "live"}})["data"]
-    if model_id not in owner_cap["allowedModelIds"]:
-        raise AssertionError("installed T3 registry did not expose the selected stock deterministic model")
+    model_deadline = time.monotonic() + 20
+    while True:
+        owner_cap = owner_op("Query", "capabilities.get", {"scope": scope, "args": {}, "readPoint": {"mode": "live"}})["data"]
+        if model_id in owner_cap["allowedModelIds"]:
+            break
+        if time.monotonic() >= model_deadline:
+            raise AssertionError("installed T3 registry did not expose the selected stock deterministic model")
+        time.sleep(.2)
     allowed = sorted({by_op[k]["neededPermission"] for k in ("resources.get", "branches.list", "organization.get", "workOrders.list",
             "entity.get", "workOrder.create", "operation.get", "scope.resume", "capabilities.get",
             "structure.change", "dependency.change", "dependencies.list", "artifact.get", "plan.get",

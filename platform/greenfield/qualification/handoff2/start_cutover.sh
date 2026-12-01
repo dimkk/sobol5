@@ -28,6 +28,7 @@ finish() {
   elif [[ ! -s $work/receipt.json ]]; then
     jq -n --arg digest "$runtime_sha" --arg generation "$generation" --arg phase "$phase" --argjson code "$rc" \
       '{schema:"sobol.h2.receiver-counterexample.v1",disposition:"hold",runtimeSha256:$digest,generation:$generation,phase:$phase,exitCode:$code}' > "$work/receipt.json"
+    if (( rc == 0 )); then rc=1; fi
   fi
   mkdir -p "$work/public"
   if sudo -u "$user" -- test -s "$work/home/oci.json"; then

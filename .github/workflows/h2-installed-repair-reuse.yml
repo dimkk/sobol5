@@ -1,0 +1,111 @@
+name: Reuse installed repair subject
+on:
+  push:
+    branches: [qualification/h2-262df27b-installed-reuse-20261201]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  repair:
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [api, mcp, office]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 37
+    env:
+      VERIFIER: platform/greenfield/qualification/handoff2
+      SOBOL_SCENARIO_VARIANT: ${{ matrix.variant }}
+      RUNTIME_SHA: dca51773fe86c5b30c08d4a28ffa41f076fefdfd6be2d354b96b62410b4b6cd9
+      GENERATION: 7671113fcd1badca851a8e10d8719cc5986f7852f5f02ef272381a77e11e054a
+      EXTRACTOR_SHA: db248f033888639db3ed77d95cf2a578b673747346ac20a2d2b3e6a7622738e6
+      SOBOL_WORKER_OCI_SHA: 9fd5952374123e0e80afe929337211c5ecd7ee97481941ab599d8f77eba80caa
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Pin both exported originals and the frozen subject to the source run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          run, source = 46560643610, "d6a9ff784cfbb49b322ad32e879512c188478cf8"
+          pins = [(15445762810, "engineering-runtime-linux-x64", "20aaef300c3ca6967b0a0fcf692d3042e4a29f984dc6c8849d2583345ed152a2"),
+                  (15445822304, "engineering-worker-oci-linux-x64", "7ba18fccf64d11ac55ae0bb952b9ffe3436a77ff4e564d9de9ea5ba1755cd280"),
+                  (15446600723, "h2-release-subject", "2b01c23efc95b1a6b058ff19bce353d37900a141d1cadae31caf7b56d0632599")]
+          originals = []
+          for aid, name, sha in pins:
+              item = json.loads(subprocess.check_output(["gh","api",f"repos/{os.environ['GITHUB_REPOSITORY']}/actions/artifacts/{aid}"]))
+              assert (item["id"],item["name"],item["digest"],item["expired"]) == (aid,name,"sha256:"+sha,False)
+              assert (item["workflow_run"]["id"],item["workflow_run"]["head_sha"]) == (run,source)
+              originals.append({"id":aid,"name":name,"zipSha256":sha})
+          lineage = {"source":source,"exportRun":run,"subject":"d1856292b7d10000c1d4a09280b32a989c29564bf7bc4ceca2f95c74f1bfbd80",
+                     "manifest":"c9dfebbb0933e757976ba0c2879ae1d4db543833312bd4853ef73a7fd3688ff3","originals":originals,
+                     "verifierSource":os.environ["GITHUB_SHA"],"verifierRun":os.environ["GITHUB_RUN_ID"],"variant":os.environ["SOBOL_SCENARIO_VARIANT"]}
+          Path(os.environ["RUNNER_TEMP"],"reuse-source.json").write_text(json.dumps(lineage,sort_keys=True)+"\n")
+          PY
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: engineering-runtime-linux-x64
+          path: ${{ runner.temp }}/incoming-runtime
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 46560643610
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: engineering-worker-oci-linux-x64
+          path: ${{ runner.temp }}/incoming-worker
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 46560643610
+      - name: Start a new offline installation and its independent reviewers
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d /tmp/s5kit-XXXXXXXX)
+          echo "CUTOVER_WORK=$work" >> "$GITHUB_ENV"
+          export CUTOVER_WORK="$work"
+          cp "$RUNNER_TEMP/reuse-source.json" "$work/reuse-source.json"
+          nohup bash "$VERIFIER/start_cutover.sh" repair "$RUNTIME_SHA" "$GENERATION" "$EXTRACTOR_SHA" "$work" \
+            </dev/null >"$work/supervisor.log" 2>&1 &
+          nohup python3 "$VERIFIER/host_exchange.py" grade reviews </dev/null >"$work/reviewer-control.log" 2>&1 &
+      - name: Require a completed fresh repair world
+        run: |
+          set -euo pipefail
+          python3 "$VERIFIER/host_exchange.py" wait end
+          [[ $(cat "$CUTOVER_WORK/end") == 0 ]]
+          python3 - "$CUTOVER_WORK/receipt.json" "$SOBOL_SCENARIO_VARIANT" <<'PY'
+          import json, sys
+          from pathlib import Path
+          receipt = json.loads(Path(sys.argv[1]).read_bytes())
+          if receipt.get("schema") != "sobol.h2.installed-repair.v1":
+              raise SystemExit("fresh repair did not produce an installed repair receipt")
+          if receipt.get("variant") != sys.argv[2]:
+              raise SystemExit("fresh repair receipt names a different owner surface")
+          PY
+      - name: Preserve original observations from this installation
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: h2-installed-repair-${{ matrix.variant }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.CUTOVER_WORK }}/receipt.json
+            ${{ env.CUTOVER_WORK }}/reuse-source.json
+            ${{ env.CUTOVER_WORK }}/public/
+            ${{ env.CUTOVER_WORK }}/supervisor.log
+            ${{ env.CUTOVER_WORK }}/reviewer-control.log
+          if-no-files-found: error
+          retention-days: 30
+  parity:
+    needs: [repair]
+    if: ${{ !cancelled() }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/h2-repair-parity.yml
+    with:
+      source: d6a9ff784cfbb49b322ad32e879512c188478cf8
+      verifier_source: ${{ github.sha }}
+      generation: 7671113fcd1badca851a8e10d8719cc5986f7852f5f02ef272381a77e11e054a
+      runtime_sha256: dca51773fe86c5b30c08d4a28ffa41f076fefdfd6be2d354b96b62410b4b6cd9
+      worker_sha256: 9fd5952374123e0e80afe929337211c5ecd7ee97481941ab599d8f77eba80caa
