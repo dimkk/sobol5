@@ -1,6 +1,52 @@
 {
-  "source": "d6a9ff784cfbb49b322ad32e879512c188478cf8",
-  "run": 46560643610,
+  "source": "9e4325f153dbe836726f3e70db8fcec630b348cf",
+  "run": 46573609935,
   "workflow": "Linux candidate",
-  "artifacts": []
+  "scope": "installation-bytes",
+  "artifacts": [
+    {
+      "id": 15451009909,
+      "name": "engineering-worker-oci-linux-x64",
+      "bytes": 462953153,
+      "zip": "76771ee792d35fc61d9f0acd3f09d92342a6f10fd0ce07e14267178cb0ec23f9",
+      "sha": "9e4325f153dbe836726f3e70db8fcec630b348cf",
+      "run": 46573609935,
+      "payload": [
+        "worker.oci.tar",
+        "106251f6823f811657da65178861effee20dea1ea830f33387f192a4fa2cc113"
+      ]
+    },
+    {
+      "id": 15451993027,
+      "name": "engineering-runtime-linux-x64",
+      "bytes": 531064751,
+      "zip": "e8c7656984b168a6a2969c19994c411c25f782440471fc988c0338bf98de9a73",
+      "sha": "9e4325f153dbe836726f3e70db8fcec630b348cf",
+      "run": 46573609935,
+      "payload": [
+        "sobol-engineering-linux-x64.tar.gz",
+        "a7466f311da952db0e16b74a9acf89111d159fdb5af27b87e5ae02bb8e701134"
+      ],
+      "delivery": {
+        "generation": "06719897487d75005f8b8a9f1dac4bc10e2f75230c810e025175341c9be3fadf",
+        "extractor": "db248f033888639db3ed77d95cf2a578b673747346ac20a2d2b3e6a7622738e6"
+      }
+    },
+    {
+      "id": 15452121839,
+      "name": "h2-release-subject",
+      "bytes": 114154890,
+      "zip": "c3275edc3bffc75b3fb6fd4d1fca6eae0ded230389359f004e936b63f9a80c28",
+      "sha": "9e4325f153dbe836726f3e70db8fcec630b348cf",
+      "run": 46573609935
+    },
+    {
+      "id": 15452515002,
+      "name": "offline-worker-image",
+      "bytes": 441,
+      "zip": "e7eab3b6c4bedeb95044329330fea342b0b6a8b3c3d70b15865f7a390f187153",
+      "sha": "9e4325f153dbe836726f3e70db8fcec630b348cf",
+      "run": 46573609935
+    }
+  ]
 }

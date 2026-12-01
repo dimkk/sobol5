@@ -112,6 +112,14 @@ def capture_snapshot():
                 item.update(pinned)
             inventory[item["id"]]=item
     require(set(checkpoints)<=set(inventory),"externally pinned artifact missing")
+    scope = REQUEST.get("scope", "complete")
+    require(scope in {"complete", "installation-bytes"}, "unknown archival scope")
+    if scope == "installation-bytes":
+        required = {"engineering-runtime-linux-x64", "engineering-worker-oci-linux-x64",
+                    "offline-worker-image", "h2-release-subject"}
+        require(len(checkpoints) == len(required) and {i["name"] for i in checkpoints.values()} == required,
+                "early retention requires all four explicitly pinned installation artifacts")
+        return [inventory[k] for k in sorted(checkpoints)]
     return [inventory[k] for k in sorted(inventory)]
 
 

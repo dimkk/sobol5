@@ -25,7 +25,7 @@ jobs:
           while true; do
             run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id")
             jq -e --arg source "$source" '.head_sha == $source and .name == "Linux candidate"' <<< "$run" >/dev/null
-            if [[ $(jq -r '.status' <<< "$run") == completed ]]; then break; fi
+            if [[ $(jq -r '.scope // "complete"' "$request") == installation-bytes || $(jq -r '.status' <<< "$run") == completed ]]; then break; fi
             sleep 45
           done
       - name: Verify every source archive and re-download it from the evidence draft
