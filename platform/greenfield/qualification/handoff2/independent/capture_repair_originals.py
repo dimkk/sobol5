@@ -95,7 +95,7 @@ def collect(upstream, root):
         path = originals / (label + ".zip")
         route = f"repos/{upstream['repository']}/actions/artifacts/{item['id']}/zip"
         with path.open("xb") as out:
-            subprocess.run(["gh", "api", route], stdout=out, check=True, timeout=180)
+            subprocess.run(["gh", "api", "--allow-escape-sequences", route], stdout=out, check=True, timeout=180)
         with path.open("rb") as stream:
             require(path.stat().st_size == item["zipBytes"] and hashlib.file_digest(stream, "sha256").hexdigest() == item["zipSha256"],
                     "downloaded original differs")

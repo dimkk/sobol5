@@ -50,7 +50,7 @@ def delivery(origin, kind, destination, members, *, keep_zip=False):
             "Actions artifact differs from the original")
     destination.mkdir()
     with tempfile.NamedTemporaryFile(dir=destination.parent) as archive:
-        subprocess.run(["gh", "api", route + "/zip"], stdout=archive, check=True, timeout=600)
+        subprocess.run(["gh", "api", "--allow-escape-sequences", route + "/zip"], stdout=archive, check=True, timeout=600)
         require(archive.tell() == original["zipBytes"], "downloaded original has a different size")
         archive.seek(0)
         require(hashlib.file_digest(archive, "sha256").hexdigest() == original["zipSha256"], "original ZIP digest mismatch")
@@ -92,7 +92,7 @@ def anchors(value):
 def published_anchors(job):
     # The stock freeze command prints exactly this four-field JSON object.
     # Retain only the parsed public identifier record.
-    data = subprocess.check_output(["gh","api",f"{BASE}/jobs/{job['id']}/logs"], timeout=90)
+    data = subprocess.check_output(["gh", "api", "--allow-escape-sequences", f"{BASE}/jobs/{job['id']}/logs"], timeout=90)
     values = []
     for line in data.splitlines():
         match = re.fullmatch(rb"(?:[0-9T:.+-]+Z\s+)?(\{.{1,640}\})", line.strip())

@@ -39,8 +39,11 @@ FREEZE_STEP = "Freeze the exact artifacts and publish the independent review coo
 UPLOAD_STEP = "Run actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"
 
 
-def gh_bytes(route):
-    return subprocess.check_output(["gh","api","--hostname","github.com",route],timeout=90)
+def gh_bytes(route, *, raw_log=False):
+    command=["gh","api","--hostname","github.com"]
+    if raw_log:
+        command.append("--allow-escape-sequences")
+    return subprocess.check_output([*command,route],timeout=90)
 
 
 def assigned_origin():
@@ -60,7 +63,7 @@ def read_origin_actions(expected_run):
     lookup=json.loads(gh_bytes(prefix+"/artifacts?name=h2-release-subject&per_page=100"))
     archives=[a for a in lookup["artifacts"] if a["name"]=="h2-release-subject"]
     require(lookup["total_count"]==len(archives)==1,"missing or ambiguous frozen artifact")
-    log=gh_bytes("repos/"+REPOSITORY+"/actions/jobs/"+str(job["id"])+"/logs")
+    log=gh_bytes("repos/"+REPOSITORY+"/actions/jobs/"+str(job["id"])+"/logs",raw_log=True)
     return run,job,archives[0],log
 
 

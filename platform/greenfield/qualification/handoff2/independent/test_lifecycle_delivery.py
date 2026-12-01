@@ -72,7 +72,7 @@ class ActionsOrigin(unittest.TestCase):
             self.fail("unexpected origin endpoint")
 
         def command(args, **options):
-            if args == ["gh", "api", delivery.BASE + "/jobs/4/logs"]:
+            if args == ["gh", "api", "--allow-escape-sequences", delivery.BASE + "/jobs/4/logs"]:
                 return self.log
             self.assertEqual(args, ["git", "rev-parse", self.source + ":product"])
             return "b" * 40
@@ -158,8 +158,10 @@ class FrozenDelivery(unittest.TestCase):
         if args[:2] == ["git", "merge-base"]:
             self.assertEqual(args, ["git", "merge-base", "--is-ancestor", self.source, "HEAD"])
             return
-        self.assertEqual(args[:2], ["gh", "api"])
-        key = self.artifact_key(args[2])
+        self.assertEqual(len(args), 4)
+        self.assertEqual(args[:3], ["gh", "api", "--allow-escape-sequences"])
+        key = self.artifact_key(args[3])
+        self.assertEqual(args[3], f"{delivery.BASE}/artifacts/{self.origin['artifacts'][key]['id']}/zip")
         self.downloads.append(key)
         options["stdout"].write(self.archives[key])
 

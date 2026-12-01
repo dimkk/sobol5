@@ -48,7 +48,7 @@ def last_original(upstream, name):
     item = one(listing["artifacts"], name)
     require(item["workflow_run"]["id"] == run and item["workflow_run"]["head_sha"] == upstream["source"]
             and not item["expired"] and 0 < item["size_in_bytes"] <= 32 << 20, "different diagnostic original")
-    raw = subprocess.check_output(["gh", "api", f"{route}/actions/artifacts/{item['id']}/zip"], timeout=180)
+    raw = subprocess.check_output(["gh", "api", "--allow-escape-sequences", f"{route}/actions/artifacts/{item['id']}/zip"], timeout=180)
     require(len(raw) == item["size_in_bytes"] and "sha256:"+hashlib.sha256(raw).hexdigest() == item["digest"], "bad original ZIP")
     evidence = {"id": item["id"], "zip": item["digest"]}
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
