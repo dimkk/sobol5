@@ -88,6 +88,57 @@ def closure_faults(faults,portable,raw,roots,objects):
     require(len(request_ids)==2,"one native restore refusal used for two different corruptions")
 
 
+def verify_admissions(donor, receiver, snapshot):
+    empty={"legacyAttempts":0,"nativeOrders":0,"activations":0,"wireRequests":[],"allArrivals":[],
+           "walletCharges":0,"walletHistory":[],"managedRequests":[]}
+    require(canonical(receiver)==canonical({"beforeRestore":empty,"afterActivation":empty}),
+            "the clean receiver admitted work or changed its wallet before or after owner activation")
+    require(set(donor)=={"ordinaryRequest","calibration","atCut","afterRetirement"}
+            and canonical(donor["atCut"])==canonical(donor["afterRetirement"]),
+            "donor admissions changed after the frozen cut")
+    meter=donor["atCut"]
+    require(set(meter)==set(empty) and all(type(meter[k]) is int and meter[k]>=0
+            for k in ("nativeOrders","activations","walletCharges","legacyAttempts"))
+            and meter["nativeOrders"]>=1 and meter["activations"]>=1 and meter["walletCharges"]==1,
+            "incomplete global native-order, activation or wallet census")
+    wires=meter["wireRequests"]
+    require(isinstance(wires,list) and len(wires)==2 and len(set(wires))==2 and all(isinstance(d,str) and HEX.fullmatch(d) for d in wires)
+            and wires[0]==donor["ordinaryRequest"] and canonical(meter["allArrivals"])==
+            canonical([{"ordinal":1,"bodySha256":wires[0]},{"ordinal":2,"bodySha256":wires[1]}]),
+            "ordinary and managed provider traffic differs from the accepted and rejected arrival ledger")
+    calibration=donor["calibration"]
+    require(set(calibration)=={"workOrderId","activation"} and all(isinstance(v,str) and v for v in calibration.values())
+            and isinstance(meter["managedRequests"],list) and len(meter["managedRequests"])==1,"missing native calibration identity")
+    physical=meter["managedRequests"][0]
+    require(set(physical)=={"attemptId","bodySha256","workOrderId","activation","settlement"}
+            and all(physical[k]==v for k,v in calibration.items()) and isinstance(physical["attemptId"],str) and physical["attemptId"]
+            and physical["bodySha256"]==wires[1] and canonical(physical["settlement"])==b"[17,5]",
+            "second provider body does not belong to the independently observed funded native activation")
+    orders=[e for e in snapshot["entities"] if e["kind"]=="order" and
+            json.loads(e["text"])["officeV1"]["title"]=="Check the standalone recording installation"]
+    require(len(orders)==1,"missing or duplicate frozen calibration work order")
+    def b64(data):
+        return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+    expected_order="s5."+b64(bytes.fromhex(snapshot["sourceId"]))+"."+b64(orders[0]["key"].encode())
+    require(calibration["workOrderId"]==expected_order,"native calibration refers to a different exported work order")
+    def amount(money, tokens):
+        return {"money":{"currency":"XTS","minorUnits":money},"tokens":tokens,"wallTimeMs":None}
+    # The installed fixture sets ceilings of 256 input and 64 output tokens. The owner
+    # funds this one calibration with rates of 1 and 4 XTS minor units per token.
+    reserved,settled=amount(256+4*64,256+64),amount(17+4*5,17+5)
+    history=[{"attemptId":physical["attemptId"],"action":action,"amount":value}
+             for action,value in (("reserve",reserved),("settle",settled))]
+    require(canonical(meter["walletHistory"])==canonical(history),
+            "native charge history lacks the exact reservation and settlement for the managed posted body")
+    wallets=[json.loads(e["text"])["officeBudget"] for e in snapshot["entities"] if e["kind"]=="budget"]
+    source_wallets=[w for w in wallets if w.get("branch")==snapshot["source"]]
+    require(len(source_wallets)==1 and source_wallets[0]["currency"]=="XTS" and
+            source_wallets[0]["inputRate"]==1 and source_wallets[0]["outputRate"]==4 and
+            canonical(source_wallets[0]["spent"])==canonical(settled) and
+            canonical(source_wallets[0]["reserved"])==canonical(amount(0,0)),
+            "the exported source wallet does not retain the settled calibration")
+
+
 def evidence(inputs,runtime,jobs,run,attempt,head):
     donor,dj=peer(inputs,"donor",jobs,run,attempt,head)
     recipient,rj=peer(inputs,"receiver",jobs,run,attempt,head)
@@ -180,12 +231,8 @@ def evidence(inputs,runtime,jobs,run,attempt,head):
             and before["branch"]==after["branch"]==recv["branchId"] and before["generation"]<ack["generation"]==after["generation"]
             and ack["phase"]==after["phase"]=="receiver-authorized" and ack["sealDigest"]==after["sealDigest"]==seal_sha
             and post["id"]==recv["branchId"] and post["organizationId"]==recv["organizationId"]
-            and post["activationGeneration"]==after["generation"] and post["executionState"]=="paused"
-            and rr["admissions"]=={"nativeAttempts":0,"physicalPosts":0},"owner activation or its paused state is missing")
-    donor_counts=sd["admissions"]
-    require(set(donor_counts)=={"atCut","afterRetirement"} and donor_counts["atCut"]==donor_counts["afterRetirement"]
-            and set(donor_counts["atCut"])=={"nativeAttempts","physicalPosts"}
-            and all(type(n) is int and n>=0 for n in donor_counts["atCut"].values()),"donor acquired new inference after the frozen cut")
+            and post["activationGeneration"]==after["generation"] and post["executionState"]=="paused","owner activation or its paused state is missing")
+    verify_admissions(sd["admissions"],rr["admissions"],snapshot)
     closure_faults(rr["closureFaults"],portable,raw,roots,objects)
     return {"roleAssignments":{"donor":dj["id"],"receiver":rj["id"]},"donorManifestSigner":donor_signer,"entityCount":stats["entities"],"gitRoots":len(roots),"reachableObjects":len(objects),
             "restoredRelations":stats["links"],"restoredObjectReferences":stats["objectReferences"],
@@ -203,7 +250,11 @@ def reject_controls(inputs,runtime,jobs,run,attempt,head):
         (donor,("observation","exportRestart","readyPid"),disconnected_pid),
         (donor,("observation","staleResume","request","operation"),"scope.pause"),
         (donor,("observation","preRetireStatus","generation"),-1),
-        (donor,("observation","admissions","afterRetirement","nativeAttempts"),-1),
+        (donor,("observation","admissions","afterRetirement","walletCharges"),2),
+        (donor,("observation","admissions","ordinaryRequest"),"f"*64),
+        (donor,("observation","admissions","calibration","workOrderId"),"other-work"),
+        (donor,("observation","admissions","calibration","activation"),"other-activation"),
+        (recipient,("observation","admissions","afterActivation","nativeOrders"),1),
         (recipient,("observation","postActivationBranch","executionState"),"running"),
         (f"h2-cutover-source-{attempt}/source.json",("sealDigest",),"sha256:"+"0"*64),
         (f"h2-installed-receiver-{attempt}/runner-identity.json",("run",),"0"),

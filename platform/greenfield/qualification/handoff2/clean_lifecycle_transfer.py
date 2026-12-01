@@ -44,10 +44,32 @@ def mcp_reader(mcp, names):
     return read
 
 
-def counts(database, provider_count):
+def counts(database, witness):
     with contextlib.closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
-        return {"physicalPosts": provider_count(), "nativeAttempts":
-                db.execute("SELECT COUNT(*) FROM sobol_model_attempts").fetchone()[0]}
+        db.execute("BEGIN")
+        legacy = db.execute("SELECT COUNT(*) FROM sobol_model_attempts").fetchone()[0]
+        rows = db.execute("""
+            SELECT p.attempt, p.body_digest, c.settlement, p.work_order_id, j.activation
+            FROM sobol_control_native_physical p
+            LEFT JOIN sobol_control_charges c ON c.attempt = p.attempt
+            LEFT JOIN sobol_control_native_orders j ON p.turn_attempt = j.attempt
+            ORDER BY p.attempt
+        """).fetchall()
+        charge_count = db.execute("SELECT COUNT(*) FROM sobol_control_charges").fetchone()[0]
+        orders = db.execute("SELECT COUNT(*) FROM sobol_control_native_orders").fetchone()[0]
+        activations = db.execute("SELECT COUNT(*) FROM sobol_control_activations").fetchone()[0]
+        ledger = db.execute("SELECT attempt, action, amount FROM sobol_control_charge_evidence ORDER BY rev, attempt, action").fetchall()
+    return {"legacyAttempts": legacy, "wireRequests": list(witness.request_digests),
+            "allArrivals": [{"ordinal": e["ordinal"], "bodySha256": e.get("sha256")} for e in witness.received],
+            "nativeOrders": orders, "activations": activations, "walletCharges": charge_count,
+            "walletHistory": [{"attemptId": k, "action": action, "amount": json.loads(amount)} for k, action, amount in ledger],
+            "managedRequests": [{"attemptId": attempt, "bodySha256": body, "workOrderId": order, "activation": activation,
+                "settlement": json.loads(price) if price is not None else None} for attempt, body, price, order, activation in rows]}
+
+
+def clean_receiver():
+    return {"legacyAttempts": 0, "nativeOrders": 0, "activations": 0, "wireRequests": [], "allArrivals": [],
+            "walletCharges": 0, "walletHistory": [], "managedRequests": []}
 
 
 def git_asset(gitdir):
@@ -106,7 +128,7 @@ def source_organization(args, origin, bootstrap, database, witness, project):
             raise AssertionError("initial native calibration did not settle once")
     finally:
         witness.routes.pop(order,None)
-    return scope
+    return scope, {"workOrderId": order, "activation": resume["operationId"]}
 
 
 def seed(args, origin, bootstrap, session_id, mcp, state, specs, scope):
@@ -139,15 +161,26 @@ def seed(args, origin, bootstrap, session_id, mcp, state, specs, scope):
 
 
 def donor(args, service, specs):
-    origin, bootstrap, session_id, mcp, database, restart, standard_turn, provider_count, witness = service
+    origin, bootstrap, session_id, mcp, database, restart, standard_turn, _, witness = service
     state = database.parents[2]
     names = {op["operation"]: op["mcpName"] for op in specs}
     read = mcp_reader(mcp, names)
     standard = standard_turn()
     with rendezvous.use_owner_rpc_channel(args, origin, bootstrap):
-        source = source_organization(args, origin, bootstrap, database, witness, standard["nativeProject"])
+        source, calibration = source_organization(args, origin, bootstrap, database, witness, standard["nativeProject"])
         scope, asset = seed(args, origin, bootstrap, session_id, mcp, state, specs, source)
-    before = counts(database, provider_count)
+    before = counts(database, witness)
+    args.verified.append({"phase": "clean-donor-admissions-at-cut", "observed": before})
+    wires = before["wireRequests"]
+    require(before["allArrivals"] == [{"ordinal": i, "bodySha256": d} for i, d in enumerate(wires, 1)]
+            and len(wires) == 2 and before["wireRequests"][0] == standard["requestSha256"]
+            and len(before["managedRequests"]) == before["walletCharges"] == 1,
+            "source calibration did not produce one ordinary and one managed physical request")
+    managed = before["managedRequests"][0]
+    require(managed["bodySha256"] == before["wireRequests"][1] and managed["settlement"] == [17, 5]
+            and all(managed[k] == v for k, v in calibration.items())
+            and [entry["action"] for entry in before["walletHistory"] if entry["attemptId"] == managed["attemptId"]] == ["reserve", "settle"],
+            "managed source calibration was not settled for the observed physical body")
     portable_args = copy.copy(args)
     portable_args.rendezvous = None
     export_restart = None
@@ -186,16 +219,17 @@ def donor(args, service, specs):
     expect = {"branchRevision": retired["branchRevision"], "policyRevision": retired["policyRevision"],
               "activationGeneration": retired["generation"]}
     denied_resume = retired_resume_denial(args, origin, bootstrap, scope, expect)
-    final_counts = counts(database, provider_count)
-    require(before == final_counts and before["nativeAttempts"] > 0 and before["physicalPosts"] > 0,
+    final_counts = counts(database, witness)
+    args.verified.append({"phase": "clean-donor-admissions-after-retirement", "observed": final_counts})
+    require(before == final_counts,
             "source recovery acquired inference after the measured frozen cut")
     return {"scope": scope, "sourcePin": signal, "gitAsset": asset, "preRetireStatus": pre_retire, "postRestartStatus": retired,
-            "exportRestart": export_restart, "restart": restarted, "oldSession": denied, "staleResume": denied_resume, "admissions": {"atCut": before, "afterRetirement": final_counts}}
+            "exportRestart": export_restart, "restart": restarted, "oldSession": denied, "staleResume": denied_resume, "admissions": {"ordinaryRequest": standard["requestSha256"], "calibration": calibration, "atCut": before, "afterRetirement": final_counts}}
 
 
 def recipient(args, service, specs):
-    origin, bootstrap, session_id, mcp, database, _, _, provider_count, _ = service
-    before = counts(database, provider_count)
+    origin, bootstrap, session_id, mcp, database, _, _, _, witness = service
+    before = counts(database, witness)
     owner, http = session(origin, bootstrap)
     reservation = rendezvous.reserve(origin, owner, http)
     rendezvous.signal(args.rendezvous, "target.json", {"target": reservation})
@@ -215,8 +249,8 @@ def recipient(args, service, specs):
     branch, = [item for item in rows if item["id"] == target["branchId"]]
     require(branch["executionState"] == "paused" and branch["activationGeneration"] == after["generation"],
             "the activated owner branch is not paused at the observed generation")
-    require(after["phase"] == "receiver-authorized" and counts(database, provider_count) == before
-            == {"nativeAttempts": 0, "physicalPosts": 0}, "receiver activation admitted execution")
+    final_counts = counts(database, witness)
+    require(after["phase"] == "receiver-authorized" and final_counts == before == clean_receiver(), "receiver activation admitted execution")
     graph = next(row for row in args.verified if row.get("phase") == "restored-native-semantic-graph")
     faults = next(row for row in args.verified if row.get("phase") == "incomplete-closure-refused")
     portable = json.loads((args.transport_in / "portable.json").read_bytes())
@@ -226,7 +260,7 @@ def recipient(args, service, specs):
     content = subprocess.check_output(["git", "-C", str(state / "artifacts.git"), "show", tree + ":report.txt"])
     require(content == PAYLOAD, "owner's Git content was lost on the recipient")
     out = {"scope": target, "producer": manifest["producer"], "receiver": here, "native": native,
-           "activated": activated, "beforeActivation": initial, "afterActivation": after, "postActivationBranch": branch, "admissions": before,
+           "activated": activated, "beforeActivation": initial, "afterActivation": after, "postActivationBranch": branch, "admissions": {"beforeRestore": before, "afterActivation": final_counts},
            "gitTree": tree, "payloadSha256": hashlib.sha256(content).hexdigest(), "manifestSha256": pins["manifestSha256"],
            "bundleSha256": manifest["bundleSha256"], "restoreReceipt": receipt, "restoredGraph": graph,
            "closureFaults": faults["faults"], "entityCount": len(entities)}
