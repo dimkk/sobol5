@@ -1,0 +1,15 @@
+{
+  "schemaVersion": "sobol.office-browser-installed.v1",
+  "runtimeSha256": "74c1d4a70632ea62933eb1dd4516442b953665180a563c19617a6c4aa471ffdf",
+  "generation": "5d0dd830f663b6c0fe655983da7c4711401954a1cbbc8ff941dd89161f6abff5",
+  "mode": "visual",
+  "qualified": true,
+  "requestedVisualProfile": {
+    "nodes": 500,
+    "soakMinutes": 120
+  },
+  "modelAttemptDelta": 0,
+  "physicalProviderRequests": 0,
+  "reportSha256": "27ef12e9dee841c3c675d866f5697b851a3e1cab05ee172f6eadae1cec57fa14",
+  "elapsedSeconds": 7244.314095045999
+}
