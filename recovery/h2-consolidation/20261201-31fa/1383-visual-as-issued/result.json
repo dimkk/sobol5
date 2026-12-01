@@ -1,0 +1,69 @@
+{
+  "format": "sobol.h2.installed-office-visual-physical-summary/v1",
+  "source": "1383f934fe7ab6df323de1b5ab0a1fa44c2dfd6f",
+  "subject": "15461d93cd807a1ed790c5649e6e00364b417753029a3b2b0473f062203bdcc3",
+  "run": 46563230153,
+  "job": 142360326815,
+  "jobConclusion": "failure",
+  "artifact": {
+    "id": 15453698599,
+    "bytes": 2831055,
+    "sha256": "489de2a2972bfae32fa7cab13ed4fa253856ee1fa97045d366f66804ed63500b"
+  },
+  "reportSha256": "7a3ea7c86d397a8be56d476ec40e7c3f9ab078f3f0df9c6472de38f4c9308426",
+  "runtimeSha256": "ffcd8ea6cb8614911ed357be7fa44cce9531628779fbcfd85baef986bd9d0b35",
+  "generation": "68ba1fd705328297a1321b829d4ffd85f21173d86048464783244807c24d804b",
+  "qualified": false,
+  "observed": {
+    "permanentNodes": 500,
+    "entities": 503,
+    "seed": 4387,
+    "cut": 504,
+    "visible": true,
+    "desktopViewport": [
+      1440,
+      900
+    ],
+    "mobileViewport": [
+      390,
+      844
+    ],
+    "dpr": 1,
+    "chromium": "158.0.8127.36",
+    "webgl": "WebGL2 ANGLE/SwiftShader",
+    "interactiveCameraFps": 24.90255521870937,
+    "requiredFps": 30,
+    "displayRefreshFps": 59.880239520962,
+    "inputP95Ms": 51.19999999999709,
+    "heapSamples": 120,
+    "heapMinute15MiB": 31.306228637695312,
+    "heapMinute120MiB": 32.51615524291992,
+    "maximumHeapMiB": 32.51615524291992,
+    "growthMiB": 1.2099266052246094,
+    "heapBudgetMiB": 350,
+    "growthBudgetMiB": 30,
+    "verifiedPngShaCount": 9,
+    "operatorParticipants": 0,
+    "operatorObservations": 0,
+    "modelAttemptDelta": 0,
+    "physicalProviderRequests": 0
+  },
+  "conclusions": {
+    "failedCheck": "interactiveCamera",
+    "successfulChecks": [
+      "realCameraUpdates",
+      "input",
+      "reducedMotionIdle",
+      "recursiveInactive",
+      "mobileFallback",
+      "wire",
+      "boot",
+      "heap",
+      "soakHeap"
+    ],
+    "perf04": "This installed profile violates the camera rendering threshold.",
+    "perf05": "Heap and growth bounds measured. Cache and listener coverage requires its own predicate.",
+    "visual": "The stock dossier lists VIS-01/02 screenshot names. Its screenshot admission requires a qualified installed receipt. Staged transfer and three compare/decision views are absent.",
+    "signedGateCredit": false
+  }
+}

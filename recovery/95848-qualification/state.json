@@ -1,0 +1,84 @@
+{
+  "format": "sobol.h2.active-qualification-brief/v1",
+  "observedAt": "2026-12-01T05:03:40.125Z",
+  "source": "95848bec8f3e38d76b20ff16d72361549fc725e3",
+  "parent": "9e4325f153dbe836726f3e70db8fcec630b348cf",
+  "tree": "ab6f7e59ae8c545c722e7656ea84c801e65dc386",
+  "productTree": "75465ade9c93f90d6b278cc838b7bfe0ff0be37c",
+  "sourcePublication": "https://github.com/dimkk/sobol5/issues/11#issuecomment-7301117311",
+  "run": 46578259232,
+  "event": "push",
+  "native": {
+    "job": 142406087325,
+    "outcome": "success",
+    "offlineSteps": [
+      {
+        "name": "Install the complete pinned engineering runtime and start both programs offline",
+        "outcome": "success"
+      },
+      {
+        "name": "Assemble the exact compiled inputs and check the unsigned release decision",
+        "outcome": "success"
+      }
+    ]
+  },
+  "frozen": {
+    "job": 142410413553,
+    "manifest": "f08b15249a3486cfde99a4a2f83e3d04d1c952a3749aca3298b06824e681c475",
+    "profile": "handoff2-linux-x64",
+    "receiptCount": 0,
+    "subject": "46c45b2abf9ec3b6b897ecae0c5ddb00a5e027b6e758bcc64c034761ddf3ae69"
+  },
+  "delivered": {
+    "runtimeTarSha256": "a12998dc158caccf9359c658df367a92c7c2cb753b4c991831c840a493e35dcc",
+    "runtimeTarBytes": 531039172,
+    "generation": "e7fb4adc616fbd418cd82eb0adc334da99182598bf167e1ab971ab8cbf158d7d",
+    "runtimeClosureBytes": 1103029397,
+    "modules": 18,
+    "workerArchiveSha256": "dd556c6f566512b78e4a4e04c21b8c8a39df3731c546ae5fe8a5689e1a5083c1",
+    "workerImage": "4249270e0127b590470ae9e1e954319fec9171504f955ad97eb36eb31331662a"
+  },
+  "originals": [
+    {
+      "id": 15454188031,
+      "name": "engineering-runtime-linux-x64",
+      "zipBytes": 531065397,
+      "zipSha256": "8bd49b2412e9867b90ef18b3da3442ecd28994cf418aa6fa5728ce47d70c657c"
+    },
+    {
+      "id": 15453727707,
+      "name": "offline-worker-image",
+      "zipBytes": 442,
+      "zipSha256": "49b8a30b875a2d8feb704f724949cc55a3cfb620d0fb06ae1081eb24502b4175"
+    },
+    {
+      "id": 15453069098,
+      "name": "engineering-worker-oci-linux-x64",
+      "zipBytes": 462953153,
+      "zipSha256": "9ca70a15fe4e998e1eeca21c2be49f455b77102350279aab4ee309d9b73d16c1"
+    },
+    {
+      "id": 15452849950,
+      "name": "h2-release-subject",
+      "zipBytes": 114150630,
+      "zipSha256": "10a495d44865afce9517f5461c5e87ba19fe5a84982b017a1690ceed6e09da70"
+    }
+  ],
+  "assessment": null,
+  "localArchiveVerification": "Four outer Actions ZIPs were read back by the build coordinator. Its additional local extraction was interrupted before completion. Native installation and the separate freeze completed in Actions.",
+  "previousAssessment": {
+    "source": "9e4325f153dbe836726f3e70db8fcec630b348cf",
+    "subject": "23376154a54ad339fcfb05cf6bf4a9ef4157ad59d303beedac92a63fdb064338",
+    "checkpoint": "aad297d67345ac27f1df789180b956fd4eeff50e",
+    "manifest": "149b00bf08ef7a6eff66776b7d213190637105f8b3012c1dee35338404654da0",
+    "assessment": "b9e784b6be68a328d44bff34618789e1e697d32c50c8db9adcf818c07e4b2eed",
+    "counts": {
+      "fail": 2,
+      "not_run": 2,
+      "pass": 49
+    },
+    "missing": 93,
+    "invariantCells": 27,
+    "invariantRequired": 77
+  }
+}
