@@ -113,7 +113,13 @@ def capture_snapshot():
             inventory[item["id"]]=item
     require(set(checkpoints)<=set(inventory),"externally pinned artifact missing")
     scope = REQUEST.get("scope", "complete")
-    require(scope in {"complete", "installation-bytes"}, "unknown archival scope")
+    require(scope in {"complete", "installation-bytes", "issued-assessment"}, "unknown archival scope")
+    if scope == "issued-assessment":
+        required = {"h2-release-assessment", "h2-installed-repair-api-1", "h2-installed-repair-mcp-1",
+                    "h2-installed-repair-office-1", "h2-installed-repair-parity-1"}
+        require(len(checkpoints) == len(required) and {i["name"] for i in checkpoints.values()} == required,
+                "issued assessment retention requires the frozen gate and its three original repair worlds and parity")
+        return [inventory[k] for k in sorted(checkpoints)]
     if scope == "installation-bytes":
         required = {"engineering-runtime-linux-x64", "engineering-worker-oci-linux-x64",
                     "offline-worker-image", "h2-release-subject"}

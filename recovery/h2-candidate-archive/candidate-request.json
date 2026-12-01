@@ -2,49 +2,45 @@
   "source": "318bac9818d418d3a937b5c64c8dce00ac80da7a",
   "run": 46582522479,
   "workflow": "Linux candidate",
-  "scope": "installation-bytes",
+  "scope": "issued-assessment",
   "artifacts": [
     {
-      "id": 15455303350,
-      "name": "offline-worker-image",
-      "bytes": 441,
-      "zip": "3cb8efae8322d7e9de637440b2a6d5498ed3432cbb2feb327b0011fbbe89a4ae",
+      "id": 15456253752,
+      "name": "h2-release-assessment",
+      "bytes": 124036085,
+      "zip": "3c0fe244b2a8d6d4f2feb97a4a3b258f3f04a8ff7dc843ba87ebd8e39b0474aa",
       "sha": "318bac9818d418d3a937b5c64c8dce00ac80da7a",
       "run": 46582522479
     },
     {
-      "id": 15455348406,
-      "name": "engineering-worker-oci-linux-x64",
-      "bytes": 462953153,
-      "zip": "da0f7f1c8273c0b152bb3787ed18343e2237734e2b5b2ccef636251f018f80cd",
+      "id": 15455727878,
+      "name": "h2-installed-repair-api-1",
+      "bytes": 72841,
+      "zip": "f79dd4f0a7328f73c9f732ca608f4579349cb82c5cdb29e15f8a2b980fa771a3",
       "sha": "318bac9818d418d3a937b5c64c8dce00ac80da7a",
-      "run": 46582522479,
-      "payload": [
-        "worker.oci.tar",
-        "e0b14287a574de684e2d495952adaf0ae499a9cc76562826f73a4583df11fe1c"
-      ]
+      "run": 46582522479
     },
     {
-      "id": 15456580412,
-      "name": "engineering-runtime-linux-x64",
-      "bytes": 531074611,
-      "zip": "b270d8204b681c72d6f5c1b6a783f3d111348a28a7357038295f681cf4e02c1e",
+      "id": 15455857583,
+      "name": "h2-installed-repair-office-1",
+      "bytes": 75930,
+      "zip": "69dce3f600141bda30779ec5d679b4db6ad3b773e8d4c90b5c96599efb63ed80",
       "sha": "318bac9818d418d3a937b5c64c8dce00ac80da7a",
-      "run": 46582522479,
-      "payload": [
-        "sobol-engineering-linux-x64.tar.gz",
-        "43eaaa15c2ec8158e2817261b4e90ae0fe9cc78b75626979765cc85bfe22da6d"
-      ],
-      "delivery": {
-        "generation": "09c59ab84dd4ee14723b3edca44a05686b932622c77037eb37dab038dc0a2602",
-        "extractor": "db248f033888639db3ed77d95cf2a578b673747346ac20a2d2b3e6a7622738e6"
-      }
+      "run": 46582522479
     },
     {
-      "id": 15457015511,
-      "name": "h2-release-subject",
-      "bytes": 114152915,
-      "zip": "fbcf9cb2cab5c9a8833db4aefe2ecb8a9268698927d932e076c505b50d415727",
+      "id": 15456272195,
+      "name": "h2-installed-repair-mcp-1",
+      "bytes": 73165,
+      "zip": "cb5237434050a0088777a98261731d1bf053a6685acf716dbb39714c6cb523ae",
+      "sha": "318bac9818d418d3a937b5c64c8dce00ac80da7a",
+      "run": 46582522479
+    },
+    {
+      "id": 15455882699,
+      "name": "h2-installed-repair-parity-1",
+      "bytes": 160102,
+      "zip": "efba06b707fdddab6b080b3b48e8d76ce61255387d029971545bd48db0cb142a",
       "sha": "318bac9818d418d3a937b5c64c8dce00ac80da7a",
       "run": 46582522479
     }
