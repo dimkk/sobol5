@@ -129,6 +129,49 @@ def terminal_publication_failure(jobs, label, run, attempt, variant=""):
             "publicationStep": upload, "publicationConclusion": publication["conclusion"]}
 
 
+def download_peer_artifact(repo, meta, packed):
+    artifact_id, size = meta["id"], meta["size_in_bytes"]
+    if type(artifact_id) is not int or artifact_id < 1 or type(size) is not int or size < 1:
+        raise ValueError("invalid Actions transport coordinates")
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", meta["digest"]):
+        raise ValueError("missing immutable Actions digest")
+    route = f"repos/{repo}/actions/artifacts/{artifact_id}/zip"
+    deadline = time.monotonic() + 180
+    for wait in (1, 2, 4, 8, 15, 20, None):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f"Actions artifact {artifact_id} download deadline exceeded")
+        try:
+            # Drop bytes from an interrupted transfer before reopening this same ID.
+            with packed.open("wb") as target:
+                result = subprocess.run(["gh", "api", route], stdout=target, stderr=subprocess.PIPE,
+                                        timeout=min(120, remaining))
+        except subprocess.TimeoutExpired:
+            reason, retry = "network timeout", True
+        else:
+            if result.returncode == 0:
+                if packed.stat().st_size != size:
+                    raise ValueError("Actions transport size mismatch")
+                with packed.open("rb") as fp:
+                    digest = hashlib.file_digest(fp, "sha256").hexdigest()
+                if "sha256:" + digest != meta["digest"]:
+                    raise ValueError("Actions transport digest mismatch")
+                return
+            status = re.search(rb"\bHTTP ([1-5][0-9]{2})\b", result.stderr)
+            if status:
+                code = int(status[1])
+                reason, retry = f"HTTP {code}", code in (404, 429) or 500 <= code < 600
+            else:
+                retry = bool(re.search(rb"connection (?:reset|refused)|network is unreachable|i/o timeout|"
+                                       rb"tls handshake timeout|context deadline exceeded|temporary failure in name "
+                                       rb"resolution|unexpected eof|\bEOF\b", result.stderr, re.IGNORECASE))
+                reason = "network error" if retry else f"gh exit {result.returncode}"
+        if not retry or wait is None or time.monotonic() + wait >= deadline:
+            raise RuntimeError(f"Actions artifact {artifact_id} download failed ({reason})")
+        print(f"Retrying Actions artifact {artifact_id} in {wait}s ({reason})", flush=True)
+        time.sleep(wait)
+
+
 def receive_artifact(work, label):
     repo = os.environ["GITHUB_REPOSITORY"]
     run = os.environ["GITHUB_RUN_ID"]
@@ -166,17 +209,9 @@ def receive_artifact(work, label):
     if len(candidates) != 1:
         raise ValueError("ambiguous same-run artifact")
     meta = candidates[0]
-    if not re.fullmatch(r"sha256:[0-9a-f]{64}", meta["digest"]):
-        raise ValueError("missing immutable Actions digest")
     with tempfile.TemporaryDirectory(dir=work) as scratch:
         packed = Path(scratch) / "payload.zip"
-        with packed.open("xb") as target:
-            subprocess.run(["gh", "api", f"repos/{repo}/actions/artifacts/{meta['id']}/zip"],
-                           check=True, stdout=target, timeout=120)
-        with packed.open("rb") as fp:
-            digest = hashlib.file_digest(fp, "sha256").hexdigest()
-        if "sha256:" + digest != meta["digest"]:
-            raise ValueError("Actions transport digest mismatch")
+        download_peer_artifact(repo, meta, packed)
         destination = work / "handoff" if label == "portable" else work / "exchange/in"
         with zipfile.ZipFile(packed) as bundle:
             members = bundle.infolist()

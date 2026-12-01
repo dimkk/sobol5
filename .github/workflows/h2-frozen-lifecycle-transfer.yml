@@ -9,6 +9,7 @@ on:
       - platform/greenfield/qualification/handoff2/start_cutover.sh
       - platform/greenfield/qualification/handoff2/stage_receiver.sh
       - platform/greenfield/qualification/handoff2/host_exchange.py
+      - platform/greenfield/qualification/handoff2/tests/test_host_exchange_transport.py
       - platform/greenfield/qualification/handoff2/handoff_host.py
       - platform/greenfield/qualification/handoff2/rendezvous.py
       - platform/greenfield/qualification/handoff2/fixtures/organization.fixture.v1.json
@@ -59,15 +60,16 @@ jobs:
       - name: Compile the observers and independent signer
         run: |
           python3 -m py_compile "$VERIFIER/installed.py" "$VERIFIER/clean_lifecycle_transfer.py" \
+            "$VERIFIER/host_exchange.py" "$VERIFIER/tests/test_host_exchange_transport.py" \
             "$VERIFIER/independent/"{lifecycle_delivery,lifecycle_git,review_lifecycle_transfer,test_lifecycle_delivery,test_release_origin}.py
       - name: Exercise delivery and independent origin controls
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          PYTHONPATH="$VERIFIER/independent" python3 -B - <<'PY'
+          PYTHONPATH="$VERIFIER/independent:$VERIFIER/tests" python3 -B - <<'PY'
           import unittest
           suite = unittest.TestSuite()
-          for name in ("test_lifecycle_delivery", "test_release_origin"):
+          for name in ("test_lifecycle_delivery", "test_release_origin", "test_host_exchange_transport"):
               cases = unittest.defaultTestLoader.loadTestsFromName(name)
               if not cases.countTestCases():
                   raise SystemExit("empty " + name)
