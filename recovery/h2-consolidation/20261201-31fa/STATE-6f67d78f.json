@@ -1,0 +1,16 @@
+{
+  "format": "sobol.h2.recovery-state.v1",
+  "source": "6f67d78f5c43beb9be7c1575932a190865d69a8c",
+  "run": 46570900471,
+  "failedJob": 142381496993,
+  "failedBoundary": "Stock OpenCode exited with status 1 during the fresh Linux offline health probe before readiness.",
+  "runtimeProduced": false,
+  "subjectIssued": false,
+  "installedJobs": "skipped",
+  "officialGate": "skipped",
+  "releaseAssessmentJob": 142386525577,
+  "previousAssessedSource": "1383f934fe7ab6df323de1b5ab0a1fa44c2dfd6f",
+  "previousAssessedSubject": "15461d93cd807a1ed790c5649e6e00364b417753029a3b2b0473f062203bdcc3",
+  "previousAssessedManifest": "e472088b31a69d9cdd534bbb09772b4fbed8f5621c5026c9769b57bd7db7d06c",
+  "previousDecision": "hold"
+}
