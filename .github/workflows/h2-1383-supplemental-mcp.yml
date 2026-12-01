@@ -1,0 +1,54 @@
+name: Assess frozen 1383 supplemental MCP evidence
+on:
+  push:
+    branches: [recovery/h2-observations-bed368d3]
+    paths: ['recovery/h2-consolidation/20261201-31fa/1383-mcp-review/coordinates.json']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  assess:
+    if: github.repository == 'dimkk/sobol5'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          path: supplemental
+          sparse-checkout: recovery/h2-consolidation/20261201-31fa/1383-mcp-review
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          path: candidate
+          ref: 1383f934fe7ab6df323de1b5ab0a1fa44c2dfd6f
+          sparse-checkout: platform/greenfield
+      - name: Verify the original dossier and reassemble independent same-subject receipts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COORDINATES_BLOB: 810ba5acda033baf072d978c058ebea36b3aa633
+        shell: bash
+        run: |
+          set -euo pipefail
+          area="$RUNNER_TEMP/supplement"
+          scripts="$GITHUB_WORKSPACE/supplemental/recovery/h2-consolidation/20261201-31fa/1383-mcp-review"
+          coords="$scripts/coordinates.json"
+          export PYTHONPATH="$GITHUB_WORKSPACE/candidate/platform/greenfield/ops/release"
+          export PYTHONDONTWRITEBYTECODE=1
+          python3 "$scripts/stage.py" "$coords" "$COORDINATES_BLOB" "$area"
+          pin=$(sha256sum "$coords" | cut -d' ' -f1)
+          python3 "$scripts/reassess.py" "$area/frozen" "$area/prior" "$area/incoming" "$area/reassessed" "$coords" "$pin" > "$area/result.json"
+          summary="$area/public"
+          mkdir "$summary"
+          cp "$area/reassessed/"{assessment.json,engineering-trust.json,supersession.json} "$summary/"
+          cp "$area/reassessed/dossier/manifest.json" "$summary/manifest.json"
+          cp "$area/prior/assessment.json" "$summary/as-issued-assessment.json"
+          jq -c '{subject,manifest,trust,decision,required,outcomes:([.verified[].outcome]|group_by(.)|map({key:.[0],value:length})|from_entries),missing:(.missing|length),invariantMissing:(.invariantCoverage.missing|length)}' "$summary/assessment.json"
+          jq -c '.changes' "$summary/supersession.json"
+          (cd "$summary" && sha256sum *.json)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: h2-supplemental-gate-index-1383
+          path: ${{ runner.temp }}/supplement/public/
+          retention-days: 30
+          if-no-files-found: error

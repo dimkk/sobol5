@@ -1,0 +1,70 @@
+{
+  "source": "1383f934fe7ab6df323de1b5ab0a1fa44c2dfd6f",
+  "asIssuedRun": 46563230153,
+  "asIssuedJob": 142367537350,
+  "subject": "15461d93cd807a1ed790c5649e6e00364b417753029a3b2b0473f062203bdcc3",
+  "frozenManifest": "1086e390ae1b95803ca720af5164a2e834f19eaeee5b4832bfe612a9d0001b0e",
+  "priorManifest": "bc81d8e16a2150aebd1943977081954a1a3a1b352d1aa7e53ce9f6ae9aadb724",
+  "priorTrust": "1093d004915c0919a16a6b778cf881a37a7312e1b9c142b300c19600ec127a2a",
+  "generation": "68ba1fd705328297a1321b829d4ffd85f21173d86048464783244807c24d804b",
+  "runtime": "ffcd8ea6cb8614911ed357be7fa44cce9531628779fbcfd85baef986bd9d0b35",
+  "extractor": "db248f033888639db3ed77d95cf2a578b673747346ac20a2d2b3e6a7622738e6",
+  "worker": "ad7a80eb3f2b547c46fd6db7edb4c2e0c0544c1d366de3b5b5c58d31f160e7a7",
+  "archives": {
+    "prior": {
+      "artifact": 15447758682,
+      "zip": "4aebf4879245ea27620b0d70134217d712d56e4506231bf45c7d662e081506b2"
+    },
+    "frozen": {
+      "artifact": 15446413657,
+      "zip": "af086080a7fd00927ab8eaa7b2a01d8475f659d15b3d1f69c31eb6eb67825ab2"
+    }
+  },
+  "replay": {
+    "artifact": 15446729623,
+    "zip": "078a5beca1bec1b57a09dac1cb1bf010cf67b6fafab6599fdfda6fbec83e0969",
+    "run": 46565145225,
+    "verifier": "cd5b9724ba4a229e78af28f26d9f24f911132121",
+    "assessJob": 142365094853,
+    "manifest": "e22d80f539298f43c749ef82628a86b8d7c8fdc9402a303318830e07579b345b",
+    "trust": "d4cb0a66225eaf7cdae66490f6bb0151e0a197fa42d3633798b4cdf84ba5d94f"
+  },
+  "packages": {
+    "mcp": {
+      "run": 46565145225,
+      "verifier": "cd5b9724ba4a229e78af28f26d9f24f911132121",
+      "signJob": 142365010958,
+      "artifact": 15447902397,
+      "zip": "9aff05a09ba92a5fbb90f32703bc5ad67aac48f42d9bb7e25472003ef2209c1a",
+      "review": "a5042b9db68ee72206cf9e4e25d6e803fe3919c4fee986e003ffd73a349395e8",
+      "trust": "f4a49fa245357c527e58a496573ab2335c83e705d6332067205b24d3a40b1a51"
+    },
+    "mcp-branches": {
+      "run": 46565145225,
+      "verifier": "cd5b9724ba4a229e78af28f26d9f24f911132121",
+      "signJob": 142362963188,
+      "artifact": 15447752098,
+      "zip": "0d24f2daf73709f15d2e6fa5079e06dca6fa811bcaf7211e256f7c77ef69ea23",
+      "review": "9bcac889d63e68c8287253a4b1a831b9fb7f4d9ab3442f4faabd7fd038f210df",
+      "trust": "8af3430cde76058976f31db55ca4e2014529ecf03b2665647cb978cb0e21e8fa"
+    },
+    "mcp-browser": {
+      "run": 46565145225,
+      "verifier": "cd5b9724ba4a229e78af28f26d9f24f911132121",
+      "signJob": 142363120872,
+      "artifact": 15447463379,
+      "zip": "c4fa3c950198ee4fb4b17867a8b6dbdace48197930f91afa6ebc4dc58520dc62",
+      "review": "17b575436525b077a4f32eea126fa9a6ac12faeb65f9f6aea7e654a4a5717035",
+      "trust": "e222850e21b35e99216c8e8ebc194973e9a3225b7dabd74fd354120053793242"
+    },
+    "mcp-scale": {
+      "run": 46565145225,
+      "verifier": "cd5b9724ba4a229e78af28f26d9f24f911132121",
+      "signJob": 142362995373,
+      "artifact": 15447324427,
+      "zip": "182a531fb07b3df0d2c73a676f2507377d2a6e2a5537bfab1333a17625c76e29",
+      "review": "67aa219507026a00b6d182eb3f39a7545d1ee9e34e4e943d62deac8405a394d2",
+      "trust": "a514d1d51c34d5868bcf2b15ef944303c692743261dc39a1eb5ea1243004b92c"
+    }
+  }
+}
