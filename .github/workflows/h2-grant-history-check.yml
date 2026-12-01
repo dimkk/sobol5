@@ -1,0 +1,50 @@
+name: Native fixed-cut authority check
+on:
+  push:
+    branches:
+      - qualification/h2-grant-history-check
+permissions:
+  contents: read
+jobs:
+  observe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      CANDIDATE_SOURCE: dcdc5e6c4b0ccb02a91a1bd90f1eab5df9d62eeb
+    steps:
+      - name: Check out the candidate that issued the native fixture
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.CANDIDATE_SOURCE }}
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/prepare-review-runtime
+            platform/greenfield
+            product
+      - name: Check out the independent observation
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: observer
+          persist-credentials: false
+          sparse-checkout: platform/greenfield/qualification/handoff2/independent
+      - name: Prepare the stock native test runtime
+        uses: ./.github/actions/prepare-review-runtime
+      - name: Exercise the fixed cut and the current guardian on the native writer
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SOURCE"
+          test "$(git -C observer rev-parse HEAD)" = "$GITHUB_SHA"
+          mkdir -p product/node_modules/@t3tools
+          ln -s ../../packages/contracts product/node_modules/@t3tools/contracts
+          ln -s ../../packages/shared product/node_modules/@t3tools/shared
+          test -f "$RUNNER_TEMP/source/t3/apps/server/node_modules/effect/package.json"
+          ln -s "$RUNNER_TEMP/source/t3/apps/server/node_modules/effect" product/node_modules/effect
+          node observer/platform/greenfield/qualification/handoff2/independent/observe_grant_history.mjs \
+            "$GITHUB_WORKSPACE" "$RUNNER_TEMP/result/grant-history.json"
+          git diff --exit-code "$CANDIDATE_SOURCE" -- product
+      - name: Preserve the bounded component observation
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: native-grant-history-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/result/grant-history.json
+          if-no-files-found: error
