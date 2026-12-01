@@ -55,6 +55,12 @@ def last_original(upstream, name):
         eligible = [z for z in archive.infolist() if z.filename == "receipt.json" and z.file_size <= 16 << 20]
         if not eligible:
             evidence["receiptPublished"] = False
+            peer = [z for z in archive.infolist() if z.filename == "public/peer-failure.json" and z.file_size <= 64 << 10]
+            if len(peer) == 1:
+                raw_peer = json.loads(archive.read(peer[0]))
+                if raw_peer.get("schema") == "sobol.cutover.peer-failure.v1":
+                    evidence["peerJob"] = raw_peer.get("jobId")
+                    evidence["peerPublication"] = raw_peer.get("publicationConclusion")
             return evidence
         require(len(eligible) == 1, "ambiguous original receipt")
         receipt = json.loads(archive.read(eligible[0]))
@@ -63,6 +69,12 @@ def last_original(upstream, name):
         rows = []
     def label(value):
         return value if isinstance(value, str) and re.fullmatch(r"[a-zA-Z0-9._-]{1,140}", value) else None
+    failures = [r for r in rows if isinstance(r,dict) and r.get("disposition") == "hold"]
+    evidence["nestedStops"] = [{"phase":label(r.get("phase")), "file":label(r.get("file")),
+                                "line":r.get("line") if type(r.get("line")) is int else None,
+                                "error":label(r.get("errorType")),
+                                "reasonSha256":hashlib.sha256(r["reason"].encode()).hexdigest() if isinstance(r.get("reason"),str) else None}
+                               for r in failures]
     evidence.update({"receiptPublished": True, "disposition": label(receipt.get("disposition")), "phase": label(receipt.get("phase")),
                      "file": label(receipt.get("file")), "line": receipt["line"] if type(receipt.get("line")) is int else None, "error": label(receipt.get("errorType")),
                      "reasonSha256": receipt.get("reasonSha256") or (hashlib.sha256(receipt["reason"].encode()).hexdigest() if isinstance(receipt.get("reason"),str) else None),
