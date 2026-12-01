@@ -20,5 +20,18 @@
     "id": 15453719479,
     "sha256": "9d96345a079edf7bffe44e72318b1f6cdd636e991e8bb89b0f79ed4881b220d1"
   },
-  "httpJob": 142406087015
+  "httpJob": 142406087015,
+  "installedObservations": {
+    "run": 46581049048,
+    "attempt": 1,
+    "job": 142415398304,
+    "source": "6bfa3e7df3edbb5f05df17fd8d05995c62c4613a",
+    "artifact": 15455081839,
+    "zipBytes": 4261,
+    "zipSha256": "c2e69f36b7b4205023d28457ad8e39eb7d950446e11734a8823a4cc2cc3d90fb",
+    "members": {
+      "hang.json": "73613dbccdeb03189b02686ed1385c4722841b43f6ab103d11a5969bf0d69b91",
+      "retry.json": "05fdc4e02b1f4d985f352e26e1fe34f790807ddc01e17844923ae01c31fa7621"
+    }
+  }
 }
