@@ -30,10 +30,16 @@ export function observe(f) {
   const grant=provision("control.grant");
   const liveReply=read(actor,shape({mode:"live"}));assert.equal(liveReply.data.entity.id,parent);
   const h=liveReply.readPoint, requestAt=shape({mode:"at",branchId:h.branchId,commitSeq:h.commitSeq});
-  const requestRef=digest(requestAt), reads=[];
+  const requestRef=digest(requestAt), reads=[], views={}, fixedReads=[];
   function positive(who) {
     const reply=read(who,requestAt);assert.deepEqual(reply.readPoint,h);assert.equal(reply.data.entity.id,parent);
-    return digest(reply.data);
+    const {metrics,...publicEntity}=reply.data;
+    const label=who===owner?"owner":"keeper";
+    const view={payload:digest(reply.data),common:digest(publicEntity),metrics:digest(metrics),coverage:metrics.coverage};
+    if(views[label])assert.deepEqual(view,views[label]);else views[label]=view;
+    if(label==="keeper")assert.equal(metrics.coverage,"unavailable");
+    fixedReads.push({reader:label,payload:view.payload});
+    return view.common;
   }
   const data=positive(actor);
   function recorded(who,phase,receipt) {
@@ -91,7 +97,7 @@ export function observe(f) {
     fixtureSha256:FIXTURE,observerSha256:hash(readFileSync(here)),nodeSha256:hash(readFileSync(process.execPath)),
     request:requestRef,principal,cut:{sequence:h.commitSeq,revision:h.branchRevision,branch:digest(h.branchId)},
     read:{grant:grant.commitSeq,revoke:withdraw.commitSeq,regrant:reinstate.commitSeq,policy:[grant.policyRevision,withdraw.policyRevision,reinstate.policyRevision],
-      subject:data,checks:reads,outcomes:["allowed",oldDenied,"owner-allowed","allowed"],liveDenied,foreign},
+      subject:data,views,fixedReads,checks:reads,outcomes:["allowed",oldDenied,"owner-allowed","allowed"],liveDenied,foreign},
     role:{retained:oldGuardian,changed:newGuardian,restored:guardian(),checks:roles,grant:delegating,scope:digest(allowedIntent.scope),
       arguments:digest(allowedIntent.args),receipts:[digest(refused),digest(allowed)],outcomes:[refused.error.code,allowed.status],children:[count,count,count+1]}};
   assertObservation(report);
@@ -101,7 +107,7 @@ export function observe(f) {
     r=>r.read.checks[3].epoch++,r=>r.read.checks[1].request="different request",
     r=>r.role.checks[1].current=r.role.retained,r=>r.role.checks[1].retained=r.role.changed,
     r=>r.role.checks[2].grant="another grant",r=>r.role.checks[2].children++,
-    r=>r.role.outcomes[0]="succeeded",r=>r.role.checks.pop()];
+    r=>r.role.outcomes[0]="succeeded",r=>r.role.checks.pop(),r=>r.read.fixedReads[0].payload="wrong response",r=>r.read.views.keeper.metrics=r.read.views.owner.metrics];
   for(const alter of controls){const wrong=structuredClone(report);alter(wrong);assert.throws(()=>assertObservation(wrong));}
   report.rejectedSubstitutions=controls.length;
   writeFileSync(f.result,JSON.stringify(report)+"\n",{flag:"wx",mode:0o600});
@@ -113,6 +119,11 @@ function assertObservation(r) {
   assert.ok(h.test(read.subject)&&h.test(r.request)&&h.test(principal.principal)&&h.test(principal.order));
   assert.ok(Number.isInteger(principal.epoch) && read.grant<=cut.sequence && cut.sequence<read.revoke && read.revoke<read.regrant);
   assert.ok(read.policy[0]<read.policy[1] && read.policy[1]<read.policy[2]);
+  assert.equal(read.views.keeper.coverage,"unavailable");
+  assert.notEqual(read.views.owner.metrics,read.views.keeper.metrics);
+  assert.equal(read.views.keeper.common,read.subject);assert.equal(read.views.owner.common,read.subject);
+  assert.ok(read.fixedReads.filter(x=>x.reader==="keeper").length>=2 && read.fixedReads.filter(x=>x.reader==="owner").length>=3);
+  assert.ok(read.fixedReads.every(x=>read.views[x.reader].payload===x.payload));
   assert.equal(read.foreign,"FORBIDDEN");assert.equal(read.liveDenied,"FORBIDDEN");
   assert.deepEqual(read.checks.map(v=>v.phase),["granted","revoked","owner-after-revoke","regranted"]);
   assert.deepEqual(read.checks.map(v=>v.receipt),[read.subject,"FORBIDDEN",read.subject,read.subject]);
