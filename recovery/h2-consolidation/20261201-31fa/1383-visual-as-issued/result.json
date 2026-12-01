@@ -65,5 +65,28 @@
     "perf05": "Heap and growth bounds measured. Cache and listener coverage requires its own predicate.",
     "visual": "The stock dossier lists VIS-01/02 screenshot names. Its screenshot admission requires a qualified installed receipt. Staged transfer and three compare/decision views are absent.",
     "signedGateCredit": false
+  },
+  "retention": {
+    "run": 46563230153,
+    "job": 142409713367,
+    "draft": 464301066,
+    "readbackVerifiedAssets": 7,
+    "reportedOriginalCount": 66,
+    "reportedOriginalBytes": 1511418497,
+    "inventory": {
+      "asset": 815858921,
+      "name": "verified-inventory-5cde1ee13e3624eb.json",
+      "sha256": "b3fb887593e7af4d51e84069967a9f63099a632dd57244954abdffc148b8b49d"
+    },
+    "pack": {
+      "asset": 815858662,
+      "name": "raw-action-receipts-5cde1ee13e3624eb.zip",
+      "sha256": "e7081e5ca1288057b63b42ad76dc6708972f9d6d0f04717d26bcb62029e52ae2"
+    },
+    "priorOriginal": {
+      "artifact": 15453698599,
+      "sha256": "489de2a2972bfae32fa7cab13ed4fa253856ee1fa97045d366f66804ed63500b",
+      "independentOriginalReadback": true
+    }
   }
 }

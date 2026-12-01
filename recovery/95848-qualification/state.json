@@ -64,7 +64,31 @@
       "zipSha256": "10a495d44865afce9517f5461c5e87ba19fe5a84982b017a1690ceed6e09da70"
     }
   ],
-  "assessment": null,
+  "assessment": {
+    "source": "95848bec8f3e38d76b20ff16d72361549fc725e3",
+    "run": 46578259232,
+    "job": 142414320333,
+    "artifact": 15455630028,
+    "zipBytes": 124299374,
+    "zipSha256": "99b43bf95ea3db0a6b16d8919fe2c1f64762342c3d7e61edd269b5d5084e5a07",
+    "subject": "46c45b2abf9ec3b6b897ecae0c5ddb00a5e027b6e758bcc64c034761ddf3ae69",
+    "manifest": "e745ffea9f00797cdd1243ba1a569c009e048db96e2ce2687727e0983ab8fe46",
+    "trust": "818859d97e321be522dde2119e2ee55e7e9f9ba2ceb30c7f9cea0f7c00bc5b27",
+    "assessment": "4e4f635b5e7c31e4843ccc7c7f3e495cd9cdd487145dc503d303db45f6009759",
+    "registry": "0421f2aa7577eb395207b52b49ff565c903039d31ef651f37107ff8a0e161ab7",
+    "rendererCommit": "357e1cdc6dd9980a74ab9707b6a07cba71eeee94",
+    "rendererSha256": "9ce2db7c111873b6ced413915ee6247607420bd2ea990436fd5085cbd89a5f93",
+    "decision": "hold",
+    "pass": 48,
+    "fail": 1,
+    "notRun": 0,
+    "missing": 97,
+    "invariants": {
+      "covered": 27,
+      "required": 77
+    },
+    "asIssued": true
+  },
   "localArchiveVerification": "Four outer Actions ZIPs were read back by the build coordinator. Its additional local extraction was interrupted before completion. Native installation and the separate freeze completed in Actions.",
   "previousAssessment": {
     "source": "9e4325f153dbe836726f3e70db8fcec630b348cf",
@@ -80,5 +104,13 @@
     "missing": 93,
     "invariantCells": 27,
     "invariantRequired": 77
+  },
+  "independentOfflineInstall": {
+    "job": 142410416174,
+    "conclusion": "success"
+  },
+  "officeTimestampReviewer": {
+    "job": 142410694780,
+    "conclusion": "success"
   }
 }

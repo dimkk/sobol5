@@ -1,0 +1,39 @@
+name: Reproduce the 95848 as-issued Handoff 2 gate
+on:
+  push:
+    branches: [recovery/h2-observations-bed368d3]
+    paths: ['recovery/95848-qualification/assessment-inputs.json']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: control
+          persist-credentials: false
+          sparse-checkout: |
+            recovery/95848-qualification
+            recovery/h2-consolidation/20261201-31fa/tools
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: '95848bec8f3e38d76b20ff16d72361549fc725e3'
+          path: source
+          persist-credentials: false
+          sparse-checkout: platform/greenfield
+      - name: Recompute and render from the pinned original
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B control/recovery/95848-qualification/verify_report.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: h2-95848-as-issued-gate
+          path: |
+            public/assessment.json
+            public/manifest.json
+            public/engineering-trust.json
+            public/release-gate.md
+          if-no-files-found: error

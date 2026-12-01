@@ -1,0 +1,71 @@
+{
+  "kind": "local isolated native writer feasibility diagnostic",
+  "releaseVerdict": false,
+  "source": {
+    "run": 46573609935,
+    "sha": "9e4325f153dbe836726f3e70db8fcec630b348cf",
+    "product": "25eaa056410ffe177c2e3a660148c42443f90b3a",
+    "runtime": "06719897487d75005f8b8a9f1dac4bc10e2f75230c810e025175341c9be3fadf"
+  },
+  "eligibleProof": false,
+  "canonicalGeneratorBundleSha256": "67ea9a5f3f6db15063dba751836a64b1e79257051586bafcfca0b07750e02fc3",
+  "canonicalProgramModules": 51,
+  "preflight": {
+    "operations": 1,
+    "nativeBusinessStatements": 20,
+    "workerReportSha256": "26c78ff33c91a25aae314e353ac358878efa833eaf18323786732ff25e73f31c",
+    "publicReportSha256": "fb74501af663afa5e3fd0cae4b3e5e4c8968b989e5a769440dca29c451926369",
+    "installedLedgerProbeSha256": "dc7efd1ec95210f620a0843929f74f291eef899cce392181c6e8fa0c4fa328dc"
+  },
+  "run11": {
+    "observingOfficeClients": 0,
+    "ownerDriver": "authenticated Chromium WebSocket",
+    "publicWorkload": {
+      "steady": {
+        "offered": 1500,
+        "accepted": 1500
+      },
+      "burst": {
+        "offered": 5000,
+        "accepted": 4088,
+        "skipped": 912,
+        "acknowledgementsPerSecond": 401.238,
+        "medianSubmitToAcknowledgeMs": 152.64282,
+        "maxInFlightPolicy": 64
+      },
+      "scopePauseReceipts": 5830,
+      "nativeReceipts": 5834,
+      "physicalProviderRequests": 0
+    },
+    "meanMeasuredInsideWorkerMs": {
+      "headlessBefore": {
+        "commands": 80,
+        "statementsPerCommand": 18,
+        "total": 1.10499,
+        "generator": 0.65115,
+        "sqlite": 0.40512,
+        "serialization": 0.00249
+      },
+      "steady": {
+        "commands": 1500,
+        "statementsPerCommand": 18,
+        "total": 1.02329,
+        "generator": 0.53689,
+        "sqlite": 0.44349
+      },
+      "burst": null
+    },
+    "derived": {
+      "observedInterCompletionMs": 2.492286,
+      "targetInterCompletionMs": 2,
+      "throughputIncreaseRequiredPct": 24.6143
+    },
+    "burstRawCapture": "Aggregate values read by the campaign owner before local scratch disconnected; burst worker samples, raw report hashes and external phase attribution are pending recovery."
+  },
+  "bounds": {
+    "paidProviderRequests": 0,
+    "qualification": "The installed browser acceptance and one-million history phases were not run in this isolated control.",
+    "attribution": "The steady worker service time and the burst inter-completion interval cover different phases and different boundaries. Neither the per-stage split outside the worker nor a specific dominant external cost was measured.",
+    "candidate": "The experimental co-location used the existing SQLite writer connection and original outer transaction/outbox, with a diagnostic local dispatch. Shipping it requires a typed internal worker operation and preservation of cancellation, rollback, idempotency and job enqueue semantics."
+  }
+}
