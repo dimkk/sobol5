@@ -1,0 +1,986 @@
+{
+  "samples": [
+    {
+      "minute": 1,
+      "elapsedSeconds": 60.028122905,
+      "usedMiB": 30.131473541259766,
+      "embedderMiB": 5.7711639404296875,
+      "backingMiB": 6.032658576965332,
+      "wsOpen": 1
+    },
+    {
+      "minute": 2,
+      "elapsedSeconds": 120.025825404,
+      "usedMiB": 30.284011840820312,
+      "embedderMiB": 5.782386779785156,
+      "backingMiB": 6.032658576965332,
+      "wsOpen": 1
+    },
+    {
+      "minute": 3,
+      "elapsedSeconds": 180.023544214,
+      "usedMiB": 30.37076187133789,
+      "embedderMiB": 5.7000274658203125,
+      "backingMiB": 6.032132148742676,
+      "wsOpen": 1
+    },
+    {
+      "minute": 4,
+      "elapsedSeconds": 240.019603927,
+      "usedMiB": 30.398422241210938,
+      "embedderMiB": 5.762336730957031,
+      "backingMiB": 6.032132148742676,
+      "wsOpen": 1
+    },
+    {
+      "minute": 5,
+      "elapsedSeconds": 300.016749214,
+      "usedMiB": 30.823383331298828,
+      "embedderMiB": 5.378532409667969,
+      "backingMiB": 6.032183647155762,
+      "wsOpen": 1
+    },
+    {
+      "minute": 6,
+      "elapsedSeconds": 360.03192103099997,
+      "usedMiB": 30.920909881591797,
+      "embedderMiB": 5.397430419921875,
+      "backingMiB": 6.032132148742676,
+      "wsOpen": 1
+    },
+    {
+      "minute": 7,
+      "elapsedSeconds": 420.029938041,
+      "usedMiB": 31.117111206054688,
+      "embedderMiB": 5.320610046386719,
+      "backingMiB": 6.032132148742676,
+      "wsOpen": 1
+    },
+    {
+      "minute": 8,
+      "elapsedSeconds": 480.026772268,
+      "usedMiB": 31.13949203491211,
+      "embedderMiB": 5.453575134277344,
+      "backingMiB": 6.032132148742676,
+      "wsOpen": 1
+    },
+    {
+      "minute": 9,
+      "elapsedSeconds": 540.024121483,
+      "usedMiB": 31.162906646728516,
+      "embedderMiB": 5.347175598144531,
+      "backingMiB": 6.032132148742676,
+      "wsOpen": 1
+    },
+    {
+      "minute": 10,
+      "elapsedSeconds": 600.022542065,
+      "usedMiB": 31.220535278320312,
+      "embedderMiB": 5.460563659667969,
+      "backingMiB": 6.032183647155762,
+      "wsOpen": 1
+    },
+    {
+      "minute": 11,
+      "elapsedSeconds": 660.019961716,
+      "usedMiB": 31.221111297607422,
+      "embedderMiB": 5.2852783203125,
+      "backingMiB": 6.032132148742676,
+      "wsOpen": 1
+    },
+    {
+      "minute": 12,
+      "elapsedSeconds": 720.016819834,
+      "usedMiB": 31.258556365966797,
+      "embedderMiB": 5.405357360839844,
+      "backingMiB": 6.032132148742676,
+      "wsOpen": 1
+    },
+    {
+      "minute": 13,
+      "elapsedSeconds": 780.031827882,
+      "usedMiB": 31.277854919433594,
+      "embedderMiB": 5.3124542236328125,
+      "backingMiB": 6.032132148742676,
+      "wsOpen": 1
+    },
+    {
+      "minute": 14,
+      "elapsedSeconds": 840.029461504,
+      "usedMiB": 31.281841278076172,
+      "embedderMiB": 5.4489288330078125,
+      "backingMiB": 6.032132148742676,
+      "wsOpen": 1
+    },
+    {
+      "minute": 15,
+      "elapsedSeconds": 900.026934112,
+      "usedMiB": 31.32666015625,
+      "embedderMiB": 5.323883056640625,
+      "backingMiB": 6.032183647155762,
+      "wsOpen": 1
+    },
+    {
+      "minute": 16,
+      "elapsedSeconds": 960.024823404,
+      "usedMiB": 31.350379943847656,
+      "embedderMiB": 5.449607849121094,
+      "backingMiB": 6.032132148742676,
+      "wsOpen": 1
+    },
+    {
+      "minute": 17,
+      "elapsedSeconds": 1020.022063384,
+      "usedMiB": 31.36174774169922,
+      "embedderMiB": 5.339439392089844,
+      "backingMiB": 6.032132148742676,
+      "wsOpen": 1
+    },
+    {
+      "minute": 18,
+      "elapsedSeconds": 1080.019077684,
+      "usedMiB": 31.37519073486328,
+      "embedderMiB": 5.40789794921875,
+      "backingMiB": 6.032132148742676,
+      "wsOpen": 1
+    },
+    {
+      "minute": 19,
+      "elapsedSeconds": 1140.016756641,
+      "usedMiB": 31.38479995727539,
+      "embedderMiB": 5.333946228027344,
+      "backingMiB": 6.032132148742676,
+      "wsOpen": 1
+    },
+    {
+      "minute": 20,
+      "elapsedSeconds": 1200.031954313,
+      "usedMiB": 31.440330505371094,
+      "embedderMiB": 5.395332336425781,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 21,
+      "elapsedSeconds": 1260.029196517,
+      "usedMiB": 31.46816635131836,
+      "embedderMiB": 5.350593566894531,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 22,
+      "elapsedSeconds": 1320.027025588,
+      "usedMiB": 31.5157470703125,
+      "embedderMiB": 5.420433044433594,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 23,
+      "elapsedSeconds": 1380.024440942,
+      "usedMiB": 31.53359603881836,
+      "embedderMiB": 5.342071533203125,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 24,
+      "elapsedSeconds": 1440.02400107,
+      "usedMiB": 31.54480743408203,
+      "embedderMiB": 5.411186218261719,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 25,
+      "elapsedSeconds": 1500.01940399,
+      "usedMiB": 31.575298309326172,
+      "embedderMiB": 5.396766662597656,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 26,
+      "elapsedSeconds": 1560.016645502,
+      "usedMiB": 31.60150909423828,
+      "embedderMiB": 5.422981262207031,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 27,
+      "elapsedSeconds": 1620.031047474,
+      "usedMiB": 31.607391357421875,
+      "embedderMiB": 5.361793518066406,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 28,
+      "elapsedSeconds": 1680.0285124339998,
+      "usedMiB": 31.626651763916016,
+      "embedderMiB": 5.429359436035156,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 29,
+      "elapsedSeconds": 1740.0269972439999,
+      "usedMiB": 31.645042419433594,
+      "embedderMiB": 5.394432067871094,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 30,
+      "elapsedSeconds": 1800.024394774,
+      "usedMiB": 31.761695861816406,
+      "embedderMiB": 5.430793762207031,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 31,
+      "elapsedSeconds": 1860.0219138070001,
+      "usedMiB": 31.76593017578125,
+      "embedderMiB": 5.373809814453125,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 32,
+      "elapsedSeconds": 1920.01955561,
+      "usedMiB": 31.766929626464844,
+      "embedderMiB": 5.458839416503906,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 33,
+      "elapsedSeconds": 1980.034657655,
+      "usedMiB": 31.78844451904297,
+      "embedderMiB": 5.36199951171875,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 34,
+      "elapsedSeconds": 2040.032140167,
+      "usedMiB": 31.804744720458984,
+      "embedderMiB": 5.46630859375,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 35,
+      "elapsedSeconds": 2100.028706498,
+      "usedMiB": 31.901042938232422,
+      "embedderMiB": 5.401069641113281,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 36,
+      "elapsedSeconds": 2160.026897146,
+      "usedMiB": 31.901336669921875,
+      "embedderMiB": 5.4632415771484375,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 37,
+      "elapsedSeconds": 2220.0238095359996,
+      "usedMiB": 31.909957885742188,
+      "embedderMiB": 5.412666320800781,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 38,
+      "elapsedSeconds": 2280.022594291,
+      "usedMiB": 31.921497344970703,
+      "embedderMiB": 5.4380340576171875,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 39,
+      "elapsedSeconds": 2340.018990564,
+      "usedMiB": 31.926410675048828,
+      "embedderMiB": 5.3926239013671875,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 40,
+      "elapsedSeconds": 2400.017037009,
+      "usedMiB": 31.935745239257812,
+      "embedderMiB": 5.455352783203125,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 41,
+      "elapsedSeconds": 2460.031540654,
+      "usedMiB": 31.945716857910156,
+      "embedderMiB": 5.377479553222656,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 42,
+      "elapsedSeconds": 2520.028535716,
+      "usedMiB": 31.949066162109375,
+      "embedderMiB": 5.4138336181640625,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 43,
+      "elapsedSeconds": 2580.026002752,
+      "usedMiB": 31.956859588623047,
+      "embedderMiB": 5.358245849609375,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 44,
+      "elapsedSeconds": 2640.0241318430003,
+      "usedMiB": 31.964431762695312,
+      "embedderMiB": 5.4278717041015625,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 45,
+      "elapsedSeconds": 2700.021371949,
+      "usedMiB": 31.981990814208984,
+      "embedderMiB": 5.37908935546875,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 46,
+      "elapsedSeconds": 2760.018582516,
+      "usedMiB": 31.99325180053711,
+      "embedderMiB": 5.4381561279296875,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 47,
+      "elapsedSeconds": 2820.016707576,
+      "usedMiB": 32.00527572631836,
+      "embedderMiB": 5.385948181152344,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 48,
+      "elapsedSeconds": 2880.03102474,
+      "usedMiB": 32.01183319091797,
+      "embedderMiB": 5.41656494140625,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 49,
+      "elapsedSeconds": 2940.029071025,
+      "usedMiB": 32.01728057861328,
+      "embedderMiB": 5.3845977783203125,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 50,
+      "elapsedSeconds": 3000.025975629,
+      "usedMiB": 32.01752471923828,
+      "embedderMiB": 5.468635559082031,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 51,
+      "elapsedSeconds": 3060.02417199,
+      "usedMiB": 32.01742935180664,
+      "embedderMiB": 5.37548828125,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 52,
+      "elapsedSeconds": 3120.0207112830003,
+      "usedMiB": 32.03239440917969,
+      "embedderMiB": 5.461997985839844,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 53,
+      "elapsedSeconds": 3180.0179310599997,
+      "usedMiB": 32.04262924194336,
+      "embedderMiB": 5.3656005859375,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 54,
+      "elapsedSeconds": 3240.016505302,
+      "usedMiB": 32.05099868774414,
+      "embedderMiB": 5.4292144775390625,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 55,
+      "elapsedSeconds": 3300.030586642,
+      "usedMiB": 32.056617736816406,
+      "embedderMiB": 5.388938903808594,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 56,
+      "elapsedSeconds": 3360.028900746,
+      "usedMiB": 32.06101608276367,
+      "embedderMiB": 5.45745849609375,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 57,
+      "elapsedSeconds": 3420.025579281,
+      "usedMiB": 32.07896423339844,
+      "embedderMiB": 5.4038543701171875,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 58,
+      "elapsedSeconds": 3480.0237504340002,
+      "usedMiB": 32.080299377441406,
+      "embedderMiB": 5.4423980712890625,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 59,
+      "elapsedSeconds": 3540.020910265,
+      "usedMiB": 32.086585998535156,
+      "embedderMiB": 5.403175354003906,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 60,
+      "elapsedSeconds": 3600.0194115090003,
+      "usedMiB": 32.090415954589844,
+      "embedderMiB": 5.462608337402344,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 61,
+      "elapsedSeconds": 3660.0164259020003,
+      "usedMiB": 32.092044830322266,
+      "embedderMiB": 5.3693695068359375,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 62,
+      "elapsedSeconds": 3720.03044111,
+      "usedMiB": 32.08936309814453,
+      "embedderMiB": 5.458168029785156,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 63,
+      "elapsedSeconds": 3780.02959858,
+      "usedMiB": 32.100616455078125,
+      "embedderMiB": 5.385765075683594,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 64,
+      "elapsedSeconds": 3840.026331835,
+      "usedMiB": 32.10487365722656,
+      "embedderMiB": 5.480934143066406,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 65,
+      "elapsedSeconds": 3900.023389581,
+      "usedMiB": 32.12950897216797,
+      "embedderMiB": 5.3882904052734375,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 66,
+      "elapsedSeconds": 3960.020383477,
+      "usedMiB": 32.13770294189453,
+      "embedderMiB": 5.4503021240234375,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 67,
+      "elapsedSeconds": 4020.018296791,
+      "usedMiB": 32.13654327392578,
+      "embedderMiB": 5.4328155517578125,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 68,
+      "elapsedSeconds": 4080.015962397,
+      "usedMiB": 32.13876724243164,
+      "embedderMiB": 5.455535888671875,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 69,
+      "elapsedSeconds": 4140.030141096,
+      "usedMiB": 32.14813232421875,
+      "embedderMiB": 5.394500732421875,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 70,
+      "elapsedSeconds": 4200.027802793,
+      "usedMiB": 32.1558837890625,
+      "embedderMiB": 5.471244812011719,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 71,
+      "elapsedSeconds": 4260.026071144,
+      "usedMiB": 32.16497039794922,
+      "embedderMiB": 5.391380310058594,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 72,
+      "elapsedSeconds": 4320.023571745,
+      "usedMiB": 32.16566467285156,
+      "embedderMiB": 5.46441650390625,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 73,
+      "elapsedSeconds": 4380.020064857999,
+      "usedMiB": 32.169830322265625,
+      "embedderMiB": 5.3940277099609375,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 74,
+      "elapsedSeconds": 4440.018622824,
+      "usedMiB": 32.16988754272461,
+      "embedderMiB": 5.4577484130859375,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 75,
+      "elapsedSeconds": 4500.016183117001,
+      "usedMiB": 32.17326354980469,
+      "embedderMiB": 5.403717041015625,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 76,
+      "elapsedSeconds": 4560.032149464,
+      "usedMiB": 32.18619918823242,
+      "embedderMiB": 5.4746551513671875,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 77,
+      "elapsedSeconds": 4620.029800428,
+      "usedMiB": 32.20204162597656,
+      "embedderMiB": 5.41705322265625,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 78,
+      "elapsedSeconds": 4680.025692314,
+      "usedMiB": 32.20546340942383,
+      "embedderMiB": 5.4637451171875,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 79,
+      "elapsedSeconds": 4740.023963142,
+      "usedMiB": 32.20753860473633,
+      "embedderMiB": 5.4264984130859375,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 80,
+      "elapsedSeconds": 4800.021327061,
+      "usedMiB": 32.2344970703125,
+      "embedderMiB": 5.470367431640625,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 81,
+      "elapsedSeconds": 4860.018274489001,
+      "usedMiB": 32.27083206176758,
+      "embedderMiB": 5.405082702636719,
+      "backingMiB": 6.033158302307129,
+      "wsOpen": 1
+    },
+    {
+      "minute": 82,
+      "elapsedSeconds": 4920.016624792001,
+      "usedMiB": 32.25144577026367,
+      "embedderMiB": 5.476776123046875,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 83,
+      "elapsedSeconds": 4980.030608735,
+      "usedMiB": 32.28252410888672,
+      "embedderMiB": 5.4072113037109375,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 84,
+      "elapsedSeconds": 5040.028288775,
+      "usedMiB": 32.29032516479492,
+      "embedderMiB": 5.475608825683594,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 85,
+      "elapsedSeconds": 5100.025600946,
+      "usedMiB": 32.29922103881836,
+      "embedderMiB": 5.420265197753906,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 86,
+      "elapsedSeconds": 5160.022996355,
+      "usedMiB": 32.2991943359375,
+      "embedderMiB": 5.475181579589844,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 87,
+      "elapsedSeconds": 5220.020394735,
+      "usedMiB": 32.30051803588867,
+      "embedderMiB": 5.4208984375,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 88,
+      "elapsedSeconds": 5280.018602132,
+      "usedMiB": 32.30500030517578,
+      "embedderMiB": 5.48687744140625,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 89,
+      "elapsedSeconds": 5340.015597295001,
+      "usedMiB": 32.30546188354492,
+      "embedderMiB": 5.424186706542969,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 90,
+      "elapsedSeconds": 5400.029725998001,
+      "usedMiB": 32.313621520996094,
+      "embedderMiB": 5.492393493652344,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 91,
+      "elapsedSeconds": 5460.028137299,
+      "usedMiB": 32.31523513793945,
+      "embedderMiB": 5.404853820800781,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 92,
+      "elapsedSeconds": 5520.025763922999,
+      "usedMiB": 32.32200241088867,
+      "embedderMiB": 5.492393493652344,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 93,
+      "elapsedSeconds": 5580.022705726,
+      "usedMiB": 32.35090255737305,
+      "embedderMiB": 5.426612854003906,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 94,
+      "elapsedSeconds": 5640.020847043,
+      "usedMiB": 32.357242584228516,
+      "embedderMiB": 5.51580810546875,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 95,
+      "elapsedSeconds": 5700.017793825,
+      "usedMiB": 32.368412017822266,
+      "embedderMiB": 5.43524169921875,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 96,
+      "elapsedSeconds": 5760.015531346,
+      "usedMiB": 32.3670539855957,
+      "embedderMiB": 5.472999572753906,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 97,
+      "elapsedSeconds": 5820.029354351,
+      "usedMiB": 32.3802490234375,
+      "embedderMiB": 5.442848205566406,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 98,
+      "elapsedSeconds": 5880.026906278,
+      "usedMiB": 32.390663146972656,
+      "embedderMiB": 5.4754638671875,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 99,
+      "elapsedSeconds": 5940.025390417,
+      "usedMiB": 32.39023971557617,
+      "embedderMiB": 5.447502136230469,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 100,
+      "elapsedSeconds": 6000.023062504,
+      "usedMiB": 32.39388656616211,
+      "embedderMiB": 5.4962921142578125,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 101,
+      "elapsedSeconds": 6060.020786616,
+      "usedMiB": 32.39402389526367,
+      "embedderMiB": 5.403350830078125,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 102,
+      "elapsedSeconds": 6120.0173326350005,
+      "usedMiB": 32.39411163330078,
+      "embedderMiB": 5.473731994628906,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 103,
+      "elapsedSeconds": 6180.032635994,
+      "usedMiB": 32.40492630004883,
+      "embedderMiB": 5.404296875,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 104,
+      "elapsedSeconds": 6240.029947381,
+      "usedMiB": 32.41072082519531,
+      "embedderMiB": 5.4791107177734375,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 105,
+      "elapsedSeconds": 6300.0281609779995,
+      "usedMiB": 32.43299865722656,
+      "embedderMiB": 5.4205169677734375,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 106,
+      "elapsedSeconds": 6360.025786905,
+      "usedMiB": 32.43779373168945,
+      "embedderMiB": 5.48138427734375,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 107,
+      "elapsedSeconds": 6420.02289777,
+      "usedMiB": 32.438594818115234,
+      "embedderMiB": 5.4953460693359375,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 108,
+      "elapsedSeconds": 6480.020252393,
+      "usedMiB": 32.43875503540039,
+      "embedderMiB": 5.5024566650390625,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 109,
+      "elapsedSeconds": 6540.0170229430005,
+      "usedMiB": 32.442779541015625,
+      "embedderMiB": 5.439826965332031,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 110,
+      "elapsedSeconds": 6600.014813742,
+      "usedMiB": 32.45352554321289,
+      "embedderMiB": 5.503654479980469,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 111,
+      "elapsedSeconds": 6660.0301045159995,
+      "usedMiB": 32.46030807495117,
+      "embedderMiB": 5.420188903808594,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 112,
+      "elapsedSeconds": 6720.027039414,
+      "usedMiB": 32.4632453918457,
+      "embedderMiB": 5.513664245605469,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 113,
+      "elapsedSeconds": 6780.025089477,
+      "usedMiB": 32.47240447998047,
+      "embedderMiB": 5.436309814453125,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 114,
+      "elapsedSeconds": 6840.022857188001,
+      "usedMiB": 32.49895095825195,
+      "embedderMiB": 5.506683349609375,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 115,
+      "elapsedSeconds": 6900.020531275,
+      "usedMiB": 32.505348205566406,
+      "embedderMiB": 5.4543304443359375,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 116,
+      "elapsedSeconds": 6960.0171074790005,
+      "usedMiB": 32.5096549987793,
+      "embedderMiB": 5.508644104003906,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 117,
+      "elapsedSeconds": 7020.03211895,
+      "usedMiB": 32.51288604736328,
+      "embedderMiB": 5.455223083496094,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 118,
+      "elapsedSeconds": 7080.052843578,
+      "usedMiB": 32.518856048583984,
+      "embedderMiB": 5.503662109375,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 119,
+      "elapsedSeconds": 7140.027157267999,
+      "usedMiB": 32.517982482910156,
+      "embedderMiB": 5.4552001953125,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    },
+    {
+      "minute": 120,
+      "elapsedSeconds": 7200.025136638,
+      "usedMiB": 32.53752899169922,
+      "embedderMiB": 5.532440185546875,
+      "backingMiB": 6.03211784362793,
+      "wsOpen": 1
+    }
+  ],
+  "hardware": {
+    "os": "linux 7.0.0-1018-aws",
+    "arch": "x64",
+    "cpu": "Intel(R) Xeon(R) 6975P-C",
+    "logicalCpus": 4,
+    "ramBytes": 16464273408,
+    "browser": "158.0.8127.36",
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "deviceScaleFactor": 1,
+    "network": "isolated host loopback",
+    "gpu": {
+      "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
+      "version": "WebGL 2.0 (OpenGL ES 3.0 Chromium)",
+      "dpr": 1,
+      "deviceMemoryGiB": 16,
+      "hardwareConcurrency": 4
+    },
+    "visibleState": "visible"
+  }
+}
