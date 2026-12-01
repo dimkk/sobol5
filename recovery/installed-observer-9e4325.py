@@ -79,84 +79,118 @@ def js(z,name,limit=32<<20):
     if z.namelist().count(name)!=1 or x.file_size>limit:raise ValueError("invalid pinned structured member")
     return json.loads(z.read(x))
 
-def snapshot(s):
-    if not isinstance(s,dict):return None
-    a=s.get("activation") or {}; jobs=[]
-    for j in (s.get("jobs") or [])[:3]:
-        jobs.append({"prepared":number(j.get("prepared")),"submitted":number(j.get("submitted")),"settled":number(j.get("settled")),
-                     "run":bool(j.get("run")),"attempt":bool(j.get("attempt")),"nativeSession":bool(j.get("native_session")),
-                     "nativeRunStatus":enum(j.get("run_status"),STATUS),"nativeAttemptStatus":enum(j.get("attempt_status"),STATUS),
-                     "hasMarker":bool(j.get("repair_marker")),"sameTree":bool(j.get("tree_oid")) and j.get("prior_tree")==j["tree_oid"]})
-    return {"activation":enum(a.get("status"),STATUS),"code":codefield(a.get("error_code")),"generation":number(a.get("generation")),
-            **bools(s,("exactIssuer","exactSelfRoot")),"jobs":jobs,
-            "childPaid":len(s.get("childPhysical") or []),"keeperPaid":len(s.get("guardianPhysical") or [])}
 
-def progress(row):
-    d={"phase":label(row.get("phase")),"step":row.get("stepId") if re.fullmatch(r"S[0-9]{2}",str(row.get("stepId"))) else None,
-       "coverage":label(row.get("coverage"))}
-    if row.get("disposition")=="hold":d["failure"]=failure(row)
-    if row.get("phase")=="installed-signed-repair-resume":
-        d.update(operationAccepted=bool(row.get("acceptedOperationId")),keeperSettled=bool(row.get("keeperSettlement")),
-                 reservations=len(row.get("providerReservations") or []),whileKeeperLive=snapshot(row.get("whileKeeperLive")),
-                 final=snapshot(row.get("lastOwnerObservation")))
-    if "requestId" in row and "transportResponseLost" in row:
-        d.update(**bools(row,("transportResponseLost",)),actualBoundary=label(row.get("actualBoundary")),forkModelDelivery=bool(row.get("forkModelDelivery")))
-    for k in ("recoveredBranches","physicalRequestDelta"):
-        if k in row:d[k]=number(row[k])
-    cut=row.get("readPoint") or {};result=row.get("result") or {}
-    if d["step"]=="S06" and isinstance(result,dict):
-        body=result.get("data") or {};d.update(studyCut=number(cut.get("commitSeq")),head=number(body.get("headCommitSeq")),delivered=number(body.get("deliveredThroughCommitSeq")))
-    if d["step"]=="S05":d.update(externalUnchanged=row.get("externalBefore")==row.get("externalAfter") if "externalBefore" in row else None)
-    if row.get("phase")=="installed-bounded-native-approval":
-        d.update(**bools(row,("exactTextMatch","matchedParentOnSameTurn")))
+PHASES={"playback.sample"}|{f"playback.{speed}.{phase}" for speed in (1,4,10) for phase in ("open","history","event-list","start","first-render","second-render","stop","canonical-facts","screenshot")}
+def numeric_cut(x):
+    return int(x) if isinstance(x,str) and re.fullmatch(r"[0-9]{1,10}",x) else number(x)
+
+def secure_pngs(z,r):
+    expected=[f"replay-{prefix}L{level}-{view}.png" for prefix in ("","r2-") for level in (1,2,3) for view in ("3d","graph","table")]+[f"replay-speed-{v}.png" for v in (1,4,10)]
+    result={}
+    for name in expected:
+        n="public/historical-replay/"+name
+        rows=[x for x in r.get("shots",[]) if x.get("file")==name]
+        present=z.namelist().count(n)==1
+        if present and z.getinfo(n).file_size>8<<20:raise ValueError("unbounded PNG")
+        result[name]=[present,len(rows),present and len(rows)==1 and sha(z.read(n))==rows[0].get("sha256")]
+    return result
+
+def clock_rows(x):
+    return [[number(v.get("seq")),number(v.get("ms"))] for v in (x or [])[:160] if isinstance(v,dict)]
+
+def codes(text):
+    return sorted(set(re.findall(r"(?<![A-Z_])[A-Z][A-Z_]{3,48}(?![A-Z_])",text)) & CODES)
+
+def bounded_logs(z):
+    out={}
+    for n in ("supervisor.log","reviewer-control.log"):
+        if n not in z.namelist() or z.namelist().count(n)!=1 or z.getinfo(n).file_size>1<<20:continue
+        txt=z.read(n).decode(errors="replace")
+        frames=[[p,int(line)] for p,line in re.findall(r'File "(?:[^"\n]*/)?([A-Za-z0-9_.-]+[.]py)", line ([0-9]{1,6})',txt) if p in {"scenario_surface.py","office_mcp_scenario.py","experiment_scenario.py","branch_barrier.py","execution_scenario.py","repair_scenario.py","native_mcp.py"}]
+        active=[line for line in txt.splitlines() if re.match(r"^(?:native_mcp[.])?ProtocolFailure: sobol_scope_pause rejected a valid qualification call:",line)]
+        out[n]={"frames":frames[-32:],"exactPauseRejections":len(active),"pauseErrorCodes":sorted({v for line in active for v in codes(line)})}
+    return out
+
+def repair_sample(s):
+    if not isinstance(s,dict):return None
+    d={k:v for k in ("exactIssuer","exactSelfRoot") if type(v:=s.get(k)) is bool}
+    for key in ("producerPhysical","keeperContinuation"):
+        val=s.get(key)
+        rows=[row for row in (val if isinstance(val,list) else [val]) if isinstance(row,dict)]
+        d[key]={"present":val is not None,"rows":len(rows),"settled":sum(bool(v.get("settlement")) for v in rows),
+                "childCount":len(val) if isinstance(val,(dict,list)) else None,
+                "holds":sum(bool(v.get("hold")) for v in rows),"rowsWithBody":sum(bool(v.get("body_digest")) for v in rows),
+                "rootMatches":[v for row in rows[:8] for k,v in row.items() if k in {"exactSelfRoot","exactIssuer","rootMatches"} and type(v) is bool]}
+    jobs=s.get("jobs") or []
+    act=s.get("activation") or {}
+    d["activation"]={"status":enum(act.get("status"),STATUS),"code":codefield(act.get("error_code")),"selfRoot":act.get("extent")=="self","allJobsMatchRoot":bool(jobs) and all(j.get("order_key") and act.get("root")==j.get("order_key") for j in jobs),"generation":number(act.get("generation"))}
+    d["jobs"]=[{"usageProblemSha256":digest_field(j.get("usageProblemSha256")),"run_status":enum(j.get("run_status"),STATUS),
+               "attempt_status":enum(j.get("attempt_status"),STATUS),"settled":number(j.get("settled")),
+               "storePresent":any(bool(j.get(k)) for k in ("store","store_id","store_path","storePresent","storeResult")) if any(k in j for k in ("store","store_id","store_path","storePresent","storeResult")) else None,
+               **bools(j,("exactSelfRoot","exactIssuer","rootMatches"))} for j in jobs[:8] if isinstance(j,dict)]
+    d["presence"]={k:bool(s.get(k)) for k in ("store","storePresent","storeResult","providerStore","resultStore","jobs","producerPhysical","keeperContinuation") if k in s}
     return d
 
-def walk(x):
-    if isinstance(x,dict):
-        yield x
-        for v in x.values():yield from walk(v)
-    elif isinstance(x,list):
-        for v in x:yield from walk(v)
-
-def replay(z):
-    p="public/historical-replay/office-historical-replay.json"; r=js(z,p)
-    if not r:return {"missing":True}
-    f=r.get("playbackFailure") or {}; png=[]
-    references={v for o in walk(r) for v in o.values() if digest_field(v)}
-    for n in z.namelist():
-        if re.fullmatch(r"public/historical-replay/replay-(?:r2-)?L[123]-(?:3d|graph|table)[.]png",n):
-            if z.getinfo(n).file_size>8<<20:raise ValueError("oversized image")
-            png.append([n.rsplit("/",1)[1],sha(z.read(n)) in references])
-    def speed(v):return number(v) if number(v) is not None else enum(v,{"0.25x","0.5x","1x","2x","4x","8x","0.25","0.5","1","2","4","8"})
-    return {"completed":r.get("completed") if type(r.get("completed")) is bool else None,"activeCheck":label(r.get("activeCheck")),
-            "failurePhase":label(f.get("phase")),"failureClass":enum(f.get("errorType"),TYPES),"pngs":png,
-            "speeds":[[speed(i.get("speed")),[number(fact.get("seq")) for fact in (i.get("facts") or [])[:80] if isinstance(fact,dict)]] for i in (r.get("speeds") or [])[:12] if isinstance(i,dict)],
-            "attempts":[[speed(i.get("speed")),[speed(v) for v in i["options"][:12]] if isinstance(i.get("options"),list) else None] for i in (r.get("playbackAttempts") or [])[:12] if isinstance(i,dict)],
-            "levels":[[enum(i.get("level"),{"L1","L2","L3"}),number(i.get("repetition"))] for i in (r.get("spatial") or [])[:24] if isinstance(i,dict)]}
+def mc09(z):
+    import gzip
+    idx=js(z,"observed/index.json")["cases"]["MC-09"]; name="observed/MC-09.json.gz"
+    if z.namelist().count(name)!=1 or z.getinfo(name).file_size>2<<20:raise ValueError("compressed member")
+    raw=z.read(name)
+    if sha(raw)!=idx["sha256"]:raise ValueError("case hash")
+    with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream: b=stream.read((8<<20)+1)
+    if len(b)>8<<20:raise ValueError("case bounds")
+    actions=[]; names={x for x in LITERALS if isinstance(x,str) and re.fullmatch(r"sobol_[a-z0-9_]{2,44}",x)}
+    for row in json.loads(b):
+        action=enum(row.get("action"),{"mcp.tools/call","native.t3-registered-project-control"}|LITERALS)
+        req=row.get("request") or {}; resp=row.get("response") or {}
+        if not isinstance(req,dict):req={}
+        if not isinstance(resp,dict):resp={}
+        metadata={"i":number(row.get("ordinal")),"action":action,"name":enum(req.get("name"),names)}
+        if req.get("name")=="sobol_scope_resume":
+            expected=(req.get("arguments") or {}).get("expected") or {}
+            metadata.update(status=enum(resp.get("status"),STATUS),phase=label(resp.get("phase")),code=codefield((resp.get("error") or {}).get("code")),
+                            exceptionCodes=codes(str((row.get("error") or {}).get("message",""))),resultRefPresent=bool(resp.get("resultRef")),
+                            expected={k:number(expected.get(k)) for k in ("branchRevision","policyRevision","activationGeneration")})
+        if req.get("name")=="sobol_resources_get":
+            gr=(resp.get("data") or {}).get("groups") or []
+            metadata["groups"]=[]
+            for g in gr[:30] if isinstance(gr,list) else []:
+                vals={}; metrics=g.get("metrics") or {}
+                for k in ("reserved","spent","available"):
+                    item=metrics.get(k) or {}
+                    if isinstance(item,dict):vals[k]=numeric_cut(item.get("minorUnits"))
+                lim=g.get("limit") or {}; money=lim.get("money") or {} if isinstance(lim,dict) else {}
+                vals["limit"]=numeric_cut(money.get("minorUnits")) if isinstance(money,dict) else None
+                metadata["groups"].append(vals)
+        if action=="native.t3-registered-project-control":
+            metadata.update(physicalRequests=number(resp.get("physicalRequests")),nativeProject=bool(resp.get("nativeProject")))
+        actions.append(metadata)
+    return {"caseHash":idx["sha256"],"status":enum(idx.get("status"),STATUS),"actions":actions[:120]}
 
 def summarize(z,name):
-    if name=="installed-mcp-branches-raw":
-        idx=js(z,"observed/index.json")
-        return {"cases":{k:{"status":enum(idx["cases"][k].get("status"),STATUS),"details":failure(idx["cases"][k])} for k in ("MC-09","MC-10")}}
-    if name=="installed-office-mcp-verdict":
-        r=js(z,"installed-office-mcp.json")
-        return {"agentNativeMcp":[failure(x) for x in (r.get("completed") or r.get("verified") or []) if x.get("phase")=="agentNativeMcp" and x.get("disposition")=="hold"]}
-    r=js(z,"receipt.json"); rows=r.get("completed") or r.get("verified") or []
-    d={"schema":label(r.get("schema")),"disposition":enum(r.get("disposition"),STATUS),"receiptPresent":bool(r),"receipt":failure(r),
-       "runtimeMatches":r.get("runtimeSha256")==RUNTIME,"generationMatches":r.get("generation")==GEN,
-       "stages":[progress(x) for x in rows[:200] if isinstance(x,dict)]}
+    if name=="installed-mcp-branches-raw": return mc09(z)
     if "experiment" in name:
-        try: d["historical"]=replay(z)
-        except (KeyError,ValueError,TypeError,AttributeError) as e: d["historical"]={"summaryError":type(e).__name__}
+        r=js(z,"public/historical-replay/office-historical-replay.json")
+        f=r.get("playbackFailure") or {}; b=f.get("browser") or {}; s=r.get("playbackSample") or {}
+        receipt=js(z,"receipt.json"); rows=receipt.get("completed") or receipt.get("verified") or []
+        return {"activeCheck":enum(r.get("activeCheck"),PHASES),"failurePhase":enum(f.get("phase"),PHASES),"errorType":enum(f.get("errorType"),TYPES),
+                "complete":r.get("completed") is True,"pngs":secure_pngs(z,r),"sample":[number(v) for v in s.get("positions",[])[:200]],
+                "browser":{"urlCut":numeric_cut(b.get("urlCut")),"renderedCut":number(b.get("renderedCut")),"speed":number(b.get("speed")),"options":[number(n) for n in (b.get("options") or [])[:12]],"eventCount":number(b.get("eventCount")),"rendered":clock_rows(b.get("rendered")),**bools(b,("historyOpen","playEnabled","playing")),"alerts":[enum(t,CODES|{"unclassified"}) for t in (b.get("alerts") or [])[:8]]},
+                "speeds":[[number(v.get("speed")),[[number(w.get("seq")),number(w.get("displayMs"))] for w in (v.get("facts") or [])[:40]]] for v in (r.get("speeds") or [])[:12]],
+                "logs":bounded_logs(z),"barrier":[{"orders":len(row.get("workOrders") or []),"instances":len(row.get("instances") or []),"distinctInstances":len(set(row.get("instances") or [])),"armedNs":row.get("armedNs") if type(row.get("armedNs")) is int else None} for row in rows if row.get("phase")=="branch-overlap-fault-armed"]}
     if "repair" in name:
-        for lname in ("supervisor.log","reviewer-control.log"):
-            if lname not in z.namelist() or z.getinfo(lname).file_size>524288:continue
-            log=z.read(lname).decode(errors="replace")
-            d[lname+"SourceFrames"]=[[base,int(line)] for base,line in re.findall(r'File "(?:[^"\n]*/)?([A-Za-z0-9_.-]+[.]py)", line ([0-9]{1,6})',log) if base in FILES][-14:]
-    return d
+        receipt=js(z,"receipt.json");rows=receipt.get("completed") or receipt.get("verified") or []
+        return {"logs":bounded_logs(z),"signed":[{"whileKeeperLive":repair_sample(x.get("whileKeeperLive")),"lastOwnerObservation":repair_sample(x.get("lastOwnerObservation"))} for x in rows if x.get("phase")=="installed-signed-repair-resume"]}
+    if "donor" in name or name=="installed-office-mcp-verdict":
+        r=js(z,"receipt.json" if "donor" in name else "installed-office-mcp.json"); rows=r.get("completed") or r.get("verified") or []
+        kinds={"-32602","FORBIDDEN","BINDING_STALE","bare","ToolFailure","unclassified"}
+        return {"agentNativeMcp":[{"disposition":enum(x.get("disposition"),STATUS),"retainedReplyClassification":enum(x.get("classification"),kinds),
+                **bools(x,("containsProtectedTitle","containsOriginId","containsResourceEnvelope"))} for x in rows if x.get("phase")=="agentNativeMcp"]}
+    return {}
 
 errors=0
 for name,ident,size,digest in PINS:
+    if "receiver" in name: continue
     try:
         meta=json.loads(get("actions/artifacts/%s"%ident))
         if (meta["name"],meta["id"],meta["size_in_bytes"],meta["digest"],meta["workflow_run"]["id"],meta["workflow_run"]["head_sha"],meta["expired"])!=(name,ident,size,"sha256:"+digest,RUN,HEAD,False):
