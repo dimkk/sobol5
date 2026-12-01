@@ -236,5 +236,35 @@
     "decision": "hold",
     "activated": false,
     "preservedReceipts": 48
+  },
+  "e2e01Supplement": {
+    "source": "9e4325f153dbe836726f3e70db8fcec630b348cf",
+    "subject": "23376154a54ad339fcfb05cf6bf4a9ef4157ad59d303beedac92a63fdb064338",
+    "predecessorAssessment": "56f1fda35fe273f75d6dfe09bc4a7138eef77695abbff4e54face51a10dd19b5",
+    "manifest": "597abc272e69f5faef507eab1090e1f4071c78e4c5be5da61d229870a5a4bfb1",
+    "assessment": "e5aa31a0f0f789587b4d2ed067cc8d6723faf75dba9aa7775b5f45945a387341",
+    "trust": "fa84ca34ae75b1ff95c6945af281d6ca27774fd63f732f4124bc5d8079cbb5c2",
+    "receipt": "e760957b3cfcbdcc40e4e55a020d3ca08d9ad71e7ffd54b0a788c36b29b8b825",
+    "preservedReceipts": 49,
+    "pass": 46,
+    "fail": [
+      "E2E-01",
+      "E2E-02",
+      "MC-09"
+    ],
+    "notRun": [
+      "LIFE-01"
+    ],
+    "missing": 96,
+    "invariantCells": 27,
+    "invariantRequired": 77,
+    "decision": "hold",
+    "activated": false
+  },
+  "e2e02Interpretation": {
+    "asIssued": "fail",
+    "receipt": "42dbde9aa78678ca40fa7d0f5e45efb5773e8f4ffc88105f9675e51a604df742",
+    "reviewStatus": "disputed; independent replacement not yet issued",
+    "bounds": "The frozen S05 requires 1x and 4x. A 10x player naturally stopping after completion does not establish a breach. S07 without the required injected response drop does not observe the fault path."
   }
 }
