@@ -10,6 +10,44 @@ from scenario_surface import physical_office
 from signed_scenario import review_frozen_result
 
 
+def fixed_projection(read, scope, point=None, *, include_graph=False):
+    """Retain the complete public projection and its canonical digest at one immutable cut."""
+    if point is None:
+        resolved = read("organization.get", scope)["readPoint"]
+        point = {"mode": "at", "branchId": scope["branchId"], "commitSeq": resolved["commitSeq"]}
+    if point["branchId"] != scope["branchId"] or point["mode"] != "at":
+        raise AssertionError("projection requires a fixed cut of the selected branch")
+    def page_read(op, region, at, page):
+        value = read(op, region, at, {"includeInactive": True} if include_graph else {}, page)
+        if value["readPoint"]["branchId"] != at["branchId"]:
+            raise AssertionError("organization page escaped the selected branch")
+        return value
+    entities = public_snapshot(page_read, scope, point)
+    result = {"scope": scope, "readPoint": point, "entities": entities,
+              "entitySha256": hashlib.sha256(canonical(entities)).hexdigest()}
+    if include_graph:
+        links = []
+        seen = set()
+        cursor = None
+        while True:
+            page = {"limit": 32, **({"cursor": cursor} if cursor is not None else {})}
+            value = read("dependencies.list", scope, point, {}, page)
+            resolved = value["readPoint"]
+            if resolved["branchId"] != point["branchId"] or resolved["commitSeq"] != point["commitSeq"]:
+                raise AssertionError("dependency page escaped the selected branch or cut")
+            links.extend(value["data"]["items"])
+            if not value["page"]["hasMore"]:
+                break
+            cursor = value["page"]["nextCursor"]
+            if not cursor or cursor in seen:
+                raise AssertionError("fixed dependency pagination did not advance")
+            seen.add(cursor)
+        if len({r["id"] for r in links}) != len(links):
+            raise AssertionError("fixed dependency projection repeated an edge")
+        result.update(dependencies=links, dependencySha256=hashlib.sha256(canonical(links)).hexdigest())
+    return result
+
+
 def build_result(args, origin, secret, database, witness, scope, order, plan, activate, read, expected, slot, wire):
     handler, calls = producer_script(plan)
     approved = []
@@ -96,18 +134,20 @@ def compare_and_transfer(args, origin, secret, actor, mcp, tools, main, child, l
         visual = receive(page)["visual"]
         if page.wait(timeout=30) or not visual["shots"]:
             raise AssertionError("installed Office did not render the selected branch acceptance and provenance")
-    before = read("organization.get", child)["data"]["entities"]
-    target_before = read("organization.get", main)["data"]["entities"]
+    before = fixed_projection(read, child)
+    target_before = fixed_projection(read, main)
     receipt = write("result.transfer", main, {"source": {"scope": child, "readPoint": right_point},
         "artifactRef": selection["artifactRef"], "acceptanceRef": selection["acceptanceRef"],
         "criteriaRef": right["criteriaRef"], "targetParentId": None})
     moved = {k: receipt["resultRef"][k] for k in ("id","digest")}
     imported = read("artifact.get", main, arguments={"artifactRef": moved})["data"]["artifact"]
+    after = fixed_projection(read, child)
+    target_after = fixed_projection(read, main)
     if (moved["digest"] != right["artifactRef"]["digest"] or imported["producerWorkOrderId"] != selection["workOrderId"]
-            or imported["acceptanceIds"] or read("organization.get", child)["data"]["entities"] != before):
+            or imported["acceptanceIds"] or after["entities"] != before["entities"]):
         raise AssertionError("transfer rewrote source history, content or producer provenance")
-    after = read("organization.get", main)["data"]["entities"]
-    if {e["id"]:e for e in after if e["id"] != moved["id"]} != {e["id"]:e for e in target_before}:
+    if {e["id"]:e for e in target_after["entities"] if e["id"] != moved["id"]} != {e["id"]:e for e in target_before["entities"]}:
         raise AssertionError("import changed objects outside the selected target artifact")
     return {"left":left, "right":right, "comparison":comparison, "comparisonSha256":hashlib.sha256(canonical(comparison)).hexdigest(),
+            "transferProjections": {"sourceBefore":before, "sourceAfter":after, "targetBefore":target_before, "targetAfter":target_after},
             "ownerTransfer":receipt, "transferredArtifact":imported, "ownerView":visual}

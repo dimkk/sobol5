@@ -66,7 +66,7 @@ def wire_value(content, mutation):
     return None
 
 
-def scope_resume_delivery(request, selected, call_id, receipt):
+def mutation_delivery(request, selected, call_id, receipt, operation):
     messages = request["messages"]
     issuer, result = messages[-2:]
     calls = [c for c in issuer.get("tool_calls", []) if c.get("id") == call_id]
@@ -75,13 +75,17 @@ def scope_resume_delivery(request, selected, call_id, receipt):
         raise AssertionError("guardian's paid POST lacks the native execute immediately preceding its receipt")
     raw_args = calls[0]["function"]["arguments"]
     raw = result.get("content")
-    if ((receipt.get("audit") or {}).get("operation") != "scope.resume" or json.loads(raw_args) != selected["arguments"]
+    if ((receipt.get("audit") or {}).get("operation") != operation or json.loads(raw_args) != selected["arguments"]
             or not isinstance(raw, str) or json.loads(raw) != receipt):
-        raise AssertionError("guardian's physical tool result differs from the accepted scope.resume receipt")
+        raise AssertionError("physical native tool result differs from its acknowledged operation")
     return {"issuer": {"role": issuer["role"], "toolCallId": call_id, "toolName": "execute",
                        "argumentsSha256": hashlib.sha256(raw_args.encode()).hexdigest()},
             "result": {"role": result["role"], "toolCallId": call_id, "content": raw,
                        "contentSha256": hashlib.sha256(raw.encode()).hexdigest()}}
+
+
+def scope_resume_delivery(request, selected, call_id, receipt):
+    return mutation_delivery(request, selected, call_id, receipt, "scope.resume")
 
 
 @dataclass
@@ -221,6 +225,13 @@ class NativeOfficeActor:
                             evidence["modelRoleToolContent"] = content
                         current.value = value
                         evidence["resultSha256"] = hashlib.sha256(canonical(value)).hexdigest()
+                elif current.operation == "branch.fork":
+                    delivered = wire_value(content, True)
+                    if isinstance(delivered, dict) and delivered.get("status") == "succeeded":
+                        try:
+                            evidence["forkModelDelivery"] = mutation_delivery(request, current.selected, call_id, delivered, "branch.fork")
+                        except (AssertionError, KeyError, TypeError, ValueError):
+                            evidence["forkModelDeliveryVerified"] = False
                 self.calls.append(evidence)
                 self.inflight = None
                 current.event.set()

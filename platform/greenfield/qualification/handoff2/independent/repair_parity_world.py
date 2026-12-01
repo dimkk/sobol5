@@ -63,6 +63,20 @@ def activation_publication(initial, phase):
     return binding
 
 
+def bound_before_resume(initial, terminal, binding, observations):
+    expected = {"thread":binding["thread"], "run":binding["run"], "attempt":binding["attempt"],
+                "nativeSession":binding["native_session"], "workOrder":binding["order_id"], "state":"running"}
+    for row in observations:
+        if not initial["commitSeq"] < row["seq"] < terminal["commitSeq"]:
+            continue
+        body = parse(row["body"])
+        if (row["thread"] == binding["thread"] and row["branch"] == initial["resultRef"]["scope"]["branchId"]
+                and all(body.get(field) == value for field, value in expected.items())
+                and row["bodySha256"] == sha(row["body"].encode()) and row["digest"] == "sha256:" + sha(canonical(body))):
+            return row["seq"]
+    raise ValueError("no immutable matching native binding before the running receipt")
+
+
 def owner_operations(rows, observation, world, steps):
     ops = [r for r in rows if r.get("schema") == OP]
     require(ops == observation["surfaceReceipts"] and ops, "snapshotted receipts differ from original operations")
@@ -82,7 +96,10 @@ def owner_operations(rows, observation, world, steps):
         intent = {"schemaVersion":response["schemaVersion"], "operation":name, **request}
         audit, ref = response["audit"], response["resultRef"]
         if step == "S10" and name == "scope.resume":
-            binding = activation_publication(response, single(rows, "phase", "E2E-01.S10"))
+            resumed = single(rows, "phase", "E2E-01.S10")
+            binding = activation_publication(response, resumed)
+            terminal = single(rows, "phase", "E2E-01.S20")
+            bound_before_resume(response, resumed["receipt"], binding, terminal["nativeOrderObservations"])
             first_plan = single(rows, "phase", "E2E-01.S11")
             require(first_plan["orderId"] == binding["order_id"] and all(
                     first_plan["settlement"][k] == binding[k] for k in ("thread","run","attempt","native_session")),
@@ -479,6 +496,7 @@ def worker_capture(store, rows, o, rejection, acceptance):
     work = phase["worker"]
     require(o["worker"] == work and phase["repairAttempt"] == acceptance["producer"] and
             phase["signedRejection"] == rejection["evidence"] and phase["accepted"] is False
+            and phase["artifact"]["digest"] == "sha256:" + acceptance["artifact"]
             and phase["producerWorkOrderId"] == acceptance["producer"]["workOrderId"], "wrong native repair continuation")
     c, r = work["capture"], work["report"]
     screenshot = store.retained(c["retainedPng"])

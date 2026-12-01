@@ -59,7 +59,7 @@ def workspace_files(database, job):
             "input":file_record(path/"app.mjs"),"result":file_record(path/"results/app.mjs")}
 
 
-def overlap_and_pause(witness, database, main, experiment, launch_main, launch_experiment, pause, read_paused,
+def overlap_and_pause(witness, database, main, experiment, launch_main, launch_experiment, pause, read_paused, read_fixed_pause,
                       main_reply, approve_main, main_wire, experiment_wire, record):
     """Both launch functions submit native funded canonical commands and return their receipts."""
     if not witness.alternate_selection or witness.selection==witness.alternate_selection:
@@ -157,9 +157,14 @@ def overlap_and_pause(witness, database, main, experiment, launch_main, launch_e
         after_admission=branch_admissions(database,fork_identity["branch"])
         if after_admission!=admitted or alternate_after!=alternate_before:
             raise AssertionError("a third-party physical delivery or issued native attempt entered the paused experiment")
-        record({"phase":"no-new-branch-admission-through-late-reply","scenarioId":"E2E-02","stepId":"S15",
+        pause_record={"phase":"no-new-branch-admission-through-late-reply","scenarioId":"E2E-02","stepId":"S15",
                 "surface":"harness","coverage":"partial","pauseReceipt":paused,"before":admitted,"after":after_admission,
-                "physicalBefore":alternate_before,"physicalAfter":alternate_after,"observedAfterNs":time.monotonic_ns()})
+                "physicalBefore":alternate_before,"physicalAfter":alternate_after,"observedAfterNs":time.monotonic_ns()}
+        # The provider responses have already been released. A browser startup never extends the fault interval.
+        try:
+            pause_record["pauseReads"]=read_fixed_pause(paused)
+        finally:
+            record(pause_record)
         if (after["experiment"]!=before["experiment"] or after["main"]["input"]!=before["main"]["input"]
                 or after["main"]["result"] is None or after["main"]["result"]["sha256"]!=before["main"]["input"]["sha256"]):
             raise AssertionError("main output did not remain separate from the paused child's private workspace")

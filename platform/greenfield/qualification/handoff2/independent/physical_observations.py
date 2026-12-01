@@ -211,11 +211,37 @@ def verify_wallet(events, fixture, alias="inert", require_settled=True):
 
 
 def office_entries(record):
-    if record["schema"] == "sobol.h2.installed-probe.v1":
+    if record["schema"] in ("sobol.h2.installed-probe.v1", "sobol.h2.installed-repair.v1"):
         return record["verified"]
     require(record["schema"] == "sobol.h2.receiver-counterexample.v1" and record["disposition"] == "hold",
             "unknown installed Office receiver")
     return record["completed"]
+
+
+def verify_repair_wallet_source(record, generation, archive, definition):
+    require(record["schema"] in ("sobol.h2.receiver-counterexample.v1", "sobol.h2.installed-repair.v1"),
+            "expected the original installed repair receiver")
+    rows = office_entries(record)
+    def one(name):
+        matches = [r for r in rows if r.get("phase") == name]
+        require(len(matches) == 1, "missing or ambiguous Office receiver row: " + name)
+        return matches[0]
+    world = one("scenario-variant-world")
+    require(world["schema"] == "sobol.h2.scenario-variant-world.v1" and world["variant"] == "office"
+            and world["scenarioId"] == "E2E-01" and world["role"] == "standalone" and world["fixtureSha256"] == definition
+            and world["generation"] == record["generation"] == generation
+            and world["runtimeSha256"] == record["runtimeSha256"] == archive
+            and TOKEN.fullmatch(world["bootSha256"]) and TOKEN.fullmatch(world["installationSha256"]),
+            "repair wallet belongs to a different world, scenario or release")
+    turn = one("installed-native-wallet-summary")
+    producer = one("E2E-01.S11")
+    settled = producer["settlement"]
+    require(producer["physicalRequestSha256"] == turn["physicalRequestSha256"] and producer["orderId"] == turn["workOrderId"]
+            and settled["settled"] == 1 and settled["run_status"] == settled["attempt_status"] == "completed"
+            and all(settled[a] == turn[b] for a,b in (("attempt", "attemptId"), ("run", "runId"),
+                ("native_session", "nativeSessionId"), ("provider_session", "providerSessionId"))),
+            "repair wallet is not the observed first native turn")
+    return {"variant": world["variant"], "installationSha256": world["installationSha256"], "phase": producer["phase"]}
 
 
 def verify_office(record, generation, archive, fixture):

@@ -25,9 +25,23 @@ const experimentLineage = `SELECT l.branch,l.parent_branch,pt.root
     AND pt.extent='subtree' AND l.continuation='portable'`;
 
 // Offline native commands may append fences before the Office stamp is published.
-export function* unchangedNativeFences(branch:string,issuingRevision:number):Program<boolean>{
-  const [later]=yield* rows("SELECT 1 FROM sobol_org_events WHERE branch=? AND rev>? AND kind IN ('pause','resume') LIMIT 1",
-    branch,issuingRevision+1);
+export function* unchangedNativeFences(branch:string,issuingRevision:number,repair?:{activation:string;root:string}):Program<boolean>{
+  let floor=issuingRevision+1, ownRelease=0;
+  if(repair){
+    // A keeper's receipt delivery can add budget revisions before this signed child is released.
+    // Identify its one immutable resume event. Every other fence after the queue cut still revokes it.
+    const [release]=yield* rows(`SELECT e.rev FROM sobol_org_receipts r
+      JOIN sobol_org_events e ON e.branch=? AND e.rev=json_extract(r.reply,'$.at') AND e.kind='resume'
+      WHERE r.request=? AND json_extract(r.reply,'$.branch')=e.branch AND json_extract(r.reply,'$.paused')=0
+        AND json_extract(r.reply,'$.root')=? AND json_extract(r.reply,'$.scope')='self'
+        AND json_extract(e.value,'$.root')=? AND json_extract(e.value,'$.scope')='self' AND e.rev>?`,
+      branch,"h2."+repair.activation,repair.root,repair.root,issuingRevision);
+    if(!release)return false;
+    floor=issuingRevision;
+    ownRelease=Number(release.rev);
+  }
+  const [later]=yield* rows("SELECT 1 FROM sobol_org_events WHERE branch=? AND rev>? AND rev<>? AND kind IN ('pause','resume') LIMIT 1",
+    branch,floor,ownRelease);
   return !later;
 }
 

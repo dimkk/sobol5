@@ -97,7 +97,7 @@ jobs:
           ' _ "$OFFICE_WORK" "$(id -u)" "$(id -g)" "$RUNTIME_SHA" "$GENERATION"
           cd "$OFFICE_WORK/public/observed"
           jq -e --arg sha "$RUNTIME_SHA" --arg gen "$GENERATION"             '.subject.runtimeSha256 == $sha and .subject.generation == $gen' index.json
-          jq -e '(.cases|keys)==["OF-01","OF-04","OF-11"]' office.json
+          jq -e '(.cases|keys)==["OF-01","OF-04","OF-05","OF-11"]' office.json
       - name: Pin the receiver index before upload
         id: index
         if: ${{ !cancelled() }}

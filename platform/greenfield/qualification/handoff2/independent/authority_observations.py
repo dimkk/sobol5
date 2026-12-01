@@ -3,6 +3,8 @@ import copy
 import hashlib
 import json
 
+from money_observations import verify_money
+
 def require(condition, label):
     if not condition:
         raise ValueError(label)
@@ -32,9 +34,11 @@ def validate_authority(repo, source, report):
     planned=[(seed,i) for seed in cfg["seedSet"] for i in range(cfg["sequencesPerSeed"])]
     require([(r["seed"],r["sequence"]) for r in report["records"]] == planned, "missing or repeated authority schedule")
     total=0
+    money_checks=0
     for rec in report["records"]:
         p=schedule(rec["seed"],rec["sequence"],cfg["maxCommands"])
         require(rec["plan"] == p, "different generated authority envelope")
+        money_checks += verify_money(rec["money"], p)
         limits=[p["envelope"]-p["allocated"]-p["fork"], p["allocated"]-p["delegated"], p["delegated"], p["fork"]]
         require(sum(limits)==p["envelope"] and min(limits)>0, "invalid reference funding")
         def balance(spent,held):
@@ -57,13 +61,17 @@ def validate_authority(repo, source, report):
             # Python equates booleans with integers; this evidence has distinct typed fields.
             require(json.dumps(actual,sort_keys=True)==json.dumps(expected[label],sort_keys=True), "wrong observed "+label)
         total+=len(expected)
-    return {"authoritySchedules":len(planned),"authorityAssertions":total}
+    return {"authoritySchedules":len(planned),"authorityAssertions":total,"moneyAssertions":money_checks}
 
 def reject_incomplete_authority(repo, source, report):
     for alter in (lambda r:r["records"].pop(),
                   lambda r:r["records"][0]["trace"][8]["actual"].update(sibling="accepted"),
                   lambda r:r["records"][0]["trace"][-2]["actual"]["spent"].reverse(),
-                  lambda r:r["records"][0]["plan"].update(allocated=0)):
+                  lambda r:r["records"][0]["plan"].update(allocated=0),
+                  lambda r:r["records"][0]["money"]["foreignAllocation"]["after"].clear(),
+                  lambda r:r["records"][0]["money"]["invalidOpenings"].pop(),
+                  lambda r:r["records"][0]["money"]["cuts"]["reservationConservation"]["wallets"][2]["reserved"]["money"].update(currency="EUR"),
+                  lambda r:r["records"][0]["money"]["cuts"]["settlementConservation"]["charges"].clear()):
         bad=copy.deepcopy(report)
         alter(bad)
         try:

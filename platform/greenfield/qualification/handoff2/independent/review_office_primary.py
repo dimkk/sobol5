@@ -4,6 +4,7 @@ import argparse
 from copy import deepcopy
 import io
 import json
+import math
 from pathlib import Path
 import re
 import struct
@@ -20,7 +21,7 @@ sys.path.insert(0,str(HERE.parents[2]/"ops/release"))
 from assess import H2_PROFILE, canonical, key_identity, object_record, read_pinned, require, sha, validate_h2_delivery
 from attest import sign
 
-MANDATE=("OF-01","OF-04","OF-11")
+MANDATE=("OF-01","OF-04","OF-05","OF-11")
 SOURCES=("OFFICE_ACCEPTANCE.md","installed.py","installed_office.mjs","office_browser_profile.mjs","independent/office_primary.mjs",
          "independent/office_trace.py","independent/installed_office_primary.py")
 
@@ -75,7 +76,22 @@ def check_trace(data,summary):
                     and dom["startTime"]<=after[dom["callId"]]["endTime"]<=shot["startTime"]<=after[shot["callId"]]["endTime"]<=hashGroup["startTime"]
                     and after[hashGroup["callId"]]["endTime"]<=after[entry["callId"]]["endTime"],"browser capture sequence differs")
             stages[name]={"dom":after[dom["callId"]]["officeDom"],"sha256":hashGroup["title"].split("/")[-1]}
-        return {"methods":{r["method"] for r in acts},"stages":stages,"moves":moves},network
+        picks={}
+        for group in acts:
+            title=group.get("title", "")
+            if group.get("method")!="tracingGroup" or not title.startswith("sobol-room-pick/"):
+                continue
+            label=title.split("/",1)[1]
+            children=[r for r in acts if r.get("parentId")==group["callId"]]
+            clicks=[r for r in children if r["method"]=="click"]
+            capture=[r for r in children if r.get("title")=="sobol-office-stage/OF-05-"+label]
+            if len(clicks)!=1 or len(capture)!=1 or "error" in after.get(clicks[0]["callId"],{}):
+                continue
+            click=clicks[0]
+            require(label not in picks and after[click["callId"]]["endTime"]<=capture[0]["startTime"],"uncorrelated room click")
+            require("Рабочие места матрёшек" in click.get("params",{}).get("selector",""),"room click bypassed canvas")
+            picks[label]=click["params"]["position"]
+        return {"methods":{r["method"] for r in acts},"stages":stages,"moves":moves,"picks":picks},network
 
 
 def inspect_index(folder,index_sha,runtime,generation):
@@ -85,7 +101,7 @@ def inspect_index(folder,index_sha,runtime,generation):
     require(meta["runtimeSha256"]==runtime and meta["generation"]==generation and meta["seed"]==4387 and
             re.fullmatch("[a-f0-9]{64}",meta["chromiumSha256"]) and bool(meta["playwright"]),"different installed fixture")
     require(meta["verifierFiles"]=={name:sha((Q/name).read_bytes()) for name in SOURCES},"qualification source differs")
-    require(2<len(index["files"])<=30 and all(re.fullmatch(r"(?:OF-(?:01|04|11)-[a-z0-9-]+\.png|browser\.trace\.zip|office\.json)",name)
+    require(2<len(index["files"])<=30 and all(re.fullmatch(r"(?:OF-(?:01|04|05|11)-[a-z0-9-]+\.png|browser\.trace\.zip|office\.json)",name)
             for name in index["files"]),"unexpected or missing browser evidence")
     files={n:read_pinned(folder/n,h,25<<20) for n,h in index["files"].items()}
     doc=json.loads(files["office.json"])
@@ -146,6 +162,29 @@ def examine(case,meta,doc,trace,shots):
                 and "Проверить команду" in stage_dom("OF-01-launch.png",trace,shots)["controls"],"missing visible fresh Office landing")
         return "pass",7
     fixture=doc["fixture"];scope=fixture["scope"];member=fixture["member"]
+    if case=="OF-05":
+        roster_dom=stage_dom("OF-05-roster.png",trace,shots)
+        markers=roster_dom["roomLayout"]["markers"]
+        ids=[m["id"] for m in markers]
+        require(ids==sorted(set(ids)) and len(ids)>=20 and len({(m["x"],m["y"]) for m in markers})==len(ids),
+                "room markers overlap or the twentieth room is absent")
+        require(len(d["picks"])==3 and set(trace["picks"])=={"ten","twenty","ten-again"},"missing physical room selection")
+        for result,(ordinal,label) in zip(d["picks"],[(10,"ten"),(20,"twenty"),(10,"ten-again")]):
+            ident=ids[ordinal-1]
+            anchor=stage_dom(f"OF-05-anchor-{ordinal}.png",trace,shots)["roomLayout"]
+            point=result["point"]
+            require(anchor["markers"]==[{"id":ident,**point}] and 0<point["x"]<anchor["width"] and 0<point["y"]<anchor["height"],
+                    "room centre not on the visible canvas")
+            click=trace["picks"][label]
+            require(result["ordinal"]==ordinal and all(math.isclose(point[k],click[k],abs_tol=1) for k in ("x","y")),
+                    "input occurred away from the selected room")
+            dom=stage_dom("OF-05-"+label+".png",trace,shots,result["location"])
+            require(result["location"]["selected"]==dom["inspector"]["id"]==ident and result["inspector"]==dom["inspector"]
+                    and dom["roomLayout"]==anchor and result["location"]["branch"]==scope["branchId"] and result["location"]["cut"]==str(fixture["cut"]),
+                    "canvas click selected another entity or cut")
+        require(math.dist(tuple(d["picks"][0]["point"][k] for k in ("x","y")),tuple(d["picks"][1]["point"][k] for k in ("x","y")))>2,
+                "room hit locations coincide")
+        return "pass",14
     if case=="OF-04":
         modes=d["modes"];require([m["mode"] for m in modes]==["space","graph","table","space"] and "click" in trace["methods"],"missed a native scene transition")
         reference=modes[0]["nodes"]
@@ -198,7 +237,7 @@ def examine(case,meta,doc,trace,shots):
 def substitution_controls(meta, doc, trace, shots):
     result={}
     for case,kind in (("OF-04","view-image"),("OF-11","membership-image"),
-                      ("OF-04","view-states"),("OF-11","move-result")):
+                      ("OF-04","view-states"),("OF-11","move-result"),("OF-05","room-pick"),("OF-05","room-ordinal")):
         if doc["cases"][case]["status"]!="PASS":
             result[kind]="NOT_RUN";continue
         require(examine(case,meta,doc,trace,shots)[0]=="pass","original observation did not pass")
@@ -208,6 +247,10 @@ def substitution_controls(meta, doc, trace, shots):
         elif kind=="view-states":
             for view in details["modes"]:
                 for node in view["nodes"]:node["state"]="peer-substitution"
+        elif kind=="room-pick":
+            details["picks"][0]["point"]["x"]+=16
+        elif kind=="room-ordinal":
+            details["picks"][1]["ordinal"]=10
         else:
             details["move"]["resultRef"]["id"]="unrelated-member"
             for mutation in altered["mutations"]:

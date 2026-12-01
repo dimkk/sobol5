@@ -78,6 +78,8 @@ export function* nativeOfficeActor(thread:string,instance:string,credential:stri
           AND k.root=repair.order_key AND repair.repair_marker IS NOT NULL AND repair.previous_thread IS NOT NULL
           AND k.status IN ('ready','running') AND k.principal='native:'||j.thread
           AND json_extract(k.caller,'$.registryCredentialId')=j.credential_id)) AS keeper_continuation,
+    CASE WHEN j.repair_marker IS NOT NULL AND j.previous_thread IS NOT NULL AND a.root=j.order_key
+      AND a.extent='self' AND a.principal LIKE 'native:%' THEN j.order_key END AS repair_root,
     b.generation AS current_generation,a.id AS activation,a.generation,a.revision,a.branch,a.org,a.root,a.extent,a.caller,a.principal FROM sobol_control_native_orders j
     JOIN sobol_control_activations a ON a.id=j.activation AND a.status IN ('ready','running')
     JOIN sobol_control_branches b ON b.branch=a.branch AND b.generation>=a.generation+1
@@ -98,7 +100,8 @@ export function* nativeOfficeActor(thread:string,instance:string,credential:stri
   if (!(yield* checkDelegatedOrder(String(bound.branch),String(bound.order_key),String(bound.order_id))))return undefined;
   yield* assertOfficeHostCanRun(String(bound.branch));
   const actor:Actor={owner:false,write:true,principal:"native:"+String(bound.thread),epoch:Number(bound.generation)+1,workOrder:String(bound.order_id)};
-  if(Number(bound.current_generation)===actor.epoch && !(yield* unchangedNativeFences(String(bound.branch),Number(bound.revision))))return undefined;
+  if(Number(bound.current_generation)===actor.epoch && !(yield* unchangedNativeFences(String(bound.branch),Number(bound.revision),
+      bound.repair_root ? {activation:String(bound.activation),root:String(bound.repair_root)} : undefined)))return undefined;
   if(Number(bound.current_generation)!==actor.epoch && !bound.keeper_continuation){
     if(!(yield* advisorAfterSiblingChanges(actor)))return undefined;
   }else if(bound.keeper_continuation){
@@ -130,16 +133,20 @@ export function* nativeOfficeActor(thread:string,instance:string,credential:stri
 // reservation writer consumes continuationID uniquely in the same transaction as that outbound POST.
 export function* nativeOfficePhysicalActor(thread:string,instance:string,credential:string):Program<(Actor & {continuationID?:string})|undefined>{
   const current=yield* nativeOfficeActor(thread,instance,credential);
-  if(current)return current;
-  if(!(yield* tableInstalled()))return;
+  if(!current && !(yield* tableInstalled()))return;
   const active=yield* rows(`SELECT a.id,a.org,a.branch,j.order_id,j.order_key,j.model_id,j.previous_thread,j.repair_marker
-    FROM sobol_control_activations a JOIN sobol_control_branches b ON b.branch=a.branch AND b.generation=a.generation+1
+    FROM sobol_control_activations a JOIN sobol_control_branches b ON b.branch=a.branch
     JOIN sobol_control_native_orders j ON j.activation=a.id AND j.order_key=a.root
-    WHERE a.principal=? AND a.extent='self' AND a.status IN ('ready','running')
-      AND json_extract(a.caller,'$.registryCredentialId')=? AND j.previous_thread IS NOT NULL AND j.repair_marker IS NOT NULL`,"native:"+thread,credential);
+    JOIN sobol_control_native_orders issuer ON issuer.thread=? AND issuer.credential_id=?
+    JOIN sobol_control_activations source ON source.id=issuer.activation AND source.branch=a.branch
+      AND source.root=issuer.order_key AND source.generation+1=a.generation
+    WHERE a.principal='native:'||issuer.thread AND a.extent='self'
+      AND ((a.status='preparing' AND b.generation=a.generation) OR (a.status IN ('ready','running') AND b.generation=a.generation+1))
+      AND json_extract(a.caller,'$.registryCredentialId')=issuer.credential_id AND j.previous_thread IS NOT NULL AND j.repair_marker IS NOT NULL`,thread,credential);
+  if(!active.length)return current;
   if(active.length!==1)return;
   const target=active[0]!,operation=String(target.id);
-  const issuer=yield* nativeOfficeActor(thread,instance,credential,false,operation);
+  const issuer=current??(yield* nativeOfficeActor(thread,instance,credential,false,operation));
   if(!issuer?.workOrder || !(yield* emptyNativeToolEscrow(issuer.workOrder)))return;
   const graph=yield* historicalOrgGraph(String(target.branch));
   const [branch]=yield* rows("SELECT * FROM sobol_control_branches WHERE branch=?",graph.branch);
@@ -149,6 +156,7 @@ export function* nativeOfficePhysicalActor(thread:string,instance:string,credent
   const repair=yield* officeRepairEvidence(graph,String(target.order_key),String(target.previous_thread));
   if(!repair || repair.marker!==target.repair_marker)return;
   const own={organizationId:String(target.org),branchId:graph.branch,rootId:issuer.workOrder,extent:"subtree" as const};
+  if(!(yield* delegatedKeeperChild(issuer,graph,own,String(target.order_id))))return;
   yield* authorize(issuer,branch,own,"sobol:control",graph);
   yield* authorize(issuer,branch,own,"sobol:model:select:"+String(target.model_id),graph);
   return {...issuer,continuationID:operation};

@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import {
   sobolOperation,
   type SobolOperation,
@@ -28,7 +28,8 @@ import { HistoryTime } from "./HistoryTime";
 import { WorkOrders } from "./WorkOrders";
 import { LiveAttention } from "./LiveAttention";
 import { organizationLevel, visibleMembers } from "./organization";
-import { loadPage, type Page } from "./read";
+import { loadPage, readHistoryEvents, type Page } from "./read";
+import { historySpeeds, useHistoryPlayback } from "./useHistoryPlayback";
 import "./office.css";
 
 const Space = lazy(() => import("./Space"));
@@ -253,9 +254,6 @@ function Board({
       events: readonly EventRow[];
     } | null>(null),
     [eventError, setEventError] = useState("");
-  const [speed, setSpeed] = useState(1),
-    [playing, setPlaying] = useState(false),
-    playList = useRef<number[]>([]);
   useEffect(() => watchOffice<Page>(
     (previous,active)=>loadPage(call,scope,location.cut,limit,previous,active,branchLimit),
     officeObserver(environmentId,scope),
@@ -271,17 +269,10 @@ function Board({
   useEffect(() => {
     let active = true;
     if (tab !== "История" || !hasEvents || seq === undefined) return;
-    const readPoint = { mode: "at" as const, branchId: branch, commitSeq: seq };
-    void call("events.read", {
-      scope,
-      readPoint,
-      args: { afterCommitSeq: Math.max(0, seq - 200) },
-      page: { limit: 200 },
-    })
-      .then((v) => {
-        const output = checked(v);
+    void readHistoryEvents(call, scope, seq, () => active)
+      .then((events) => {
         if (active) {
-          setEvents({ coordinate, seq, events: output.data.events });
+          setEvents({ coordinate, seq, events });
           setEventError("");
         }
       })
@@ -300,16 +291,8 @@ function Board({
   const cut = location.cut;
   const available = page?.capabilities.availableOperations ?? [];
   const points = [...new Set(events.map((e) => e.commitSeq))].sort((a, b) => a - b);
-  useEffect(() => {
-    if (!playing) return;
-    const next = playList.current.find((s) => s > (cut ?? -1));
-    if (next === undefined) {
-      setPlaying(false);
-      return;
-    }
-    const timer = setTimeout(() => open(organization, { ...location, cut: next }), 1000 / speed);
-    return () => clearTimeout(timer);
-  }, [cut, playing, speed, organization, open, location]);
+  const playback = useHistoryPlayback(cut, seq, Boolean(failure) || hasEvents === false,
+    (position) => open(organization, { ...location, cut: position }));
   const view = lost ? "table" : (location.view ?? "space");
   const all = snapshot?.data.entities ?? [],
     byId = new Map(all.map((e) => [e.id, e]));
@@ -605,7 +588,7 @@ function Board({
                   e.preventDefault();
                   const n = Number(manualCut);
                   if (Number.isSafeInteger(n) && n >= 0) {
-                    setPlaying(false);
+                    playback.stop();
                     open(organization, { ...location, cut: n });
                   }
                 }}
@@ -623,13 +606,13 @@ function Board({
                 <button>Открыть срез</button>
               </form>
               <HistoryTime key={coordinate} call={call} scope={scope} openCut={(cut) => {
-                setPlaying(false);
+                playback.stop();
                 open(organization, { ...location, cut });
               }} />
               <div className="so-toolbar">
                 <button
                   onClick={() => {
-                    setPlaying(false);
+                    playback.stop();
                     const { cut, ...rest } = location;
                     open(organization, rest);
                   }}
@@ -637,35 +620,33 @@ function Board({
                   Вернуться в Live
                 </button>
                 <button
-                  disabled={!playing && points.length < 2}
+                  disabled={!playback.playing && points.length < 2}
                   onClick={() => {
-                    if (playing) {
-                      setPlaying(false);
+                    if (playback.playing) {
+                      playback.stop();
                       return;
                     }
-                    playList.current = points;
-                    open(organization, { ...location, cut: points[0]! });
-                    setPlaying(true);
+                    playback.start(points);
                   }}
                 >
-                  {playing ? "Остановить воспроизведение" : "Воспроизвести выборку"}
+                  {playback.playing ? "Остановить воспроизведение" : "Воспроизвести выборку"}
                 </button>
                 <label>
                   Скорость
-                  <select value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
-                    {[0.5, 1, 2, 4].map((v) => (
+                  <select value={playback.speed} onChange={(e) => playback.setSpeed(Number(e.target.value))}>
+                    {historySpeeds.map((v) => (
                       <option key={v}>{v}</option>
                     ))}
                   </select>
                 </label>
               </div>
               {eventError && <p role="alert">{eventError}</p>}
-              <ol>
+              <ol aria-label="События выборки">
                 {events.map((e) => (
                   <li key={e.id}>
                     <button
                       onClick={() => {
-                        setPlaying(false);
+                        playback.stop();
                         open(organization, { ...location, cut: e.commitSeq });
                       }}
                     >

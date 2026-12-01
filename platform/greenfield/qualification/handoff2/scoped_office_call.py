@@ -6,7 +6,7 @@ from handoff_host import canonical
 
 
 # Values are supplied separately as JSON. No fixture value becomes executable source.
-SCOPED_CALL = r'''
+SCOPED_DISPATCH = r'''
 const names = input.fresh ? ["sobol_capabilities_get", input.tool] : [input.tool];
 let group;
 for (const name of names) {
@@ -42,13 +42,86 @@ if (input.fresh) {
       value.data.policyRevision !== cmd.expected.policyRevision) throw Error("Changed native precondition");
   cmd.expected = {...cmd.expected, branchRevision: value.readPoint.branchRevision};
 }
-const value = wire(await tools[group][input.tool](cmd), input.query);
+'''
+
+SCOPED_CALL = SCOPED_DISPATCH + r'''const value = wire(await tools[group][input.tool](cmd), input.query);
 if (!value) throw Error("No native application result");
 return value;
 '''
 
 
-def choose_scoped(request, operation, tool, payload, mutation, guard=None):
+# Reuse the same registration and actual method for both sides of the binding transition.
+BOUND_READ = SCOPED_DISPATCH + r'''function denialCode(value) {
+  function keys(item, names) {
+    return item && typeof item === "object" && !Array.isArray(item) &&
+      Object.keys(item).length === names.length && names.every(name => Object.keys(item).includes(name));
+  }
+  if (typeof value === "string") {
+    for (const code of ["FORBIDDEN", "BINDING_STALE"]) {
+      if (value === code || value === "MCP error -32602: " + code) return code;
+    }
+    try { return denialCode(JSON.parse(value)); } catch { return undefined; }
+  }
+  if (Array.isArray(value) && value.length === 1 && keys(value[0], ["type", "text"]) &&
+      value[0].type === "text" && typeof value[0].text === "string") return denialCode(value[0].text);
+  if (keys(value, ["code", "message"]) && value.code === -32602 &&
+      ["FORBIDDEN", "BINDING_STALE"].includes(value.message)) return value.message;
+  if (keys(value, ["error"])) return denialCode(value.error);
+  if (keys(value, ["schemaVersion", "error", "nextAction"]) && value.schemaVersion === "sobol.office-mcp.v1" &&
+      value.nextAction === null && keys(value.error, ["code", "detail", "retryable", "current", "evidenceRef"])) {
+    const e = value.error;
+    if (e.retryable !== false || e.current !== null || e.evidenceRef !== null) return undefined;
+    if (e.code === "FORBIDDEN" && e.detail === "Permission is unavailable.") return e.code;
+    if (e.code === "BINDING_STALE" && e.detail === "No current native provider binding.") return e.code;
+  }
+  if (keys(value, ["content", "isError"]) && value.isError === true) return denialCode(value.content);
+  if (keys(value, ["content", "structuredContent", "isError"]) && value.isError === true) {
+    const code = denialCode(value.structuredContent);
+    return code && code === denialCode(value.content) ? code : undefined;
+  }
+}
+function refusal(code) {
+  return {schema: "sobol.h2.bound-query-refusal.v1", code};
+}
+let raw;
+try {
+  raw = await tools[group][input.tool](cmd);
+} catch (error) {
+  // A native transport rejection can be surfaced as an Error instead of a returned value.
+  const plain = error instanceof Error && Object.keys(error).length === 0 &&
+    Object.getOwnPropertyNames(error).every(name => ["message", "stack"].includes(name));
+  const code = plain && denialCode(error.message);
+  if (code) return refusal(code);
+  throw Error("Unclassified native Office read failure");
+}
+const result = wire(raw, true);
+if (result) return result;
+const code = denialCode(raw);
+if (code) return refusal(code);
+throw Error("Unclassified native Office read result");
+'''
+
+
+def bound_read_denial(content):
+    """Only the fixed marker from the exact selected Code Mode call proves withdrawal."""
+    if isinstance(content, str):
+        try:
+            content = json.loads(content)
+        except ValueError:
+            return None
+    if isinstance(content, list) and len(content) == 1:
+        block = content[0]
+        if (isinstance(block, dict) and set(block) == {"type", "text"}
+                and block["type"] == "text" and isinstance(block["text"], str)):
+            return bound_read_denial(block["text"])
+    if (isinstance(content, dict) and set(content) == {"schema", "code"}
+            and content["schema"] == "sobol.h2.bound-query-refusal.v1"
+            and content["code"] in ("FORBIDDEN", "BINDING_STALE")):
+        return content["code"]
+    return None
+
+
+def choose_scoped(request, operation, tool, payload, mutation, guard=None, *, bound_read=False):
     if not any(entry.get("function", {}).get("name") == "execute" for entry in request.get("tools", [])):
         raise AssertionError("stock MCP Code Mode is absent from the actual model catalog")
     if not tool.startswith("sobol_"):
@@ -58,7 +131,10 @@ def choose_scoped(request, operation, tool, payload, mutation, guard=None):
         raise ValueError("the conditional read must belong to the command branch")
     data = {"operation": operation, "tool": tool, "payload": payload,
             "query": not mutation, "fresh": guard is not None, "guard": guard}
-    return {"name": "execute", "arguments": {"code": "const input=" + canonical(data).decode() + ";\n" + SCOPED_CALL}}
+    if bound_read and (operation != "entity.get" or tool != "sobol_entity_get" or mutation or guard is not None):
+        raise ValueError("the bound read observer requires a native entity.get query")
+    program = BOUND_READ if bound_read else SCOPED_CALL
+    return {"name": "execute", "arguments": {"code": "const input=" + canonical(data).decode() + ";\n" + program}}
 
 
 def applied_request(operation, request, receipt, *, fresh, thread_id):

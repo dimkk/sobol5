@@ -72,15 +72,17 @@ def qualify(args, evidence):
                     raise AssertionError("native registry dispatched an unlisted generic command")
         client.initialize()
 
+        def owner_rpc(frame):
+            message = {"origin": origin, "bootstrap": secret, **frame}
+            timeout = 130 if frame["tag"] == "server.refreshProviders" else 30
+            proc = subprocess.run([args.kit / "generation/bin/node", HERE / "mcp_receiver_owner.mjs"],
+                                  input=canonical(message), stdout=subprocess.PIPE, check=True, timeout=timeout)
+            return json.loads(proc.stdout)
+
         def owner(record, operation, payload):
             tag = "sobol.officeCommand" if book[operation]["kind"] == "mutation" else "sobol.officeQuery"
             frame = {"tag": tag, "payload": {"operation": operation, "input": payload}}
-            def invoke():
-                message = {"origin": origin, "bootstrap": secret, **frame}
-                proc = subprocess.run([args.kit / "generation/bin/node", HERE / "mcp_receiver_owner.mjs"],
-                                      input=canonical(message), stdout=subprocess.PIPE, check=True, timeout=30)
-                return json.loads(proc.stdout)
-            reply = captured(record, "native.owner-rpc", frame, invoke)
+            reply = captured(record, "native.owner-rpc", frame, lambda: owner_rpc(frame))
             require(reply["_tag"] == "Success", "native owner RPC failed")
             return reply["value"]
 
@@ -164,7 +166,8 @@ def qualify(args, evidence):
             return
         if args.branch_only:
             from mcp_receiver_branches import qualify as branch_cases
-            branch_cases(evidence, owner, client, session_id, origin, token, scope, book, db, witness, restart, fixtures, standard_turn)
+            branch_cases(evidence, owner, client, session_id, origin, token, scope, book, db, witness,
+                         restart, fixtures, standard_turn, owner_rpc=owner_rpc)
             return
         if args.browser_only:
             browser_probes()

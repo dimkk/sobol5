@@ -9,7 +9,7 @@ class ProtocolFailure(RuntimeError):
     pass
 
 
-def rpc_message(response, message_id):
+def rpc_message(response, message_id, *, correlation=None):
     if response.headers.get_content_type() == "application/json":
         message = json.load(response)
     elif response.headers.get_content_type() == "text/event-stream":
@@ -31,6 +31,8 @@ def rpc_message(response, message_id):
         raise ProtocolFailure("MCP response ID or version differs")
     if "error" in message:
         raise ProtocolFailure(f"MCP {message['error'].get('code')}: {message['error'].get('message')}")
+    if correlation is not None:
+        correlation.update(requestId=message_id, responseId=message["id"])
     return message["result"]
 
 
@@ -46,7 +48,7 @@ class Mcp:
         self.session = None
         self.protocol = None
 
-    def post(self, method, params=None, *, notify=False, discard_after=None):
+    def post(self, method, params=None, *, notify=False, discard_after=None, correlation=None):
         message = {"jsonrpc": "2.0", "method": method}
         if not notify:
             self.sequence += 1
@@ -79,7 +81,7 @@ class Mcp:
                 if response.status not in (200, 202, 204):
                     raise ProtocolFailure("MCP notification was not accepted")
                 return None
-            return rpc_message(response, self.sequence)
+            return rpc_message(response, message["id"], correlation=correlation)
 
     def initialize(self):
         welcome = self.post("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
@@ -109,8 +111,8 @@ class Mcp:
     def lose_reply_after(self, name, arguments, committed):
         return self.post("tools/call", {"name": name, "arguments": arguments}, discard_after=committed)
 
-    def call(self, name, arguments):
-        reply = self.post("tools/call", {"name": name, "arguments": arguments})
+    def call(self, name, arguments, *, correlation=None):
+        reply = self.post("tools/call", {"name": name, "arguments": arguments}, correlation=correlation)
         if reply.get("isError"):
             raise ProtocolFailure(f"{name} rejected a valid qualification call: {reply.get('content')}")
         if "structuredContent" in reply:

@@ -16,7 +16,8 @@ assert(cookie);
 const url = new URL("/ws?orchestrationProtocol=2", origin);
 url.protocol = "ws:";
 const socket = new WebSocket(url, { headers: { Cookie: cookie, Origin: origin } });
-const timer = setTimeout(() => { throw Error("native owner RPC timeout"); }, 15000);
+const timeout = tag === "server.refreshProviders" ? 120000 : 15000;
+const timer = setTimeout(() => { throw Error("native owner RPC timeout"); }, timeout);
 socket.onerror = () => { throw Error("native owner websocket error"); };
 socket.onopen = () => socket.send(JSON.stringify({ _tag: "Request", id: "1", tag, payload, headers: [] }));
 socket.onmessage = ({ data }) => {

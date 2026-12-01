@@ -31,6 +31,8 @@ jobs:
       - name: Check packaged receiver startup and staged scripts
         run: |
           python3 -m unittest discover -s platform/greenfield/ops/recovery/tests -p 'test_runtime_startup.py' -v
+          python3 -m unittest discover -s platform/greenfield/qualification/handoff2/tests -v
+          bash platform/greenfield/ops/recovery/tests/receiver_script_handoff.sh
           python3 -m compileall -q platform/greenfield/qualification/handoff2
           for script in platform/greenfield/qualification/handoff2/{start_cutover,stage_receiver,qualify_office_profile}.sh \
               platform/greenfield/ops/recovery/{qualify_receiver_worker,qualify_install}.sh; do
@@ -183,6 +185,23 @@ jobs:
         id: offline-test
         if: ${{ !cancelled() && steps.prerequisites.outputs.qualified_build == 'true' }}
         run: bash platform/greenfield/ops/recovery/qualify_install.sh "$RUNNER_TEMP/sobol-a1" "$RUNNER_TEMP/sobol-a1/offline-install.json"
+      - name: Preserve the exact stock executable when pre-delivery health fails
+        if: ${{ !cancelled() && env.SOBOL_EXPORT_OFFLINE == '1' && steps.offline-test.outcome == 'failure' }}
+        id: startup-evidence
+        run: |
+          demo="$RUNNER_TEMP/sobol-a1"
+          if [[ -s "$demo/pre-delivery-health/health-status" ]]; then
+            python3 -B platform/greenfield/ops/recovery/retain_failed_startup.py "$demo" "$demo/pre-delivery-health" \
+              "$RUNNER_TEMP/unqualified-native-startup" "$(git rev-parse HEAD)"
+            echo 'retained=true' >> "$GITHUB_OUTPUT"
+          fi
+      - if: ${{ !cancelled() && steps.startup-evidence.outputs.retained == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: unqualified-native-startup-linux-x64
+          path: ${{ runner.temp }}/unqualified-native-startup/
+          if-no-files-found: error
+          retention-days: 30
       - name: Deliver the qualified engineering runtime
         if: ${{ !cancelled() && env.SOBOL_EXPORT_OFFLINE == '1' && steps.offline-test.outputs.runtime_sha != '' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -193,7 +212,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
       - name: Assemble the exact compiled inputs and check the unsigned release decision
-        if: ${{ !cancelled() && steps.prerequisites.outputs.qualified_build == 'true' }}
+        if: ${{ !cancelled() && steps.offline-test.outcome == 'success' }}
         run: python3 platform/greenfield/ops/release/qualify_build.py "$RUNNER_TEMP/sobol-a1" "$RUNNER_TEMP/sobol-a1/release-fixture.json"
       - name: Repair one observed interaction in the bound native session
         id: repair
@@ -438,6 +457,7 @@ jobs:
           name: installed-office-mcp-verdict
           path: |
             ${{ runner.temp }}/installed-office-mcp.json
+            ${{ runner.temp }}/installed-runtime-health-failure.json
             ${{ runner.temp }}/installed-delivery-controls.json
             ${{ runner.temp }}/installed-worker-store.json
           if-no-files-found: warn
@@ -499,6 +519,7 @@ jobs:
           name: installed-cross-host-recovery-verdict
           path: |
             ${{ runner.temp }}/installed-office-mcp.json
+            ${{ runner.temp }}/installed-runtime-health-failure.json
             ${{ runner.temp }}/installed-worker-store.json
           if-no-files-found: warn
       - name: Retain independent shipping evidence
@@ -636,6 +657,27 @@ jobs:
     if: ${{ !cancelled() && needs.native.outputs.runtime_sha != '' && needs.native.outputs.generation != '' && needs.native.outputs.extractor_sha != '' }}
     uses: ./.github/workflows/h2-office-browser-profile.yml
     with:
+      campaigns: '["visual"]'
+      runtime_sha256: ${{ needs.native.outputs.runtime_sha }}
+      generation: ${{ needs.native.outputs.generation }}
+      extractor_sha256: ${{ needs.native.outputs.extractor_sha }}
+
+  installed-office-pressure:
+    needs: native
+    if: ${{ !cancelled() && needs.native.outputs.runtime_sha != '' && needs.native.outputs.generation != '' && needs.native.outputs.extractor_sha != '' }}
+    uses: ./.github/workflows/h2-office-browser-profile.yml
+    with:
+      campaigns: '["pressure"]'
+      runtime_sha256: ${{ needs.native.outputs.runtime_sha }}
+      generation: ${{ needs.native.outputs.generation }}
+      extractor_sha256: ${{ needs.native.outputs.extractor_sha }}
+
+  installed-office-timestamp:
+    needs: native
+    if: ${{ !cancelled() && needs.native.outputs.runtime_sha != '' && needs.native.outputs.generation != '' && needs.native.outputs.extractor_sha != '' }}
+    uses: ./.github/workflows/h2-office-browser-profile.yml
+    with:
+      campaigns: '["timestamp"]'
       runtime_sha256: ${{ needs.native.outputs.runtime_sha }}
       generation: ${{ needs.native.outputs.generation }}
       extractor_sha256: ${{ needs.native.outputs.extractor_sha }}
@@ -662,6 +704,8 @@ jobs:
       - installed-repair-parity
       - installed-experiment-parity
       - installed-office-browser-profile
+      - installed-office-pressure
+      - installed-office-timestamp
     runs-on: ubuntu-24.04
     permissions: {}
     timeout-minutes: 3
@@ -677,7 +721,7 @@ jobs:
 
           installed = {
               "independent-offline-install", "independent-recover-installed",
-              "installed-native-cutover", "installed-office-browser-profile", "installed-transfer-variants", "installed-repair-variants", "installed-repair-parity", "installed-experiment-parity",
+              "installed-native-cutover", "installed-office-browser-profile", "installed-office-pressure", "installed-office-timestamp", "installed-transfer-variants", "installed-repair-variants", "installed-repair-parity", "installed-experiment-parity",
           }
           jobs = json.loads(os.environ["JOBS"])
           full = os.environ["SOBOL_EXPORT_OFFLINE"] == "1"
@@ -791,6 +835,18 @@ jobs:
       generation: ${{ needs.native.outputs.generation }}
       extractor: ${{ needs.native.outputs.extractor_sha }}
 
+  handoff2-office-time-review:
+    needs: [handoff2-release-subject, installed-office-timestamp]
+    if: ${{ !cancelled() && needs.handoff2-release-subject.result == 'success' }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/h2-office-time-review.yml
+    with:
+      source: ${{ github.event.pull_request.head.sha || github.sha }}
+      subject: ${{ needs.handoff2-release-subject.outputs.subject }}
+      manifest: ${{ needs.handoff2-release-subject.outputs.manifest }}
+
   handoff2-mcp-branches-review:
     needs: [handoff2-release-subject, native]
     permissions:
@@ -821,7 +877,7 @@ jobs:
       extractor: ${{ needs.native.outputs.extractor_sha }}
 
   handoff2-physical-review:
-    needs: [handoff2-release-subject, independent-offline-install]
+    needs: [handoff2-release-subject, independent-offline-install, installed-repair-variants]
     if: ${{ !cancelled() && needs.handoff2-release-subject.result == 'success' && (needs.independent-offline-install.result == 'success' || needs.independent-offline-install.result == 'failure') }}
     uses: ./.github/workflows/h2-physical-release-review.yml
     with:
@@ -853,11 +909,26 @@ jobs:
       pause_artifact: ${{ needs.handoff2-physical-review.outputs.pause_artifact }}
       pause_sha256: ${{ needs.handoff2-physical-review.outputs.pause_sha256 }}
 
+  handoff2-sqlite-review:
+    needs: handoff2-release-subject
+    uses: ./.github/workflows/h2-sqlite-integrations.yml
+    with:
+      source: ${{ github.event.pull_request.head.sha || github.sha }}
+      subject: ${{ needs.handoff2-release-subject.outputs.subject }}
+      manifest: ${{ needs.handoff2-release-subject.outputs.manifest }}
+
   handoff2-release-assessment:
-    needs: [handoff2-release-subject, independent-offline-install, handoff2-mutation-review, handoff2-graph-review, handoff2-delivery-review, handoff2-mcp-review, handoff2-mcp-browser-review, handoff2-mcp-branches-review, handoff2-mcp-scale-review, handoff2-concurrency-review, handoff2-physical-review, handoff2-lifecycle-review, handoff2-contract-review, handoff2-intent-review, installed-native-cutover, installed-transfer-variants, installed-repair-variants, installed-repair-parity, installed-experiment-parity, handoff2-office-primary-review]
+    needs: [handoff2-release-subject, independent-offline-install, handoff2-mutation-review, handoff2-graph-review, handoff2-delivery-review, handoff2-mcp-review, handoff2-mcp-browser-review, handoff2-mcp-branches-review, handoff2-mcp-scale-review, handoff2-concurrency-review, handoff2-sqlite-review, handoff2-physical-review, handoff2-lifecycle-review, handoff2-contract-review, handoff2-intent-review, installed-native-cutover, installed-transfer-variants, installed-repair-variants, installed-repair-parity, installed-experiment-parity, handoff2-office-primary-review, handoff2-office-time-review]
     if: ${{ !cancelled() && needs.handoff2-release-subject.result == 'success' }}
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      assessed_manifest: ${{ steps.anchors.outputs.manifest }}
+      assessed_trust: ${{ steps.anchors.outputs.trust }}
+      assessment: ${{ steps.anchors.outputs.assessment }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -884,6 +955,11 @@ jobs:
         with:
           pattern: h2-installed-*-${{ github.run_attempt }}
           path: ${{ runner.temp }}/cutover-observations
+      - if: ${{ !cancelled() && (needs.installed-transfer-variants.result == 'success' || needs.installed-transfer-variants.result == 'failure') }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: 'h2-cutover-{api,mcp,office}-{target,source,activated,late-checked}-${{ github.run_attempt }}'
+          path: ${{ runner.temp }}/transfer-signals
       - if: ${{ needs.installed-experiment-parity.outputs.parity_sha256 != '' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -909,6 +985,11 @@ jobs:
         with:
           name: ${{ needs.handoff2-contract-review.outputs.review_artifact }}
           path: ${{ runner.temp }}/contract-receipts
+      - if: ${{ needs.handoff2-contract-review.outputs.manifest_review_sha256 != '' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.handoff2-contract-review.outputs.manifest_artifact }}
+          path: ${{ runner.temp }}/manifest-receipts
       - if: ${{ needs.handoff2-intent-review.outputs.review_sha256 != '' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -919,6 +1000,16 @@ jobs:
         with:
           name: ${{ needs.handoff2-mcp-review.outputs.review_artifact }}
           path: ${{ runner.temp }}/mcp-receipts
+      - if: ${{ needs.handoff2-mcp-review.outputs.read_review_sha256 != '' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.handoff2-mcp-review.outputs.read_review_artifact }}
+          path: ${{ runner.temp }}/mcp-read-receipts
+      - if: ${{ needs.handoff2-mcp-review.outputs.input_review_sha256 != '' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.handoff2-mcp-review.outputs.input_review_artifact }}
+          path: ${{ runner.temp }}/mcp-input-receipts
       - if: ${{ needs.handoff2-mcp-browser-review.outputs.review_sha256 != '' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -939,6 +1030,16 @@ jobs:
         with:
           name: ${{ needs.handoff2-concurrency-review.outputs.review_artifact }}
           path: ${{ runner.temp }}/concurrency-receipts
+      - if: ${{ needs.handoff2-sqlite-review.outputs.writer_review != '' || needs.handoff2-sqlite-review.outputs.stream_review != '' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.handoff2-sqlite-review.outputs.artifact }}
+          path: ${{ runner.temp }}/sqlite-receipts
+      - if: ${{ needs.handoff2-office-time-review.outputs.review_artifact != '' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.handoff2-office-time-review.outputs.review_artifact }}
+          path: ${{ runner.temp }}/office-time-receipts
       - if: ${{ needs.handoff2-office-primary-review.outputs.review_sha256 != '' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -954,32 +1055,58 @@ jobs:
         with:
           name: ${{ needs.handoff2-lifecycle-review.outputs.review_artifact }}
           path: ${{ runner.temp }}/lifecycle-receipts
+      - name: Read terminal Actions assignments for the installed transfer
+        if: ${{ needs.installed-transfer-variants.result == 'success' || needs.installed-transfer-variants.result == 'failure' }}
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | {id,name,head_sha,run_id,run_attempt,runner_id,runner_name,status,conclusion}' \
+            | jq -s . > "$RUNNER_TEMP/transfer-terminal-jobs.tmp"
+          mv -- "$RUNNER_TEMP/transfer-terminal-jobs.tmp" "$RUNNER_TEMP/transfer-terminal-jobs.json"
       - name: Verify the frozen subject and assess the available signed observations
         env:
           SUBJECT: ${{ needs.handoff2-release-subject.outputs.subject }}
           MANIFEST: ${{ needs.handoff2-release-subject.outputs.manifest }}
           REPAIR_PARITY: ${{ needs.installed-repair-parity.outputs.parity_sha256 }}
+          REPAIR_DISPOSITION: ${{ needs.installed-repair-parity.outputs.disposition }}
+          REPAIR_RESULT: ${{ needs.installed-repair-parity.result }}
           EXPERIMENT_PARITY: ${{ needs.installed-experiment-parity.outputs.parity_sha256 }}
           RECEIVER: ${{ needs.independent-offline-install.result }}
           LIFECYCLE: ${{ needs.handoff2-lifecycle-review.result }}
           LIFECYCLE_REVIEW: ${{ needs.handoff2-lifecycle-review.outputs.review_sha256 }}
           LIFECYCLE_TRUST: ${{ needs.handoff2-lifecycle-review.outputs.trust_sha256 }}
+          MANIFEST_REVIEW: ${{ needs.handoff2-contract-review.outputs.manifest_review_sha256 }}
+          MANIFEST_TRUST: ${{ needs.handoff2-contract-review.outputs.manifest_trust_sha256 }}
           CONTRACT_REVIEW: ${{ needs.handoff2-contract-review.outputs.review_sha256 }}
           CONTRACT_TRUST: ${{ needs.handoff2-contract-review.outputs.trust_sha256 }}
           INTENT_REVIEW: ${{ needs.handoff2-intent-review.outputs.review_sha256 }}
           INTENT_TRUST: ${{ needs.handoff2-intent-review.outputs.trust_sha256 }}
           MCP_REVIEW: ${{ needs.handoff2-mcp-review.outputs.review_sha256 }}
           MCP_TRUST: ${{ needs.handoff2-mcp-review.outputs.trust_sha256 }}
+          MCP_READ_REVIEW: ${{ needs.handoff2-mcp-review.outputs.read_review_sha256 }}
+          MCP_READ_TRUST: ${{ needs.handoff2-mcp-review.outputs.read_trust_sha256 }}
+          MCP_INPUT_REVIEW: ${{ needs.handoff2-mcp-review.outputs.input_review_sha256 }}
+          MCP_INPUT_TRUST: ${{ needs.handoff2-mcp-review.outputs.input_trust_sha256 }}
           MCP_BROWSER_REVIEW: ${{ needs.handoff2-mcp-browser-review.outputs.review_sha256 }}
           MCP_BROWSER_TRUST: ${{ needs.handoff2-mcp-browser-review.outputs.trust_sha256 }}
           PHYSICAL_REVIEW: ${{ needs.handoff2-physical-review.outputs.review_sha256 }}
           PHYSICAL_TRUST: ${{ needs.handoff2-physical-review.outputs.trust_sha256 }}
           MCP_BRANCHES_REVIEW: ${{ needs.handoff2-mcp-branches-review.outputs.review_sha256 }}
           MCP_BRANCHES_TRUST: ${{ needs.handoff2-mcp-branches-review.outputs.trust_sha256 }}
+          OFFICE_TIME_ARTIFACT: ${{ needs.handoff2-office-time-review.outputs.review_artifact }}
+          OFFICE_TIME_REVIEW: ${{ needs.handoff2-office-time-review.outputs.review_sha256 }}
+          OFFICE_TIME_TRUST: ${{ needs.handoff2-office-time-review.outputs.trust_sha256 }}
           OFFICE_PRIMARY_REVIEW: ${{ needs.handoff2-office-primary-review.outputs.review_sha256 }}
           OFFICE_PRIMARY_TRUST: ${{ needs.handoff2-office-primary-review.outputs.trust_sha256 }}
           MCP_SCALE_REVIEW: ${{ needs.handoff2-mcp-scale-review.outputs.review_sha256 }}
           MCP_SCALE_TRUST: ${{ needs.handoff2-mcp-scale-review.outputs.trust_sha256 }}
+          SQLITE_WRITER_REVIEW: ${{ needs.handoff2-sqlite-review.outputs.writer_review }}
+          SQLITE_WRITER_TRUST: ${{ needs.handoff2-sqlite-review.outputs.writer_trust }}
+          SQLITE_STREAM_REVIEW: ${{ needs.handoff2-sqlite-review.outputs.stream_review }}
+          SQLITE_STREAM_TRUST: ${{ needs.handoff2-sqlite-review.outputs.stream_trust }}
           CONCURRENCY_REVIEW: ${{ needs.handoff2-concurrency-review.outputs.review_sha256 }}
           CONCURRENCY_TRUST: ${{ needs.handoff2-concurrency-review.outputs.trust_sha256 }}
           GRAPH: ${{ needs.handoff2-graph-review.result }}
@@ -997,6 +1124,9 @@ jobs:
           args=()
           if [[ "$RECEIVER" == success ]]; then
             args=(--receipt "$RUNNER_TEMP/second-host/offline-receiver.json")
+          elif [[ "$RECEIVER" == failure && -s "$RUNNER_TEMP/counterexample/installed-runtime-health-failure.json" && -s "$RUNNER_TEMP/counterexample/installed-delivery-controls.json" && -s "$RUNNER_TEMP/counterexample/installed-worker-store.json" ]]; then
+            args=(--startup-failure "$RUNNER_TEMP/counterexample/installed-runtime-health-failure.json"
+                  "$RUNNER_TEMP/counterexample/installed-delivery-controls.json" "$RUNNER_TEMP/counterexample/installed-worker-store.json")
           elif [[ -f "$RUNNER_TEMP/counterexample/installed-office-mcp.json" ]] && jq -e '.schema == "sobol.h2.receiver-counterexample.v1"' "$RUNNER_TEMP/counterexample/installed-office-mcp.json" >/dev/null; then
             args=(--counterexample "$RUNNER_TEMP/counterexample/installed-office-mcp.json")
           fi
@@ -1009,11 +1139,20 @@ jobs:
           if [[ -n "$CONTRACT_REVIEW" ]]; then
             args+=(--review contract "$RUNNER_TEMP/contract-receipts" "$CONTRACT_REVIEW" "$CONTRACT_TRUST")
           fi
+          if [[ -n "$MANIFEST_REVIEW" && -n "$MANIFEST_TRUST" ]]; then
+            args+=(--review manifest "$RUNNER_TEMP/manifest-receipts" "$MANIFEST_REVIEW" "$MANIFEST_TRUST")
+          fi
           if [[ -n "$INTENT_REVIEW" ]]; then
             args+=(--review intent "$RUNNER_TEMP/intent-receipts" "$INTENT_REVIEW" "$INTENT_TRUST")
           fi
           if [[ -n "$MCP_REVIEW" ]]; then
             args+=(--review mcp "$RUNNER_TEMP/mcp-receipts" "$MCP_REVIEW" "$MCP_TRUST")
+          fi
+          if [[ -n "$MCP_READ_REVIEW" ]]; then
+            args+=(--review mcp-read "$RUNNER_TEMP/mcp-read-receipts" "$MCP_READ_REVIEW" "$MCP_READ_TRUST")
+          fi
+          if [[ -n "$MCP_INPUT_REVIEW" ]]; then
+            args+=(--review mcp-input "$RUNNER_TEMP/mcp-input-receipts" "$MCP_INPUT_REVIEW" "$MCP_INPUT_TRUST")
           fi
           if [[ -n "$MCP_BROWSER_REVIEW" ]]; then
             args+=(--review mcp-browser "$RUNNER_TEMP/mcp-browser-receipts" "$MCP_BROWSER_REVIEW" "$MCP_BROWSER_TRUST")
@@ -1024,6 +1163,9 @@ jobs:
           if [[ -n "$MCP_BRANCHES_REVIEW" ]]; then
             args+=(--review mcp-branches "$RUNNER_TEMP/mcp-branches-receipts" "$MCP_BRANCHES_REVIEW" "$MCP_BRANCHES_TRUST")
           fi
+          if [[ -n "$OFFICE_TIME_ARTIFACT" ]]; then
+            args+=(--review office-time "$RUNNER_TEMP/office-time-receipts" "$OFFICE_TIME_REVIEW" "$OFFICE_TIME_TRUST")
+          fi
           if [[ -n "$OFFICE_PRIMARY_REVIEW" ]]; then
             args+=(--review office-primary "$RUNNER_TEMP/office-primary-receipts" "$OFFICE_PRIMARY_REVIEW" "$OFFICE_PRIMARY_TRUST")
           fi
@@ -1033,11 +1175,62 @@ jobs:
           if [[ -n "$CONCURRENCY_REVIEW" ]]; then
             args+=(--review concurrency "$RUNNER_TEMP/concurrency-receipts" "$CONCURRENCY_REVIEW" "$CONCURRENCY_TRUST")
           fi
+          if [[ -n "$SQLITE_WRITER_REVIEW" ]]; then
+            args+=(--review sqlite-writer "$RUNNER_TEMP/sqlite-receipts/writer" "$SQLITE_WRITER_REVIEW" "$SQLITE_WRITER_TRUST")
+          fi
+          if [[ -n "$SQLITE_STREAM_REVIEW" ]]; then
+            args+=(--review sqlite-stream "$RUNNER_TEMP/sqlite-receipts/stream" "$SQLITE_STREAM_REVIEW" "$SQLITE_STREAM_TRUST")
+          fi
           if [[ "$GRAPH" == success ]]; then
             args+=(--review graph "$RUNNER_TEMP/graph-receipts" "$GRAPH_SHA" "$GRAPH_TRUST")
           fi
           if [[ "$DELIVERY" == success ]]; then
             args+=(--review delivery "$RUNNER_TEMP/delivery-receipts" "$DELIVERY_SHA" "$DELIVERY_TRUST")
+          fi
+          if [[ "$REPAIR_RESULT" == success && "$REPAIR_DISPOSITION" == pass ]]; then
+            parity_dir="$RUNNER_TEMP/cutover-observations/h2-installed-repair-parity-$GITHUB_RUN_ATTEMPT"
+            repair_review="$RUNNER_TEMP/repair-receipts"
+            if python3 -B platform/greenfield/qualification/handoff2/independent/review_repair_parity.py \
+              "$RUNNER_TEMP/frozen" "$parity_dir" "$repair_review" --subject "$SUBJECT" --manifest "$MANIFEST" \
+              --parity-sha "$REPAIR_PARITY" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/repair-anchors.json"; then
+              args+=(--review repair "$repair_review" "$(jq -er .review "$RUNNER_TEMP/repair-anchors.json")" "$(jq -er .trust "$RUNNER_TEMP/repair-anchors.json")")
+            else
+              echo 'E2E-01 signer rejected the parity evidence. See the verifier exception in this job. E2E-01 has no signed receipt.' >> "$GITHUB_STEP_SUMMARY"
+              echo '::error::E2E-01 signer rejected the evidence from the receiving job.'
+            fi
+          elif [[ -n "$REPAIR_PARITY" && "$REPAIR_DISPOSITION" == hold ]]; then
+            parity_dir="$RUNNER_TEMP/cutover-observations/h2-installed-repair-parity-$GITHUB_RUN_ATTEMPT"
+            repair_review="$RUNNER_TEMP/repair-counterexample-receipts"
+            if python3 -B platform/greenfield/qualification/handoff2/independent/review_repair_counterexample.py \
+              "$RUNNER_TEMP/frozen" "$parity_dir" "$repair_review" --subject "$SUBJECT" --manifest "$MANIFEST" \
+              --parity-sha "$REPAIR_PARITY" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/repair-failure-anchors.json"; then
+              args+=(--review repair "$repair_review" "$(jq -er .review "$RUNNER_TEMP/repair-failure-anchors.json")" "$(jq -er .trust "$RUNNER_TEMP/repair-failure-anchors.json")")
+            else
+              echo 'E2E-01 HOLD. The retained observations did not establish the three terminal S15 failures.' >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          if [[ -n "$EXPERIMENT_PARITY" ]]; then
+            experiment_review="$RUNNER_TEMP/experiment-receipts"
+            if python3 -I platform/greenfield/qualification/handoff2/independent/test_experiment_predicates.py >&2 && \
+              python3 -B platform/greenfield/qualification/handoff2/independent/review_experiment_parity.py \
+              "$RUNNER_TEMP/frozen" "$RUNNER_TEMP/experiment-parity" "$RUNNER_TEMP/cutover-observations" "$experiment_review" \
+              --subject "$SUBJECT" --manifest "$MANIFEST" --parity-sha "$EXPERIMENT_PARITY" \
+              --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/experiment-anchors.json"; then
+              args+=(--review experiment "$experiment_review" "$(jq -er .review "$RUNNER_TEMP/experiment-anchors.json")" "$(jq -er .trust "$RUNNER_TEMP/experiment-anchors.json")")
+            else
+              echo 'E2E-02 independent review has no admissible verdict. See the verifier exception.' >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          transfer_review="$RUNNER_TEMP/transfer-failure-review"
+          if python3 -B platform/greenfield/qualification/handoff2/independent/review_transfer_s22.py \
+            "$RUNNER_TEMP/frozen" "$RUNNER_TEMP/cutover-observations" "$RUNNER_TEMP/transfer-signals" "$transfer_review" \
+            --subject "$SUBJECT" --manifest "$MANIFEST" --repository "$GITHUB_REPOSITORY" \
+            --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --jobs "$RUNNER_TEMP/transfer-terminal-jobs.json" > "$RUNNER_TEMP/transfer-failure-anchors.json"; then
+            if jq -e '.disposition == "fail"' "$RUNNER_TEMP/transfer-failure-anchors.json" >/dev/null; then
+              args+=(--review transfer-failure "$transfer_review" "$(jq -er .review "$RUNNER_TEMP/transfer-failure-anchors.json")" "$(jq -er .trust "$RUNNER_TEMP/transfer-failure-anchors.json")")
+            fi
+          else
+            echo '::error::E2E-03 counterexample reviewer rejected the input. No failure receipt was issued.'
           fi
           python3 -B platform/greenfield/ops/release/review_handoff2_install.py "$RUNNER_TEMP/frozen" \
             platform/greenfield/qualification/handoff2/contracts/mcp-tool-catalog.v1.json "$RUNNER_TEMP/reviewed" \
@@ -1052,6 +1245,13 @@ jobs:
           done
           python3 -B platform/greenfield/qualification/handoff2/independent/index_installed_steps.py \
             "$RUNNER_TEMP/frozen/dossier" "$SUBJECT" "$RUNNER_TEMP/reviewed/installed-steps" "${sources[@]}"
+          python3 -B platform/greenfield/qualification/handoff2/independent/check_transfer_pairs.py \
+            "$RUNNER_TEMP/frozen/dossier" "$RUNNER_TEMP/cutover-observations" "$RUNNER_TEMP/transfer-signals" \
+            "$RUNNER_TEMP/reviewed/installed-steps/transfer-pairs.json" --subject "$SUBJECT" \
+            --assessment "$RUNNER_TEMP/reviewed/assessment.json" --repository "$GITHUB_REPOSITORY" \
+            --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT"
+          jq -r '"E2E-03 signed outcome: \(.signedOutcome). Bound step observations: \(.counts.stepsWithBoundOriginals)/\(.counts.expectedSteps). Verified host exchanges: \(.counts.verifiedExchanges)/3."' \
+            "$RUNNER_TEMP/reviewed/installed-steps/transfer-pairs.json" >> "$GITHUB_STEP_SUMMARY"
           jq -r '"Invariant coverage: " + ((.invariantCoverage.required - (.invariantCoverage.missing | length)) | tostring) + "/" + (.invariantCoverage.required | tostring)' "$RUNNER_TEMP/reviewed/assessment.json" >> "$GITHUB_STEP_SUMMARY"
           preserve_parity() {
             local digest=$1 folder=$2 scenario=$3
@@ -1062,7 +1262,7 @@ jobs:
           }
           preserve_parity "$REPAIR_PARITY" "$RUNNER_TEMP/cutover-observations/h2-installed-repair-parity-$GITHUB_RUN_ATTEMPT" E2E-01
           preserve_parity "$EXPERIMENT_PARITY" "$RUNNER_TEMP/experiment-parity" E2E-02
-          jq -er --arg frozen "$MANIFEST" '
+          jq -er --arg frozen "$MANIFEST" --slurpfile collectors "$RUNNER_TEMP/reviewed/criterion-collectors.json" '
             . as $gate
             | ([.verified | to_entries[] | {id: .key, outcome: .value.outcome, receipt: .value.receipt}]
                 + [.missing[] | {id: ., outcome: "missing", receipt: ""}]) as $rows
@@ -1073,8 +1273,10 @@ jobs:
                "| Outcome | Criteria |", "| --- | ---: |",
                (["pass","fail","not_run","missing"][] as $state
                 | "| " + $state + " | " + ([$rows[] | select(.outcome == $state)] | length | tostring) + " |"),
-               "", "| Criterion | Outcome | Signed receipt SHA-256 |", "| --- | --- | --- |",
-               ($rows | sort_by(.id)[] | "| " + .id + " | " + .outcome + " | " + .receipt + " |")]
+               "", "Missing criteria with a configured receiver: " + ([$rows[] | select(.outcome == "missing" and $collectors[0].reviewers[.id] != null)] | length | tostring),
+               "Missing criteria without a configured receiver: " + ([$rows[] | select(.outcome == "missing" and $collectors[0].reviewers[.id] == null)] | length | tostring),
+               "", "| Criterion | Outcome | Configured receiver | Signed receipt SHA-256 |", "| --- | --- | --- | --- |",
+               ($rows | sort_by(.id)[] | "| " + .id + " | " + .outcome + " | " + ($collectors[0].reviewers[.id] // "unassigned") + " | " + .receipt + " |")]
             | .[]' "$RUNNER_TEMP/reviewed/assessment.json" > "$RUNNER_TEMP/reviewed/release-gate.md"
           jq -c '{subject, manifest, decision, required, outcomes: ([.verified[].outcome] | group_by(.) | map({key: .[0], value: length}) | from_entries), missing: (.missing | length), invariantMissing: (.invariantCoverage.missing | length)}' "$RUNNER_TEMP/reviewed/assessment.json"
           cat "$RUNNER_TEMP/reviewed/release-gate.md" >> "$GITHUB_STEP_SUMMARY"
@@ -1087,8 +1289,30 @@ jobs:
           retention-days: 30
           compression-level: 1
           if-no-files-found: error
+      - name: Pin the retained assessment for independently completed profiles
+        id: anchors
+        run: |
+          cd "$RUNNER_TEMP/reviewed"
+          echo "manifest=$(sha256sum dossier/manifest.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "trust=$(sha256sum engineering-trust.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "assessment=$(sha256sum assessment.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Require the full release decision
         run: jq -e '.decision == "qualified_for_scope" and .activated == false' "$RUNNER_TEMP/reviewed/assessment.json"
+
+  handoff2-pressure-supplement:
+    needs: [installed-office-pressure, handoff2-release-subject, handoff2-release-assessment]
+    if: ${{ !cancelled() && needs.handoff2-release-assessment.outputs.assessment != '' && (needs.installed-office-pressure.result == 'success' || needs.installed-office-pressure.result == 'failure') }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/h2-office-pressure-review.yml
+    with:
+      source: ${{ github.event.pull_request.head.sha || github.sha }}
+      subject: ${{ needs.handoff2-release-subject.outputs.subject }}
+      manifest: ${{ needs.handoff2-release-subject.outputs.manifest }}
+      assessed_manifest: ${{ needs.handoff2-release-assessment.outputs.assessed_manifest }}
+      assessed_trust: ${{ needs.handoff2-release-assessment.outputs.assessed_trust }}
+      assessment: ${{ needs.handoff2-release-assessment.outputs.assessment }}
 
   retain-handoff2-candidate:
     needs:
@@ -1110,6 +1334,8 @@ jobs:
       - installed-repair-parity
       - installed-experiment-parity
       - installed-office-browser-profile
+      - installed-office-pressure
+      - installed-office-timestamp
       - linux-suite-completeness
       - handoff2-release-subject
       - handoff2-mutation-review
@@ -1120,12 +1346,15 @@ jobs:
       - handoff2-mcp-review
       - handoff2-mcp-browser-review
       - handoff2-office-primary-review
+      - handoff2-office-time-review
       - handoff2-mcp-branches-review
       - handoff2-mcp-scale-review
       - handoff2-physical-review
       - handoff2-lifecycle-review
       - handoff2-concurrency-review
+      - handoff2-sqlite-review
       - handoff2-release-assessment
+      - handoff2-pressure-supplement
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/qualification/offline-bundle' && github.repository == 'dimkk/sobol5' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90

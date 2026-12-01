@@ -1,44 +1,33 @@
-name: Reuse installed repair subject
+name: Observe first signed repair provider request on frozen 95848
 on:
   push:
-    branches: [qualification/h2-262df27b-installed-reuse-20261201]
-permissions:
-  contents: read
-  actions: read
+    branches: ['qualification/h2-262df27b-installed-reuse-20261201']
+    paths: ['.github/workflows/h2-installed-repair-reuse.yml', 'platform/greenfield/qualification/handoff2/physical_request_witness.py']
+permissions: {contents: read, actions: read}
 jobs:
-  pin_originals:
-    if: github.repository == 'dimkk/sobol5'
+  observe:
+    if: github.repository == 'dimkk/sobol5' && github.ref == 'refs/heads/qualification/h2-262df27b-installed-reuse-20261201'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    outputs:
-      source: ${{ steps.pin.outputs.source }}
-      lineage_sha: ${{ steps.pin.outputs.lineage_sha }}
-      subject: ${{ steps.pin.outputs.subject }}
-      manifest: ${{ steps.pin.outputs.manifest }}
-      runtime: ${{ steps.pin.outputs.runtime }}
-      generation: ${{ steps.pin.outputs.generation }}
-      extractor: ${{ steps.pin.outputs.extractor }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ github.sha }}
-          sparse-checkout: |
-            platform/greenfield/ops/recovery
-            platform/greenfield/qualification/handoff2
           persist-credentials: false
-      - name: Check both native plan formats and reject unbound managed evidence
-        run: python3 platform/greenfield/qualification/handoff2/tests/test_grading_plan.py
-      - name: Require exact guardian and continued child identity before waiting for settlement
-        run: python3 platform/greenfield/qualification/handoff2/tests/test_repair_resume.py
-      - name: Exercise receiver script isolation and preserve real child exit status
-        run: bash platform/greenfield/ops/recovery/tests/receiver_script_handoff.sh
+          fetch-depth: 2
+      - name: Prove the format and the exact installed verifier source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^2)" = 95848bec8f3e38d76b20ff16d72361549fc725e3
+          test "$(git rev-parse HEAD:product)" = 75465ade9c93f90d6b278cc838b7bfe0ff0be37c
+          git diff --exit-code HEAD^2 HEAD -- platform/greenfield/qualification/handoff2 ':!platform/greenfield/qualification/handoff2/physical_request_witness.py'
+          python3 -m py_compile platform/greenfield/qualification/handoff2/physical_request_witness.py
       - name: Verify the original artifact bytes and frozen coordinates
         id: pin
         env:
           GH_TOKEN: ${{ github.token }}
-          PRODUCER_RUN: '46563230153'
-          SOURCE: 1383f934fe7ab6df323de1b5ab0a1fa44c2dfd6f
-          PINS: '{"productTree":"8fd4880554036a5380dc10b584bd798cdb269058","artifacts":{"runtime":{"id":15447706967,"zipSha256":"4931157bb8efc789b6558d8b7f5c00a218607dd4656efd8d2052e40d63f0e772"},"frozen":{"id":15446413657,"zipSha256":"af086080a7fd00927ab8eaa7b2a01d8475f659d15b3d1f69c31eb6eb67825ab2"},"worker":{"id":15446801497,"zipSha256":"82041dc8fefb8ec290bc859eeb714960d2bb3b89977167f8245de6244c5e9469"}},"worker":"ad7a80eb3f2b547c46fd6db7edb4c2e0c0544c1d366de3b5b5c58d31f160e7a7","runtime":"ffcd8ea6cb8614911ed357be7fa44cce9531628779fbcfd85baef986bd9d0b35","extractor":"db248f033888639db3ed77d95cf2a578b673747346ac20a2d2b3e6a7622738e6","generation":"68ba1fd705328297a1321b829d4ffd85f21173d86048464783244807c24d804b","subject":"15461d93cd807a1ed790c5649e6e00364b417753029a3b2b0473f062203bdcc3","manifest":"1086e390ae1b95803ca720af5164a2e834f19eaeee5b4832bfe612a9d0001b0e"}'
+          PRODUCER_RUN: '46578259232'
+          SOURCE: 95848bec8f3e38d76b20ff16d72361549fc725e3
+          PINS: '{"productTree":"75465ade9c93f90d6b278cc838b7bfe0ff0be37c","artifacts":{"runtime":{"id":15454188031,"zipSha256":"8bd49b2412e9867b90ef18b3da3442ecd28994cf418aa6fa5728ce47d70c657c"},"frozen":{"id":15452849950,"zipSha256":"10a495d44865afce9517f5461c5e87ba19fe5a84982b017a1690ceed6e09da70"},"worker":{"id":15453069098,"zipSha256":"9ca70a15fe4e998e1eeca21c2be49f455b77102350279aab4ee309d9b73d16c1"}},"worker":"dd556c6f566512b78e4a4e04c21b8c8a39df3731c546ae5fe8a5689e1a5083c1","runtime":"a12998dc158caccf9359c658df367a92c7c2cb753b4c991831c840a493e35dcc","extractor":"db248f033888639db3ed77d95cf2a578b673747346ac20a2d2b3e6a7622738e6","generation":"e7fb4adc616fbd418cd82eb0adc334da99182598bf167e1ab971ab8cbf158d7d","subject":"46c45b2abf9ec3b6b897ecae0c5ddb00a5e027b6e758bcc64c034761ddf3ae69","manifest":"f08b15249a3486cfde99a4a2f83e3d04d1c952a3749aca3298b06824e681c475"}'
         shell: bash
         run: |
           set -euo pipefail
@@ -128,6 +117,12 @@ jobs:
               require(archive.namelist().count("worker.oci.tar") == 1, "worker payload is missing or ambiguous")
               with archive.open("worker.oci.tar") as stream:
                   require(hashlib.file_digest(stream, "sha256").hexdigest() == expected["worker"], "OCI payload differs")
+          (root/"runtime").rename(root/"incoming-runtime")
+          (root/"incoming-worker").mkdir()
+          with zipfile.ZipFile(zipped) as archive, archive.open("worker.oci.tar") as inp, (root/"incoming-worker/worker.oci.tar").open("xb") as out:
+              shutil.copyfileobj(inp,out,1<<20)
+          require(file_sha(root/"incoming-worker/worker.oci.tar")==expected["worker"],"staged worker digest differs")
+          zipped.unlink()
           observer = call(f"repos/{repo}/actions/runs/{os.environ['GITHUB_RUN_ID']}")
           require(observer["head_sha"] == os.environ["GITHUB_SHA"] and observer["id"] == int(os.environ["GITHUB_RUN_ID"]), "observer source differs")
           lineage = {"source":src, "exportRun":run, "verifierRun":int(os.environ["GITHUB_RUN_ID"]),
@@ -140,141 +135,45 @@ jobs:
               print(f"source={src}", file=out)
               print(f"lineage_sha={file_sha(path)}", file=out)
           PY
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: h2-installed-repair-origin-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/pinned-originals.json
-          if-no-files-found: error
-          retention-days: 30
-  repair:
-    needs: [pin_originals]
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: [api, mcp, office]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 37
-    env:
-      VERIFIER: platform/greenfield/qualification/handoff2
-      SOBOL_SCENARIO_VARIANT: ${{ matrix.variant }}
-      RUNTIME_SHA: ffcd8ea6cb8614911ed357be7fa44cce9531628779fbcfd85baef986bd9d0b35
-      GENERATION: 68ba1fd705328297a1321b829d4ffd85f21173d86048464783244807c24d804b
-      EXTRACTOR_SHA: db248f033888639db3ed77d95cf2a578b673747346ac20a2d2b3e6a7622738e6
-      SOBOL_WORKER_OCI_SHA: ad7a80eb3f2b547c46fd6db7edb4c2e0c0544c1d366de3b5b5c58d31f160e7a7
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: h2-installed-repair-origin-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/verified-origin
-      - name: Verify the origin record shared by this installation
+      - name: Install original frozen runtime and run stock MCP world to its first paid repair POST
         env:
-          LINEAGE: ${{ needs.pin_originals.outputs.lineage_sha }}
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python3 -m py_compile "$VERIFIER"/{execution_scenario,repair_scenario,repair_resume_witness,signed_scenario,host_exchange,rendezvous,verify_grading_input}.py
-          echo "$LINEAGE  $RUNNER_TEMP/verified-origin/pinned-originals.json" | sha256sum --check
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: engineering-runtime-linux-x64
-          path: ${{ runner.temp }}/incoming-runtime
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: 46563230153
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: engineering-worker-oci-linux-x64
-          path: ${{ runner.temp }}/incoming-worker
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: 46563230153
-      - name: Start a new offline installation and its independent reviewers
+          SOBOL_SCENARIO_VARIANT: mcp
+          SOBOL_WORKER_OCI_SHA: dd556c6f566512b78e4a4e04c21b8c8a39df3731c546ae5fe8a5689e1a5083c1
         run: |
           set -euo pipefail
           work=$(mktemp -d /tmp/s5kit-XXXXXXXX)
-          echo "CUTOVER_WORK=$work" >> "$GITHUB_ENV"
           export CUTOVER_WORK="$work"
-          cp "$RUNNER_TEMP/verified-origin/pinned-originals.json" "$work/pinned-originals.json"
-          nohup bash "$VERIFIER/start_cutover.sh" repair "$RUNTIME_SHA" "$GENERATION" "$EXTRACTOR_SHA" "$work" \
-            </dev/null >"$work/supervisor.log" 2>&1 &
-          nohup python3 "$VERIFIER/host_exchange.py" grade reviews </dev/null >"$work/reviewer-control.log" 2>&1 &
-      - name: Require a completed fresh repair world
-        run: |
-          set -euo pipefail
-          python3 "$VERIFIER/host_exchange.py" wait end
-          [[ $(cat "$CUTOVER_WORK/end") == 0 ]]
-          python3 - "$CUTOVER_WORK/receipt.json" "$SOBOL_SCENARIO_VARIANT" <<'PY'
-          import json, sys
+          verifier=platform/greenfield/qualification/handoff2
+          cp "$RUNNER_TEMP/pinned-originals.json" "$work/pinned-originals.json"
+          nohup bash "$verifier/start_cutover.sh" repair a12998dc158caccf9359c658df367a92c7c2cb753b4c991831c840a493e35dcc e7fb4adc616fbd418cd82eb0adc334da99182598bf167e1ab971ab8cbf158d7d db248f033888639db3ed77d95cf2a578b673747346ac20a2d2b3e6a7622738e6 "$work" </dev/null >"$work/supervisor.log" 2>&1 &
+          worker=$!
+          nohup python3 "$verifier/host_exchange.py" grade reviews </dev/null >"$work/reviewer-control.log" 2>&1 &
+          reviewer=$!
+          rc=0
+          wait "$worker" || rc=$?
+          kill "$reviewer" 2>/dev/null || true
+          wait "$reviewer" 2>/dev/null || true
+          python3 - "$work" "$rc" <<'PY'
+          import hashlib,json,os,sys
           from pathlib import Path
-          receipt = json.loads(Path(sys.argv[1]).read_bytes())
-          if receipt.get("schema") != "sobol.h2.installed-repair.v1":
-              raise SystemExit("fresh repair did not produce an installed repair receipt")
-          if receipt.get("variant") != sys.argv[2]:
-              raise SystemExit("fresh repair receipt names a different owner surface")
+          root=Path(sys.argv[1])
+          prefix="SOBOL_SIGNED_CHILD_PREPLAN "
+          with (root/"supervisor.log").open(errors="replace") as stream:
+              found=[json.loads(line[len(prefix):]) for line in stream if line.startswith(prefix)]
+          if len(found)!=1 or sys.argv[2]=="0": raise SystemExit("missing unique observation from the deliberate terminal checkpoint")
+          result=found[0]
+          if result["heldBeforePost"] is not True or result["format"]!="sobol.h2.actual-first-repair-post.v1":raise SystemExit("invalid billing or observation binding")
+          pin=json.loads((root/"pinned-originals.json").read_bytes())
+          result.update(source=pin["source"],verifier=pin["verifierSource"],subject=pin["subject"],runtime=pin["runtime"],generation=pin["generation"],world="mcp",
+                        verifierRun=int(os.environ["GITHUB_RUN_ID"]),originRun=pin["exportRun"],counterexampleExpected=True,
+                        sourceReceiptSha256=hashlib.sha256((root/"receipt.json").read_bytes()).hexdigest())
+          final=Path(os.environ["RUNNER_TEMP"])/"signed-preplan-fields.json"
+          final.write_text(json.dumps(result,sort_keys=True)+"\n")
+          print("PREPLAN_RECEIPT "+json.dumps(result,sort_keys=True,separators=(",",":")))
           PY
-      - name: Bind exact original observations to the installation and verifier
-        if: always() && env.CUTOVER_WORK != ''
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import hashlib, json, os
-          from pathlib import Path
-          work = Path(os.environ["CUTOVER_WORK"])
-          raw = (work/"pinned-originals.json").read_bytes()
-          pin = json.loads(raw)
-          receipt = work/"receipt.json"
-          wire = {"variant":os.environ["SOBOL_SCENARIO_VARIANT"], "source":pin["source"], "subject":pin["subject"],
-                  "exportRun":pin["exportRun"], "manifest":pin["manifest"], "verifierSource":os.environ["GITHUB_SHA"],
-                  "verifierRun":int(os.environ["GITHUB_RUN_ID"]), "verifierAttempt":int(os.environ["GITHUB_RUN_ATTEMPT"]),
-                  "lineageSha256":hashlib.sha256(raw).hexdigest(),
-                  "receiptSha256":hashlib.sha256(receipt.read_bytes()).hexdigest() if receipt.is_file() else None}
-          with (work/"reuse-source.json").open("x") as stream:
-              json.dump(wire,stream,sort_keys=True)
-              stream.write("\n")
-          if receipt.is_file():
-              original = json.loads(receipt.read_bytes())
-              observations = original.get("completed",original.get("verified",[]))
-              world = {"schema":original.get("schema"),"receiptSha256":wire["receiptSha256"]}
-              resume = [o for o in observations if o.get("phase")=="installed-signed-repair-resume"]
-              if resume:
-                  observed = resume[-1].get("lastOwnerObservation") or resume[-1].get("whileKeeperLive") or {}
-                  world["activationStatus"] = (observed.get("activation") or {}).get("status")
-                  world["activationError"] = (observed.get("activation") or {}).get("error_code")
-                  world["nativeJobCount"] = len(observed.get("jobs",[]))
-                  world["producerReservations"] = len(observed.get("producerPhysical",[]))
-                  world["guardianContinuations"] = len(observed.get("keeperContinuation",[]))
-                  for job in observed.get("jobs",[])[:1]:
-                      world["nativeRunStatus"] = job.get("run_status")
-                      world["nativeAttemptStatus"] = job.get("attempt_status")
-                      world["settled"] = bool(job.get("settled"))
-              print("original_repair_summary",os.environ["SOBOL_SCENARIO_VARIANT"],json.dumps(world,sort_keys=True))
-          PY
-      - name: Preserve original observations from this installation
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: h2-installed-repair-${{ matrix.variant }}-${{ github.run_attempt }}
-          path: |
-            ${{ env.CUTOVER_WORK }}/receipt.json
-            ${{ env.CUTOVER_WORK }}/reuse-source.json
-            ${{ env.CUTOVER_WORK }}/pinned-originals.json
-            ${{ env.CUTOVER_WORK }}/public/
-            ${{ env.CUTOVER_WORK }}/supervisor.log
-            ${{ env.CUTOVER_WORK }}/reviewer-control.log
+          name: first-signed-repair-post-fields
+          path: ${{ runner.temp }}/signed-preplan-fields.json
           if-no-files-found: error
           retention-days: 30
-  parity:
-    needs: [pin_originals, repair]
-    if: ${{ success() }}
-    permissions:
-      contents: read
-      actions: read
-    uses: ./.github/workflows/h2-repair-parity.yml
-    with:
-      source: 1383f934fe7ab6df323de1b5ab0a1fa44c2dfd6f
-      verifier_source: ${{ github.sha }}
-      reuse_lineage_sha: ${{ needs.pin_originals.outputs.lineage_sha }}
-      generation: 68ba1fd705328297a1321b829d4ffd85f21173d86048464783244807c24d804b
-      runtime_sha256: ffcd8ea6cb8614911ed357be7fa44cce9531628779fbcfd85baef986bd9d0b35
-      worker_sha256: ad7a80eb3f2b547c46fd6db7edb4c2e0c0544c1d366de3b5b5c58d31f160e7a7

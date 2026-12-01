@@ -15,6 +15,9 @@ on:
       review_sha256: {value: '${{ jobs.sign.outputs.review }}'}
       trust_sha256: {value: '${{ jobs.sign.outputs.trust }}'}
       review_artifact: {value: '${{ jobs.sign.outputs.artifact }}'}
+      manifest_review_sha256: {value: '${{ jobs.manifest.outputs.review }}'}
+      manifest_trust_sha256: {value: '${{ jobs.manifest.outputs.trust }}'}
+      manifest_artifact: {value: '${{ jobs.manifest.outputs.artifact }}'}
 env:
   FAMILY: ${{ inputs.family || 'contract' }}
 permissions:
@@ -112,3 +115,49 @@ jobs:
           path: ${{ runner.temp }}/review/
           retention-days: 30
           if-no-files-found: error
+
+  manifest:
+    if: ${{ inputs.subject != '' && inputs.family == 'contract' }}
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      review: ${{ steps.review.outputs.review }}
+      trust: ${{ steps.review.outputs.trust }}
+      artifact: ${{ steps.review.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.source }}
+          persist-credentials: false
+          sparse-checkout: platform/greenfield
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: h2-release-subject
+          path: ${{ runner.temp }}/subject
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.sign.outputs.artifact }}
+          path: ${{ runner.temp }}/contract
+      - name: Exercise manifest refusals against the signed native contract observations
+        id: review
+        env:
+          SUBJECT: ${{ inputs.subject }}
+          MANIFEST: ${{ inputs.manifest }}
+          REVIEW: ${{ needs.sign.outputs.review }}
+          TRUST: ${{ needs.sign.outputs.trust }}
+        run: |
+          mkdir "$RUNNER_TEMP/frozen"
+          python3 -m tarfile --filter data -e "$RUNNER_TEMP/subject/h2-release-subject.tar" "$RUNNER_TEMP/frozen"
+          python3 -B platform/greenfield/qualification/handoff2/independent/review_manifests.py \
+            --repo . --frozen "$RUNNER_TEMP/frozen" --subject "$SUBJECT" --manifest "$MANIFEST" \
+            --contract "$RUNNER_TEMP/contract" --review "$REVIEW" --trust "$TRUST" \
+            --sign "$RUNNER_TEMP/manifest-review" > "$RUNNER_TEMP/result.json"
+          jq -er '"review="+.review, "trust="+.trust' "$RUNNER_TEMP/result.json" >> "$GITHUB_OUTPUT"
+          echo "artifact=h2-manifest-receipt-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ steps.review.outputs.artifact }}
+          path: ${{ runner.temp }}/manifest-review/
+          if-no-files-found: error
+          retention-days: 30

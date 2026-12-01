@@ -14,6 +14,12 @@ on:
       review_sha256: {value: '${{ jobs.sign.outputs.review }}'}
       trust_sha256: {value: '${{ jobs.sign.outputs.trust }}'}
       review_artifact: {value: '${{ jobs.sign.outputs.artifact }}'}
+      read_review_sha256: {value: '${{ jobs.sign-read.outputs.review }}'}
+      read_trust_sha256: {value: '${{ jobs.sign-read.outputs.trust }}'}
+      read_review_artifact: {value: '${{ jobs.sign-read.outputs.artifact }}'}
+      input_review_sha256: {value: '${{ jobs.sign-input.outputs.review }}'}
+      input_trust_sha256: {value: '${{ jobs.sign-input.outputs.trust }}'}
+      input_review_artifact: {value: '${{ jobs.sign-input.outputs.artifact }}'}
 permissions:
   contents: read
 jobs:
@@ -81,6 +87,7 @@ jobs:
           mv "$RUNNER_TEMP/runtime/sobol-engineering-linux-x64.tar.gz" "$work/runtime.tar.gz"
           cp "$RUNNER_TEMP/runtime/extract_kit.py" "$work/"
           cp -R platform/greenfield/qualification/handoff2 "$work/handoff2"
+          install -m 444 "$work/handoff2/fixtures/organization.fixture.v1.json" "$work/handoff2/"
           chmod 755 "$work"
           sudo unshare --mount --net -- bash -euc '
             mount --make-rprivate /
@@ -146,6 +153,98 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: installed-mcp-release-review
+          path: ${{ runner.temp }}/public/
+          retention-days: 30
+          if-no-files-found: error
+
+  sign-read:
+    needs: receive
+    if: ${{ !cancelled() && needs.receive.outputs.index != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      review: ${{ steps.sign.outputs.review }}
+      trust: ${{ steps.sign.outputs.trust }}
+      artifact: ${{ steps.sign.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.source }}
+          persist-credentials: false
+          sparse-checkout: platform/greenfield
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: h2-release-subject
+          path: ${{ runner.temp }}/frozen-input
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: installed-mcp-raw
+          path: ${{ runner.temp }}/observed
+      - name: Verify the four read criteria against original and changed observations, then sign their dedicated scope
+        id: sign
+        env:
+          SUBJECT: ${{ inputs.subject }}
+          MANIFEST: ${{ inputs.manifest }}
+          INDEX: ${{ needs.receive.outputs.index }}
+        run: |
+          cd "$RUNNER_TEMP"
+          mkdir frozen
+          python3 -m tarfile --filter data -e frozen-input/h2-release-subject.tar frozen
+          python3 -B "$GITHUB_WORKSPACE/platform/greenfield/qualification/handoff2/independent/check_mcp_read_reviewer.py" observed "$INDEX"
+          python3 -B "$GITHUB_WORKSPACE/platform/greenfield/qualification/handoff2/independent/review_mcp.py" --group read \
+            --frozen frozen --reports observed --output public --subject "$SUBJECT" --manifest "$MANIFEST" --index "$INDEX" > result.json
+          jq -er '"review="+.review,"trust="+.trust' result.json >> "$GITHUB_OUTPUT"
+          echo artifact=installed-mcp-read-release-review >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: installed-mcp-read-release-review
+          path: ${{ runner.temp }}/public/
+          retention-days: 30
+          if-no-files-found: error
+
+  sign-input:
+    needs: receive
+    if: ${{ !cancelled() && needs.receive.outputs.index != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      review: ${{ steps.sign.outputs.review }}
+      trust: ${{ steps.sign.outputs.trust }}
+      artifact: ${{ steps.sign.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.source }}
+          persist-credentials: false
+          sparse-checkout: platform/greenfield
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: h2-release-subject
+          path: ${{ runner.temp }}/frozen-input
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: installed-mcp-raw
+          path: ${{ runner.temp }}/observed
+      - name: Verify native input validation against the frozen schemas and sign MC-27
+        id: sign
+        env:
+          SUBJECT: ${{ inputs.subject }}
+          MANIFEST: ${{ inputs.manifest }}
+          INDEX: ${{ needs.receive.outputs.index }}
+        run: |
+          cd "$RUNNER_TEMP"
+          mkdir frozen
+          python3 -m tarfile --filter data -e frozen-input/h2-release-subject.tar frozen
+          python3 -m venv input-validator
+          input-validator/bin/python -m pip install --disable-pip-version-check --only-binary=:all: 'jsonschema[format]==4.25.1'
+          input-validator/bin/python -B "$GITHUB_WORKSPACE/platform/greenfield/qualification/handoff2/independent/review_mcp_input.py" observed "$INDEX"
+          input-validator/bin/python -B "$GITHUB_WORKSPACE/platform/greenfield/qualification/handoff2/independent/review_mcp.py" --group input \
+            --frozen frozen --reports observed --output public --subject "$SUBJECT" --manifest "$MANIFEST" --index "$INDEX" > result.json
+          jq -er '"review="+.review,"trust="+.trust' result.json >> "$GITHUB_OUTPUT"
+          echo artifact=installed-mcp-input-release-review >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: installed-mcp-input-release-review
           path: ${{ runner.temp }}/public/
           retention-days: 30
           if-no-files-found: error

@@ -32,7 +32,7 @@ jobs:
         run: pnpm --filter @t3tools/web exec playwright install --with-deps chromium
       - name: Exercise Office projection and real WebGL
         working-directory: product
-        run: pnpm --filter @t3tools/web exec vp test run src/office/model.test.ts src/office/read.test.ts src/office/watch.test.ts src/office/Space.browser.test.tsx src/office/Action.browser.test.tsx src/office/Compare.browser.test.tsx
+        run: pnpm --filter @t3tools/web exec vp test run src/office/model.test.ts src/office/read.test.ts src/office/watch.test.ts src/office/Space.browser.test.tsx src/office/Action.browser.test.tsx src/office/Compare.browser.test.tsx src/office/useHistoryPlayback.browser.test.tsx
       - name: Build the native T3 web workspace
         working-directory: product
         run: |

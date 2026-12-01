@@ -9,6 +9,8 @@ on:
       - 'product/apps/server/src/sobol/officeAcceptance.native.test.ts'
       - 'platform/greenfield/qualification/handoff2/independent/review_graph_properties.py'
       - 'platform/greenfield/qualification/handoff2/fixtures/generated-campaign.v1.json'
+      - 'platform/greenfield/qualification/handoff2/independent/money_observations.py'
+      - 'product/apps/server/src/sobol/officeBudget.ts'
       - 'product/apps/server/src/sobol/officeAuthority.ts'
       - 'product/apps/server/src/sobol/officeDelegation.ts'
       - 'product/apps/server/src/sobol/officeProvision.ts'

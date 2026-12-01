@@ -39,6 +39,10 @@ export async function observeOffice({browser,context,page,origin,bootstrap,outpu
       inspector:inspector?{id:fields["Идентификатор"],state:fields["Состояние"],title:inspector.querySelector("h2")?.textContent}:null,
       heading:[...document.querySelectorAll("h1,h2")].map(n=>n.textContent),
       controls:[...document.querySelectorAll("button")].map(n=>n.textContent).filter(t=>t==="Проверить команду"),
+      roomLayout:space?.querySelector("canvas") ? {
+        width:space.querySelector("canvas").clientWidth,height:space.querySelector("canvas").clientHeight,
+        markers:[...space.querySelectorAll("button.so-pin")].map(n=>({id:n.title,x:parseFloat(n.style.left),y:parseFloat(n.style.top)}))
+      } : null,
       pins:space?.querySelector("canvas")?[...space.querySelectorAll("button.so-pin")].map(n=>({id:n.title,title:n.textContent})):null,
       graph:graph?[...graph.querySelectorAll("li")].map(n=>({title:n.querySelector("button")?.textContent,badge:[...n.querySelectorAll("small")].at(-1)?.textContent})):null,
       table:table?[...table.querySelectorAll("tbody tr")].map(n=>({id:n.querySelector("td small")?.textContent,title:n.querySelector("td button")?.textContent,state:n.cells[2]?.textContent})):null});
@@ -147,7 +151,7 @@ export async function observeOffice({browser,context,page,origin,bootstrap,outpu
       if(tag==="sobol.officeCommand")evidence.mutations.push({op:payload.operation,input:payload.input,response:reply});
       return reply;
     };
-    fixture=await seedOffice(raw,null,4);
+    fixture=await seedOffice(raw,null,24);
     evidence.fixture={scope:fixture.scope,nested:fixture.nested,module:fixture.module,member:fixture.deep,cut:fixture.lastCommitSeq};
     const setSelected=async id=>{
       const title=await page.getByRole("complementary",{name:"Инспектор"}).locator("h2").count();
@@ -177,6 +181,51 @@ export async function observeOffice({browser,context,page,origin,bootstrap,outpu
     });
     await page.close().catch(()=>{});
     page=await context.newPage();watch(page);
+    await check("OF-05",async(d,stage)=>{
+      const cut=fixture.lastCommitSeq;
+      stage("read room identities");
+      await navigate(null,cut,"space",null);
+      const canvas=page.getByLabel("Рабочие места матрёшек",{exact:true});
+      const pins=page.locator(".so-scene .so-pin");
+      await canvas.waitFor({state:"visible"});
+      for(let i=0;i<10 && await pins.count()<20;i++) await button("Приблизить").click();
+      const roster=await pins.evaluateAll(nodes=>nodes.map(node=>node.title));
+      assert(roster.length>=20);assert.deepEqual(roster,[...roster].sort());
+      await shot("OF-05-roster");
+      const targets=new Map();
+      for(const ordinal of [10,20]){
+        stage("locate room "+ordinal);
+        const id=roster[ordinal-1];
+        await navigate(null,cut,"space",id);
+        await button("Вписать").click();
+        await button("Отдалить").click();
+        await inspect(id);
+        await page.waitForFunction(()=>document.querySelectorAll(".so-scene .so-pin").length===1);
+        const pin=pins.first();assert.equal(await pin.getAttribute("title"),id);
+        const point=await pin.evaluate(node=>({x:parseFloat(node.style.left),y:parseFloat(node.style.top)}));
+        targets.set(ordinal,{id,point});
+        await shot("OF-05-anchor-"+ordinal);
+      }
+      d.picks=[];
+      for(const [ordinal,label] of [[10,"ten"],[20,"twenty"],[10,"ten-again"]]){
+        stage("pick "+label);
+        const {id,point}=targets.get(ordinal);
+        assert.notEqual(urlPoint().selected,id);
+        await canvas.scrollIntoViewIfNeeded();
+        const under=await canvas.evaluate((el,p)=>{const box=el.getBoundingClientRect();return document.elementFromPoint(box.left+p.x,box.top+p.y)===el;},point);
+        assert.equal(under,true);
+        await context.tracing.group("sobol-room-pick/"+label);
+        try{
+          await canvas.click({position:point});
+          const inspector=await inspect(id);
+          assert.equal(urlPoint().selected,id);
+          await shot("OF-05-"+label);
+          d.picks.push({ordinal,point,inspector,location:urlPoint()});
+        }finally{await context.tracing.groupEnd();}
+      }
+    });
+    await page.close().catch(()=>{});
+    page=await context.newPage();watch(page);
     const change={scope:fixture.scope,requestId:randomUUID(),expected:fixture.last,
       args:{action:"move",entityId:fixture.deep,newParentId:fixture.module}};
     const moved=await raw("sobol.officeCommand",{operation:"structure.change",input:change});
@@ -194,7 +243,7 @@ export async function observeOffice({browser,context,page,origin,bootstrap,outpu
     });
   } catch(error) {
     evidence.setupErrorType=reportCodes.has(error.name)?error.name:"Error";
-    for(const id of ["OF-01","OF-04","OF-11"])
+    for(const id of ["OF-01","OF-04","OF-05","OF-11"])
       if(!evidence.cases[id])evidence.cases[id]={status:"NOT_RUN",stage:"fixture-or-browser-unavailable",details:{}};
   } finally {
     await context.tracing.stop({path:trace});

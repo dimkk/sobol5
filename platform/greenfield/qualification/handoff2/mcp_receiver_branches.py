@@ -2,6 +2,7 @@
 import hashlib
 import json
 import threading
+from urllib.error import HTTPError
 from uuid import uuid4
 
 from native_mcp import Mcp
@@ -9,7 +10,43 @@ from mcp_receiver_evidence import canonical, captured, db_rows, denied, native_c
 from office_mcp_scenario import change_grant, owner_command
 
 
-def qualify(evidence, owner, client, session_id, origin, token, source, book, db, witness, restart, fixtures, standard_turn):
+def refresh_witness_model(record, owner_rpc, owner, source, selection):
+    instance = "opencode"
+    model = "t3." + hashlib.sha256(canonical([instance, selection])).hexdigest()
+    request = {"tag": "server.refreshProviders", "payload": {"instanceId": instance, "refreshModels": True}}
+
+    def refresh():
+        reply = owner_rpc(request)
+        require(reply["_tag"] == "Success", "stock provider refresh failed")
+        providers = [p for p in reply["value"]["providers"] if p["instanceId"] == instance]
+        matches = sum(m["slug"] == selection for p in providers for m in p["models"])
+        return {"instances": len(providers), "matchingModels": matches, "expectedModelId": model}
+
+    observed = captured(record, "native.owner-refresh-provider", request, refresh)
+    require(observed["instances"] == observed["matchingModels"] == 1,
+            "stock provider refresh did not return the exact witness selection")
+    capabilities = owner(record, "capabilities.get", snapshot(source))["data"]
+    require(model in capabilities["allowedModelIds"],
+            "installation owner cannot select the refreshed witness model")
+    return model
+
+
+def grant_failure_code(exc):
+    # The org HTTP route returns a fixed error identifier. Its body can also be HTML or arbitrary text.
+    known = {"MODEL_NOT_ALLOWED", "POLICY_CHANGED", "INVALID_ARGUMENT", "IDEMPOTENCY_CONFLICT",
+             "BINDING_STALE", "UNAUTHENTICATED", "FORBIDDEN", "NOT_FOUND", "organization_command_rejected",
+             "owner_authorization_required"}
+    try:
+        body = exc.read(1025)
+        value = json.loads(body) if len(body) <= 1024 else None
+    except (OSError, ValueError):
+        return "unrecognized"
+    code = value.get("error") if isinstance(value, dict) else None
+    return code if isinstance(code, str) and code in known else "unrecognized"
+
+
+def qualify(evidence, owner, client, session_id, origin, token, source, book, db, witness, restart,
+            fixtures, standard_turn, *, owner_rpc):
     def name(op):
         return book[op]["mcpName"]
 
@@ -28,15 +65,23 @@ def qualify(evidence, owner, client, session_id, origin, token, source, book, db
     def grant(record, target, ops, extra=()):
         perms = sorted(set(extra) | {book[op]["neededPermission"] for op in ops})
         policy = chart(record, target)["policyRevision"]
-        return captured(record, "native.owner-http.grant", {"scope": target, "permissions": perms},
-                        lambda: change_grant(origin, token, client.http, session_id, target, policy, "control.grant", perms))
+        def send():
+            try:
+                return change_grant(origin, token, client.http, session_id, target, policy, "control.grant", perms)
+            except HTTPError as exc:
+                with exc:
+                    code = grant_failure_code(exc)
+                record("native.owner-http.grant-rejected", httpStatus=exc.code, code=code)
+                raise AssertionError(f"control.grant returned HTTP {exc.code} ({code})") from exc
+
+        return captured(record, "native.owner-http.grant", {"scope": target, "permissions": perms}, send)
 
     def amount(units):
         return {"money": {"currency": "XTS", "minorUnits": units}, "tokens": units, "wallTimeMs": None}
 
-    model = "t3." + hashlib.sha256(canonical(["opencode", witness.selection])).hexdigest()
     child = None
     with evidence.attempt("MC-10") as record:
+        model = refresh_witness_model(record, owner_rpc, owner, source, witness.selection)
         grant(record, source, ["organization.get", "branches.list", "checkpoint.create", "branch.fork", "branch.configure",
                               "scope.resume", "resources.get", "budget.allocate"], ["sobol:model:select:" + model])
         available = call(record, "capabilities.get", snapshot(source))["data"]
@@ -81,12 +126,20 @@ def qualify(evidence, owner, client, session_id, origin, token, source, book, db
     with evidence.attempt("MC-09") as record:
         grant(record, source, ["budget.adjust"])
         grant(record, child, ["resources.get", "budget.allocate", "budget.adjust", "scope.resume", "workOrder.create"])
+        provider, slug = witness.selection.split("/", 1)
+        limits = witness.config["providers"][provider]["models"][slug]["limit"]
+        max_input, max_output = limits["input"], limits["output"]
+        require(type(max_input) is int and max_input > 0 and type(max_output) is int and max_output > 0,
+                "the registered model has no bounded physical dispatch ceiling")
+        # This one-to-one tariff prices each reserved token at one XTS minor unit.
+        child_units = max_input + max_output
+        require(child_units < 1000, "the opening wallet cannot fund both sides of the transfer")
         opening = {"op": "control.fund", "requestId": str(uuid4()), "scope": source, "expected": chart(record, source),
                    "authorizationRef": {"id": "independent-mcp-" + str(uuid4()), "digest": "sha256:" + hashlib.sha256(b"MC-09").hexdigest()},
                    "amount": amount(1000), "tariff": {"inputTokenMinorUnits": 1, "outputTokenMinorUnits": 1}}
         fund = captured(record, "native.owner-http.fund", opening, lambda: owner_command(origin, token, client.http, opening))
         split = {"sourceScope": source, "targetScope": child, "sourceBudgetId": fund["budgetId"],
-                 "sourceBudgetRevision": fund["budgetRevision"], "targetExpected": chart(record, child), "amount": amount(300)}
+                 "sourceBudgetRevision": fund["budgetRevision"], "targetExpected": chart(record, child), "amount": amount(child_units)}
         first = command(record, source, split)
         moved = call(record, "budget.allocate", first)
         require(moved["status"] == "succeeded" and call(record, "budget.allocate", first) == moved,
@@ -96,7 +149,7 @@ def qualify(evidence, owner, client, session_id, origin, token, source, book, db
         def balances():
             groups = [call(record, "resources.get", snapshot(s))["data"]["groups"] for s in (source, child)]
             require(all(len(x) == 1 for x in groups), "allocation created duplicate accounts")
-            require([g[0]["limit"] for g in groups] == [amount(700), amount(300)], "source/target funds were not conserved")
+            require([g[0]["limit"] for g in groups] == [amount(1000 - child_units), amount(child_units)], "source/target funds were not conserved")
             return [g[0] for g in groups]
 
         balances()
@@ -127,17 +180,23 @@ def qualify(evidence, owner, client, session_id, origin, token, source, book, db
         def assert_held():
             groups = balances()
             require(groups[0]["metrics"]["reserved"]["minorUnits"] == 0 and
-                    groups[1]["metrics"]["reserved"]["minorUnits"] == 300 and
+                    groups[1]["metrics"]["reserved"]["minorUnits"] == child_units and
                     groups[1]["metrics"]["spent"]["minorUnits"] == 0,
                     "physical reservation was not held on its own account")
-            charges = db_rows(record, db, "SELECT attempt,hold,settlement FROM sobol_control_charges "
-                              "WHERE branch=? ORDER BY attempt", (child["branchId"],))
-            require(len(charges) == 1 and charges[0][2] is None and json.loads(charges[0][1]) == amount(300),
+            charges = db_rows(record, db,
+                    "SELECT c.attempt,c.hold,c.settlement,p.work_order_id,p.max_input,p.max_output,r.input_rate,r.output_rate "
+                    "FROM sobol_control_charges c LEFT JOIN sobol_control_native_physical p ON p.attempt=c.attempt "
+                    "LEFT JOIN sobol_control_native_prices r ON r.attempt=c.attempt "
+                    "WHERE c.branch=? ORDER BY c.attempt",
+                    (child["branchId"],))
+            require(len(charges) == 1 and charges[0][2] is None
+                    and tuple(charges[0][3:]) == (order, max_input, max_output, 1, 1)
+                    and json.loads(charges[0][1]) == amount(child_units),
                     "expected exactly one unsettled, fully reserved native charge")
             adjust = command(record, source, {
                 "sourceScope": source, "sourceBudgetId": fund["budgetId"], "sourceBudgetRevision": fund["budgetRevision"] + 1,
                 "targetScope": child, "targetBudgetId": moved["resultRef"]["id"], "targetBudgetRevision": 2,
-                "targetExpected": chart(record, child), "newLimit": amount(299)})
+                "targetExpected": chart(record, child), "newLimit": amount(child_units - 1)})
             denied(record, client, name("budget.adjust"), adjust, "INSUFFICIENT_BUDGET")
             return charges
 
@@ -145,8 +204,15 @@ def qualify(evidence, owner, client, session_id, origin, token, source, book, db
         try:
             activated = call(record, "scope.resume", command(record, child, {
                 "reason": "Measure a funded loopback model request while its response remains outstanding"}))
-            require(activated["status"] in ("accepted", "running", "succeeded") and arrived.wait(60),
-                    "funded child did not physically contact the loopback witness")
+            require(activated["status"] in ("accepted", "running", "succeeded"),
+                    "the funded child activation was rejected before physical dispatch")
+            if not arrived.wait(60):
+                db_rows(record, db,
+                        "SELECT a.status,j.prepared,j.submitted,j.attempt IS NOT NULL,j.native_session IS NOT NULL,"
+                        "(SELECT COUNT(*) FROM sobol_control_native_physical p WHERE p.work_order_id=j.order_id) "
+                        "FROM sobol_control_activations a LEFT JOIN sobol_control_native_orders j "
+                        "ON j.activation=a.id AND j.order_id=? WHERE a.id=?", (order, activated["operationId"]))
+                raise AssertionError("funded child did not physically contact the loopback witness")
             require(len(observed) == 1, "unexpected model requests before the process cut")
             record("loopback.model-request-pending", physicalRequestOrdinal=observed[0], sha256=witness.request_digests[observed[0]-1])
             held = assert_held()

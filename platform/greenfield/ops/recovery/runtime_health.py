@@ -138,6 +138,24 @@ def stop(process):
         process.wait()
 
 
+def native_startup_failure(diagnostic):
+    # Effect can wrap the SQLite cause and include the entire failing query.
+    # Return only the fixed cause, never a table name or the SQL.
+    if re.search(r"\bSQLiteError: database is locked(?=[)\s]|$)", diagnostic):
+        return "SQLiteError", "SQLITE_BUSY"
+    if re.search(r'\bSQLiteError: table [`"]?[a-zA-Z_][a-zA-Z_0-9]{0,127}[`"]? already exists(?=[)\s]|$)', diagnostic):
+        return "SQLiteError", "SQLITE_TABLE_EXISTS"
+    kind = re.search(r"^(ServeError|PlatformError|SQLiteError|TypeError|Error):(?:\s|$)", diagnostic, re.MULTILINE)
+    if re.search(r"Failed to start server\. Is port [0-9]{1,5} in use\?", diagnostic):
+        reason = "LISTEN_FAILED"
+    else:
+        code = re.search(r"\b(ENOTDIR|ENOENT|EACCES|EPERM|EROFS|EADDRINUSE|EADDRNOTAVAIL|ENOSPC|ENOMEM|EPIPE|EMFILE|SQLITE_BUSY|SQLITE_CANTOPEN)\b", diagnostic)
+        reason = "UNCLASSIFIED" if diagnostic.strip() else "EMPTY_STDERR"
+        if code:
+            reason = code.group(1)
+    return kind.group(1) if kind else "Unclassified", reason
+
+
 def read_when_ready(proc, request, log, *, replayable=False):
     # A TCP reset or incomplete reply can occur after the server commits.
     # Only a read or a command bound to a stable idempotency key may be retried.
@@ -156,13 +174,23 @@ def read_when_ready(proc, request, log, *, replayable=False):
             program = Path(proc.args[0]).name
             outcome = f"signal {-status}" if status < 0 else f"exit {status}"
             details = [outcome, *codes]
+            if program == "opencode":
+                kind, reason = native_startup_failure(diagnostic)
+                details.append(kind)
+                if reason not in codes:
+                    details.append(reason)
+                if os.environ.get("SOBOL_RECEIVER_HEALTH_REPORT") == "1":
+                    # The receiver opens a dedicated descriptor for this parent.
+                    # Only fixed public labels and the child's status leave the probe.
+                    with contextlib.suppress(OSError):
+                        os.write(3, f"{kind} {reason} {status}\n".encode("ascii"))
             if "worker runtime directory must be owned and private" in diagnostic:
                 details.append("invalid worker runtime directory owner or mode")
             if os.environ.get("SOBOL_RUNTIME_START_DIAGNOSTICS") == "1":
                 if "SOBOL_START_EXEC_NODE" in diagnostic.splitlines():
                     details.append("reached packaged Node exec")
                 details.extend(START_FRAME.findall(diagnostic)[-6:])
-            if missing:
+            if missing and program != "opencode":
                 details.append("missing " + missing.group(1))
             raise RuntimeError(f"{program} exited during health probe ({', '.join(details)})")
         try:
@@ -292,6 +320,11 @@ def check_office_assets(root, listen):
     return received
 
 
+def standalone_probe_env(env, password):
+    # The extra health process must not open the managed provider's SQLite/WAL.
+    return {**env, "OPENCODE_PASSWORD": password, "OPENCODE_DB": "standalone-health.sqlite"}
+
+
 def _fresh_drill(root, owner_tools=None):
     with tempfile.TemporaryDirectory(prefix="sobol-installed-health-") as tmp, contextlib.ExitStack() as stack:
         state = Path(tmp)
@@ -318,8 +351,11 @@ def _fresh_drill(root, owner_tools=None):
         require(bool(answer.get("access_token")), "T3 authentication health check failed")
         oclog = stack.enter_context(tempfile.TemporaryFile())
         password = secrets.token_hex(32)
+        # T3 starts its configured provider on this same home. The independent
+        # stock server probes its own on-disk database, including cold migrations.
+        probe_env = standalone_probe_env(env, password)
         oc = subprocess.Popen([root / "bin/opencode", "serve", "--hostname=127.0.0.1", f"--port={ocport}"],
-                              cwd=project,env={**env,"OPENCODE_PASSWORD":password},stdout=oclog,stderr=oclog,start_new_session=True)
+                              cwd=project,env=probe_env,stdout=oclog,stderr=oclog,start_new_session=True)
         stack.callback(stop,oc)
         request = urllib.request.Request(f"http://127.0.0.1:{ocport}/api/info",headers={
                 "Authorization":"Basic "+base64.b64encode(("opencode:"+password).encode()).decode()})

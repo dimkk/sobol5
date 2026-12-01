@@ -14,6 +14,26 @@ import runtime_health as h
 
 
 class Startup(unittest.TestCase):
+    def test_native_health_observation_keeps_only_fixed_labels_and_status(self):
+        private = b"\nCannot find module '/private/fixture'\ncredential=private-value\n"
+        cases = [
+            (b"ServeError: \n [cause]: Error: Failed to start server. Is port 32123 in use?", "ServeError LISTEN_FAILED"),
+            (b"PlatformError: BadResource: FileSystem.makeDirectory (/private/fixture)\n [cause]: Error: ENOTDIR", "PlatformError ENOTDIR"),
+            (b"EffectDrizzleQueryError: Failed query: private SQL\n(cause: SQLiteError: table `private_table` already exists)", "SQLiteError SQLITE_TABLE_EXISTS"),
+            (b"effect/sql/SqlError: Failed to execute statement\n  [cause]: SQLiteError: database is locked", "SQLiteError SQLITE_BUSY"),
+            (b"private-error: private-value", "Unclassified UNCLASSIFIED"),
+            (b"", "Unclassified EMPTY_STDERR"),
+        ]
+        for data, labels in cases:
+            proc = mock.Mock(args=["/private/fixture/opencode", "serve"])
+            proc.poll.return_value = 1
+            log = io.BytesIO(data + private if data else b"")
+            with self.subTest(labels=labels), mock.patch.dict(os.environ, {"SOBOL_RECEIVER_HEALTH_REPORT":"1"}), mock.patch.object(os, "write") as send:
+                with self.assertRaises(RuntimeError) as raised:
+                    h.read_when_ready(proc, urllib.request.Request("http://127.0.0.1/"), log)
+                self.assertNotIn("private", str(raised.exception))
+                send.assert_called_once_with(3, (labels + " 1\n").encode())
+
     def test_rehearsal_classifies_an_actual_fenced_service_before_node_exec(self):
         with tempfile.TemporaryDirectory(prefix="private-fixture-") as temp:
             switch = Path(h.__file__).with_name("runtime_switch.py")

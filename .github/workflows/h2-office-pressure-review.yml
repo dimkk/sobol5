@@ -1,0 +1,91 @@
+name: Independently assess the completed Office pressure profile
+on:
+  workflow_call:
+    inputs:
+      source: {type: string, required: true}
+      subject: {type: string, required: true}
+      manifest: {type: string, required: true}
+      assessed_manifest: {type: string, required: true}
+      assessed_trust: {type: string, required: true}
+      assessment: {type: string, required: true}
+permissions:
+  actions: read
+  contents: read
+jobs:
+  supplement:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.source }}
+          persist-credentials: false
+          sparse-checkout: platform/greenfield
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: h2-release-subject
+          path: ${{ runner.temp }}/frozen-download
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: h2-release-assessment
+          path: ${{ runner.temp }}/assessed-download
+      - name: Locate the exact original for this receiver and attempt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/actions"
+          run="$api/runs/$GITHUB_RUN_ID"
+          gh api "$run" > pressure-run.json
+          gh api --paginate --slurp "$run/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" |
+            jq -e '[.[].jobs[] | select(.name == "installed-office-pressure / packaged-office (pressure)"
+                     and .status == "completed")] | if length == 1 then .[0] else error("ambiguous pressure job") end' > pressure-job.json
+          gh api --paginate --slurp "$run/artifacts?per_page=100" |
+            jq -e --slurpfile job pressure-job.json '[.[].artifacts[] | select(.name == "installed-office-browser-pressure"
+                    and .expired == false and .created_at >= $job[0].started_at and .created_at <= $job[0].completed_at)]
+                    | if length == 1 then .[0] else error("missing or ambiguous pressure artifact") end' > pressure-artifact.json
+          jq -s '{run:.[0],job:.[1],artifact:.[2]}' pressure-{run,job,artifact}.json > pressure-origin.json
+          gh api "$api/artifacts/$(jq -er .id pressure-artifact.json)/zip" > primary.zip
+      - name: Verify the installed pressure counterexample and append it to the original assessment
+        working-directory: ${{ runner.temp }}
+        env:
+          SOURCE: ${{ inputs.source }}
+          SUBJECT: ${{ inputs.subject }}
+          MANIFEST: ${{ inputs.manifest }}
+          ASSESSED_MANIFEST: ${{ inputs.assessed_manifest }}
+          ASSESSED_TRUST: ${{ inputs.assessed_trust }}
+          ASSESSMENT: ${{ inputs.assessment }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir frozen previous authority
+          trap 'rm -f -- authority/reviewer.key' EXIT
+          python3 -m tarfile --filter data -e frozen-download/h2-release-subject.tar frozen
+          python3 -m tarfile --filter data -e assessed-download/h2-release-assessed.tar previous
+          openssl genpkey -algorithm ED25519 -out authority/reviewer.key
+          openssl pkey -in authority/reviewer.key -pubout -out authority/reviewer.pub
+          export PYTHONPATH="$GITHUB_WORKSPACE/platform/greenfield/ops/release"
+          python3 -B - <<'PY'
+          from pathlib import Path
+          from assess import canonical,key_identity
+          key=Path("authority/reviewer.pub")
+          Path("authority/trust.json").write_bytes(canonical({"format":"sobol.release-trust/v1",
+              "reviewers":{key_identity(key):{"criteria":["PERF-03"],"publicKey":key.read_text()}}}))
+          PY
+          python3 -B "$GITHUB_WORKSPACE/platform/greenfield/qualification/handoff2/independent/review_office_pressure.py" \
+            --frozen frozen --source "$SOURCE" --subject "$SUBJECT" --manifest "$MANIFEST" --verifier "$SOURCE" \
+            --archive primary.zip --provenance pressure-origin.json --provenance-sha "$(sha256sum pressure-origin.json | cut -d' ' -f1)" \
+            --private-key authority/reviewer.key --trust authority/trust.json --trust-sha "$(sha256sum authority/trust.json | cut -d' ' -f1)" \
+            --output pressure-packet > signed.json
+          python3 -B "$PYTHONPATH/append_handoff2_pressure.py" --previous previous --manifest "$ASSESSED_MANIFEST" \
+            --trust "$ASSESSED_TRUST" --assessment "$ASSESSMENT" --package pressure-packet \
+            --review-pin "$(jq -er .review signed.json)" --trust-pin "$(jq -er .trust signed.json)" --output public
+          jq -r '"PERF-03: " + .verified["PERF-03"].outcome + " · assessment: " + .decision + " · manifest: " + .manifest' \
+            public/assessment.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: h2-pressure-supplement-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/public/*.json
+          if-no-files-found: error
+          retention-days: 30

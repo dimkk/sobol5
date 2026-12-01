@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { collectPages, readBranches } from "./read";
+import { collectPages, readBranches, readHistoryEvents } from "./read";
 import type { Call } from "./model";
 import type { SobolInput } from "@t3tools/contracts/sobol-office";
 
@@ -99,4 +99,34 @@ it("keeps the active branch available for CAS beyond the visible branch list", a
   expect(rows.current?.id).toBe("branch");
   expect(rows.more).toBe(true);
   expect(calls).toBe(2);
+});
+
+
+it("retains the original anchored event window across byte-limited and filtered pages", async () => {
+  const frames = [[5], [], [109, 201]];
+  const cursors = [null, "second", "third"];
+  const through = [5, 78, 201];
+  let calls = 0;
+  const call = async (op: string, raw: unknown) => {
+    const n = calls++;
+    const readPoint = {mode:"at",branchId:input.scope.branchId,commitSeq:201};
+    expect(op).toBe("events.read");
+    expect(raw).toEqual({scope:input.scope,readPoint,args:{afterCommitSeq:1},page:{limit:200,cursor:cursors[n]}});
+    return {readPoint, data:{headCommitSeq:201, deliveredThroughCommitSeq:through[n],
+      events:frames[n]!.map((commitSeq)=>({branchId:input.scope.branchId,commitSeq}))},
+      page:{hasMore:n<2,nextCursor:cursors[n+1]??null}};
+  };
+  const events = await readHistoryEvents(call as Call, input.scope, 201, () => true);
+  expect(events.map((e) => e.commitSeq)).toEqual([5, 109, 201]);
+  expect(calls).toBe(3);
+});
+
+it("rejects an event continuation that cannot advance, and discards a superseded read", async () => {
+  let active = true;
+  const readPoint = {mode:"at",branchId:input.scope.branchId,commitSeq:35};
+  const empty = {readPoint, data:{headCommitSeq:35,deliveredThroughCommitSeq:0,events:[]},
+    page:{hasMore:true,nextCursor:"same"}};
+  await expect(readHistoryEvents((async () => empty) as Call, input.scope, 35, () => active)).rejects.toThrow("курсор");
+  const cancelled = async () => {active=false; return empty;};
+  await expect(readHistoryEvents(cancelled as Call, input.scope, 35, () => active)).rejects.toThrow("Scope changed");
 });

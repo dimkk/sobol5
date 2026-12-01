@@ -211,6 +211,28 @@ def verify_producer(work):
     return record,pins
 
 
+def restored_effect_digest(work, record):
+    """Derive the receiver's expected effect version from the authenticated donor graph."""
+    raw = (work / "handoff/portable.json").read_bytes()
+    if hashlib.sha256(raw).hexdigest() != record["bundleSha256"]:
+        raise ValueError("portable effect bytes differ from the signed donor manifest")
+    source = record["externalEffect"]
+    effects = [entity for entity in json.loads(raw)["snapshot"]["entities"]
+               if entity.get("kind") == "effect" and entity.get("origin") == source["effectOrigin"]]
+    if len(effects) != 1 or effects[0]["state"] != "unknown":
+        raise ValueError("the donor snapshot lacks one uncertain effect with the observed origin")
+    entity = effects[0]
+    event = json.loads(entity["text"])
+    physical = source["physical"]
+    if (event != source["retainedNativeEvent"] or event["format"] != "sobol.native-tool-effect.v1"
+            or event["operationId"] != physical["operationId"] or event["actionDigest"] != physical["actionDigest"]
+            or event["workOrderId"] != source["workOrderId"] or event["threadId"] != source["thread"]
+            or event["runId"] != source["run"] or event["attemptId"] != source["attempt"]):
+        raise ValueError("the donor's uncertain effect differs from its witnessed native invocation")
+    # orgTime.inherited keeps the entity and its exact original cause on cold restore.
+    return "sha256:" + hashlib.sha256(canonical({**entity, "state": "reconcile"})).hexdigest()
+
+
 def attest_effect(work):
     wait_local(work,"evidence-request")
     record,pins=verify_producer(work)
@@ -220,7 +242,7 @@ def attest_effect(work):
     effect=source["physical"]
     exact={"schemaVersion":"sobol.external-effect.receipt.v1","receiverAuthority":target["authority"],
            "manifestDigest":"sha256:"+record["bundleSha256"],"effectOrigin":source["effectOrigin"],
-           "effectDigest":body.get("effectDigest"),"operationId":effect["operationId"],"actionDigest":effect["actionDigest"],
+           "effectDigest":restored_effect_digest(work,record),"operationId":effect["operationId"],"actionDigest":effect["actionDigest"],
            "outcome":"applied","physicalCalls":1,"uniqueEffects":1,"ledgerDigest":"sha256:"+effect["ledgerSha256"]}
     entry=effect["entry"]
     if (body!=exact or target!=record["nativeCutover"]["target"] or not re.fullmatch(r"sha256:[0-9a-f]{64}",str(body["effectDigest"]))

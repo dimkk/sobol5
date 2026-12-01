@@ -49,6 +49,49 @@ export async function captureHistoricalReplay({browser,context,origin,scope,stud
     }while(cursor);
     assert.equal(new Set(all.map(e=>e.id)).size,all.length);return {all:sort(all),advisor};
   }
+  async function playbackSample(root) {
+    const sampleScope={...scope,rootId:root};
+    const capabilities=await ownerRpc("sobol.officeQuery",{operation:"capabilities.get",input:{scope:sampleScope,readPoint:{mode:"live"},args:{}}});
+    const canRead=capabilities.data?.availableOperations?.includes("events.read")===true;
+    const sample=report.playbackSample={at,canRead,pages:[],positions:[]};
+    assert(canRead,"historical observer lacks events.read at the selected scope");
+    const afterCommitSeq=Math.max(0,at-200),seen=new Set();
+    let cursor=null,through=afterCommitSeq;
+    do {
+      const page=await ownerRpc("sobol.officeQuery",{operation:"events.read",input:{scope:sampleScope,readPoint:cut,
+        args:{afterCommitSeq},page:{limit:200,cursor}}});
+      assert.equal(page.readPoint?.branchId,scope.branchId);
+      assert.equal(page.readPoint.commitSeq,at);assert.equal(page.data.headCommitSeq,at);
+      const delivered=page.data.deliveredThroughCommitSeq;
+      assert(Number.isSafeInteger(delivered)&&delivered>=through&&delivered<=at);
+      for(const event of page.data.events){
+        assert(event.branchId===scope.branchId&&event.commitSeq>through&&event.commitSeq<=delivered);
+        sample.positions.push(event.commitSeq);
+      }
+      sample.pages.push({count:page.data.events.length,deliveredThrough:delivered,hasMore:page.page.hasMore});
+      if(!page.page.hasMore){assert.equal(delivered,at);break;}
+      assert(delivered>through&&page.page.nextCursor&&!seen.has(page.page.nextCursor),"event cursor did not advance");
+      through=delivered;cursor=page.page.nextCursor;seen.add(cursor);
+    }while(true);
+    sample.positions=[...new Set(sample.positions)].sort((a,b)=>a-b);
+    assert(sample.positions.length>=2,"fewer than two authorized historical positions");
+    return sample.positions;
+  }
+  async function playbackStatus(){
+    return page.evaluate(()=>{
+      const buttons=[...document.querySelectorAll("button")];
+      const play=buttons.find(b=>b.textContent==="Воспроизвести выборку"||b.textContent==="Остановить воспроизведение");
+      const select=[...document.querySelectorAll("label")].find(l=>l.textContent.includes("Скорость"))?.querySelector("select");
+      const commit=document.querySelector('[data-testid="office-commit"]')?.textContent;
+      const history=[...document.querySelectorAll("section > h2")].find(h=>h.textContent==="История и воспроизведение")?.parentElement;
+      return {urlCut:new URL(location.href).searchParams.get("cut"),renderedCut:commit&&/^\d+$/.test(commit)?Number(commit):null,
+        historyOpen:!!select,options:select?[...select.options].map(o=>Number(o.value)):[],speed:select?Number(select.value):null,
+        playEnabled:!!play&&!play.disabled,playing:play?.textContent==="Остановить воспроизведение",
+        eventCount:history?.querySelectorAll(":scope > ol li").length??0,
+        alerts:[...document.querySelectorAll('[role="alert"]')].map(e=>/\b(?:FORBIDDEN|BINDING_STALE|HISTORY_UNAVAILABLE|HISTORY_TIME_UNAVAILABLE|NOT_FOUND|CURSOR_EXPIRED|RESNAPSHOT_REQUIRED|READ_POINT_MISMATCH|PAYLOAD_TOO_LARGE)\b/.exec(e.textContent)?.[0]??"unclassified"),
+        rendered:window.__officePlayback?.history?.slice(0,8)??[]};
+    });
+  }
   function coordinate(root,seq,view="space"){
     const u=new URL("/office/"+encodeURIComponent(scope.organizationId),origin);u.searchParams.set("branch",scope.branchId);
     u.searchParams.set("cut",String(seq));u.searchParams.set("view",view);u.searchParams.set("selected",studyMember);
@@ -152,11 +195,26 @@ export async function captureHistoricalReplay({browser,context,origin,scope,stud
     const projection=pass=>pass.levels.map(({root,label,edges,displayedGraph,rows,rooms})=>({root,label,edges,displayedGraph,rows,rooms}));
     assert.deepEqual(projection(report.repetitions[0]),projection(report.repetitions[1]),"repeated historical replay changed its visible projection");
     const root=scope.rootId;
+    report.activeCheck="playback.sample";
+    const points=await playbackSample(root);
+    report.playbackAttempts=[];
     for(const speed of [1,4,10]){
-      await freshPage();
-      report.activeCheck="playback."+speed;
+      const attempt={speed};report.playbackAttempts.push(attempt);
+      const phase=name=>{report.activeCheck=`playback.${speed}.${name}`;};
+      phase("open");await freshPage();
       await page.goto(coordinate(root,at,"table"));await stationary(root,at);
-      await button("История").click();await page.getByLabel("Скорость").selectOption(String(speed));
+      phase("history");await button("История").click();
+      const selector=page.getByLabel("Скорость");await selector.waitFor();
+      attempt.options=await selector.locator("option").evaluateAll(options=>options.map(o=>Number(o.value)));
+      assert(attempt.options.includes(speed),"required playback speed is absent");
+      await selector.selectOption(String(speed));
+      phase("event-list");
+      const section=page.locator("section").filter({has:page.getByRole("heading",{name:"История и воспроизведение",exact:true})});
+      const shown=section.locator(":scope > ol").getByRole("button");
+      await shown.first().waitFor();
+      const listed=await shown.evaluateAll(items=>[...new Set(items.map(item=>Number(item.textContent)))].sort((a,b)=>a-b));
+      assert.deepEqual(listed,points,"rendered event positions differ from the authorized fixed window");
+      phase("start");
       await page.waitForFunction(()=>[...document.querySelectorAll("button")].some(b=>b.textContent==="Воспроизвести выборку"&&!b.disabled));
       const clock=await page.evaluate(()=>{
         const history=[],commit=document.querySelector('[data-testid="office-commit"]');
@@ -166,17 +224,27 @@ export async function captureHistoricalReplay({browser,context,origin,scope,stud
         window.__officePlayback={history,observer};return performance.now();
       });
       await button("Воспроизвести выборку").click();
-      await page.waitForFunction(()=>window.__officePlayback.history.length>=2,{},{timeout:15000});
+      phase("first-render");await page.waitForFunction(()=>window.__officePlayback.history.length>=1,null,{timeout:15000});
+      phase("second-render");await page.waitForFunction(()=>window.__officePlayback.history.length>=2,null,{timeout:15000});
+      phase("stop");
       if(await button("Остановить воспроизведение").isVisible())await button("Остановить воспроизведение").click();
       const witnessed=await page.evaluate(()=>{const x=window.__officePlayback;x.observer.disconnect();return x.history.slice(0,2);});
+      assert.deepEqual(witnessed.map(w=>w.seq),points.slice(0,2),"playback skipped or substituted an authorized cut");
+      phase("canonical-facts");
       const facts=[];
       for(const w of witnessed){
         const r=await query(root,w.seq);facts.push({seq:w.seq,displayMs:w.ms-clock,entities:r.all.map(compareFields)});
       }
-      report.speeds.push({speed,facts});await shot("speed-"+speed);
+      report.speeds.push({speed,facts});phase("screenshot");await shot("speed-"+speed);
     }
     for(const sample of report.speeds.slice(1))assert.deepEqual(report.speeds[0].facts.map(r=>[r.seq,r.entities]),sample.facts.map(r=>[r.seq,r.entities]),"replay speed changed witness or canonical facts");
     delete report.activeCheck;report.completed=true;return report;
+  }catch(error){
+    if(report.activeCheck?.startsWith("playback.")&&page){
+      report.playbackFailure={phase:report.activeCheck,errorType:error.name,
+        browser:await playbackStatus().catch(()=>null)};
+    }
+    throw error;
   }finally{
     await writeFile(join(outputDirectory,"office-historical-replay.json"),JSON.stringify(report,null,2)+"\n");
     await independent.close();

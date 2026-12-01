@@ -143,6 +143,18 @@ jobs:
         with:
           name: ${{ inputs.office_artifact }}
           path: ${{ runner.temp }}/office
+      - id: office_file
+        run: |
+          if [[ -f "$RUNNER_TEMP/office/installed-office-mcp.json" ]]; then
+            echo 'source=offline' >> "$GITHUB_OUTPUT"
+          else
+            echo 'source=repair' >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.office_file.outputs.source == 'repair'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: h2-installed-repair-office-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/repair-office
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: h2-physical-race-${{ github.run_id }}-${{ github.run_attempt }}
@@ -151,6 +163,7 @@ jobs:
         run: python3 -B platform/greenfield/qualification/handoff2/independent/test_physical_observations.py
       - id: sign
         env:
+          OFFICE_SOURCE: ${{ steps.office_file.outputs.source }}
           SOURCE: ${{ inputs.source }}
           SUBJECT: ${{ inputs.subject }}
           MANIFEST: ${{ inputs.manifest }}
@@ -163,9 +176,13 @@ jobs:
           [[ $(sha256sum physical/builder.json | cut -d' ' -f1) == "$BUILDER" ]]
           mkdir frozen
           python3 -m tarfile --filter data -e subject/h2-release-subject.tar frozen
+          office=(--office office/installed-office-mcp.json)
+          if [[ "$OFFICE_SOURCE" == repair ]]; then
+            office=(--repair-office --office repair-office/receipt.json)
+          fi
           python3 -B "$GITHUB_WORKSPACE/platform/greenfield/qualification/handoff2/independent/review_physical.py" \
             --source "$SOURCE" --manifest "$MANIFEST" --subject "$SUBJECT" --frozen frozen --output reviewed \
-            --office office/installed-office-mcp.json --transport transport/installed-native-physical.json \
+            "${office[@]}" --transport transport/installed-native-physical.json \
             --pause physical/pause.json --builder physical/builder.json > anchors.json
           jq -er '"review=" + .reviewSha256, "trust=" + .trustSha256' anchors.json >> "$GITHUB_OUTPUT"
           echo "artifact=h2-physical-receipts-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"

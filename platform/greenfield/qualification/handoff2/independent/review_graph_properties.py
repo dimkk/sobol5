@@ -20,7 +20,7 @@ from provenance_observations import validate_provenance
 from authority_observations import validate_authority, reject_incomplete_authority
 
 GRAPH_CRITERIA = ("PROP-01", "PROP-02")
-CRITERIA = (*GRAPH_CRITERIA,"PROP-03","PROP-04")
+CRITERIA = (*GRAPH_CRITERIA,"PROP-03","PROP-04","UT-03")
 # These pointers name representative raw rows. The signer validates the entire frozen campaign first.
 INVARIANT_OBSERVATIONS = {
     "PROP-01": [
@@ -37,6 +37,10 @@ INVARIANT_OBSERVATIONS = {
         ("INV-06","replay-fork","/records/0/trace/2","The paused fork started with no inherited authority."),
         ("INV-07","positive","/records/0/trace/11","A repeated settlement preserved the wallet totals."),
         ("INV-07","invalid-command","/records/0/trace/5","A child could not spend more than the durable allocation."),
+    ],
+    "UT-03": [
+        ("INV-07","positive","/records/0/money/cuts/settlementConservation","Integer holdings across all four wallets and the retained physical reservation matched the independent allocation model."),
+        ("INV-07","invalid-command","/records/0/money/foreignAllocation","The writer rejected a foreign-currency allocation and preserved the original account, limit and revision."),
     ],
     "PROP-04": [
         ("INV-04","positive","/records/0/retries","Retry returned the original request, operation and committed result."),
@@ -174,6 +178,7 @@ def review(repo, frozen, observed, marker, subject_sha, manifest_sha, output):
         runs=(("PROP-01","graph-properties.json",counts["schedules"],counts["cuts"]),
               ("PROP-02","graph-properties.json",counts["schedules"],counts["forks"]),
               ("PROP-03","authority.json",counts["authoritySchedules"],counts["authorityAssertions"]),
+              ("UT-03","authority.json",counts["authoritySchedules"],counts["moneyAssertions"]),
               ("PROP-04","provenance.json",counts["provenanceSchedules"],
                counts["signedVerdicts"]+counts["fixedPages"]+counts["idempotentRetries"]))
         for criterion, file, schedules, count in runs:

@@ -11,6 +11,16 @@ tools=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d /tmp/s5kit-XXXXXXXX)
 user="sobol-recv-${work##*-}"; user=${user,,}; created=0
 cleanup() {
+  local status_pattern notice
+  if [[ -s "$work/health-status" && $(stat -c %s -- "$work/health-status") -le 96 ]]; then
+    status_pattern='^(ServeError|PlatformError|SQLiteError|TypeError|Error|Unclassified) (LISTEN_FAILED|ENOTDIR|ENOENT|EACCES|EPERM|EROFS|EADDRINUSE|EADDRNOTAVAIL|ENOSPC|ENOMEM|EPIPE|EMFILE|SQLITE_BUSY|SQLITE_CANTOPEN|SQLITE_TABLE_EXISTS|UNCLASSIFIED|EMPTY_STDERR) (0|-?[1-9][0-9]{0,2})$'
+    if IFS= read -r notice < "$work/health-status" && [[ $notice =~ $status_pattern ]]; then
+      jq -n --arg type "${BASH_REMATCH[1]}" --arg reason "${BASH_REMATCH[2]}" --argjson status "${BASH_REMATCH[3]}" \
+        --arg generation "$generation" --arg runtime "$expected_tar" \
+        '{format:"sobol.installed-native-health-failure.v1",program:"opencode",phase:"serve-health",errorType:$type,reason:$reason,
+          childStatus:$status,generation:$generation,runtimeSha256:$runtime}' > "$(dirname "$output")/installed-runtime-health-failure.json"
+    fi
+  fi
   if sudo test -s "$work/home/native-physical.json"; then
     sudo cat "$work/home/native-physical.json" > "$(dirname "$output")/installed-native-physical.json"
   fi
@@ -56,6 +66,11 @@ install -m 444 "$tools/../release/h2-registry.json" "$verifier/h2-registry.json"
 chromium=$(command -v google-chrome || command -v chromium)
 test -x "$chromium"
 sudo useradd --no-create-home --home-dir "$work/home" --user-group "$user"; created=1
+# The runner owns this file and its directory. The receiver can write the
+# bounded startup record, and cannot replace the file or change its mode.
+: > "$work/health-status"
+sudo chgrp "$user" "$work/health-status"
+chmod 0620 "$work/health-status"
 chmod 711 "$work"
 sudo install -d -m 700 -o "$user" -g "$user" "$work/home" "$work/run"
 for mapping in /etc/subuid /etc/subgid; do
@@ -88,7 +103,8 @@ if [[ "$5" != recipient ]]; then
   python3 -B "$1/independent/physical/native_admission_smoke.py" --installed-generation generation \
     --generation-sha256 "$3" --runtime-sha256 "$2" --output "$HOME/native-physical.json"
 fi
-python3 -B platform/greenfield/ops/recovery/runtime_generation.py health generation --expect "$3" --owner-tools "$HOME/kit/platform/greenfield/ops/organization" > "$HOME/health.json"
+SOBOL_RECEIVER_HEALTH_REPORT=1 python3 -B platform/greenfield/ops/recovery/runtime_generation.py health generation --expect "$3" \
+  --owner-tools "$HOME/kit/platform/greenfield/ops/organization" > "$HOME/health.json" 3>"$1/health-status"
 transfer=()
 if [[ "$5" == donor ]]; then transfer=(--transport-out "$HOME/handoff-export"); fi
 if [[ "$5" == recipient ]]; then transfer=(--transport-in "$1/handoff" --manifest-sha256 "$6" --signer-sha256 "$7"); fi

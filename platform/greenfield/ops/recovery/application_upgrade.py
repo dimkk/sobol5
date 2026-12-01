@@ -16,7 +16,7 @@ import urllib.request
 from component_stage import OC, NATIVE_OC, T3
 from recovery import canonical, digest
 from runtime_generation import check
-from runtime_health import config, port, read_when_ready, stop, t3_args
+from runtime_health import config, port, read_when_ready, standalone_probe_env, stop, t3_args
 
 
 class RehearsalMismatch(ValueError):
@@ -89,7 +89,7 @@ def services(gen, state, provider):
         oc_log = stack.enter_context(tempfile.TemporaryFile())
         password = secrets.token_hex(32)
         oc = subprocess.Popen([provider,"serve","--hostname=127.0.0.1",f"--port={ocport}"],
-               cwd=project, env={**env,"OPENCODE_PASSWORD":password}, stdout=oc_log, stderr=oc_log, start_new_session=True)
+               cwd=project, env=standalone_probe_env(env,password), stdout=oc_log, stderr=oc_log, start_new_session=True)
         stack.callback(stop, oc)
         basic = base64.b64encode(("opencode:"+password).encode()).decode()
         info = read_when_ready(oc, urllib.request.Request(f"http://127.0.0.1:{ocport}/api/info",

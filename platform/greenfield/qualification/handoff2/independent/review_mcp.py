@@ -14,9 +14,10 @@ sys.path.insert(0,str(HERE.parents[2]/"ops/release"))
 from assess import H2_PROFILE, canonical, key_identity, object_record, read_pinned, require, sha, validate_h2_delivery
 from attest import sign
 from review_mcp_routes import REVIEW
+from review_mcp_reads import READS
 
 MANDATE = ("MC-01","MC-04","MC-05","MC-25","MC-28")
-GROUPS = {"core":MANDATE, "branches":("MC-09","MC-10"), "scale":("MC-30",), "browser":("MC-16","MC-17")}
+GROUPS = {"core":MANDATE, "read":tuple(READS), "input":("MC-27",), "branches":("MC-09","MC-10"), "scale":("MC-30",), "browser":("MC-16","MC-17")}
 
 
 def matching(rows, action, name=None):
@@ -127,6 +128,11 @@ def evaluate(case, rows, qualification):
     if case == "MC-30":
         from review_mcp_scale import bounded_context
         return bounded_context(rows)
+    if case == "MC-27":
+        from review_mcp_input import verify
+        return verify(rows, qualification)
+    if case in READS:
+        return READS[case](rows)
     if case in REVIEW:
         return REVIEW[case](rows)
     if case=="MC-01":
@@ -137,6 +143,29 @@ def evaluate(case, rows, qualification):
         return competing(rows)
     require(case=="MC-28","criterion outside the reviewer mandate")
     return bootstrap(rows)
+
+
+def read_journal(case, row, reports):
+    name = case + ".json.gz"
+    require(row["evidence"] == name, "unexpected MCP evidence filename")
+    raw = read_pinned(reports / name, row["sha256"], 8 << 20)
+    with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
+        body = stream.read((32 << 20) + 1)
+    require(len(body) <= 32 << 20, "oversized raw MCP trace")
+    rows = json.loads(body)
+    require(isinstance(rows, list) and len(rows) == row["observations"], "missing raw observations")
+    return raw, rows
+
+
+def inspect_case(case, row, reports, qualification):
+    state = row["status"]
+    require(state in {"PASS", "FAIL", "PARTIAL", "NOT_RUN"}, "unknown MCP outcome")
+    if state == "NOT_RUN":
+        return "not_run", 0, 0, None
+    raw, rows = read_journal(case, row, reports)
+    if state == "PASS":
+        return "pass", len(rows), evaluate(case, rows, qualification), raw
+    return ("fail" if state == "FAIL" else "not_run"), len(rows), 0, raw
 
 
 def review(frozen, subject_sha, manifest_sha, qualification, reports, index_sha, output, group="core"):
@@ -175,30 +204,17 @@ def review(frozen, subject_sha, manifest_sha, qualification, reports, index_sha,
         trust_sha = sha(trust.read_bytes())
         for case in mandate:
             row = report["cases"][case]
-            state = row["status"]
-            require(state in {"PASS","FAIL","PARTIAL","NOT_RUN"},"unknown MCP outcome")
-            verdict = {"PASS":"pass","FAIL":"fail","PARTIAL":"not_run","NOT_RUN":"not_run"}[state]
+            verdict, executed, assertions, raw = inspect_case(case, row, reports, qualification)
             observed = [index_sha]
-            executed = assertions = 0
-            if state!="NOT_RUN":
-                name = case+".json.gz"
-                require(row["evidence"]==name,"unexpected MCP evidence filename")
-                raw = read_pinned(reports/name,row["sha256"],8<<20)
-                with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream:
-                    body=stream.read((32<<20)+1)
-                require(len(body)<=32<<20,"oversized raw MCP trace")
-                rows=json.loads(body)
-                require(isinstance(rows,list) and len(rows)==row["observations"],"missing raw observations")
+            if raw is not None:
+                name = row["evidence"]
                 (output/name).write_bytes(raw)
                 files[name]=row["sha256"]
                 observed.append(row["sha256"])
-                executed=len(rows)
-                if state=="PASS":
-                    assertions=evaluate(case,rows,qualification)
             idx = output/(case+".index.json")
             idx.write_bytes(canonical({"format":"sobol.h2-execution.v1","subject":subject_sha,"criterion":case,"installed":True,
                 "source":source,"runtimeSha256":runtime["tarSha256"],"workerSha256":worker["archiveSha256"],
-                "counts":{"executed":executed,"assertions":assertions,"failed":int(state=="FAIL"),"skipped":int(verdict=="not_run")},
+                "counts":{"executed":executed,"assertions":assertions,"failed":int(verdict=="fail"),"skipped":int(verdict=="not_run")},
                 "observations":observed}))
             files[idx.name]=sha(idx.read_bytes())
             receipt=output/(case+".receipt.json")

@@ -87,6 +87,7 @@ def closure_files(files):
 
 
 H2_PROFILE = "handoff2-linux-x64"
+H2_NATIVE_CONTRACT_VECTORS = 231
 H2_REGISTRY = HERE / "h2-registry.json"
 
 
@@ -126,6 +127,13 @@ def validate_h2_observation(dossier, ref, subject, criterion, inputs):
     require(all(type(counts.get(k)) is int for k in ("executed","assertions","failed","skipped"))
             and counts["executed"] > 0 and counts["assertions"] > 0
             and counts["failed"] == counts["skipped"] == 0, "H2 required checks failed, skipped or empty")
+    require(record.get("selection", "all") == "all" and
+            all(record.get(k, False) is False for k in ("only", "skip", "todo", "quarantined")) and
+            all(type(counts.get(k, 0)) is int and counts.get(k, 0) == 0 for k in ("only", "todo", "quarantined")),
+            "focused or incomplete H2 test selection")
+    if criterion == "CON-01":
+        require(counts["executed"] >= H2_NATIVE_CONTRACT_VECTORS
+                and counts["assertions"] >= H2_NATIVE_CONTRACT_VECTORS, "incomplete native contract test inventory")
     if criterion.startswith(("E2E-", "OF-", "MC-", "LIFE-")):
         require(record.get("installed") is True, "installed artifact observation required")
     if criterion.startswith("E2E-"):
