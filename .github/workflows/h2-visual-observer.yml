@@ -1,0 +1,254 @@
+name: Review original 9e43 Office visual measurements
+
+on:
+  push:
+    branches: [qualification/h2-visual-observer]
+    paths:
+      - .github/workflows/h2-visual-observer.yml
+      - qualification/h2-visual-observer/verify.py
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  historical-visual-review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CANDIDATE: 9e4325f153dbe836726f3e70db8fcec630b348cf
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check stock release tools and the independently reviewed verifier
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$CANDIDATE" HEAD
+          git diff --exit-code --quiet "$CANDIDATE" HEAD -- platform/greenfield
+          test "$(git hash-object qualification/h2-visual-observer/verify.py)" = a09e28cc5f6ebe842fd03da8fcf139ed17c2d395
+          umask 077
+          mkdir "$RUNNER_TEMP/visual-original"
+          cat > "$RUNNER_TEMP/visual-original/campaign.json" <<'JSON'
+          {
+            "repo": "dimkk/sobol5",
+            "source": "9e4325f153dbe836726f3e70db8fcec630b348cf",
+            "workflow": ".github/workflows/candidate.yml",
+            "run": 46573609935,
+            "attempt": 1,
+            "job": 142395048843,
+            "jobName": "installed-office-browser-profile / packaged-office (visual)",
+            "subject": "23376154a54ad339fcfb05cf6bf4a9ef4157ad59d303beedac92a63fdb064338",
+            "frozenManifest": "27e174a306763bc07a5439821368a4077d6c37f6805661211dc7cc04687d3430",
+            "reviewedGitBlobs": {
+              ".github/workflows/h2-office-browser-profile.yml": "b834265544f3eb5be79ffbcfe1a5f4c8519c8f5b",
+              "platform/greenfield/qualification/handoff2/office_browser_profile.mjs": "0617b91f000b365d087a0ff7cae07f1ca8f58574",
+              "platform/greenfield/qualification/handoff2/office_profile_cli.mjs": "48028b8ee8986c74228ddada90a9feb1ec1dd5a2",
+              "platform/greenfield/qualification/handoff2/office_profile_host.py": "1fcd15bc8e48c55ff16ac32e4695a16bacdc8cbd",
+              "platform/greenfield/qualification/handoff2/qualify_office_profile.sh": "03d2a123dcdcef45c0ba4398bb767ba117d41cc9",
+              "platform/greenfield/qualification/handoff2/installed.py": "6f2c0db84bb0a97c3cd034795e0b25d0e5d5928c",
+              "platform/greenfield/qualification/handoff2/native_mcp.py": "3c4b3d5317b9e97d6f22dc7e031a2199fafcd8b3",
+              "platform/greenfield/qualification/handoff2/office_mcp_scenario.py": "63fa61bea50c269ab3d1ccc54e980011f8c1408d",
+              "platform/greenfield/qualification/handoff2/OFFICE_ACCEPTANCE.md": "3f985382ad602c9c30aeb686374a4474650de85b",
+              "platform/greenfield/qualification/handoff2/TEST_CASE_REGISTRY.json": "9446dc0118de4d79a80ec91d1f570a9ce0a49b99",
+              "platform/greenfield/qualification/handoff2/office_visual_review.py": "e70ba310463a33a63462998e2c72226c1e98e097",
+              "platform/greenfield/qualification/handoff2/fixtures/organization.fixture.v1.json": "40a18bf42e350262c3428637b2a1c0111410fdf9",
+              "platform/greenfield/qualification/owner-ui/package-lock.json": "9c50ea980deb62a24638e5c8f8c4e324228d73fb"
+            },
+            "archives": {
+              "installed-office-browser-visual": {
+                "id": 15458164548,
+                "name": "installed-office-browser-visual",
+                "sha256": "bc0014cdbd1c40427c318a162b8a1ab7ea81863cc3ba52847d9c126f1c8d54dc",
+                "size": 2822642,
+                "created": "2026-12-01T06:21:21Z"
+              },
+              "h2-release-subject": {
+                "id": 15452121839,
+                "name": "h2-release-subject",
+                "sha256": "c3275edc3bffc75b3fb6fd4d1fca6eae0ded230389359f004e936b63f9a80c28",
+                "size": 114154890,
+                "created": "2026-12-01T04:20:39Z"
+              }
+            }
+          }
+          JSON
+
+      - name: Read the two original archives and their producer jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$RUNNER_TEMP/visual-original"
+          api=repos/dimkk/sobol5/actions
+          gh api --method GET "$api/runs/46573609935/attempts/1" > run.json
+          gh api --method GET "$api/jobs/142395048843" > receiver-job.json
+          gh api --method GET "$api/jobs/142395048824" > freeze-job.json
+          gh api --method GET "$api/artifacts/15458164548" > visual-artifact.json
+          gh api --method GET "$api/artifacts/15452121839" > frozen-artifact.json
+          gh api --method GET --allow-escape-sequences "$api/jobs/142395048843/logs" > receiver.log
+          gh api --method GET --allow-escape-sequences "$api/jobs/142395048824/logs" > freeze.log
+          gh api --method GET --allow-escape-sequences "$api/artifacts/15458164548/zip" > installed-office-browser-visual.zip
+          gh api --method GET --allow-escape-sequences "$api/artifacts/15452121839/zip" > h2-release-subject.zip
+
+      - name: Verify the original freeze, receipts, Chromium samples and negative controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B - <<'PY'
+          import hashlib
+          import json
+          import os
+          import runpy
+          import tarfile
+          import zipfile
+          from pathlib import Path
+
+          verify = runpy.run_path("qualification/h2-visual-observer/verify.py")
+          require = verify["require"]
+          work = Path(os.environ["RUNNER_TEMP"]) / "visual-original"
+          def load(name):
+              return json.loads((work / name).read_bytes())
+          plan = load("campaign.json")
+          run, job, freeze = (load(n) for n in ("run.json", "receiver-job.json", "freeze-job.json"))
+          visual, frozen = (load(n) for n in ("visual-artifact.json", "frozen-artifact.json"))
+          require(run["id"] == plan["run"] and run["run_attempt"] == plan["attempt"] and
+                  run["head_sha"] == plan["source"] and run["path"] == plan["workflow"] and
+                  run["repository"]["full_name"] == plan["repo"] and run["status"] == "completed" and
+                  run["conclusion"] == "failure", "different historical run")
+          require(freeze["id"] == 142395048824 and freeze["run_id"] == run["id"] and
+                  freeze["run_attempt"] == run["run_attempt"] and freeze["head_sha"] == run["head_sha"] and
+                  freeze["name"] == "handoff2-release-subject / freeze" and freeze["status"] == "completed" and
+                  freeze["conclusion"] == "success", "different freeze job")
+          for meta, name, log in ((frozen, "h2-release-subject", "freeze.log"),
+                                  (visual, "installed-office-browser-visual", "receiver.log")):
+              pin = plan["archives"][name]
+              archive = work / (name + ".zip")
+              require(meta["id"] == pin["id"] and meta["name"] == name and meta["expired"] is False and
+                      meta["created_at"] == pin["created"] and meta["workflow_run"]["id"] == run["id"] and
+                      meta["workflow_run"]["head_sha"] == run["head_sha"] and
+                      meta["digest"] == "sha256:" + pin["sha256"] and
+                      meta["size_in_bytes"] == pin["size"] == archive.stat().st_size, "wrong archive metadata")
+              with archive.open("rb") as stream:
+                  require(hashlib.file_digest(stream, "sha256").hexdigest() == pin["sha256"], "wrong original ZIP bytes")
+              url = f'https://github.com/{plan["repo"]}/actions/runs/{run["id"]}/artifacts/{pin["id"]}'
+              require(("Artifact download URL: " + url) in (work / log).read_text(), "unrelated upload")
+          anchors = {"profile": "handoff2-linux-x64", "receiptCount": 0, "manifest": plan["frozenManifest"],
+                     "subject": plan["subject"]}
+          steps = {step["name"]: step for step in freeze["steps"]}
+          capture = steps["Freeze the exact artifacts and publish the independent review coordinates"]
+          upload = steps["Run actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"]
+          require(capture["conclusion"] == upload["conclusion"] == "success" and
+                  capture["completed_at"] <= upload["started_at"] <= frozen["created_at"] <= upload["completed_at"],
+                  "wrong freeze publication window")
+          matched = []
+          for line in (work / "freeze.log").read_text().splitlines():
+              stamp, sep, body = line.partition(" ")
+              if sep and body.startswith("{") and capture["started_at"][:19] <= stamp[:19] <= capture["completed_at"][:19]:
+                  if json.loads(body) == anchors:
+                      matched.append(stamp)
+          require(len(matched) == 1, "missing or ambiguous independently emitted freeze anchors")
+          target = work / "frozen"
+          target.mkdir()
+          with zipfile.ZipFile(work / "h2-release-subject.zip") as archive:
+              require(archive.namelist() == ["h2-release-subject.tar"], "unexpected frozen ZIP members")
+              with archive.open("h2-release-subject.tar") as member, tarfile.open(fileobj=member, mode="r|*") as tar:
+                  for item in tar:
+                      require(item.isdir() or item.isreg(), "unexpected frozen tar member")
+                      tar.extract(item, target, filter="data")
+          require(load("frozen/anchors.json") == anchors, "frozen archive anchors differ")
+          (work / "origin.json").write_text(json.dumps({"run": run, "job": job, "artifact": visual}))
+          witness = verify["witness"](plan, work)
+          require(witness["criterion"] == "PERF-04" and witness["outcome"] == "fail" and
+                  witness["subject"] == anchors["subject"], "unqualified visual failure")
+          output = Path(os.environ["RUNNER_TEMP"]) / "perf04-package"
+          output.mkdir()
+          (output / "visual-observation.json").write_bytes(verify["canonical"](witness))
+          PY
+
+      - name: Sign PERF-04 and independently collect and assess the one-receipt dossier
+        id: review
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -B - <<'PY'
+          import json
+          import os
+          import subprocess
+          import sys
+          import tempfile
+          from pathlib import Path
+
+          sys.path.insert(0, str(Path("platform/greenfield/ops/release").resolve()))
+          from assemble import assemble
+          from assess import H2_PROFILE, assess, canonical, key_identity, require, sha
+          from attest import sign
+          from review_package import collect_review
+
+          root = Path(os.environ["RUNNER_TEMP"])
+          work = root / "visual-original"
+          frozen = work / "frozen"
+          package = root / "perf04-package"
+          plan = json.loads((work / "campaign.json").read_bytes())
+          case = "PERF-04"
+          evidence = package / "visual-observation.json"
+          observed = json.loads(evidence.read_bytes())
+          require(observed["subject"] == plan["subject"] and observed["criterion"] == case and
+                  observed["source"] == plan["source"] and observed["verifier"] == os.environ["GITHUB_SHA"] and
+                  observed["outcome"] == "fail", "reviewed evidence differs")
+          def save(path, data):
+              path.write_bytes(canonical(data))
+              return sha(path.read_bytes())
+          pub = package / "reviewer.pub"
+          trust = package / "trust.json"
+          receipt = package / "PERF-04.receipt.json"
+          with tempfile.TemporaryDirectory(dir=root) as secrets:
+              key = Path(secrets) / "key.pem"
+              subprocess.run(["openssl", "genpkey", "-algorithm", "Ed25519", "-out", key], check=True)
+              subprocess.run(["openssl", "pkey", "-in", key, "-pubout", "-out", pub], check=True)
+              signer = key_identity(pub)
+              trust_sha = save(trust, {"format": "sobol.release-trust/v1", "reviewers": {
+                  signer: {"publicKey": pub.read_text(), "criteria": [case]}}})
+              receipt_sha = sign(frozen / "dossier", plan["subject"], H2_PROFILE, trust, trust_sha,
+                                 signer, key, case, "fail", [evidence], receipt)
+          review_sha = save(package / "review.json", {"format": "sobol.h2-review-package.v1",
+              "profile": H2_PROFILE, "source": plan["source"], "subject": plan["subject"], "reviewer": signer,
+              "trust": {"path": "trust.json", "sha256": trust_sha}, "receipts": {receipt.name: receipt_sha},
+              "evidence": {evidence.name: sha(evidence.read_bytes())}})
+          require({p.name for p in package.iterdir()} == {
+              "review.json", "trust.json", "reviewer.pub", "PERF-04.receipt.json", "visual-observation.json"},
+              "unexpected output member")
+          spec = json.loads((frozen / "inputs.json").read_bytes())
+          combined = json.loads((frozen / "initial-trust.json").read_bytes())
+          require(spec["receipts"] == [] and combined["reviewers"] == {}, "nonempty baseline")
+          collect_review(package, review_sha, trust_sha, plan["subject"], plan["source"], {case}, combined, spec)
+          require(combined == json.loads(trust.read_bytes()), "unexpected combined authority")
+          descriptor = frozen / "scoped-inputs.json"
+          save(descriptor, spec)
+          result = assemble(descriptor, root / "scoped-dossier")
+          require(result["subject"] == plan["subject"] and result["receiptCount"] == 1, "different subject or scope")
+          assessment = assess(root / "scoped-dossier", result["manifest"], trust, trust_sha, H2_PROFILE)
+          require(assessment["verified"] == {case: {"receipt": receipt_sha, "outcome": "fail"}} and
+                  assessment["decision"] == "hold" and assessment["blocked"] == [case] and
+                  len(assessment["missing"]) == assessment["required"] - 1, "stock scoped assessment differs")
+          fps = observed["measurements"]["interactiveFps"]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              print(f"review_sha256={review_sha}\ntrust_sha256={trust_sha}", file=out)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print(f"PERF-04 **FAIL** · {fps:.3f} interactive FPS (required 30) · 120 minutes · scoped HOLD.", file=summary)
+              print(f"\nReview `{review_sha}` · trust `{trust_sha}` · receipt `{receipt_sha}`.", file=summary)
+          PY
+
+      - name: Publish the five bounded public review files
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: h2-9e43-visual-perf04-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/perf04-package/
+          if-no-files-found: error
