@@ -70,7 +70,6 @@ jobs:
           mkdir "$work/public"
           chmod 755 "$work"
           cp -R platform/greenfield/qualification/handoff2 "$work/"
-          install -m 444 "$work/handoff2/fixtures/organization.fixture.v1.json" "$work/handoff2/"
           mv "$RUNNER_TEMP/runtime/sobol-engineering-linux-x64.tar.gz" "$work/runtime.tar.gz"
           cp "$RUNNER_TEMP/runtime/extract_kit.py" "$work/"
           cd "$work"

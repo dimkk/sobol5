@@ -1,5 +1,8 @@
 import io
 import json
+import os
+import shutil
+import subprocess
 import tempfile
 import sys
 from pathlib import Path
@@ -11,6 +14,50 @@ import runtime_health as h
 
 
 class Startup(unittest.TestCase):
+    def test_rehearsal_classifies_an_actual_fenced_service_before_node_exec(self):
+        with tempfile.TemporaryDirectory(prefix="private-fixture-") as temp:
+            switch = Path(h.__file__).with_name("runtime_switch.py")
+            root = Path(temp) / "installation"
+            subprocess.run([sys.executable, "-B", switch, "init", root], check=True, stdout=subprocess.DEVNULL)
+            args = [sys.executable, "-B", switch, "serve", root, "--epoch", "2", "--expect", "0" * 64]
+            for enabled in ("1", "0"):
+                options = {"SOBOL_RUNTIME_START_DIAGNOSTICS": enabled}
+                with self.subTest(diagnostic=enabled), mock.patch.dict(os.environ, options), tempfile.TemporaryFile() as log:
+                    log.write(b"SOBOL_START_FRAME private-fixture-name.py:77\nSOBOL_START_FRAME runtime_switch.py:7/private\n")
+                    log.flush()
+                    proc = subprocess.Popen(args, stdout=log, stderr=log)
+                    self.assertEqual(proc.wait(timeout=10), 1)
+                    with self.assertRaises(RuntimeError) as raised:
+                        h.read_when_ready(proc, urllib.request.Request("http://127.0.0.1/"), log)
+                    message = str(raised.exception)
+                    if enabled == "1":
+                        self.assertRegex(message, r"runtime_switch\.py:\d+")
+                        self.assertRegex(message, r"recovery\.py:\d+")
+                    else:
+                        self.assertNotIn("runtime_switch.py:", message)
+                    self.assertNotIn("reached packaged Node exec", message)
+                    self.assertNotIn("private", message)
+
+    def test_rehearsal_distinguishes_a_process_exiting_after_real_node_exec(self):
+        with tempfile.TemporaryDirectory(prefix="private-fixture-") as temp:
+            root = Path(temp) / "generation"
+            (root / "bin").mkdir(parents=True)
+            node = shutil.which("node")
+            self.assertIsNotNone(node)
+            (root / "bin/node").symlink_to(node)
+            entry = root / "components" / h.T3
+            entry.parent.mkdir(parents=True)
+            entry.write_text("console.error('private-fixture-message'); process.exit(37);\n")
+            script = "from pathlib import Path; import sys; from runtime_health import serve; serve(Path(sys.argv[1]), Path(sys.argv[2]), 4444)"
+            args = [sys.executable, "-B", "-c", script, root, Path(temp) / "state"]
+            with mock.patch.dict(os.environ, {"SOBOL_RUNTIME_START_DIAGNOSTICS": "1"}), tempfile.TemporaryFile() as log:
+                proc = subprocess.Popen(args, cwd=Path(h.__file__).parent, stdout=log, stderr=log)
+                self.assertEqual(proc.wait(timeout=10), 37)
+                with self.assertRaises(RuntimeError) as raised:
+                    h.read_when_ready(proc, urllib.request.Request("http://127.0.0.1/"), log)
+                self.assertIn("exit 37, reached packaged Node exec", str(raised.exception))
+                self.assertNotIn("private", str(raised.exception))
+
     def test_startup_exit_reports_only_the_process_result_and_recognized_codes(self):
         request = urllib.request.Request("http://127.0.0.1/")
         for status, outcome in ((-9, "signal 9"), (1, "exit 1")):

@@ -18,7 +18,7 @@ function* selected(actor:Actor, req:Request) {
   const {graph,positioned}=yield* graphAtCut(scope,readPoint,live);
   yield* authorize(actor,sourceBranch,scope,"sobol:history:read",graph);
   yield* authorize(actor,sourceBranch,scope,"sobol:evidence:read",graph);
-  const accepted=yield* resolveAcceptedResult(actor,scope,graph,args);
+  const accepted=yield* resolveAcceptedResult(actor,scope,graph,args,positioned.commitSeq);
   const root=keyOf(graph,scope.rootId);
   const visible=(key:string)=>scope.extent==="self" ? root===key : contains(graph,root,key);
   if(!visible(accepted.itemKey))fail("SCOPE_MISMATCH","The result lies outside the selected source.");

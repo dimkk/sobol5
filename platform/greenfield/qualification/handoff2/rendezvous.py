@@ -27,6 +27,8 @@ def await_signal(directory, name):
     path = directory / "in" / name
     timeout = time.monotonic() + 900
     while not path.exists():
+        if name in {"graded-a.json", "graded-b.json"} and (directory / "in/reviewer-failed").is_file():
+            raise AssertionError("independent host failed before issuing " + name)
         if time.monotonic() >= timeout:
             raise TimeoutError("independent host did not supply " + name)
         time.sleep(.5)
@@ -60,9 +62,10 @@ def reject_owner(origin, owner, http, body, reason):
     try:
         owner_command(origin, owner, http, body)
     except urllib.error.HTTPError as exc:
-        result = exc.read(16384).decode(errors="replace")
-        if exc.code != (403 if reason == "FORBIDDEN" else 409) or reason not in result:
+        result = json.loads(exc.read(16384))
+        if exc.code != (403 if reason == "FORBIDDEN" else 409) or result.get("error") != reason:
             raise AssertionError("cutover refused with a different HTTP status or reason") from exc
+        return {"request":body, "httpStatus":exc.code, "response":result}
     else:
         raise AssertionError("native owner accepted conflicting host authority")
 
@@ -137,13 +140,16 @@ def use_owner_rpc_channel(args, origin, secret):
             args.owner_channel = previous
 
 
-def public_rpc(args, origin, secret, tag, payload, denied=None):
+def rpc_exit(args, origin, secret, tag, payload):
     current = getattr(args, "owner_channel", None)
     if current and current[:2] == (origin, secret):
-        reply = current[2](tag, payload)
-    else:
-        with owner_rpc_channel(args, origin, secret) as exchange:
-            reply = exchange(tag, payload)
+        return current[2](tag, payload)
+    with owner_rpc_channel(args, origin, secret) as exchange:
+        return exchange(tag, payload)
+
+
+def public_rpc(args, origin, secret, tag, payload, denied=None):
+    reply = rpc_exit(args, origin, secret, tag, payload)
     if denied:
         error = reply.get("cause") if reply["_tag"] == "Failure" else (reply.get("value") or {}).get("error")
         if not error or denied not in json.dumps(error):

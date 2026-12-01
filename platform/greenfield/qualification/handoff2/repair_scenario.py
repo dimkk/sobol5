@@ -170,7 +170,46 @@ def check_advisor_creation(database, created, definition):
             "retainedBlob":definition["blob"], "signerSha256":definition["signerSha256"], "grantsAtBootstrap":grants}
 
 
-def start_and_import(args, origin, owner, http, database, provider_start, files, definition):
+def catalog_model(providers, profile):
+    instance = profile["instanceId"]
+    selection = profile["selection"]
+    matches = [p for p in providers if p["instanceId"] == instance]
+    if len(matches) != 1:
+        return {"registered":False, "matchingInstances":len(matches), "eligible":False}
+    provider = matches[0]
+    models = [m for m in provider["models"] if m["slug"] == selection]
+    offline = {p["name"] for p in provider.get("subProviders", []) if p.get("unavailableReason")}
+    requires_update = any(m["slug"] == selection for m in provider.get("updateRequiredModels", []))
+    auth_status = provider["auth"]["status"]
+    eligible = (provider["enabled"] and provider["installed"] and provider["status"] == "ready"
+                and provider.get("availability") != "unavailable" and auth_status != "unauthenticated"
+                and not provider.get("modelsRetained", False) and len(models) == 1
+                and models[0].get("subProvider") not in offline and not requires_update)
+    return {"registered":True, "matchingInstances":1, "enabled":provider["enabled"],
+            "installed":provider["installed"], "status":provider["status"], "authStatus":auth_status,
+            "availability":provider.get("availability"), "modelsRetained":provider.get("modelsRetained",False),
+            "exactModelCount":len(models), "requiresUpdate":requires_update, "eligible":eligible}
+
+
+def refresh_fixture_models(args, origin, bootstrap, profiles, observations):
+    from rendezvous import public_rpc
+    before = public_rpc(args, origin, bootstrap, "server.getConfig", {})["providers"]
+    for profile in profiles:
+        observations.append({"instanceId":profile["instanceId"], "selection":profile["selection"],
+                             "before":catalog_model(before, profile)})
+    for profile, row in zip(profiles, observations, strict=True):
+        request = {"instanceId":profile["instanceId"], "refreshModels":True}
+        row["request"] = request
+        response = public_rpc(args, origin, bootstrap, "server.refreshProviders", request)
+        row["reply"] = catalog_model(response["providers"], profile)
+    after = public_rpc(args, origin, bootstrap, "server.getConfig", {})["providers"]
+    for profile, row in zip(profiles, observations, strict=True):
+        row["after"] = catalog_model(after, profile)
+    if not all(row["reply"]["eligible"] and row["after"]["eligible"] for row in observations):
+        raise AssertionError("stock provider refresh did not expose both exact fixture models")
+
+
+def start_and_import(args, origin, bootstrap, owner, http, database, provider_start, files, definition):
     from office_mcp_scenario import owner_command
     profiles=provider_start()
     if len(profiles)!=2 or len({p["port"] for p in profiles})!=2 or len({p["instanceId"] for p in profiles})!=2:
@@ -182,7 +221,10 @@ def start_and_import(args, origin, owner, http, database, provider_start, files,
             raise ValueError("invalid deterministic provider descriptor")
         with socket.create_connection((url.hostname,url.port),timeout=4) as peer:
             if peer.getpeername()[1]!=p["port"]: raise AssertionError("provider listener port differs")
-    args.verified.append({"phase":"E2E-01.S03","profiles":profiles,"fixtureScriptVersion":"1"})
+    observations = []
+    args.verified.append({"phase":"E2E-01.S03","profiles":profiles,"fixtureScriptVersion":"1",
+                          "nativeCatalogRefresh":observations})
+    refresh_fixture_models(args, origin, bootstrap, profiles, observations)
     command={"op":"control.importAssets","files":[{"path":name,"contentBase64":base64.b64encode(body).decode(),
         "executable":False} for name,body in files.items()]}
     before=graph_counts(database)

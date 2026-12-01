@@ -29,7 +29,7 @@ export const nativeHistorySchema=[
     WHEN EXISTS(SELECT 1 FROM sobol_org_branches WHERE branch=json_extract(NEW.reply,'$.branch'))
     BEGIN INSERT INTO sobol_control_pending(branch) VALUES(json_extract(NEW.reply,'$.branch')) ON CONFLICT DO NOTHING; END`,
 ] as const;
-export function* publishNative(branch:string):Program<void>{
+export function* publishNative(branch:string,receipt?:{request:string;digest:string}):Program<void>{
   const [pending]=yield* rows("SELECT legacy,fences FROM sobol_control_pending WHERE branch=?",branch);
   if(!pending)return;
   const g=yield* historicalOrgGraph(branch);
@@ -51,6 +51,6 @@ export function* publishNative(branch:string):Program<void>{
   yield* rows(`INSERT INTO sobol_control_commits
     (branch,rev,generation,policy,recorded,principal,request,operation_id,digest,operation,subject,event_type)
     VALUES(?,?,?,?,?,'native-writer',?,?,?,?,NULL,'coverage.changed')`,
-    branch,g.at,Number(meta!.generation),Number(meta!.policy),recordedAt,id,id,"sha256:"+hash([branch,g.at,id]),operation);
+    branch,g.at,Number(meta!.generation),Number(meta!.policy),recordedAt,receipt?.request??id,id,receipt?.digest??"sha256:"+hash([branch,g.at,id]),operation);
   yield* rows("DELETE FROM sobol_control_pending WHERE branch=?",branch);
 }

@@ -4,6 +4,7 @@ on:
     inputs:
       source: {type: string, required: true}
       verifier_source: {type: string, required: false, default: ""}
+      reuse_lineage_sha: {type: string, required: false, default: ""}
       generation: {type: string, required: true}
       runtime_sha256: {type: string, required: true}
       worker_sha256: {type: string, required: true}
@@ -97,13 +98,66 @@ jobs:
           SOBOL_PREVIEW_CHROMIUM: ${{ steps.preview.outputs.chromium }}
           SOURCE: ${{ inputs.source }}
           RUN_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          VERIFY_SHA: ${{ inputs.verifier_source }}
+          PIN_SHA: ${{ inputs.reuse_lineage_sha }}
+          GH_TOKEN: ${{ github.token }}
           GENERATION: ${{ inputs.generation }}
           RUNTIME: ${{ inputs.runtime_sha256 }}
           WORKER: ${{ inputs.worker_sha256 }}
         run: |
           set -euo pipefail
-          test "$SOURCE" = "$RUN_SHA"
           test "$(git rev-parse HEAD)" = "$SOURCE"
+          if [[ -z "$PIN_SHA" ]]; then
+            test "$SOURCE" = "$RUN_SHA"
+          else
+            test "$VERIFY_SHA" = "$RUN_SHA"
+            python3 - <<'PY'
+          import hashlib, json, os, re, subprocess
+          from pathlib import Path
+          env = os.environ
+          repo = env["GITHUB_REPOSITORY"]
+          prefix = "repos/" + repo + "/actions"
+          current = int(env["GITHUB_RUN_ID"])
+          attempt = int(env["GITHUB_RUN_ATTEMPT"])
+          def require(value, message):
+              if not value:
+                  raise ValueError(message)
+          def api(path):
+              return json.loads(subprocess.check_output(["gh","api",prefix+path]))
+          def digest(raw):
+              return hashlib.sha256(raw).hexdigest()
+          observer = api(f"/runs/{current}")
+          require(re.fullmatch("[0-9a-f]{64}",env["PIN_SHA"]) and observer["head_sha"] == env["VERIFY_SHA"],
+                  "unbound verifier source")
+          origin = None
+          for variant in ("api","mcp","office"):
+              world = Path(env["RUNNER_TEMP"],"repair-input",variant)
+              raw = (world/"pinned-originals.json").read_bytes()
+              require(digest(raw) == env["PIN_SHA"], "receiver uses a different original subject")
+              pin = json.loads(raw)
+              if origin is None:
+                  origin = pin
+                  producer = api(f"/runs/{pin['exportRun']}")
+                  require(producer["head_sha"] == pin["source"] == env["SOURCE"] and
+                          producer["name"] == "Linux candidate" and producer["id"] == pin["exportRun"], "unbound producer")
+                  for kind, name in (("runtime","engineering-runtime-linux-x64"),("worker","engineering-worker-oci-linux-x64"),
+                                     ("frozen","h2-release-subject")):
+                      item = pin["artifacts"][kind]
+                      source = api(f"/artifacts/{item['id']}")
+                      require((source["id"],source["name"],source["digest"],source["workflow_run"]["id"],source["workflow_run"]["head_sha"]) ==
+                              (item["id"],name,"sha256:"+item["zipSha256"],pin["exportRun"],env["SOURCE"]), "unbound original ZIP")
+              require((pin["source"],pin["verifierSource"],pin["verifierRun"],pin["verifierAttempt"],pin["runtime"],pin["generation"],pin["worker"]) ==
+                      (env["SOURCE"],env["VERIFY_SHA"],current,attempt,env["RUNTIME"],env["GENERATION"],env["WORKER"]), "different world identity")
+              receipt_bytes = (world/"receipt.json").read_bytes()
+              subject = json.loads(receipt_bytes)
+              require((subject["schema"],subject["variant"],subject["runtimeSha256"],subject["generation"]) ==
+                      ("sobol.h2.installed-repair.v1",variant,env["RUNTIME"],env["GENERATION"]), "missing terminal installed receipt")
+              exact = {"variant":variant,"source":env["SOURCE"],"subject":pin["subject"],"exportRun":pin["exportRun"],
+                       "manifest":pin["manifest"],"verifierSource":env["VERIFY_SHA"],"verifierRun":current,"verifierAttempt":attempt,
+                       "lineageSha256":env["PIN_SHA"],"receiptSha256":digest(receipt_bytes)}
+              require(json.loads((world/"reuse-source.json").read_bytes()) == exact, "native receipt binding differs")
+          PY
+          fi
           /usr/bin/python3 -B platform/greenfield/qualification/handoff2/independent/compare_repair_worlds.py \
             --input "$RUNNER_TEMP/repair-input" --output "$RUNNER_TEMP/repair-parity" \
             --source "$SOURCE" --generation "$GENERATION" --runtime "$RUNTIME" --worker "$WORKER"

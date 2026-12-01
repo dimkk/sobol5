@@ -453,7 +453,7 @@ def _exercise(args, origin, bootstrap, session_id, mcp, specs, database, standar
     if fresh is not None:
         fresh["grant"]=grant
         fresh["surface"]=surface
-        fresh["profiles"],fresh["assets"]=start_and_import(args,origin,owner,http,database,fresh["providers"],files,signed_definition)
+        fresh["profiles"],fresh["assets"]=start_and_import(args,origin,bootstrap,owner,http,database,fresh["providers"],files,signed_definition)
         if not mcp.protocol:
             mcp.initialize()
         advisor=fresh["assets"]["advisorDefinition"]
@@ -483,14 +483,9 @@ def _exercise(args, origin, bootstrap, session_id, mcp, specs, database, standar
                           "advisor":check_advisor_creation(database,created,advisor),"wrongDigest":denied})
     scope = created["resultRef"]["scope"]
     model_id = "t3." + hashlib.sha256(canonical(["opencode", witness.selection])).hexdigest()
-    model_deadline = time.monotonic() + 20
-    while True:
-        owner_cap = owner_op("Query", "capabilities.get", {"scope": scope, "args": {}, "readPoint": {"mode": "live"}})["data"]
-        if model_id in owner_cap["allowedModelIds"]:
-            break
-        if time.monotonic() >= model_deadline:
-            raise AssertionError("installed T3 registry did not expose the selected stock deterministic model")
-        time.sleep(.2)
+    owner_cap = owner_op("Query", "capabilities.get", {"scope": scope, "args": {}, "readPoint": {"mode": "live"}})["data"]
+    if model_id not in owner_cap["allowedModelIds"]:
+        raise AssertionError("installed T3 registry did not expose the selected stock deterministic model")
     allowed = sorted({by_op[k]["neededPermission"] for k in ("resources.get", "branches.list", "organization.get", "workOrders.list",
             "entity.get", "workOrder.create", "operation.get", "scope.resume", "capabilities.get",
             "structure.change", "dependency.change", "dependencies.list", "artifact.get", "plan.get",

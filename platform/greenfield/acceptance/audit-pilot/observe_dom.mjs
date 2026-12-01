@@ -34,7 +34,7 @@ try {
     socket.addEventListener("error", reject, { once: true });
   });
   const expression = `(() => {
-    if (document.readyState !== 'complete' || !document.body) return null;
+    if (document.URL !== ${JSON.stringify(document)} || document.readyState !== 'complete' || !document.body) return null;
     const cells = ['subject','period','ordered','declared','confirmed','percentage','gap-placement','gap-units'];
     const visible = e => e && e.getClientRects().length > 0 && getComputedStyle(e).visibility === 'visible';
     const a = document.body.querySelector('a');

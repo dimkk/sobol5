@@ -1109,7 +1109,7 @@ export function* recordManagedPlan(g:Graph,order:string,generation:number,revisi
 
 /** Trusted stock T3 admission already verified all four pinned Git objects against the issued tuple. */
 export function* recordManagedReviewDecision(g:Graph,cmd:{order:string;result:string;criteria:string;key:string;criteriaOid:string;inputOid:string;receiptOid:string},
-  verdict:string,receiptDigest:string){
+  verdict:string,receiptDigest:string,managed:Record<string,unknown>){
   const item=g.nodes.get(cmd.result),criteria=g.nodes.get(cmd.criteria),key=token(cmd.key);
   if(g.nodes.has(key)||/^[nmdpwr]\./.test(key)||item?.kind!=="artifact"||!item.refs.some(r=>r.kind==="artifact")||
     criteria?.kind!=="criteria"||!g.nodes.has(cmd.order)||!["accepted","repair","blocked"].includes(verdict))fail("invalid managed review subject");
@@ -1119,7 +1119,7 @@ export function* recordManagedReviewDecision(g:Graph,cmd:{order:string;result:st
     return yield* save(g,parseEntity({key,kind:"decision",parent:cmd.order,links,refs:attachments,state:verdict,text:"sha256:"+sha(receiptDigest)}),false,true);
   }
   const binding={format:"sobol.org.acceptance.v1",mode:"verified",result:item.origin,artifactVersion:digest(item),artifactRefs:item.refs,
-    criteria:criteria.origin,criteriaVersion:digest(criteria),criteriaRefs:[attachments[1]],evidence:attachments[0],verifiedReceipt:sha(receiptDigest)};
+    criteria:criteria.origin,criteriaVersion:digest(criteria),criteriaRefs:[attachments[1]],evidence:attachments[0],verifiedReceipt:sha(receiptDigest),managed};
   const saved=yield* save(g,parseEntity({key,kind:"acceptance",parent:cmd.order,links,refs:attachments,state:"verified-accepted",text:canonical(binding)}),false,true);
   yield* unique("approvals",saved.digest,canonical(binding));
   return saved;
@@ -1130,10 +1130,21 @@ export type AcceptedOrgBinding = {
   proof: Record<string, unknown>;
   criteria: Entity;
 };
+export function* managedReviewAt(g:Graph,version:string,cut:number|null){
+  const [receipt]=yield* sql(`SELECT r.reply FROM sobol_org_receipts r JOIN sobol_control_commits c
+    ON c.principal='native-writer' AND c.request=r.request AND c.digest='sha256:'||r.digest
+    WHERE c.branch=? AND c.operation='native.observe' AND (? IS NULL OR c.seq<=?)
+      AND json_extract(r.reply,'$.namespace')=? AND json_extract(r.reply,'$.checkpoint')=?
+      AND json_extract(r.reply,'$.digest')=? AND json_type(r.reply,'$.envelope.sourceReceiptOid')='text'
+    ORDER BY c.seq LIMIT 1`,g.branch,cut,cut,g.namespace,g.imported!.checkpoint,version);
+  return receipt;
+}
+
 export function* acceptedBinding(
   source: Graph,
   key: string,
   selected: string,
+  cut: number|null = null,
 ): Program<AcceptedOrgBinding> {
   const item = source.nodes.get(key);
   const decision = source.nodes.get(selected);
@@ -1154,7 +1165,7 @@ export function* acceptedBinding(
   const proof = obj(JSON.parse(decision.text));
   const imported = portableDecisionScope(source, digest(decision));
   if (proof.mode === "verified" && imported !== null) {
-    const [local] = yield* sql(
+    const [local] = proof.managed!==undefined ? [yield* managedReviewAt(source,digest(decision),cut)] : yield* sql(
       `SELECT 1 FROM sobol_org_receipts WHERE request GLOB 'sobol.reattest:*'
          AND json_extract(reply,'$.format')='sobol.portable-review-reattest.v1'
          AND json_extract(reply,'$.namespace')=? AND json_extract(reply,'$.checkpoint')=?
@@ -1246,7 +1257,7 @@ export function* publishOfficeArtifact(
   target: Graph, source: Graph, resultKey: string, decisionKey: string, targetParent: string | null,
   provenance: {artifactDigest:string; acceptanceDigest:string; criteriaDigest:string; criteriaRevision:number; sourceCommitSeq:number},
 ) {
-  const {item,decision,criteria,proof} = yield* acceptedBinding(source,resultKey,decisionKey);
+  const {item,decision,criteria,proof} = yield* acceptedBinding(source,resultKey,decisionKey,provenance.sourceCommitSeq);
   if (proof.mode !== "verified" || !item.origin || !decision.origin || !criteria.origin)
     fail("independent verified result required");
   const data = item.refs.filter(ref=>ref.kind === "artifact");

@@ -189,10 +189,16 @@ def launch(kit, generation, exercise_provider, *, route_provider=True, alternate
 
         def crash_and_restart():
             nonlocal proc
-            os.killpg(proc.pid, signal.SIGKILL)
-            if proc.wait(timeout=10) != -signal.SIGKILL:
+            stopped_pid = proc.pid
+            os.killpg(stopped_pid, signal.SIGKILL)
+            exit_code = proc.wait(timeout=10)
+            if exit_code != -signal.SIGKILL:
                 raise AssertionError("T3 did not terminate by the requested signal")
             proc = start()
+            if proc.pid == stopped_pid:
+                raise AssertionError("the recovered T3 process reused the stopped PID")
+            return {"stoppedPid":stopped_pid, "exitCode":exit_code,
+                    "signal":signal.Signals(-exit_code).name, "readyPid":proc.pid}
 
         def test_standard_turn():
             return physical_turn(argv[:2], home, project, env, witness)

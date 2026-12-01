@@ -330,7 +330,19 @@ if __name__ == "__main__":
     elif args.op == "regrade" and args.phase == "recovered":
         regrade_received(work)
     elif args.op == "grade" and args.phase in {"reviews", "experiment"}:
-        sign_native_reviews(work, ("repair","accepted") if args.phase == "reviews" else ("accepted","accepted"))
+        try:
+            sign_native_reviews(work, ("repair","accepted") if args.phase == "reviews" else ("accepted","accepted"))
+        except Exception:
+            # The receiver cannot observe the host process. Wake it on failure so its
+            # original partial observations reach its ordinary counterexample receipt.
+            inbox = work / "exchange/in"
+            if inbox.is_dir():
+                marker = inbox / "reviewer-failed.partial"
+                with marker.open("xb") as stream:
+                    stream.write(b"hold\n")
+                marker.chmod(0o444)
+                os.replace(marker, inbox / "reviewer-failed")
+            raise
     elif args.op == "attest" and args.phase == "effect":
         attest_effect(work)
     elif args.op == "receive" and args.phase in FILES:

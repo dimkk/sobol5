@@ -72,7 +72,7 @@ function entitySummary(g:Graph,e:Entity,visible:Set<string>,observations:Map<str
     runtimeId:observed?.thread??null,nativeSessionId:observed?.nativeSession??null,
     activeWorkOrderId:observed?.state==="running"&&!paused?instanceId(g.namespace,own?e.key:active[0]![0]):null};
 }
-function* orderSummary(g:Graph,e:Entity,visible:Set<string>,scope:Scope,observations:Map<string,OrderObservation>,pauses:ReadonlySet<string>){
+function* orderSummary(g:Graph,e:Entity,visible:Set<string>,scope:Scope,observations:Map<string,OrderObservation>,pauses:ReadonlySet<string>,cut:number){
   const f=authored(e)??{};
   const item=entitySummary(g,e,visible,observations,pauses);
   const assigned=e.links.find(l=>l.rel==="assigned"&&!l.external&&visible.has(l.to));
@@ -84,7 +84,7 @@ function* orderSummary(g:Graph,e:Entity,visible:Set<string>,scope:Scope,observat
   const criteriaRef=criterion?{...f.criteriaRef,id:instanceId(g.namespace,criterion.key)}:
     f.criteriaRef ?? (pinned.length===1?yield* criteriaVersion(g,pinned[0]!):null);
   if(!criteriaRef) return fail("HISTORY_UNAVAILABLE","Retained criteria version is unavailable.");
-  const evidence=yield* orderEvidence(g,scope,e,visible);
+  const evidence=yield* orderEvidence(g,scope,e,visible,cut);
   let planRef=null;
   try{planRef=officePlanAt(g,e).planRef;}catch(err){if(!(err instanceof OfficeFault&&err.code==="HISTORY_UNAVAILABLE"))throw err;}
   return {id:item.id,originId:item.originId,title:item.title,assigneeId:assigned?instanceId(g.namespace,assigned.to):null,
@@ -126,8 +126,8 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
     reason:"Coverage is limited to retained native order observations and reported usage.",sinceCommitSeq:null,untilCommitSeq:null},...(nativeGap?[{layer:"timestamps",reason:"Native writes retain revisions but have no original transaction timestamps; the position names a later coherent observation.",sinceCommitSeq:null,untilCommitSeq:Number(unmapped!.last)}]:[])]};
   const paginate=<T>(all:T[])=>makePage(all,cursor?.index??0,req.page?.limit??50,ctx,cut);
   const reply=(data:unknown)=>({readPoint:pos,coverage,data});
-  if(op==="acceptance.get")return reply(yield* acceptanceView(g,scope,args as SobolInput<"acceptance.get">["args"]));
-  if(op==="artifact.get")return reply(yield* artifactView(g,scope,args as SobolInput<"artifact.get">["args"],visible));
+  if(op==="acceptance.get")return reply(yield* acceptanceView(g,scope,args as SobolInput<"acceptance.get">["args"],cut));
+  if(op==="artifact.get")return reply(yield* artifactView(g,scope,args as SobolInput<"artifact.get">["args"],visible,cut));
   if(op==="organization.get"){
     const entities=selected.filter(e=>args.includeInactive!==false||!authored(e)?.inactive).map(e=>entitySummary(g,e,visible,observations,pauses));
     const page=paginate(entities), advisor=branch.advisor?String(branch.advisor):null;
@@ -150,7 +150,12 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
       if(metrics.tokens===null&&observed?.tokens!=null)metrics={...metrics,tokens:observed.tokens,coverage:"partial"};
     }catch(error){if(!(error instanceof OfficeFault&&["FORBIDDEN","NOT_FOUND"].includes(error.code)))throw error;}
     const entity=entitySummary(g,e,visible,observations,pauses);
-    return reply({entity,workOrder:e.kind==="order"?yield* orderSummary(g,e,visible,scope,observations,pauses):null,
+    if(e.kind==="decision"&&/^d\.[a-f0-9]{38}$/.test(e.key)&&["accepted","rejected"].includes(e.state??"")&&
+      e.links.some(l=>l.rel==="native-review"&&!l.external)&&e.links.some(l=>l.rel==="review-order"&&!l.external)&&
+      e.refs.some(ref=>ref.kind==="evidence")&&e.refs.every(ref=>ref.kind==="evidence"||ref.kind==="review-image")){
+      entity.stateEvidenceRef={id:entity.id,digest:"sha256:"+hash(e)};
+    }
+    return reply({entity,workOrder:e.kind==="order"?yield* orderSummary(g,e,visible,scope,observations,pauses,cut):null,
       metrics,links:entity.runtimeId?[{kind:"t3_session",ref:entity.runtimeId,label:"T3 thread"}]:[],checkpointRefs:[]});
   }
   if(op==="attention.list"){
@@ -182,7 +187,7 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
   }
   if(op==="workOrders.list"){
     const orders=[];
-    for(const e of selected)if(e.kind==="order")orders.push(yield* orderSummary(g,e,visible,scope,observations,pauses));
+    for(const e of selected)if(e.kind==="order")orders.push(yield* orderSummary(g,e,visible,scope,observations,pauses,cut));
     const p=paginate(orders.filter(o=>o&&(args.assigneeId===undefined||o.assigneeId===args.assigneeId)
       &&(args.parentWorkOrderId===undefined||o.parentWorkOrderId===args.parentWorkOrderId)
       &&(!Array.isArray(args.statuses)||args.statuses.includes(o.status))));

@@ -45,7 +45,7 @@ finish() {
       receipt.defective.grader/observed.json receipt.defective.grader/tally.png \
       receipt.fixed.grader/observed.json receipt.fixed.grader/tally.png \
       receipt.branch-{a,b}.grader/{observed.json,tally.png} \
-      historical-replay/office-historical-replay.json historical-replay/replay-{L1,L2,L3}-{3d,graph,table}.png \
+      historical-replay/office-historical-replay.json historical-replay/replay-{,r2-}{L1,L2,L3}-{3d,graph,table}.png \
       historical-replay/replay-speed-{1,4,10}.png restored-replay/r{1,2}-{space,table}.png; do
     if sudo -u "$user" -- test -s "$work/home/$name"; then
       mkdir -p "$work/public/$(dirname "$name")"

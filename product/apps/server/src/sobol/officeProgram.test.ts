@@ -18,7 +18,7 @@ import {officeDelegationSchema} from "./officeDelegationSchema.ts";
 import {officeUsageSchema} from "./officeUsageSchema.ts";
 import {officeBranchSchema} from "./officeBranchSchema.ts";
 import {officeBudgetSchema} from "./officeBudgetSchema.ts";
-import {chargeOfficeAttempt,openOfficeBudget} from "./officeBudget.ts";
+import {chargeOfficeAttempt,officeBudgetReady,openOfficeBudget} from "./officeBudget.ts";
 import {nativeSelectionId} from "./nativeModelSelection.ts";
 import {provisionProgram} from "./officeProvision.ts";
 import {officeAcceptanceSchema} from "./officeAcceptanceSchema.ts";
@@ -172,15 +172,28 @@ test("owner opening, delegated balances, unknown reservations and lossless settl
       expected:{policyRevision:1,activationGeneration:0,branchRevision:fund.branchRevision},
       args:{sourceScope:scope,sourceBudgetId:fund.budgetId,sourceBudgetRevision:1,targetScope:target,
         targetExpected:{policyRevision:1,activationGeneration:0,branchRevision:fund.branchRevision},
-        amount:{money:{currency:"XTS",minorUnits:50},tokens:40,wallTimeMs:null}}});
+        amount:{money:{currency:"XTS",minorUnits:100},tokens:100,wallTimeMs:null}}});
     assert.equal(allocate.status,"succeeded");
+    const sibling = call(db,owner,"workOrder.create",draft(scope,allocate.branchRevision));
+    assert.equal(sibling.status,"succeeded");
+    const ready = (selected: typeof scope) => native(officeBudgetReady(native(historicalOrgGraph(scope.branchId)),selected));
+    assert.equal(ready(scope),true,"the only spendable money is already assigned to the child");
+    assert.equal(ready({...scope,extent:"self"}),false,"the parent cannot spend the child's envelope");
+    assert.equal(ready({...scope,rootId:sibling.resultRef.id}),false,"the sibling cannot spend the child's envelope");
+    const other = call(db,owner,"organization.create",create("Unfunded branch"));
+    assert.equal(other.status,"succeeded");
+    assert.equal(ready(other.resultRef.scope),false,"another branch cannot select this wallet");
+    assert.throws(()=>native(chargeOfficeAttempt(sibling.resultRef.id,"sibling","reserve")),/exhausted/);
     native(chargeOfficeAttempt(order.resultRef.id,"first","reserve"));
     const hold=call(db,owner,"resources.get",live(target)).data.total;
-    assert.equal(hold.reserved.minorUnits,50,"physical attempt reserves the exact amount");assert.equal(hold.spent.minorUnits,0);
+    assert.equal(hold.reserved.minorUnits,100,"physical attempt reserves the exact amount");assert.equal(hold.spent.minorUnits,0);
+    assert.equal(ready(scope),false,"an unacknowledged hold leaves no available money");
     assert.throws(()=>native(chargeOfficeAttempt(order.resultRef.id,"second","reserve")),/exhausted/);
     native(chargeOfficeAttempt(order.resultRef.id,"first","settle",17,5));
     native(chargeOfficeAttempt(order.resultRef.id,"first","settle",17,5));
     const settled=call(db,owner,"resources.get",live(target)).data.total;
+    assert.equal(ready(scope),true,"settlement releases only the original unused remainder");
+    assert.equal(ready({...scope,rootId:sibling.resultRef.id}),false);
     assert.equal(settled.spent.minorUnits,37);assert.equal(settled.tokens,22);assert.equal(settled.reserved.minorUnits,0);
     assert.equal(call(db,owner,"resources.get",live(scope)).data.groups.reduce((sum:number,v:{limit:{money:{minorUnits:number}}})=>sum+v.limit.money.minorUnits,0),100);
   }finally{db.close();}
