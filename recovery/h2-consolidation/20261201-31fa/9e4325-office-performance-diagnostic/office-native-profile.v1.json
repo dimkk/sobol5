@@ -1,0 +1,471 @@
+{
+  "browser": "Chromium 158.0.8127.0",
+  "budgets": {
+    "DOMp95MaxMs": 1000,
+    "burstPerSecond": 500,
+    "burstSeconds": 10,
+    "observingClients": 5,
+    "sequentialSamplesPerArm": [
+      80,
+      80,
+      80
+    ],
+    "steadyPerSecond": 50,
+    "steadySeconds": 30,
+    "writerOverheadMaxPct": 5
+  },
+  "campaigns": {
+    "run2-stock-headless": {
+      "arm": "stock",
+      "binaryPins": {
+        "WorkflowStore-CP2vz4rt.mjs": "da033ae29d5aab591e3ddc1e4155c5e02faa40adec13329defc5bad9921b0d4f",
+        "server-Bd8k38VP.mjs": "89073820aa2a319a1df6aa718d878fa7db14984bd1ba3b10282d52621c96a079"
+      },
+      "fileSha256": "113f7aa09a4f463e521a989011b176f4cde02e65565c27dfba3bade59ba3ebef",
+      "fiveClients": false,
+      "medianMs": [
+        7.732,
+        7.604,
+        6.364
+      ],
+      "modelAttemptDelta": 0,
+      "nativeProbeSha256": "490cbc8c17ce9ab7c291edca16a6a23a8150c0433f91fd74356ac08412a9c898",
+      "overheadPct": null,
+      "physicalProviderRequests": 0,
+      "steadyAndBurst": [
+        {
+          "DOMp95Ms": [],
+          "accepted": 1500,
+          "ackP50Ms": 7.669,
+          "ackPerSecond": 50,
+          "acksInTargetWindow": 1500,
+          "finalCutReachedByAll": false,
+          "maxFrameBytes": null,
+          "offered": 1500,
+          "skipped": 0
+        },
+        {
+          "DOMp95Ms": [],
+          "accepted": 1748,
+          "ackP50Ms": 367.65,
+          "ackPerSecond": 169.864,
+          "acksInTargetWindow": 1700,
+          "finalCutReachedByAll": false,
+          "maxFrameBytes": null,
+          "offered": 5000,
+          "skipped": 3252
+        }
+      ]
+    },
+    "run3-candidate-headless": {
+      "arm": "candidate",
+      "binaryPins": {
+        "WorkflowStore-CP2vz4rt.mjs": "74d139c341cd8de986041501bd32c24f9252e8000e7e05a65443988a893c7721",
+        "server-Bd8k38VP.mjs": "a343170ef6c66a74ce4a71a0c56866ee0b7e82331cb46bf8b6945a82cc98bcba"
+      },
+      "fileSha256": "e033440b346da01e3b24d792574d4922d1a4bd0f39e13e9af0ce040e0e130fc4",
+      "fiveClients": false,
+      "medianMs": [
+        7.839,
+        5.989,
+        5.905
+      ],
+      "modelAttemptDelta": 0,
+      "nativeProbeSha256": "e9c82f732b2e1c52eb5d76c85ecb480672bd56b24cb4373a290d34002db5c952",
+      "overheadPct": null,
+      "physicalProviderRequests": 0,
+      "steadyAndBurst": [
+        {
+          "DOMp95Ms": [],
+          "accepted": 1500,
+          "ackP50Ms": 6.355,
+          "ackPerSecond": 50,
+          "acksInTargetWindow": 1500,
+          "finalCutReachedByAll": false,
+          "maxFrameBytes": null,
+          "offered": 1500,
+          "skipped": 0
+        },
+        {
+          "DOMp95Ms": [],
+          "accepted": 2634,
+          "ackP50Ms": 239.152,
+          "ackPerSecond": 256.663,
+          "acksInTargetWindow": 2578,
+          "finalCutReachedByAll": false,
+          "maxFrameBytes": null,
+          "offered": 5000,
+          "skipped": 2366
+        }
+      ]
+    },
+    "run4-candidate-five": {
+      "arm": "candidate",
+      "binaryPins": {
+        "WorkflowStore-CP2vz4rt.mjs": "74d139c341cd8de986041501bd32c24f9252e8000e7e05a65443988a893c7721",
+        "server-Bd8k38VP.mjs": "a343170ef6c66a74ce4a71a0c56866ee0b7e82331cb46bf8b6945a82cc98bcba"
+      },
+      "fileSha256": "3725662db882dac8b1407794dc6c260b192c6b3c90d5facc07a9553656e107c7",
+      "fiveClients": true,
+      "medianMs": [
+        6.85,
+        65.706,
+        5.726
+      ],
+      "modelAttemptDelta": 0,
+      "nativeProbeSha256": "f26692737d67c39ec05989dcab02469dd4a1a02551032915c3489e3e147b3412",
+      "overheadPct": 948.082,
+      "physicalProviderRequests": 0,
+      "steadyAndBurst": [
+        {
+          "DOMp95Ms": [
+            527.615,
+            528.999,
+            536.643,
+            542.072,
+            562.808
+          ],
+          "accepted": 1500,
+          "ackP50Ms": 111.273,
+          "ackPerSecond": 49.829,
+          "acksInTargetWindow": 1497,
+          "finalCutReachedByAll": true,
+          "maxFrameBytes": 26851,
+          "offered": 1500,
+          "skipped": 0
+        },
+        {
+          "DOMp95Ms": [
+            6641.573,
+            6395.151,
+            6380.246,
+            6655.897,
+            6455.838
+          ],
+          "accepted": 1705,
+          "ackP50Ms": 372.174,
+          "ackPerSecond": 163.886,
+          "acksInTargetWindow": 1651,
+          "finalCutReachedByAll": true,
+          "maxFrameBytes": 28128,
+          "offered": 5000,
+          "skipped": 3295
+        }
+      ]
+    },
+    "run5-stock-five": {
+      "arm": "stock",
+      "binaryPins": {
+        "WorkflowStore-CP2vz4rt.mjs": "da033ae29d5aab591e3ddc1e4155c5e02faa40adec13329defc5bad9921b0d4f",
+        "server-Bd8k38VP.mjs": "89073820aa2a319a1df6aa718d878fa7db14984bd1ba3b10282d52621c96a079"
+      },
+      "fileSha256": "e12525b55a796192845db733cdd3a78f19668bda745659c1c525495adcfe36a2",
+      "fiveClients": true,
+      "medianMs": [
+        9.265,
+        83.906,
+        6.301
+      ],
+      "modelAttemptDelta": 0,
+      "nativeProbeSha256": "d4350864aef42e0da1f88c5901b98489a11115b2162718bb0175b6894b563a36",
+      "overheadPct": 937.324,
+      "physicalProviderRequests": 0,
+      "steadyAndBurst": [
+        {
+          "DOMp95Ms": [
+            689.893,
+            689.708,
+            688.472,
+            688.461,
+            733.129
+          ],
+          "accepted": 1500,
+          "ackP50Ms": 150.989,
+          "ackPerSecond": 49.786,
+          "acksInTargetWindow": 1498,
+          "finalCutReachedByAll": true,
+          "maxFrameBytes": 21983,
+          "offered": 1500,
+          "skipped": 0
+        },
+        {
+          "DOMp95Ms": [
+            5783.102,
+            5828.333,
+            5808.5,
+            5218.735,
+            5895.727
+          ],
+          "accepted": 1368,
+          "ackP50Ms": 470.317,
+          "ackPerSecond": 132.078,
+          "acksInTargetWindow": 1329,
+          "finalCutReachedByAll": true,
+          "maxFrameBytes": 28128,
+          "offered": 5000,
+          "skipped": 3632
+        }
+      ]
+    },
+    "run8-five-memo": {
+      "arm": "memo",
+      "binaryPins": {
+        "WorkflowStore-CP2vz4rt.mjs": "b9eb719485de15737f081dcec22a7b19c85e2266fd38121acd37763435100605",
+        "server-Bd8k38VP.mjs": "725044c740e1f11d31725b4a7e5237e8f29b06a354879a6e8009bbe1ccad0f4f"
+      },
+      "fileSha256": "3f6ebdf363fe08fbfd829ba95c74c2b5b79cb4372a64a454418d3a77d28bd267",
+      "fiveClients": true,
+      "medianMs": [
+        6.377,
+        54.198,
+        5.946
+      ],
+      "modelAttemptDelta": 0,
+      "nativeProbeSha256": "36a245b7b62c9e181adb9e4097473ac02666b0b044548ebce5a2b4ae4ad8c9a2",
+      "overheadPct": 770.713,
+      "physicalProviderRequests": 0,
+      "steadyAndBurst": [
+        {
+          "DOMp95Ms": [
+            617.663,
+            603.22,
+            607.034,
+            609.413,
+            654.735
+          ],
+          "accepted": 1500,
+          "ackP50Ms": 99.619,
+          "ackPerSecond": 49.873,
+          "acksInTargetWindow": 1498,
+          "finalCutReachedByAll": true,
+          "maxFrameBytes": 25624,
+          "offered": 1500,
+          "skipped": 0
+        },
+        {
+          "DOMp95Ms": [
+            6419.734,
+            6432.824,
+            6569.518,
+            6584.958,
+            6442.374
+          ],
+          "accepted": 1925,
+          "ackP50Ms": 320.797,
+          "ackPerSecond": 186.869,
+          "acksInTargetWindow": 1890,
+          "finalCutReachedByAll": true,
+          "maxFrameBytes": 28128,
+          "offered": 5000,
+          "skipped": 3075
+        }
+      ]
+    }
+  },
+  "driver": "Playwright 1.60.0",
+  "historicalPressureOriginal": {
+    "artifact": 15450962275,
+    "job": 142360326772,
+    "run": 46563230153,
+    "zipSha256": "63c3b0c3fd816b97c1f97be94cfc344aff3668a1e369e541aa7526ff11debf80"
+  },
+  "kind": "local matched diagnostic",
+  "method": "Public authenticated Chromium owner WebSocket, canonical seed, canonical pacing and durable receipts; one of five contexts at sixfold CPU throttle. Matched local campaign stopped before history extension. Solitary owner arms intentionally opened zero observing clients. First stock headless preamble may have overlapped the tail of a separate local browser control. The ordinary and host-state runs share the installed T3 writer and outbox. Procedure measurements additionally record when the existing writer permit is acquired and released.",
+  "nativeNode": "26.13.1",
+  "nativeSqlite": "3.54.1",
+  "officialPressureJob": 142395048880,
+  "officialQualification": false,
+  "officialRun": 46573609935,
+  "procedureCost": {
+    "run6-layer-profile": {
+      "instrumentedModulePins": {
+        "WorkflowStore-CP2vz4rt.mjs": "2aa018ff2e8cc6b4cce9e966927c3c5cc25a7d5f02b4c7702cfccdeb47c90d24",
+        "server-Bd8k38VP.mjs": "ffc2bac13e7d0604683b22fa7e2a67ed4b8c2afc80989143172c700e8008c4f2"
+      },
+      "medianMs": [
+        8.026,
+        68.353,
+        6.047
+      ],
+      "nativeProbeSha256": "80a68d1cf12416898b8eea71582dcb9baff617d21f4a45a8ba30f4184ab9bcf7",
+      "observed": {
+        "five-clients": {
+          "attention.list": {
+            "p50PermitHoldMs": 3.119,
+            "p50PermitWaitMs": 61.286,
+            "sqlYieldMs": 478.916,
+            "sqlYields": 1936,
+            "totalPermitHoldMs": 630.92,
+            "transactions": 162
+          },
+          "branches.list": {
+            "p50PermitHoldMs": 4.112,
+            "p50PermitWaitMs": 60.813,
+            "sqlYieldMs": 651.634,
+            "sqlYields": 2475,
+            "totalPermitHoldMs": 863.126,
+            "transactions": 165
+          },
+          "capabilities.get": {
+            "hostAdmission": {
+              "executions": 3507,
+              "yieldMs": 462.432
+            },
+            "hostSchema": {
+              "executions": 3507,
+              "yieldMs": 629.449
+            },
+            "p50PermitHoldMs": 8.877,
+            "p50PermitWaitMs": 59.071,
+            "sqlYieldMs": 1527.991,
+            "sqlYields": 9018,
+            "totalPermitHoldMs": 1756.201,
+            "transactions": 167
+          },
+          "observe/events.read": {
+            "p50PermitHoldMs": 3.447,
+            "p50PermitWaitMs": 64.739,
+            "sqlYieldMs": 798.649,
+            "sqlYields": 3627,
+            "totalPermitHoldMs": 1228.717,
+            "transactions": 279
+          },
+          "organization.get": {
+            "p50PermitHoldMs": 3.344,
+            "p50PermitWaitMs": 55.688,
+            "sqlYieldMs": 466.056,
+            "sqlYields": 2004,
+            "totalPermitHoldMs": 634.436,
+            "transactions": 167
+          },
+          "scope.pause": {
+            "p50PermitHoldMs": 4.786,
+            "p50PermitWaitMs": 57.252,
+            "sqlYieldMs": 303.901,
+            "sqlYields": 1440,
+            "totalPermitHoldMs": 438.121,
+            "transactions": 80
+          }
+        },
+        "headless-after": {
+          "observe/events.read": {
+            "p50PermitHoldMs": 2.59,
+            "p50PermitWaitMs": 86.969,
+            "sqlYieldMs": 7.682,
+            "sqlYields": 52,
+            "totalPermitHoldMs": 11.328,
+            "transactions": 4
+          },
+          "scope.pause": {
+            "p50PermitHoldMs": 3.491,
+            "p50PermitWaitMs": 0.039,
+            "sqlYieldMs": 222.787,
+            "sqlYields": 1440,
+            "totalPermitHoldMs": 334.348,
+            "transactions": 80
+          }
+        }
+      },
+      "pressureFileSha256": "8e121c34ad228a31872025eeaa2c283dafac8c8d6b176d44af726bdcb3f9ad90",
+      "rawInstrumentSha256": "02b4fef1203fcf36f1ba8dd246217f280bbfb224d094e64bf1626268db37f258"
+    },
+    "run7-layer-memo": {
+      "instrumentedModulePins": {
+        "WorkflowStore-CP2vz4rt.mjs": "3e83cd2187415a8d565fa02342628c4b0e8732b8d3e4404496be5efd31ccd2b2",
+        "server-Bd8k38VP.mjs": "bbdbe7335ec669ee55ac22d3e76b6a901114d6df04058a3128b2011247b58e6f"
+      },
+      "medianMs": [
+        8.809,
+        45.682,
+        5.887
+      ],
+      "nativeProbeSha256": "768788f1469648ab27eb1308a1e4d109f600edc05a51abdf7b7ac55a90db54ed",
+      "observed": {
+        "five-clients": {
+          "attention.list": {
+            "p50PermitHoldMs": 3.223,
+            "p50PermitWaitMs": 40.045,
+            "sqlYieldMs": 407.676,
+            "sqlYields": 1836,
+            "totalPermitHoldMs": 538.533,
+            "transactions": 153
+          },
+          "branches.list": {
+            "p50PermitHoldMs": 4.052,
+            "p50PermitWaitMs": 40.193,
+            "sqlYieldMs": 584.59,
+            "sqlYields": 2333,
+            "totalPermitHoldMs": 786.12,
+            "transactions": 156
+          },
+          "capabilities.get": {
+            "hostAdmission": {
+              "executions": 158,
+              "yieldMs": 22.529
+            },
+            "hostSchema": {
+              "executions": 158,
+              "yieldMs": 38.181
+            },
+            "p50PermitHoldMs": 3.29,
+            "p50PermitWaitMs": 42.938,
+            "sqlYieldMs": 434.847,
+            "sqlYields": 2212,
+            "totalPermitHoldMs": 594.546,
+            "transactions": 158
+          },
+          "observe/events.read": {
+            "p50PermitHoldMs": 3.788,
+            "p50PermitWaitMs": 42.2,
+            "sqlYieldMs": 555.847,
+            "sqlYields": 2665,
+            "totalPermitHoldMs": 875.815,
+            "transactions": 205
+          },
+          "organization.get": {
+            "p50PermitHoldMs": 3.296,
+            "p50PermitWaitMs": 39.779,
+            "sqlYieldMs": 423.173,
+            "sqlYields": 1896,
+            "totalPermitHoldMs": 585.353,
+            "transactions": 158
+          },
+          "scope.pause": {
+            "p50PermitHoldMs": 4.601,
+            "p50PermitWaitMs": 35.652,
+            "sqlYieldMs": 325.795,
+            "sqlYields": 1440,
+            "totalPermitHoldMs": 465.531,
+            "transactions": 80
+          }
+        },
+        "headless-after": {
+          "observe/events.read": {
+            "p50PermitHoldMs": 2.457,
+            "p50PermitWaitMs": 65.75,
+            "sqlYieldMs": 9.769,
+            "sqlYields": 65,
+            "totalPermitHoldMs": 25.499,
+            "transactions": 5
+          },
+          "scope.pause": {
+            "p50PermitHoldMs": 3.265,
+            "p50PermitWaitMs": 0.043,
+            "sqlYieldMs": 248.492,
+            "sqlYields": 1440,
+            "totalPermitHoldMs": 364.065,
+            "transactions": 80
+          }
+        }
+      },
+      "pressureFileSha256": "3a4b1d6f64f07f67cff56832172770aa928c2c3e99d69c1ca6a18ac99629d356",
+      "rawInstrumentSha256": "f95287aa4639e10609ba62f729a2b869bb3d5756394a641bb677f214bbe07e59"
+    }
+  },
+  "product": "25eaa056410ffe177c2e3a660148c42443f90b3a",
+  "runtimeGeneration": "06719897487d75005f8b8a9f1dac4bc10e2f75230c810e025175341c9be3fadf",
+  "runtimeTarSha256": "a7466f311da952db0e16b74a9acf89111d159fdb5af27b87e5ae02bb8e701134",
+  "runtimeZipId": 15451993027,
+  "runtimeZipSha256": "e8c7656984b168a6a2969c19994c411c25f782440471fc988c0338bf98de9a73",
+  "source": "9e4325f153dbe836726f3e70db8fcec630b348cf"
+}

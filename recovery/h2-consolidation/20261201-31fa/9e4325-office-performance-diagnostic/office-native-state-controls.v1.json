@@ -1,0 +1,170 @@
+{
+  "browser": "Chromium 158.0.8127.0",
+  "capabilities": {
+    "checks": [
+      {
+        "disabledCount": 1,
+        "newSql": 15,
+        "oldSql": 55,
+        "outcome": "ok",
+        "pauseAllowed": true,
+        "permittedCount": 35,
+        "scenario": "owner-current"
+      },
+      {
+        "disabledCount": 0,
+        "newSql": 14,
+        "oldSql": 54,
+        "outcome": "ok",
+        "pauseAllowed": true,
+        "permittedCount": 35,
+        "scenario": "owner-subtree-self"
+      },
+      {
+        "disabledCount": 0,
+        "newSql": 4,
+        "oldSql": 4,
+        "outcome": "FORBIDDEN",
+        "pauseAllowed": false,
+        "permittedCount": 0,
+        "scenario": "owner-wrong-org"
+      },
+      {
+        "disabledCount": 0,
+        "newSql": 3,
+        "oldSql": 3,
+        "outcome": "UNAUTHENTICATED",
+        "pauseAllowed": false,
+        "permittedCount": 0,
+        "scenario": "unknown-session"
+      },
+      {
+        "disabledCount": 0,
+        "newSql": 7,
+        "oldSql": 7,
+        "outcome": "FORBIDDEN",
+        "pauseAllowed": false,
+        "permittedCount": 0,
+        "scenario": "initial-user-no-grant"
+      },
+      {
+        "disabledCount": 0,
+        "newSql": 51,
+        "oldSql": 89,
+        "outcome": "ok",
+        "pauseAllowed": true,
+        "permittedCount": 10,
+        "scenario": "authorized-only-selected-order"
+      },
+      {
+        "disabledCount": 0,
+        "newSql": 7,
+        "oldSql": 7,
+        "outcome": "FORBIDDEN",
+        "pauseAllowed": false,
+        "permittedCount": 0,
+        "scenario": "same-grant-wrong-sibling"
+      },
+      {
+        "disabledCount": 0,
+        "newSql": 7,
+        "oldSql": 7,
+        "outcome": "FORBIDDEN",
+        "pauseAllowed": false,
+        "permittedCount": 0,
+        "scenario": "scope-widened-to-branch"
+      },
+      {
+        "disabledCount": 0,
+        "newSql": 29,
+        "oldSql": 29,
+        "outcome": "ok",
+        "pauseAllowed": false,
+        "permittedCount": 8,
+        "scenario": "read-only-with-granted-write"
+      },
+      {
+        "disabledCount": 0,
+        "newSql": 51,
+        "oldSql": 89,
+        "outcome": "ok",
+        "pauseAllowed": false,
+        "permittedCount": 8,
+        "scenario": "grant-revoked-in-next-transaction"
+      },
+      {
+        "disabledCount": 0,
+        "newSql": 51,
+        "oldSql": 89,
+        "outcome": "ok",
+        "pauseAllowed": false,
+        "permittedCount": 8,
+        "scenario": "wrong-epoch-native-grant"
+      },
+      {
+        "disabledCount": 21,
+        "newSql": 14,
+        "oldSql": 54,
+        "outcome": "ok",
+        "pauseAllowed": false,
+        "permittedCount": 15,
+        "scenario": "retired-source-new-query"
+      },
+      {
+        "disabledCount": 0,
+        "newSql": 31,
+        "oldSql": 69,
+        "outcome": "ok",
+        "pauseAllowed": false,
+        "permittedCount": 8,
+        "scenario": "retired-scoped-grant"
+      },
+      {
+        "disabledCount": 1,
+        "newSql": 22,
+        "oldSql": 62,
+        "outcome": "ok",
+        "pauseAllowed": true,
+        "permittedCount": 35,
+        "scenario": "other-branch-independent"
+      }
+    ],
+    "identicalOptionsAndFullOutput": true,
+    "rawSha256": "e82cf8262c6dd4b1244cfc5f72b14c3d1f0a3c049b379e23196cabb2864e6fa1",
+    "rowDigest": "15f0d00b8de8efcbf4242e0acc504acdae80c11c0c48576bf7287c8e596f3f96"
+  },
+  "driver": "Playwright 1.60.0",
+  "historicalPressureOriginal": {
+    "artifact": 15450962275,
+    "job": 142360326772,
+    "run": 46563230153,
+    "zipSha256": "63c3b0c3fd816b97c1f97be94cfc344aff3668a1e369e541aa7526ff11debf80"
+  },
+  "kind": "local matched diagnostic",
+  "method": "Matched cloned native SQLite databases with original schema, triggers, input/output validators and Office mutation/query programs. Clock and UUID inputs were fixed for data equivalence. Separate public WebSocket campaigns measured wall time.",
+  "nativeNode": "26.13.1",
+  "nativeSqlite": "3.54.1",
+  "officialPressureJob": 142395048880,
+  "officialQualification": false,
+  "officialRun": 46573609935,
+  "ordinary": {
+    "businessSqlFor5000": {
+      "ordinary": 90000,
+      "packaged": 125000
+    },
+    "domainEventsPerArm": 6,
+    "durableOfficeReceiptsPerArm": 5015,
+    "identicalTables": 28,
+    "nativeReceiptsPerArm": 5008,
+    "privateActivationControl": "Three overlapping preparing, ready or running rows cancelled. Two out-of-scope rows remained ready. Canonical retained receipts failed and unknown as appropriate.",
+    "rawSha256": "b728228966fff21d232902dcfc041be9872a40ad65958d0020f9c16bd5754269",
+    "requestsCompared": 5013,
+    "rowDigest": "6cb89c5c44e9fe27c2d90a3b3114669030e997eb96c699de554b02260dd6bd09"
+  },
+  "product": "25eaa056410ffe177c2e3a660148c42443f90b3a",
+  "runtimeGeneration": "06719897487d75005f8b8a9f1dac4bc10e2f75230c810e025175341c9be3fadf",
+  "runtimeTarSha256": "a7466f311da952db0e16b74a9acf89111d159fdb5af27b87e5ae02bb8e701134",
+  "runtimeZipId": 15451993027,
+  "runtimeZipSha256": "e8c7656984b168a6a2969c19994c411c25f782440471fc988c0338bf98de9a73",
+  "source": "9e4325f153dbe836726f3e70db8fcec630b348cf"
+}
