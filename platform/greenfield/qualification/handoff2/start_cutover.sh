@@ -7,6 +7,12 @@ extractor_sha=$4
 case "$role" in donor|receiver|experiment|repair) ;; *) exit 2 ;; esac
 work=$5
 variant=${CUTOVER_SURFACE:-}
+clean_transfer=${SOBOL_CLEAN_TRANSFER:-0}
+case "$clean_transfer" in
+  0) ;;
+  1) [[ ( "$role" == donor || "$role" == receiver ) && -z "$variant" ]] || exit 2 ;;
+  *) exit 2 ;;
+esac
 experiment_surface=${EXPERIMENT_SURFACE:-api}
 case "$experiment_surface" in api|mcp|office) ;; *) exit 2 ;; esac
 case "$variant" in ""|api|mcp|office) ;; *) exit 2 ;; esac
@@ -152,6 +158,9 @@ sudo install -d -m 755 -o "$user" -g "$user" "$work/exchange/out"
 here=$(cd "$(dirname "$0")" && pwd)
 recovery="$here/../../ops/recovery"
 bash "$here/stage_receiver.sh" "$work/independent"
+if [[ "$clean_transfer" == 1 ]]; then
+  install -m 444 "$here/clean_lifecycle_transfer.py" "$work/independent/"
+fi
 if [[ -n "$oci_sha" ]]; then
   src=${SOBOL_WORKER_OCI_PATH:-"$RUNNER_TEMP/incoming-worker/worker.oci.tar"}
   [[ -f "$src" && ! -L "$src" ]]
@@ -169,17 +178,19 @@ echo "$extractor_sha  $incoming/extract_kit.py" | sha256sum --check --strict
 install -m 444 "$incoming/extract_kit.py" "$work/extract.py"
 mv -- "$incoming/sobol-engineering-linux-x64.tar.gz" "$work/runtime.tar.gz"
 chmod 444 "$work/runtime.tar.gz"
-install -d -m 700 "$work/reviewer"
-for key in a b; do
-  openssl genpkey -algorithm ed25519 -out "$work/reviewer/$key.pem"
-  openssl pkey -in "$work/reviewer/$key.pem" -pubout -out "$work/reviewer/$key.pub"
-done
-if [[ $role == receiver ]]; then
-  openssl genpkey -algorithm ed25519 -out "$work/reviewer/key.pem"
-  openssl pkey -in "$work/reviewer/key.pem" -pubout > "$work/independent/receiver-public.pem"
+if [[ "$clean_transfer" == 0 ]]; then
+  install -d -m 700 "$work/reviewer"
+  for key in a b; do
+    openssl genpkey -algorithm ed25519 -out "$work/reviewer/$key.pem"
+    openssl pkey -in "$work/reviewer/$key.pem" -pubout -out "$work/reviewer/$key.pub"
+  done
+  if [[ $role == receiver ]]; then
+    openssl genpkey -algorithm ed25519 -out "$work/reviewer/key.pem"
+    openssl pkey -in "$work/reviewer/key.pem" -pubout > "$work/independent/receiver-public.pem"
+  fi
+  cat "$work/reviewer/"{a,b}.pub >> "$work/independent/receiver-public.pem"
+  chmod 444 "$work/independent/receiver-public.pem"
 fi
-cat "$work/reviewer/"{a,b}.pub >> "$work/independent/receiver-public.pem"
-chmod 444 "$work/independent/receiver-public.pem"
 chrome=$(command -v google-chrome || command -v chromium)
 phase=isolated-installation
 # Older cutover jobs predate shipped worker provisioning. Their receiver keeps
@@ -187,7 +198,7 @@ phase=isolated-installation
 # needed solely for the explicitly supplied OCI path.
 if [[ -z "$oci_sha" ]]; then export SOBOL_RECEIVER_NO_NEW_PRIVILEGES=1; fi
 bash "$recovery/receiver_namespace.sh" "$work" "$user" "$work" "$runtime_sha" "$generation" \
-  "$chrome" "$role" "$variant" "$scenario" "$oci_sha" <<'RECEIVER'
+  "$chrome" "$role" "$variant" "$scenario" "$oci_sha" "$clean_transfer" <<'RECEIVER'
 work=$1
 export SOBOL_E2E03_SURFACE=$6 SOBOL_SCENARIO_VARIANT=$7
 [[ $(ls /sys/class/net) == lo ]]
@@ -204,6 +215,7 @@ case "$5" in
   experiment) scenario_args=(--branch-experiment) ;;
   repair) scenario_args=(--fresh-repair --scenario-variant "$SOBOL_SCENARIO_VARIANT") ;;
 esac
+if [[ "$9" == 1 ]]; then scenario_args+=(--clean-transfer); fi
 exec python3 -B "$work/independent/installed.py" --kit "$HOME/kit" --archive "$work/runtime.tar.gz" \
   --runtime-sha256 "$2" --generation "$3" --chromium "$4" --playwright-root "$work/independent/driver" \
   --catalog "$work/independent/catalog.json" --output "$HOME/receipt.json" --rendezvous "$work/exchange" "${scenario_args[@]}"

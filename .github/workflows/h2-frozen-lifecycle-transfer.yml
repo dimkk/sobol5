@@ -1,0 +1,193 @@
+name: Clean installed lifecycle transfer
+on:
+  push:
+    branches: [qualification/h2-lifecycle-receiver]
+permissions:
+  contents: read
+  actions: read
+env:
+  VERIFIER: platform/greenfield/qualification/handoff2
+  STATE: qualification-state/recovery/95848-qualification/state.json
+jobs:
+  physical-installation:
+    name: physical-installation (${{ matrix.role }})
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [donor, receiver]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 37
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CUTOVER_SURFACE: ""
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          sparse-checkout: platform/greenfield
+          persist-credentials: false
+      - name: Read the immutable qualification state
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 6f705de9419ddd0fe7f0f60e99f0445ca00e8f5b
+          path: qualification-state
+          sparse-checkout: recovery/95848-qualification
+          persist-credentials: false
+      - name: Verify the original installed runtime and worker
+        id: delivery
+        env:
+          ROLE: ${{ matrix.role }}
+        run: python3 -B "$VERIFIER/independent/lifecycle_delivery.py" "$STATE" "$ROLE"
+      - name: Start verified product on this machine
+        env:
+          RUNTIME_SHA: ${{ steps.delivery.outputs.runtime }}
+          EXTRACTOR_SHA: ${{ steps.delivery.outputs.extractor }}
+          SOBOL_WORKER_OCI_SHA: ${{ steps.delivery.outputs.worker }}
+          GENERATION: ${{ steps.delivery.outputs.generation }}
+          SOBOL_CLEAN_TRANSFER: '1'
+          ROLE: ${{ matrix.role }}
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d /tmp/s5kit-XXXXXXXX)
+          echo "CUTOVER_WORK=$work" >> "$GITHUB_ENV"
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted ]]
+          route="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100"
+          for attempt in {1..30}; do
+            if gh api "$route" | jq -e --arg runner "$RUNNER_NAME" --arg role "$ROLE" --arg run "$GITHUB_RUN_ID" \
+                --arg attempt "$GITHUB_RUN_ATTEMPT" --arg head "$GITHUB_SHA" --arg environment "$RUNNER_ENVIRONMENT" '
+                [.jobs[] | select(.name == ("physical-installation ("+$role+")") and .status == "in_progress"
+                    and .runner_name == $runner and ($runner|length)>0 and .head_sha == $head
+                    and .run_id == ($run|tonumber) and .run_attempt == ($attempt|tonumber))] |
+                select(length == 1) | .[0] | select((.id|type) == "number" and .id > 0) |
+                {runner:$runner,role:$role,run:$run,attempt:$attempt,head:$head,environment:$environment,
+                 jobId:.id,jobName:.name,runnerId:.runner_id}' > "$work/identity.partial"; then
+              mv "$work/identity.partial" "$work/runner-identity.json"
+              break
+            fi
+            sleep 3
+          done
+          test -s "$work/runner-identity.json"
+          chmod 444 "$work/runner-identity.json"
+          nohup env -u GH_TOKEN bash "$VERIFIER/start_cutover.sh" "$ROLE" "$RUNTIME_SHA" "$GENERATION" "$EXTRACTOR_SHA" "$work" \
+            < /dev/null > "$work/supervisor.log" 2>&1 &
+          echo "$!" > "$work/supervisor.pid"
+      - name: Await the receiver's actual reservation
+        if: matrix.role == 'receiver'
+        run: python3 "$VERIFIER/host_exchange.py" wait target
+      - name: Publish native receiver reservation
+        if: matrix.role == 'receiver'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: h2-cutover-target-${{ github.run_attempt }}
+          path: ${{ env.CUTOVER_WORK }}/exchange/out/target.json
+          if-no-files-found: error
+      - name: Supply receiver reservation and await source retirement
+        if: matrix.role == 'donor'
+        run: |
+          python3 "$VERIFIER/host_exchange.py" receive target
+          python3 "$VERIFIER/host_exchange.py" wait source
+          python3 "$VERIFIER/host_exchange.py" pack portable
+      - name: Publish donor's authenticated portable bytes
+        if: matrix.role == 'donor'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: h2-cutover-portable-${{ github.run_attempt }}
+          path: ${{ env.CUTOVER_WORK }}/staged/
+          if-no-files-found: error
+      - name: Publish donor's independently pinned seal and manifest
+        if: matrix.role == 'donor'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: h2-cutover-source-${{ github.run_attempt }}
+          path: ${{ env.CUTOVER_WORK }}/exchange/out/source.json
+          if-no-files-found: error
+      - name: Deliver source and await native activation on the reserved installation
+        if: matrix.role == 'receiver'
+        run: |
+          python3 "$VERIFIER/host_exchange.py" receive portable
+          python3 "$VERIFIER/host_exchange.py" receive source
+          python3 "$VERIFIER/host_exchange.py" wait activated
+      - name: Publish witnessed recipient activation and competing-target refusal
+        if: matrix.role == 'receiver'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: h2-cutover-activated-${{ github.run_attempt }}
+          path: ${{ env.CUTOVER_WORK }}/exchange/out/activated.json
+          if-no-files-found: error
+      - name: Supply active receiver receipt to the original donor before its final reboot
+        if: matrix.role == 'donor'
+        run: python3 "$VERIFIER/host_exchange.py" receive activated
+      - name: Require installed program to complete all local and peer checks
+        run: python3 "$VERIFIER/host_exchange.py" wait end
+      - name: Retain checked phases and first counterexample
+        if: always() && env.CUTOVER_WORK != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: h2-installed-${{ matrix.role }}-${{ github.run_attempt }}
+          path: |
+            ${{ env.CUTOVER_WORK }}/receipt.json
+            ${{ env.CUTOVER_WORK }}/public/installed-worker-store.json
+            ${{ env.CUTOVER_WORK }}/public/peer-failure.json
+            ${{ env.CUTOVER_WORK }}/runner-identity.json
+          if-no-files-found: warn
+  review:
+    needs: physical-installation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      review: ${{ steps.signed.outputs.review }}
+      trust: ${{ steps.signed.outputs.trust }}
+      receipt: ${{ steps.signed.outputs.receipt }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          sparse-checkout: platform/greenfield
+          persist-credentials: false
+      - name: Read the immutable qualification state
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 6f705de9419ddd0fe7f0f60e99f0445ca00e8f5b
+          path: qualification-state
+          sparse-checkout: recovery/95848-qualification
+          persist-credentials: false
+      - name: Verify original frozen subject
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B "$VERIFIER/independent/lifecycle_delivery.py" "$STATE" review
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: h2-*-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/inputs
+      - name: Correlate distinct assigned hosts and check signed primary bytes
+        id: signed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TMPDIR: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          route="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100"
+          for attempt in {1..30}; do
+            if gh api "$route" | jq -e '
+                [.jobs[] | select(.name=="physical-installation (donor)" or .name=="physical-installation (receiver)") |
+                 {id,name,head_sha,run_id,run_attempt,runner_id,runner_name,status,conclusion}] |
+                select(length==2 and all(.[]; .status=="completed")) | {jobs:.}' > "$RUNNER_TEMP/role-jobs.partial"; then
+              mv "$RUNNER_TEMP/role-jobs.partial" "$RUNNER_TEMP/inputs/jobs.json"
+              break
+            fi
+            sleep 3
+          done
+          test -s "$RUNNER_TEMP/inputs/jobs.json"
+          python3 -B "$VERIFIER/independent/review_lifecycle_transfer.py" "$RUNNER_TEMP/frozen" "$RUNNER_TEMP/inputs" "$RUNNER_TEMP/review" |
+            tee "$RUNNER_TEMP/lifecycle-review.json"
+          jq -er 'select(.criterion=="LIFE-05" and .outcome=="pass") |
+             [.review,.trust,.receipt] | all(.[]; type=="string" and test("^[0-9a-f]{64}$")) | select(.)' "$RUNNER_TEMP/lifecycle-review.json"
+          jq -r '"review=\(.review)\ntrust=\(.trust)\nreceipt=\(.receipt)"' "$RUNNER_TEMP/lifecycle-review.json" >> "$GITHUB_OUTPUT"
+      - name: Preserve the independent LIFE-05 review
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: installed-clean-life05-review-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/review
+          if-no-files-found: error

@@ -431,6 +431,7 @@ def main():
     parser.add_argument("--chromium", type=Path)
     parser.add_argument("--playwright-root", type=Path)
     parser.add_argument("--catalog", type=Path, help="independent frozen Handoff 2 operation catalog")
+    parser.add_argument("--clean-transfer", action="store_true", help="run the clean two-host lifecycle transfer")
     transport = parser.add_mutually_exclusive_group()
     transport.add_argument("--fresh-repair", action="store_true")
     transport.add_argument("--branch-experiment", action="store_true")
@@ -446,7 +447,14 @@ def main():
     try:
         if args.fresh_repair and (args.historical_control or not all((args.chromium, args.playwright_root, args.catalog, args.rendezvous))):
             raise ValueError("fresh repair requires a packaged installation, physical Office and external reviewers")
-        result = run(args)
+        if args.clean_transfer:
+            if (args.historical_control or not (args.transport_in or args.transport_out)
+                    or not all((args.catalog, args.rendezvous, args.chromium, args.playwright_root))):
+                raise ValueError("clean transfer requires one physical transport role, catalog, rendezvous and browser")
+            import clean_lifecycle_transfer as ops
+            result = ops.run(args)
+        else:
+            result = run(args)
     except Exception as exc:
         # Keep tokens, server logs, process arguments and payloads off the retained receipt.
         stack = traceback.extract_tb(exc.__traceback__)
@@ -457,7 +465,10 @@ def main():
                    "runtimeSha256": args.runtime_sha256, "generation": args.generation,
                    "completed": args.verified, "phase": phase, "errorType": type(exc).__name__, "file": Path(location.filename).name,
                    "line": location.lineno, "check": (location.line or "")[:240], **public_http_failure(exc)}
-        if isinstance(exc, (AssertionError, TimeoutError, ValueError)):
+        if args.clean_transfer:
+            finding.pop("check")
+            finding["reasonSha256"] = hashlib.sha256(str(exc).encode()).hexdigest()
+        elif isinstance(exc, (AssertionError, TimeoutError, ValueError)):
             finding["reason"] = str(exc)[:240]
         with args.output.open("x") as destination:
             json.dump(finding, destination, sort_keys=True, indent=2)
