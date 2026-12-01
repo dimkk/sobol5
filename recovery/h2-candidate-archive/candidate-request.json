@@ -1,16 +1,16 @@
 {
-  "source": "9e4325f153dbe836726f3e70db8fcec630b348cf",
-  "run": 46573609935,
+  "source": "318bac9818d418d3a937b5c64c8dce00ac80da7a",
+  "run": 46582522479,
   "workflow": "Linux candidate",
-  "scope": "visual-profile",
+  "scope": "pressure-profile",
   "artifacts": [
     {
-      "id": 15458164548,
-      "name": "installed-office-browser-visual",
-      "bytes": 2822642,
-      "zip": "bc0014cdbd1c40427c318a162b8a1ab7ea81863cc3ba52847d9c126f1c8d54dc",
-      "sha": "9e4325f153dbe836726f3e70db8fcec630b348cf",
-      "run": 46573609935
+      "id": 15459341617,
+      "name": "installed-office-browser-pressure",
+      "bytes": 15481,
+      "zip": "cb563a06a53201b628b51af31b30de8ea10aaee7b8677a25075256e660d71a9b",
+      "sha": "318bac9818d418d3a937b5c64c8dce00ac80da7a",
+      "run": 46582522479
     }
   ]
 }
