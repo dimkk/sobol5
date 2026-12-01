@@ -1,0 +1,119 @@
+{
+  "schema": "sobol.office-visual-dossier.v1",
+  "visuals": {
+    "VIS-01": {
+      "screenshots": [
+        "L1-desktop",
+        "L2-module",
+        "L3-desktop"
+      ],
+      "missing": []
+    },
+    "VIS-02": {
+      "screenshots": [
+        "mobile-reduced-2D",
+        "L1-table"
+      ],
+      "missing": []
+    },
+    "VIS-03": {
+      "screenshots": [
+        "historical-time",
+        "historical-checkpoint",
+        "staged-transfer"
+      ],
+      "missing": [
+        "staged-transfer"
+      ]
+    },
+    "VIS-04": {
+      "screenshots": [
+        "compare-provenance",
+        "compare-cost-split",
+        "independent-review"
+      ],
+      "missing": [
+        "compare-provenance",
+        "compare-cost-split",
+        "independent-review"
+      ]
+    }
+  },
+  "screenshots": {
+    "L1-desktop": {
+      "file": "L1-desktop.png",
+      "sha256": "c5f72d5396440d6057907e8f42ba7203210231f46b4f9d0a86214b20f35872e9",
+      "sourceReportSha256": "27ef12e9dee841c3c675d866f5697b851a3e1cab05ee172f6eadae1cec57fa14",
+      "installedReceiptSha256": "d920dfcb0f4a2393f445b5cda18b2b293bcfd386f72d974e7223680a81ca517e"
+    },
+    "L1-graph": {
+      "file": "L1-graph.png",
+      "sha256": "60605101ac71176ef21436846bdd8f8af77b456526c1633fa48846309a942ff0",
+      "sourceReportSha256": "27ef12e9dee841c3c675d866f5697b851a3e1cab05ee172f6eadae1cec57fa14",
+      "installedReceiptSha256": "d920dfcb0f4a2393f445b5cda18b2b293bcfd386f72d974e7223680a81ca517e"
+    },
+    "L1-table": {
+      "file": "L1-table.png",
+      "sha256": "c3fe101d74eca70c752d463681af135727abe09f26a661795dfcd1a3605c7ec2",
+      "sourceReportSha256": "27ef12e9dee841c3c675d866f5697b851a3e1cab05ee172f6eadae1cec57fa14",
+      "installedReceiptSha256": "d920dfcb0f4a2393f445b5cda18b2b293bcfd386f72d974e7223680a81ca517e"
+    },
+    "L2-module": {
+      "file": "L2-module.png",
+      "sha256": "60cfe447be15913448fb1b118be3a2c29bf0afe6019f6ae4aeb1f303fd50260a",
+      "sourceReportSha256": "27ef12e9dee841c3c675d866f5697b851a3e1cab05ee172f6eadae1cec57fa14",
+      "installedReceiptSha256": "d920dfcb0f4a2393f445b5cda18b2b293bcfd386f72d974e7223680a81ca517e"
+    },
+    "L3-desktop": {
+      "file": "L3-desktop.png",
+      "sha256": "ceb47765766f35680c0598c2c5a7507434b28c8564c5e6c2df9204fafc14b3ac",
+      "sourceReportSha256": "27ef12e9dee841c3c675d866f5697b851a3e1cab05ee172f6eadae1cec57fa14",
+      "installedReceiptSha256": "d920dfcb0f4a2393f445b5cda18b2b293bcfd386f72d974e7223680a81ca517e"
+    },
+    "L3-inactive": {
+      "file": "L3-inactive.png",
+      "sha256": "c419732894deac9e0d65c13a3b81d13ae6d47eba1f6a1e1a196958370b8d2cb3",
+      "sourceReportSha256": "27ef12e9dee841c3c675d866f5697b851a3e1cab05ee172f6eadae1cec57fa14",
+      "installedReceiptSha256": "d920dfcb0f4a2393f445b5cda18b2b293bcfd386f72d974e7223680a81ca517e"
+    },
+    "historical-time": {
+      "file": "historical-time.png",
+      "sha256": "0a558ff447d7f6de47c51953b14f93f357e0491f38c71359d1d65d5afe99f67f",
+      "sourceReportSha256": "27ef12e9dee841c3c675d866f5697b851a3e1cab05ee172f6eadae1cec57fa14",
+      "installedReceiptSha256": "d920dfcb0f4a2393f445b5cda18b2b293bcfd386f72d974e7223680a81ca517e"
+    },
+    "historical-checkpoint": {
+      "file": "historical-checkpoint.png",
+      "sha256": "4612b7579fd02215fcaae3aca52a282e6c394d70d0f8811fb6c01f2ce08b9c41",
+      "sourceReportSha256": "27ef12e9dee841c3c675d866f5697b851a3e1cab05ee172f6eadae1cec57fa14",
+      "installedReceiptSha256": "d920dfcb0f4a2393f445b5cda18b2b293bcfd386f72d974e7223680a81ca517e"
+    },
+    "mobile-reduced-2D": {
+      "file": "mobile-reduced-2D.png",
+      "sha256": "debd2c6a7cad2f5e64304966237256f269ee3ce79b013698a9c0b77064f1914a",
+      "sourceReportSha256": "27ef12e9dee841c3c675d866f5697b851a3e1cab05ee172f6eadae1cec57fa14",
+      "installedReceiptSha256": "d920dfcb0f4a2393f445b5cda18b2b293bcfd386f72d974e7223680a81ca517e"
+    }
+  },
+  "installedGenerations": [
+    {
+      "runtimeSha256": "74c1d4a70632ea62933eb1dd4516442b953665180a563c19617a6c4aa471ffdf",
+      "generation": "5d0dd830f663b6c0fe655983da7c4711401954a1cbbc8ff941dd89161f6abff5",
+      "evidenceSha256": "d920dfcb0f4a2393f445b5cda18b2b293bcfd386f72d974e7223680a81ca517e"
+    }
+  ],
+  "tasks": {
+    "blocker-owner": "Найдите блокирующее условие и кто отвечает за его устранение.",
+    "active-worker": "Найдите активного исполнителя в указанном модуле.",
+    "active-task": "Какое поручение выполняет этот исполнитель?",
+    "waiting-decision": "Какое решение ожидает действия владельца?",
+    "accepted-evidence": "Найдите свидетельство независимой приёмки указанного результата.",
+    "unknown-cost": "У какого сравниваемого результата стоимость неизвестна?",
+    "historical-reorg": "Что изменилось в составе модуля на указанном историческом срезе?",
+    "fork-source": "Определите исходную ветвь и срез указанной копии.",
+    "paused-experiment": "Найдите приостановленную экспериментальную ветвь.",
+    "transfer-result": "Покажите опубликованный результат и ветвь его происхождения."
+  },
+  "visualStatus": "awaiting-independent-visual-review",
+  "usabilityStatus": "awaiting-independent-operators"
+}
