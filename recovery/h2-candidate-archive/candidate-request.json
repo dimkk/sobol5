@@ -1,16 +1,16 @@
 {
-  "source": "dcdc5e6c4b0ccb02a91a1bd90f1eab5df9d62eeb",
-  "run": 46586012995,
-  "workflow": "Linux candidate",
-  "scope": "normal-signed-pressure",
+  "source": "69172fb282e55dca14a5f0694c5829b415829fc9",
+  "run": 46596423377,
+  "workflow": "Handoff 2 detached assessment",
+  "scope": "reviewed-dcdc-assessment",
   "artifacts": [
     {
-      "id": 15461033820,
-      "name": "h2-pressure-supplement-1",
-      "bytes": 12513,
-      "zip": "506f4f1205f15951c1a230435be1179ccbee9f6277c8ade196392fad02550d1f",
-      "sha": "dcdc5e6c4b0ccb02a91a1bd90f1eab5df9d62eeb",
-      "run": 46586012995
+      "id": 15461667128,
+      "name": "h2-dcdc-assessment-with-pressure-1",
+      "bytes": 25486,
+      "zip": "7fc7d8b1a72a22f16d3511ee1f6a9548a3fb206d51ce9b2eb9c82ff26e55f41a",
+      "sha": "69172fb282e55dca14a5f0694c5829b415829fc9",
+      "run": 46596423377
     }
   ]
 }

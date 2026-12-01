@@ -137,7 +137,12 @@ def capture_snapshot():
         require(expected_workflow == "Handoff 2 detached assessment" and run["path"] == ".github/workflows/h2-dcdc-assessment.yml"
                 and run["head_branch"] == "qualification/h2-dcdc-assessment" and run["event"] == "push"
                 and run["status"] == "completed" and run["conclusion"] == "success" and len(ids) == 1
-                and ids[0]["name"] == "h2-dcdc-assessment-"+str(run["run_attempt"]) and ids[0]["bytes"] <= 4 << 20,
+                and (ids[0]["name"] == "h2-dcdc-assessment-"+str(run["run_attempt"]) or
+                     (RUN == 46596423377 and SOURCE == "69172fb282e55dca14a5f0694c5829b415829fc9"
+                      and run["run_attempt"] == 1 and REQUEST["artifacts"] == [{
+                          "id":15461667128,"name":"h2-dcdc-assessment-with-pressure-1","bytes":25486,
+                          "zip":"7fc7d8b1a72a22f16d3511ee1f6a9548a3fb206d51ce9b2eb9c82ff26e55f41a",
+                          "sha":SOURCE,"run":RUN}])) and ids[0]["bytes"] <= 4 << 20,
                 "unexpected independent dcdc assessment")
         return [inventory[ids[0]["id"]]]
     if scope == "signed-cold-transfer":
@@ -250,6 +255,22 @@ def main():
                 path = root / f"{item['sha'][:8]}_{item['run']}_{item['id']}_{item['name']}.zip"
                 download(f"{API}/actions/artifacts/{item['id']}/zip", path)
                 require(path.stat().st_size == item["bytes"] and digest(path) == item["zip"], f"ZIP {item['id']}")
+                if item["id"] == 15461667128 and REQUEST.get("scope") == "reviewed-dcdc-assessment":
+                    with zipfile.ZipFile(path) as archive:
+                        coordinates = archive.read("input-coordinates.json")
+                        origin = json.loads(coordinates)
+                        roots = {n:hashlib.sha256(archive.read(n+".json")).hexdigest()
+                                 for n in ("assessment","manifest")}
+                    require(hashlib.sha256(coordinates).hexdigest() == "36152f2f90d7a4a0d153d2d9de80d9cce8804d0ea23f82da1513b6fbe704b052"
+                            and roots == {"assessment":"4209330e11acf8a974cac5542f047e05144a74fe5f6b4df229b4c92b958bb089",
+                                          "manifest":"3d1ffc160b3b4c016162ae3de929f8c5c58c3e1da47a832a95a113040ffb804e"}
+                            and origin["source"] == "dcdc5e6c4b0ccb02a91a1bd90f1eab5df9d62eeb"
+                            and origin["subject"] == "23769b84692de34ec5749617a25ef475cb8ce17e902efb39f7bc4d85a0039e22",
+                            "different cumulative assessment or original coordinates")
+                    item["assessmentIndex"] = {**roots, "subject":origin["subject"], "candidate":origin["source"],
+                        "candidateDraftId":464351485, "inputCoordinatesSha256":hashlib.sha256(coordinates).hexdigest(),
+                        "installedObservation":origin["installedObservation"], "installedReceipt":origin["installedReceipt"],
+                        "signedPressureArchive":origin["signedPressureArchive"]}
                 if item["name"]=="engineering-runtime-linux-x64":
                     inspect_native(item,path)
                 if item["name"]=="engineering-worker-oci-linux-x64":
