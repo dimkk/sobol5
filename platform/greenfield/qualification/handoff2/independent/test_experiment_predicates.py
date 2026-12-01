@@ -9,7 +9,7 @@ import sys
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent)]
 
 from experiment_predicates import digest, fork_checks, pause_checks, transfer_checks, rendered
-from review_experiment_parity import witnessed_failure
+from review_experiment_parity import witnessed_operations
 
 
 def scope(branch):
@@ -95,7 +95,42 @@ class ExperimentPredicates(unittest.TestCase):
 
     def test_missing_post_is_not_evidence_a_success_was_delivered(self):
         row = {"scenarioId":"E2E-02","stepId":"S07","phase":"fork-response-already-delivered-to-model","modelToolCall":{}}
-        self.assertEqual(witnessed_failure({},[row],{}),[])
+        self.assertEqual(witnessed_operations({},[row],{},[1,4]),([],[]))
+
+    def test_only_the_frozen_replay_speed_and_render_failure_are_negative(self):
+        raw={"schema":"sobol.h2.receiver-counterexample.v1","phase":"receive","file":"office_mcp_scenario.py",
+             "errorType":"AssertionError","reason":"Installed Office phase historical-research-replay failed (TimeoutError)"}
+        name="public/historical-replay/office-historical-replay.json"
+        replay={"completed":False,"screenshots":20,"repetitions":2,"speeds":[1,4]}
+        audit={"steps":{"S04":{"observations":[1]},"S05":{"observations":[]}},"files":{name:{"sha256":"a"*64}},"replay":replay}
+        for phase in ("playback.10.stop","playback.10.second-render","playback.4.stop","playback.4.screenshot","playback.sample","playback.4.second-render"):
+            replay["activeCheck"]=phase
+            failures,gaps=witnessed_operations(raw,[],audit,[1,4])
+            self.assertEqual(failures,[])
+            self.assertEqual([g["step"] for g in gaps],["S05"])
+        replay.update(activeCheck="playback.4.second-render",speeds=[1])
+        failures,gaps=witnessed_operations(raw,[],audit,[1,4])
+        self.assertEqual([f["step"] for f in failures],["S05"])
+        self.assertEqual(gaps,[])
+        replay.update(activeCheck="playback.1",speeds=[])
+        self.assertEqual(len(witnessed_operations(raw,[],audit,[1,4])[0]),1)
+
+    def test_received_fork_bytes_show_the_loss_precondition_was_absent(self):
+        receipt={"requestId":"same","audit":{"channel":"mcp","operation":"branch.fork","actorRef":"native:a"},
+                 "status":"succeeded","commitSeq":9}
+        body=json.dumps(receipt)
+        delivery={"issuer":{"role":"assistant","toolName":"execute","toolCallId":"c"},
+                  "result":{"role":"tool","toolCallId":"c","content":body,"contentSha256":hashlib.sha256(body.encode()).hexdigest()}}
+        fork={"scenarioId":"E2E-02","stepId":"S07","phase":"fork-response-already-delivered-to-model","requestId":"same",
+              "transportResponseLost":False,"actualBoundary":"model","modelToolCall":{"forkModelDelivery":delivery,
+              "discardedAtModel":True,"operation":"branch.fork","physicalRequestSha256":"a"*64,"toolCallId":"c"}}
+        recovered={"phase":"advisor-recovers-committed-fork","queried":receipt,"retried":receipt,"request":{"requestId":"same"}}
+        failures,gaps=witnessed_operations({},[fork,recovered],{},[1,4])
+        self.assertEqual(failures,[])
+        self.assertEqual([g["step"] for g in gaps],["S07"])
+        delivery["result"]["contentSha256"]="0"*64
+        with self.assertRaises(ValueError):
+            witnessed_operations({},[fork,recovered],{},[1,4])
 
 
 if __name__ == "__main__":

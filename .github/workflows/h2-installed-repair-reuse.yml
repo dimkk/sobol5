@@ -1,8 +1,8 @@
-name: Observe first signed repair provider request on frozen 95848
+name: Verify fixed-cut repair artifact discovery on frozen 318bac98
 on:
   push:
     branches: ['qualification/h2-262df27b-installed-reuse-20261201']
-    paths: ['.github/workflows/h2-installed-repair-reuse.yml', 'platform/greenfield/qualification/handoff2/physical_request_witness.py']
+    paths: ['.github/workflows/h2-installed-repair-reuse.yml', 'recovery/scoped-result-318.patch']
 permissions: {contents: read, actions: read}
 jobs:
   observe:
@@ -17,17 +17,21 @@ jobs:
       - name: Prove the format and the exact installed verifier source
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^2)" = 95848bec8f3e38d76b20ff16d72361549fc725e3
+          test "$(git rev-parse HEAD^2)" = 318bac9818d418d3a937b5c64c8dce00ac80da7a
           test "$(git rev-parse HEAD:product)" = 75465ade9c93f90d6b278cc838b7bfe0ff0be37c
-          git diff --exit-code HEAD^2 HEAD -- platform/greenfield/qualification/handoff2 ':!platform/greenfield/qualification/handoff2/physical_request_witness.py'
-          python3 -m py_compile platform/greenfield/qualification/handoff2/physical_request_witness.py
+          git diff --exit-code HEAD^2 HEAD -- platform/greenfield/qualification/handoff2
+          file=platform/greenfield/qualification/handoff2/execution_scenario.py
+          test "$(git hash-object "$file")" = ede4f286368f7319851fbff9f0c14fddd324167b
+          git apply --whitespace=error-all recovery/scoped-result-318.patch
+          test "$(git hash-object "$file")" = 32367b41a55707f1ede39b42e355ab372938899c
+          python3 -m py_compile "$file"
       - name: Verify the original artifact bytes and frozen coordinates
         id: pin
         env:
           GH_TOKEN: ${{ github.token }}
-          PRODUCER_RUN: '46578259232'
-          SOURCE: 95848bec8f3e38d76b20ff16d72361549fc725e3
-          PINS: '{"productTree":"75465ade9c93f90d6b278cc838b7bfe0ff0be37c","artifacts":{"runtime":{"id":15454188031,"zipSha256":"8bd49b2412e9867b90ef18b3da3442ecd28994cf418aa6fa5728ce47d70c657c"},"frozen":{"id":15452849950,"zipSha256":"10a495d44865afce9517f5461c5e87ba19fe5a84982b017a1690ceed6e09da70"},"worker":{"id":15453069098,"zipSha256":"9ca70a15fe4e998e1eeca21c2be49f455b77102350279aab4ee309d9b73d16c1"}},"worker":"dd556c6f566512b78e4a4e04c21b8c8a39df3731c546ae5fe8a5689e1a5083c1","runtime":"a12998dc158caccf9359c658df367a92c7c2cb753b4c991831c840a493e35dcc","extractor":"db248f033888639db3ed77d95cf2a578b673747346ac20a2d2b3e6a7622738e6","generation":"e7fb4adc616fbd418cd82eb0adc334da99182598bf167e1ab971ab8cbf158d7d","subject":"46c45b2abf9ec3b6b897ecae0c5ddb00a5e027b6e758bcc64c034761ddf3ae69","manifest":"f08b15249a3486cfde99a4a2f83e3d04d1c952a3749aca3298b06824e681c475"}'
+          PRODUCER_RUN: '46582522479'
+          SOURCE: 318bac9818d418d3a937b5c64c8dce00ac80da7a
+          PINS: '{"productTree":"75465ade9c93f90d6b278cc838b7bfe0ff0be37c","artifacts":{"runtime":{"id":15456580412,"zipSha256":"b270d8204b681c72d6f5c1b6a783f3d111348a28a7357038295f681cf4e02c1e"},"frozen":{"id":15457015511,"zipSha256":"fbcf9cb2cab5c9a8833db4aefe2ecb8a9268698927d932e076c505b50d415727"},"worker":{"id":15455348406,"zipSha256":"da0f7f1c8273c0b152bb3787ed18343e2237734e2b5b2ccef636251f018f80cd"}},"worker":"e0b14287a574de684e2d495952adaf0ae499a9cc76562826f73a4583df11fe1c","runtime":"43eaaa15c2ec8158e2817261b4e90ae0fe9cc78b75626979765cc85bfe22da6d","extractor":"db248f033888639db3ed77d95cf2a578b673747346ac20a2d2b3e6a7622738e6","generation":"09c59ab84dd4ee14723b3edca44a05686b932622c77037eb37dab038dc0a2602","subject":"fbf9f91aef1294ed48ab9c1473374d6034fc1524265f670cfa63f284b0cac9e5","manifest":"260e8c8f1346d904b519de143f5b95ba2dc9a2c37c37782b50dba76db3e0a0dc"}'
         shell: bash
         run: |
           set -euo pipefail
@@ -135,17 +139,17 @@ jobs:
               print(f"source={src}", file=out)
               print(f"lineage_sha={file_sha(path)}", file=out)
           PY
-      - name: Install original frozen runtime and run stock MCP world to its first paid repair POST
+      - name: Run the frozen stock MCP repair and record fixed-cut artifact observations
         env:
           SOBOL_SCENARIO_VARIANT: mcp
-          SOBOL_WORKER_OCI_SHA: dd556c6f566512b78e4a4e04c21b8c8a39df3731c546ae5fe8a5689e1a5083c1
+          SOBOL_WORKER_OCI_SHA: e0b14287a574de684e2d495952adaf0ae499a9cc76562826f73a4583df11fe1c
         run: |
           set -euo pipefail
           work=$(mktemp -d /tmp/s5kit-XXXXXXXX)
           export CUTOVER_WORK="$work"
           verifier=platform/greenfield/qualification/handoff2
           cp "$RUNNER_TEMP/pinned-originals.json" "$work/pinned-originals.json"
-          nohup bash "$verifier/start_cutover.sh" repair a12998dc158caccf9359c658df367a92c7c2cb753b4c991831c840a493e35dcc e7fb4adc616fbd418cd82eb0adc334da99182598bf167e1ab971ab8cbf158d7d db248f033888639db3ed77d95cf2a578b673747346ac20a2d2b3e6a7622738e6 "$work" </dev/null >"$work/supervisor.log" 2>&1 &
+          nohup bash "$verifier/start_cutover.sh" repair 43eaaa15c2ec8158e2817261b4e90ae0fe9cc78b75626979765cc85bfe22da6d 09c59ab84dd4ee14723b3edca44a05686b932622c77037eb37dab038dc0a2602 db248f033888639db3ed77d95cf2a578b673747346ac20a2d2b3e6a7622738e6 "$work" </dev/null >"$work/supervisor.log" 2>&1 &
           worker=$!
           nohup python3 "$verifier/host_exchange.py" grade reviews </dev/null >"$work/reviewer-control.log" 2>&1 &
           reviewer=$!
@@ -154,26 +158,53 @@ jobs:
           kill "$reviewer" 2>/dev/null || true
           wait "$reviewer" 2>/dev/null || true
           python3 - "$work" "$rc" <<'PY'
-          import hashlib,json,os,sys
+          import hashlib,json,os,re,sys
           from pathlib import Path
           root=Path(sys.argv[1])
-          prefix="SOBOL_SIGNED_CHILD_PREPLAN "
-          with (root/"supervisor.log").open(errors="replace") as stream:
-              found=[json.loads(line[len(prefix):]) for line in stream if line.startswith(prefix)]
-          if len(found)!=1 or sys.argv[2]=="0": raise SystemExit("missing unique observation from the deliberate terminal checkpoint")
-          result=found[0]
-          if result["heldBeforePost"] is not True or result["format"]!="sobol.h2.actual-first-repair-post.v1":raise SystemExit("invalid billing or observation binding")
+          sha=lambda data:hashlib.sha256(data).hexdigest()
+          receipt=(root/"receipt.json").read_bytes()
+          r=json.loads(receipt)
+          rows=r.get("verified",r.get("completed",[]))
           pin=json.loads((root/"pinned-originals.json").read_bytes())
-          result.update(source=pin["source"],verifier=pin["verifierSource"],subject=pin["subject"],runtime=pin["runtime"],generation=pin["generation"],world="mcp",
-                        verifierRun=int(os.environ["GITHUB_RUN_ID"]),originRun=pin["exportRun"],counterexampleExpected=True,
-                        sourceReceiptSha256=hashlib.sha256((root/"receipt.json").read_bytes()).hexdigest())
-          final=Path(os.environ["RUNNER_TEMP"])/"signed-preplan-fields.json"
-          final.write_text(json.dumps(result,sort_keys=True)+"\n")
-          print("PREPLAN_RECEIPT "+json.dumps(result,sort_keys=True,separators=(",",":")))
+          if (r.get("runtimeSha256"),r.get("generation"))!=(pin["runtime"],pin["generation"]):raise SystemExit("world belongs to another runtime")
+          selected=[x for x in rows if x.get("phase")=="installed-scoped-output-artifact"]
+          checks=[]
+          for x in selected:
+              if x["stage"] not in ("fixed","defective"): continue
+              scope={k:x["scope"][k] for k in ("organizationId","branchId","rootId","extent")}
+              keys=("id","digest","producerWorkOrderId")
+              result={"stage":x["stage"],"scope":scope,
+                      "expected":{k:x["expected"][k] for k in keys},
+                      "cut":{k:x["cut"][k] for k in ("branchId","commitSeq","branchRevision")} if "cut" in x else None,
+                      "pages":[{k:page[k] for k in ("returned","hasMore","cursorSha256","nextCursorSha256","targetMatches")} for page in x["pages"]]}
+              if "actual" in x:result["actual"]={k:x["actual"][k] for k in (*keys,"availability")}
+              checks.append(result)
+          phases=sorted({x["phase"].split(".")[-1] for x in rows if re.fullmatch(r"E2E-01[.]S[0-9]{2}",str(x.get("phase")))})
+          progress=next((x for x in rows if x.get("phase")=="installed-signed-repair-resume"),{})
+          refs=[{"phase":x["phase"],"signerSha256":x["signerSha256"],"verdict":x["frozenDecision"]["body"]["decision"],
+                 "signedOriginalSha256":sha(json.dumps(x["frozenDecision"],sort_keys=True,ensure_ascii=False,separators=(",",":")).encode())}
+                for x in rows if x.get("phase") in ("E2E-01.S13","E2E-01.S18")]
+          s16=next((x for x in rows if x.get("phase")=="E2E-01.S16"),{})
+          worker=s16.get("worker",{})
+          observations={"source":pin["source"],"verifier":pin["verifierSource"],"subject":pin["subject"],"manifest":pin["manifest"],
+              "generation":pin["generation"],"runtime":pin["runtime"],"originRun":pin["exportRun"],"verifierRun":pin["verifierRun"],
+              "world":"mcp","producerOutcome":int(sys.argv[2]),"originalReceiptSha256":sha(receipt),"observedPhases":phases,"checks":checks,"reviews":refs,
+              "nativeReservedBodies":[x["bodySha256"] for x in progress.get("providerReservations",[])],
+              "workerPngSha256":worker.get("capture",{}).get("png_sha256"),"workerReportSha256":worker.get("report",{}).get("report_sha256"),
+              "workerPngAtNextRequest":worker.get("physicalPngSha256"),"terminal":bool(r.get("terminal"))}
+          if r.get("file"):
+              file=Path(r["file"]).name
+              if not re.fullmatch(r"[a-z0-9_]+[.]py",file) or not isinstance(r.get("line"),int):raise SystemExit("invalid verifier location")
+              observations["failure"]={"file":file,"line":r["line"],"reasonSha256":sha(str(r.get("reason")).encode())}
+          final=Path(os.environ["RUNNER_TEMP"])/"scoped-artifact-observation.json"
+          final.write_text(json.dumps(observations,sort_keys=True)+"\n")
+          print("SCOPED_ARTIFACT_OBSERVATION "+json.dumps(observations,sort_keys=True,separators=(",",":")))
           PY
+          exit "$rc"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
         with:
-          name: first-signed-repair-post-fields
-          path: ${{ runner.temp }}/signed-preplan-fields.json
+          name: scoped-artifact-observation
+          path: ${{ runner.temp }}/scoped-artifact-observation.json
           if-no-files-found: error
           retention-days: 30

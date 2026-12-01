@@ -50,59 +50,6 @@ class PhysicalRequestWitness:
                     raise AssertionError("a physical request must resolve to one observed local destination")
                 observation["wireEndpoint"]={key:pins[0][key] for key in ("sha256","port","providerId","ordinal","acceptedOrdinal")}
             self.observations.append(observation)
-            # The first matching signed-return primary POST is the end of this diagnostic run.
-            # The response is never delivered to the model. The checked release remains unchanged.
-            if len(rows) == 1:
-                import os
-                import re
-                from native_plan_witness import objects
-                charge = dict(rows[0])
-                with self.reader() as db:
-                    job = db.execute("""SELECT j.*,a.id AS operation FROM sobol_control_native_orders j
-                        JOIN sobol_control_activations a ON a.id=j.activation
-                        JOIN sobol_control_native_physical p ON p.turn_attempt=j.attempt AND p.session_id=j.native_session
-                          AND p.work_order_id=j.order_id AND p.kind='primary' AND p.attempt=? AND p.body_digest=?
-                        WHERE j.order_id=? AND j.previous_thread IS NOT NULL AND j.repair_marker IS NOT NULL""",
-                        (charge["attempt"],digest,self.work_order)).fetchone()
-                    if job is not None:
-                        prior = db.execute("SELECT sealed_tree FROM sobol_control_native_orders WHERE thread=? AND order_id=? AND settled=1",
-                                           (job["previous_thread"],job["order_id"])).fetchone()
-                        imported = [json.loads(row[0]) for row in db.execute("""SELECT response FROM sobol_control_input_imports
-                          WHERE json_extract(response,'$.purpose')='managed-work-plan' AND json_extract(response,'$.workOrderId')=?""",(job["order_id"],))]
-                        plan_posts = [dict(r) for r in db.execute("""SELECT n.context,s.revision,s.digest
-                          FROM sobol_control_native_plan_posts n JOIN sobol_control_plan_snapshots s ON s.thread=n.thread AND s.context=n.context
-                          WHERE n.thread=? AND n.attempt=?""",(job["thread"],charge["attempt"]))]
-                        earlier = db.execute("SELECT COUNT(*) FROM sobol_control_plan_versions WHERE thread=? AND order_id=?", (job["thread"],job["order_id"])).fetchone()[0]
-                        origin_versions = [dict(r) for r in db.execute("SELECT revision,digest FROM sobol_control_plan_versions WHERE thread=? AND order_id=? ORDER BY revision",(job["previous_thread"],job["order_id"]))]
-                        packet = json.loads(job["repair_evidence"])
-                        report = json.loads(packet["report"])
-                        assert prior is not None and prior["sealed_tree"] == job["tree_oid"] and packet["marker"] == job["repair_marker"]
-                        assert report["body"]["decision"]=="repair" and report["body"]["binding"]["workOrderId"]==self.work_order and report.get("signature")
-                        assert charge["settlement"] is None and charge["turn_attempt"]==job["attempt"] and charge["run_id"]==job["run"]
-                        assert observation["wireEndpoint"]["sha256"]==digest and observation["wireEndpoint"]["acceptedOrdinal"]==ordinal
-                        prefix="[Sobol managed work plan] "
-                        original=[part for msg in request["messages"] if msg.get("role")=="user" for part in objects(msg.get("content")) if part.startswith(prefix)]
-                        capture=json.loads(original[0][len(prefix):]) if len(original)==1 else {}
-                        tools=[tool.get("function",{}).get("name") for tool in request.get("tools",[])]
-                        known={"recordPlan","browser_screenshot","shell","execute","search","read","write","edit","patch","glob","grep","task","todo","webfetch"}
-                        def sha(raw): return hashlib.sha256(raw).hexdigest()
-                        def canon(x):return json.dumps(x,ensure_ascii=False,sort_keys=True,separators=(",",":")).encode()
-                        evidence={"format":"sobol.h2.actual-first-repair-post.v1","ordinal":ordinal,"bodySha256":digest,
-                          "nativeAttemptSha256":sha(canon([job[k] for k in ("order_id","thread","run","attempt","native_session")])),
-                          "chargeSha256":sha(canon([charge["attempt"],charge["turn_attempt"],charge["rev"],charge["amount"],charge["model_id"],charge["body_digest"]])),
-                          "heldBeforePost":True,"settlementAtPost":False,"repairEvidenceSha256":sha(canon(report)),
-                          "capsuleCount":len(original),"capsuleSha256":sha(original[0].encode()) if len(original)==1 else None,
-                          "planRevision":capture.get("planRevision") if type(capture.get("planRevision")) is int else None,
-                          "requiresPlan":capture.get("requiresPlan") if type(capture.get("requiresPlan")) is bool else None,
-                          "planDigest":capture.get("planRef") if re.fullmatch(r"sha256:[a-f0-9]{64}",str(capture.get("planRef"))) else None,
-                          "toolCount":len(tools),"toolNames":[t for t in tools if t in known],"otherToolSha256":[sha(canon(t)) for t in tools if t not in known],
-                          "seenRecordPlan":tools.count("recordPlan"),"seenBrowserScreenshot":tools.count("browser_screenshot"),
-                          "managedImports":len(imported),"withWorkerPreview":sum(isinstance(i.get("workerPreview"),dict) for i in imported),
-                          "repairHasInput":bool(json.loads(job["prompt"]).get("reviewInput")),
-                          "childPlansBeforePost":earlier,"sourcePlans":[[v["revision"],v["digest"]] for v in origin_versions if re.fullmatch(r"[a-f0-9]{64}",str(v["digest"]))],
-                          "currentSnapshots":[[v["revision"],v["digest"]] for v in plan_posts if v["digest"] is None or re.fullmatch(r"[a-f0-9]{64}",str(v["digest"]))]}
-                        print("SOBOL_SIGNED_CHILD_PREPLAN "+json.dumps(evidence,sort_keys=True,separators=(",",":")),flush=True)
-                        os._exit(72)
             return handler(request, ordinal)
         return reply
 
