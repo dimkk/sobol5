@@ -13,7 +13,7 @@ user="sobol-recv-${work##*-}"; user=${user,,}; created=0
 cleanup() {
   local status_pattern notice
   if [[ -s "$work/health-status" && $(stat -c %s -- "$work/health-status") -le 96 ]]; then
-    status_pattern='^(ServeError|PlatformError|SQLiteError|TypeError|Error|Unclassified) (LISTEN_FAILED|ENOTDIR|ENOENT|EACCES|EPERM|EROFS|EADDRINUSE|EADDRNOTAVAIL|ENOSPC|ENOMEM|EPIPE|EMFILE|SQLITE_BUSY|SQLITE_CANTOPEN|UNCLASSIFIED|EMPTY_STDERR) (0|-?[1-9][0-9]{0,2})$'
+    status_pattern='^(ServeError|PlatformError|SQLiteError|TypeError|Error|Unclassified) (LISTEN_FAILED|ENOTDIR|ENOENT|EACCES|EPERM|EROFS|EADDRINUSE|EADDRNOTAVAIL|ENOSPC|ENOMEM|EPIPE|EMFILE|SQLITE_BUSY|SQLITE_CANTOPEN|SQLITE_TABLE_EXISTS|UNCLASSIFIED|EMPTY_STDERR) (0|-?[1-9][0-9]{0,2})$'
     if IFS= read -r notice < "$work/health-status" && [[ $notice =~ $status_pattern ]]; then
       jq -n --arg type "${BASH_REMATCH[1]}" --arg reason "${BASH_REMATCH[2]}" --argjson status "${BASH_REMATCH[3]}" \
         --arg generation "$generation" --arg runtime "$expected_tar" \

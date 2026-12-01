@@ -139,6 +139,12 @@ def stop(process):
 
 
 def native_startup_failure(diagnostic):
+    # Effect can wrap the SQLite cause and include the entire failing query.
+    # Return only the fixed cause, never a table name or the SQL.
+    if re.search(r"\bSQLiteError: database is locked(?=[)\s]|$)", diagnostic):
+        return "SQLiteError", "SQLITE_BUSY"
+    if re.search(r'\bSQLiteError: table [`"]?[a-zA-Z_][a-zA-Z_0-9]{0,127}[`"]? already exists(?=[)\s]|$)', diagnostic):
+        return "SQLiteError", "SQLITE_TABLE_EXISTS"
     kind = re.search(r"^(ServeError|PlatformError|SQLiteError|TypeError|Error):(?:\s|$)", diagnostic, re.MULTILINE)
     if re.search(r"Failed to start server\. Is port [0-9]{1,5} in use\?", diagnostic):
         reason = "LISTEN_FAILED"
@@ -340,8 +346,11 @@ def _fresh_drill(root, owner_tools=None):
         require(bool(answer.get("access_token")), "T3 authentication health check failed")
         oclog = stack.enter_context(tempfile.TemporaryFile())
         password = secrets.token_hex(32)
+        # T3 starts its configured provider on this same home. The independent
+        # stock server probes its own on-disk database, including cold migrations.
+        probe_env = {**env, "OPENCODE_PASSWORD": password, "OPENCODE_DB": "standalone-health.sqlite"}
         oc = subprocess.Popen([root / "bin/opencode", "serve", "--hostname=127.0.0.1", f"--port={ocport}"],
-                              cwd=project,env={**env,"OPENCODE_PASSWORD":password},stdout=oclog,stderr=oclog,start_new_session=True)
+                              cwd=project,env=probe_env,stdout=oclog,stderr=oclog,start_new_session=True)
         stack.callback(stop,oc)
         request = urllib.request.Request(f"http://127.0.0.1:{ocport}/api/info",headers={
                 "Authorization":"Basic "+base64.b64encode(("opencode:"+password).encode()).decode()})

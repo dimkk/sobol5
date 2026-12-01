@@ -39,12 +39,15 @@ try {
         if (msg._tag !== "Request" || msg.tag !== "sobol.office"+kind || msg.payload?.operation !== operation) continue;
         const wanted = kind === "Query" ? payload : {...payload,requestId:physical.uiRequestId};
         if (!isDeepStrictEqual(msg.payload.input,wanted)) continue;
-        outgoing.set(msg.id,true);
+        outgoing.set(msg.id,scenarioId==="E2E-02" && stepId==="S15" && operation==="branches.list"
+          ? {id:msg.id,tag:msg.tag,operation:msg.payload.operation,input:msg.payload.input} : true);
       }
     });
     socket.on("framereceived", event => {
       for (const msg of frames(event)) {
         if (msg._tag !== "Exit" || !outgoing.has(msg.requestId)) continue;
+        const sent=outgoing.get(msg.requestId);
+        if (sent!==true) physical.wireExchange={request:sent,response:{requestId:msg.requestId,exitTag:msg.exit._tag}};
         outgoing.delete(msg.requestId);
         if (match) match(msg.exit);
         else pending.set("matching",msg.exit);

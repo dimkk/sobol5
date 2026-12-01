@@ -1,10 +1,17 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { dispatchHold } from "./officeBudget.ts";
+import { dispatchHold, validAmount } from "./officeBudget.ts";
 
 describe("managed physical request ceiling", () => {
   const ceiling = { inputTokens: 256, outputTokens: 64, wallTimeMs: 10_000 };
   const balance = { money: { currency: "XTS", minorUnits: 100_000 }, tokens: 100_000, wallTimeMs: null };
+  it("requires a scalar ISO currency and safe integer minor units", () => {
+    assert.equal(validAmount(balance), true);
+    for (const money of [
+      { currency: ["XTS"], minorUnits: 1 }, { currency: "xts", minorUnits: 1 },
+      { currency: "XTS", minorUnits: 0.5 }, { currency: "XTS", minorUnits: Number.MAX_SAFE_INTEGER + 1 },
+    ]) assert.equal(validAmount({ ...balance, money }), false);
+  });
   it("holds only the physical ceiling at the account's tariff", () => {
     assert.deepEqual(dispatchHold(balance, 1, 4, ceiling), {
       money: { currency: "XTS", minorUnits: 512 }, tokens: 320, wallTimeMs: null,

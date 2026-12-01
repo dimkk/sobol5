@@ -19,6 +19,8 @@ class Startup(unittest.TestCase):
         cases = [
             (b"ServeError: \n [cause]: Error: Failed to start server. Is port 32123 in use?", "ServeError LISTEN_FAILED"),
             (b"PlatformError: BadResource: FileSystem.makeDirectory (/private/fixture)\n [cause]: Error: ENOTDIR", "PlatformError ENOTDIR"),
+            (b"EffectDrizzleQueryError: Failed query: private SQL\n(cause: SQLiteError: table `private_table` already exists)", "SQLiteError SQLITE_TABLE_EXISTS"),
+            (b"effect/sql/SqlError: Failed to execute statement\n  [cause]: SQLiteError: database is locked", "SQLiteError SQLITE_BUSY"),
             (b"private-error: private-value", "Unclassified UNCLASSIFIED"),
             (b"", "Unclassified EMPTY_STDERR"),
         ]

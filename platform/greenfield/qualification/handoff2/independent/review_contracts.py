@@ -9,7 +9,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2] / "ops/release"))
-from assess import H2_PROFILE, canonical, key_identity, object_record, read_pinned, require, sha, validate_h2_delivery
+from assess import H2_NATIVE_CONTRACT_VECTORS, H2_PROFILE, canonical, key_identity, object_record, read_pinned, require, sha, validate_h2_delivery
 from attest import sign
 
 GOLDEN = "351a1b4474e6fb17f721dd685102ce192eefda2ca64efff770398bf61b7e6b15"
@@ -28,6 +28,8 @@ def validate(repo, observation):
     def read(name):
         return json.loads(read_pinned(contracts / name, gold[name]))
 
+    require(set(observation) == {"format", "source", "parserTree", "node", "operations", "rows"},
+            "unexpected native contract manifest fields")
     require(observation["format"] == "sobol.native-contract-observations.v1" and
             observation["source"] == git(repo, "HEAD") and observation["parserTree"] == git(repo, "HEAD:" + PARSERS),
             "native parser source differs")
@@ -48,7 +50,7 @@ def validate(repo, observation):
     for vector in read("fixtures/negative.json"):
         expected.append(("negative/" + vector["name"], vector["target"], vector["payload"],
                          {"name": "SobolContractError", "code": vector["expectedCode"]}))
-    require(len(expected) == len(observation["rows"]) == 231 and len({v[0] for v in expected}) == len(expected),
+    require(len(expected) == len(observation["rows"]) == H2_NATIVE_CONTRACT_VECTORS and len({v[0] for v in expected}) == len(expected),
             "missing or repeated contract vector")
     for row, (name, target, payload, outcome) in zip(observation["rows"], expected):
         # Use canonical bytes so JSON true and integer 1 stay distinct.

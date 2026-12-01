@@ -73,6 +73,20 @@ def atomic(case):
     return 8
 
 
+def atomic_claims(pin):
+    # The detached atomic() check has validated both process-death cuts and the independent WAL reader.
+    facts = (
+        ("positive", "/cases/0/committed",
+         "The native event versions, projected rows, receipt and declared effect share one committed writer result."),
+        ("concurrency", "/cases/0/snapshotAfter",
+         "A read transaction spanning the writer commit retains the full pre-state while a new reader sees the full committed tuple."),
+        ("crash-restart", "/cases/0/post",
+         "SIGKILL before the receipt insertion leaves the pre-state. After commit and loss of the acknowledgement, retry returns the original receipt and one effect intent."),
+    )
+    return [{"invariant":"INV-05", "dimension":dimension, "outcome":"observed",
+             "evidence":pin, "pointer":pointer, "check":check} for dimension, pointer, check in facts]
+
+
 def latch(case):
     row=committed(case)
     before, after = case["cut"], row["seq"]
@@ -155,4 +169,5 @@ if __name__=="__main__":
         print(validator(args.repo.resolve(),json.loads(args.observations.read_bytes())))
     else:
         print(json.dumps(review(args.repo.resolve(),args.frozen,args.observations,args.pin,args.subject,args.manifest,args.output,
-                                criterion=args.criterion,validator=validator),sort_keys=True))
+                                criterion=args.criterion,validator=validator,
+                                claims=atomic_claims if args.criterion=="INT-01" else None),sort_keys=True))

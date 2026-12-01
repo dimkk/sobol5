@@ -21,8 +21,8 @@ async function fixedSide(container,name,side) {
   await field(point,"Номер фиксации").fill(String(side.readPoint.commitSeq));
 }
 
-async function visibleComparison(page,data,seq) {
-  const heading=page.getByRole("heading",{name:"compare · "+seq,exact:true});
+async function visibleProjection(page,data,seq,operation,physical) {
+  const heading=page.getByRole("heading",{name:operation+" · "+seq,exact:true});
   await heading.waitFor();
   const facts=heading.locator("..").locator(":scope > dl");
   // Read every displayed definition and array before comparing it to the independently
@@ -43,27 +43,31 @@ async function visibleComparison(page,data,seq) {
     return String(value);
   }
   assert.deepEqual(rendered,display(data));
-  return createHash("sha256").update(JSON.stringify(rendered)).digest("hex");
+  const serialized=JSON.stringify(rendered);
+  if (operation==="branches.list") physical.visibleProjectionJson=serialized;
+  return createHash("sha256").update(serialized).digest("hex");
 }
 
 export async function experimentOfficeCommand({page,operation,payload,openBoard,stage,observeQuery,physical}) {
   const button=name=>page.getByRole("button",{name,exact:true});
   const args=payload.args;
-  if (operation==="compare") {
+  if (operation==="compare" || operation==="branches.list") {
     await openBoard(payload.scope,{cut:payload.readPoint.commitSeq});
     await button("Запросы").click();
     await page.getByRole("combobox",{name:/^Запрос/}).selectOption(operation);
     const form=page.locator("form").filter({has:button("Прочитать")});
-    await fixedSide(form,"left",args.left);
-    await fixedSide(form,"right",args.right);
-    const dimensions=group(form,"dimensions");
-    for(let index=0;index<args.dimensions.length;index++) {
-      const slots=dimensions.getByRole("combobox");
-      if(await slots.count()===index) await dimensions.getByRole("button",{name:"Добавить строку",exact:true}).click();
-      await slots.nth(index).selectOption(args.dimensions[index]);
+    if (operation==="compare") {
+      await fixedSide(form,"left",args.left);
+      await fixedSide(form,"right",args.right);
+      const dimensions=group(form,"dimensions");
+      for(let index=0;index<args.dimensions.length;index++) {
+        const slots=dimensions.getByRole("combobox");
+        if(await slots.count()===index) await dimensions.getByRole("button",{name:"Добавить строку",exact:true}).click();
+        await slots.nth(index).selectOption(args.dimensions[index]);
+      }
     }
     const result=await observeQuery(()=>button("Прочитать").click());
-    physical.visibleResultSha256=await visibleComparison(page,result.data,payload.readPoint.commitSeq);
+    physical.visibleResultSha256=await visibleProjection(page,result.data,payload.readPoint.commitSeq,operation,physical);
     physical.visibleQueryResult=true;
     return result;
   }

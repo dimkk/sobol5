@@ -15,13 +15,13 @@ from advisor_scenario import native_office_actor
 from branch_barrier import overlap_and_pause
 from effect_scenario import lost_ack_witness
 from execution_scenario import approve_bounded_command, output_artifact, producer_script
-from experiment_results import build_result, compare_and_transfer, grade_result
-from handoff_host import branch_expected,canonical,public_snapshot,verify_inactive_branch
+from experiment_results import build_result, compare_and_transfer, fixed_projection, grade_result
+from handoff_host import branch_expected,canonical,verify_inactive_branch
 from native_mcp import NoRedirect
 from physical_request_witness import PhysicalRequestWitness
 from office_mcp_scenario import administrative_token,change_grant,owner_browser,owner_command,receive,request_id
 from rendezvous import owner_rpc, use_owner_rpc_channel
-from scenario_surface import ScenarioSurface
+from scenario_surface import ScenarioSurface, physical_office
 from scoped_office_call import applied_request
 from signed_scenario import instance_key
 
@@ -72,13 +72,6 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
         if page:
             query["page"]=page
         return domain("Query",op,query)
-    def members(region,point=None):
-        if point is None:
-            live=read("organization.get",region)["readPoint"]
-            point={"mode":"at","branchId":region["branchId"],"commitSeq":live["commitSeq"]}
-        def page_read(op,scope,at,page):
-            return read(op,scope,at,{"includeInactive":True},page)
-        return public_snapshot(page_read,region,point)
     def envelope(scope,arguments):
         return {"scope":scope,"requestId":request_id(),"expected":branch_expected(read,scope),"args":arguments}
     def write(op,scope,arguments):
@@ -198,7 +191,8 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
         ref={k:checkpoint["resultRef"][k] for k in ("id","digest")}
         args.verified.append({"phase":"research-portable-checkpoint","scenarioId":"E2E-02","stepId":"S02",
                               "surface":surface.variant,"coverage":"operation_and_assertions","readPoint":point,"receipt":checkpoint})
-        source_data=members(study,point)
+        checkpoint_projection=fixed_projection(read,study,point,include_graph=True)
+        source_data=checkpoint_projection["entities"]
         before_neighbor=read("entity.get",product_scope,point,{"entityId":product_work})
         keeper_grant=keeper.grant(keeper_scope,[by_op[k]["neededPermission"] for k in ("capabilities.get","workOrder.update")])
         args.verified.append({"phase":"keeper-neighbor-grant-committed","scenarioId":"E2E-02","stepId":"S03",
@@ -295,7 +289,7 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
                               "issuedNativeActor":"native:"+actor.binding["threadId"],"request":event_query,"result":event_cut,
                               "observation":actor.calls[-1]})
         intent=envelope(study,{"checkpointRef":ref,"name":"experiment/model-b","initialState":"paused","continuation":"portable"})
-        source_before=members(study)
+        source_before=fixed_projection(read,study,include_graph=True)
         discarded=actor.discard_fork_at_model(intent)
         fault={"phase":"fork-response-already-delivered-to-model","scenarioId":"E2E-02","stepId":"S07",
                "surface":"harness","coverage":"partial","fault":"F-07","requiredBoundary":"transparent_transport_fault",
@@ -312,9 +306,10 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
         # owner lists children of the donor and binds the one result to the fork receipt.
         branches=read("branches.list",scope,arguments={"parentBranchId":study["branchId"]})["data"]["items"]
         named=[b for b in branches if b["name"]=="experiment/model-b"]
+        source_after=fixed_projection(read,study,include_graph=True)
         if (len(named)!=1 or named[0]["id"]!=child["branchId"] or
                 named[0]["parentBranchId"]!=study["branchId"] or named[0]["sourceCheckpoint"]["digest"]!=ref["digest"] or
-                members(study)!=source_before):
+                source_after["entities"]!=source_before["entities"]):
             raise AssertionError("retry created another branch or mutated the source")
         args.verified.append({"phase":"advisor-recovers-committed-fork","scenarioId":"E2E-02","stepId":"S09",
                               "surface":"mcp_native","coverage":"partial","request":actual_fork,"queried":known,"retried":recovered,
@@ -324,7 +319,8 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
         child_authority=verify_inactive_branch(database,child)
         from office_mcp_scenario import assert_denied
         assert_denied(mcp,by_op["organization.get"]["mcpName"],query(child),"FORBIDDEN")
-        inherited=members(child)
+        child_projection=fixed_projection(read,child,include_graph=True)
+        inherited=child_projection["entities"]
         target_by_origin={row["originId"]:row for row in inherited}
         if set(target_by_origin)!={row["originId"] for row in source_data}:
             raise AssertionError("child lost scoped portable identities")
@@ -336,7 +332,10 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
                 raise AssertionError("a forked member retains an incorrect internal parent")
         args.verified.append({"phase":"advisor-fork-identity-and-authority","scenarioId":"E2E-02","stepId":"S08",
                               "surface":"mcp_native","coverage":"partial","receipt":recovered,"remappedMembers":len(remap),
-                              "sourceProjectionSha256":hashlib.sha256(canonical(source_before)).hexdigest(),
+                              "sourceProjectionSha256":source_before["entitySha256"],
+                              "originRemap":[{"originId":r["originId"],"sourceId":r["id"],"childId":remap[r["id"]]} for r in source_data],
+                              "projections":{"checkpoint":checkpoint_projection,"sourceBefore":source_before,
+                                             "sourceAfter":source_after,"child":child_projection},
                               "inheritedFundingGroups":0,"authorityCounts":child_authority,
                               "sourceObserverDenied":True,"branchesForStableRequest":1})
         alternate=remap[primary]
@@ -393,6 +392,28 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
             external=mcp.call(by_op["branches.list"]["mcpName"],query(child))
             second=next(b for b in external["data"]["items"] if b["id"]==child["branchId"])
             return selected["executionState"]==second["executionState"]=="paused" and external["readPoint"]["commitSeq"]>=out["commitSeq"]
+        def fixed_pause(out):
+            at={"mode":"at","branchId":child["branchId"],"commitSeq":out["commitSeq"]}
+            request={**query(child,at),"page":{"limit":50,"cursor":None}}
+            office, physical=physical_office(args,origin,secret,"E2E-02","S15","branches.list","Query",request)
+            tool=by_op["branches.list"]["mcpName"]
+            exchange={}
+            external=mcp.call(tool,request,correlation=exchange)
+            exchange.update(method="tools/call",name=tool,protocol=mcp.protocol,
+                            argumentsSha256=hashlib.sha256(canonical(request)).hexdigest(),
+                            structuredResultSha256=hashlib.sha256(canonical(external)).hexdigest())
+            lifecycle=[]
+            for value in (office,external):
+                branch=[b for b in value["data"]["items"] if b["id"]==child["branchId"]]
+                if (value["readPoint"]["branchId"]!=at["branchId"] or value["readPoint"]["commitSeq"]!=at["commitSeq"]
+                    or len(branch)!=1 or branch[0]["executionState"]!="paused" or branch[0]["organizationId"]!=child["organizationId"]
+                    or value["page"]["returned"]!=len(value["data"]["items"]) or value["page"]["hasMore"] is not False
+                    or value["page"]["nextCursor"] is not None):
+                    raise AssertionError("branch pause is absent from the pinned Office or MCP projection")
+                lifecycle.append({k:branch[0][k] for k in ("id","organizationId","activationGeneration","executionState")})
+            if lifecycle[0]!=lifecycle[1]:
+                raise AssertionError("independent Office and MCP reads disagree on the selected paused generation")
+            return {"request":request,"office":office,"physical":physical,"mcp":external,"mcpExchange":exchange}
         source_plan=read("plan.get",study,arguments={"workOrderId":primary})["data"]
         handler,build_calls=producer_script(source_plan)
         main_approvals=[]
@@ -403,7 +424,7 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
         alternate_wire=PhysicalRequestWitness(database,alternate,witness,[])
         race=overlap_and_pause(witness,database,primary,alternate,
               lambda:domain("Command","scope.resume",source_start),lambda:actor.call("scope.resume",alternate_start),
-              prepare_obligation_and_pause,paused,handler,approve_main,main_wire,alternate_wire,args.verified.append)
+              prepare_obligation_and_pause,paused,fixed_pause,handler,approve_main,main_wire,alternate_wire,args.verified.append)
         args.verified.append(race)
         if len(build_calls)!=2 or "outcomeSha256" not in build_calls[-1] or not follow:
             raise AssertionError("main build or the funded child obligation was not observed across the pause")

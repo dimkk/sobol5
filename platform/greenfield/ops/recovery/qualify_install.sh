@@ -11,6 +11,9 @@ engineer="sobol-drill-${private##*-}"
 engineer=${engineer,,}
 created=0
 cleanup() {
+  if [[ -d "$demo/pre-delivery-health" && -s "$private/health-status" ]]; then
+    cp -- "$private/health-status" "$demo/pre-delivery-health/health-status" || echo "Missing pre-delivery exit observation" >&2
+  fi
   if (( created )); then sudo userdel "$engineer"; fi
   sudo rm -rf -- "$private"
 }
@@ -18,6 +21,12 @@ trap cleanup EXIT
 generation="$private/generation"
 python3 -B "$tools/runtime_generation.py" assemble "$demo" "$generation" > "$private/built.json"
 anchor=$(jq -er .anchor "$private/built.json")
+# Preserve the immutable pre-delivery manifest if the ordinary stock process later exits.
+if [[ ${SOBOL_EXPORT_OFFLINE:-0} == 1 ]]; then
+  mkdir -m 700 "$demo/pre-delivery-health"
+  cp "$generation/runtime.json" "$demo/pre-delivery-health/runtime.json"
+  [[ $(sha256sum "$demo/pre-delivery-health/runtime.json" | cut -d' ' -f1) == "$anchor" ]]
+fi
 # Preparation may fetch this one exact public package. node_patch validates its pinned SHA-512.
 npm pack --silent --ignore-scripts --pack-destination "$private" node-linux-x64@26.13.0 >/dev/null
 older="$private/older-generation"
@@ -30,6 +39,8 @@ created=1
 mkdir "$private/home"
 chmod 711 "$private"
 sudo chown -hR "$engineer:$engineer" "$generation" "$older" "$private/home"
+# The first isolated probe inherits a write-only descriptor to a runner-owned file.
+install -m 600 /dev/null "$private/health-status"
 # The build workspace and its package directories have no role in runtime.
 # The fresh user only receives this relocated generation, system Linux tools
 # and loopback. Mount hiding prevents accidental access to the builder's files.
@@ -42,11 +53,11 @@ sudo unshare --mount --net -- bash -euc '
     /usr/bin/python3 -I "$5" "$3" --expect "$4" >&2
   setpriv --reuid="$2" --regid="$2" --init-groups env -i HOME="$1" PATH=/usr/bin:/bin \
     /usr/bin/python3 -I "$5" "$6" --expect "$7" >&2
-  setpriv --reuid="$2" --regid="$2" --init-groups env -i HOME="$1" PATH=/usr/bin:/bin \
-    /usr/bin/python3 -B "$3/tools/runtime_generation.py" health "$3" --expect "$4" > health.json
+  setpriv --reuid="$2" --regid="$2" --init-groups env -i HOME="$1" PATH=/usr/bin:/bin SOBOL_RECEIVER_HEALTH_REPORT=1 \
+    /usr/bin/python3 -B "$3/tools/runtime_generation.py" health "$3" --expect "$4" > health.json 3>"$8"
   exec setpriv --reuid="$2" --regid="$2" --init-groups env -i HOME="$1" PATH=/usr/bin:/bin \
     /usr/bin/python3 -B "$3/tools/runtime_upgrade_drill.py" "$6" "$7" "$3" "$4"
-' _ "$private/home" "$engineer" "$generation" "$anchor" "$private/verify_toolkit.py" "$older" "$older_anchor" > "$private/upgrade.json"
+' _ "$private/home" "$engineer" "$generation" "$anchor" "$private/verify_toolkit.py" "$older" "$older_anchor" "$private/health-status" > "$private/upgrade.json"
 sudo cat "$private/home/health.json" > "$private/health.json"
 python3 - "$private/built.json" "$private/health.json" "$private/upgrade.json" "$receipt" <<'PY'
 import json, sys

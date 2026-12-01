@@ -94,7 +94,17 @@ function run(seed,sequence,plan) {
     const criteriaRef=query(scope,"workOrders.list").data.items[0].criteriaRef;
     const parent={...scope,rootId:order}, within={...scope,rootId:workers[plan.builder]};
     const other={...scope,rootId:workers[1-plan.builder]};
-    const budget=tx(openOfficeBudget("owner",{op:"control.fund",scope,requestId:randomUUID(),expected:cas(scope),authorizationRef:ref,amount:asMoney(plan.envelope),tariff:{inputTokenMinorUnits:1,outputTokenMinorUnits:1}}));
+    const opening = {op:"control.fund",scope,requestId:randomUUID(),expected:cas(scope),authorizationRef:ref,
+      amount:asMoney(plan.envelope),tariff:{inputTokenMinorUnits:1,outputTokenMinorUnits:1}};
+    const money = {invalidOpenings: [], cuts: {}};
+    for (const invalid of [{currency:["XTS"],minorUnits:1},{currency:"XTS",minorUnits:0.5},
+                           {currency:"XTS",minorUnits:-1},{currency:"XTS",minorUnits:Number.MAX_SAFE_INTEGER+1}]) {
+      const amount = {...opening.amount, money:invalid};
+      const code = refusal(() => tx(openOfficeBudget("owner", {...opening, amount})));
+      const count = db.prepare("SELECT count(*) n FROM sobol_control_opening").get().n;
+      money.invalidOpenings.push({amount:invalid,code,openings:count});
+    }
+    const budget=tx(openOfficeBudget("owner",opening));
     const checkpoint=mutate(scope,"checkpoint.create",{fromReadPoint:{mode:"at",branchId:scope.branchId,commitSeq:query(scope,"organization.get").readPoint.commitSeq},continuation:"portable",closureRequired:true,label:"Funded source"});
     const fork=mutate(scope,"branch.fork",{checkpointRef:{id:checkpoint.resultRef.id,digest:checkpoint.resultRef.digest},name:"Independent",initialState:"paused",continuation:"portable"}).resultRef.scope;
     const attempts=()=>db.prepare("SELECT COUNT(*) n FROM sobol_control_native_orders").get().n;
@@ -107,6 +117,14 @@ function run(seed,sequence,plan) {
       assert.deepEqual(call("budget.allocate",req),reply);
       return reply;
     }
+    const openingWallets = () => [...tx(historicalOrgGraph(scope.branchId)).nodes.values()]
+      .filter(node=>node.kind==="budget" && node.state==="funded").map(node=>JSON.parse(node.text).officeBudget);
+    const walletsBefore = openingWallets();
+    const foreign = {money:{currency:"EUR",minorUnits:plan.allocated},tokens:null,wallTimeMs:null};
+    const wrong = call("budget.allocate",intent(scope,{sourceScope:scope, sourceBudgetId:budget.budgetId,
+      sourceBudgetRevision:1,targetScope:parent,targetExpected:cas(parent),amount:foreign}));
+    money.foreignAllocation = {amount:foreign, status:wrong.status,code:wrong.error?.code,
+      before:walletsBefore.map(a=>[a.key,a.revision,a.limit]),after:openingWallets().map(a=>[a.key,a.revision,a.limit])};
     allocate(parent,plan.allocated,1);
     allocate(fork,plan.fork,2);
     const funded=call("scope.resume",resume());
@@ -166,6 +184,11 @@ function run(seed,sequence,plan) {
       const parentWallet=sourceRows.find(a=>a.subject===key(order)), childWallet=sourceRows.find(a=>a.subject===key(child));
       const rootWallet=sourceRows.find(a=>a!==parentWallet && a!==childWallet);
       const byOwner=[rootWallet,parentWallet,childWallet,branchWallet];
+      money.cuts[label] = {
+        wallets: byOwner.map(a=>({key:a.key,limit:a.limit,spent:a.spent,reserved:a.reserved})),
+        charges: db.prepare("SELECT attempt,account,hold,settlement FROM sobol_control_charges ORDER BY attempt").all()
+          .map(row=>({...row,hold:JSON.parse(row.hold),settlement:row.settlement===null ? null : JSON.parse(row.settlement)})),
+      };
       const limits=byOwner.map(a=>a.limit.money.minorUnits);
       const expected=[plan.envelope-plan.allocated-plan.fork,plan.allocated-plan.delegated,plan.delegated,plan.fork];
       observation(label,{limits,spent:byOwner.map(a=>a.spent.money.minorUnits),held:byOwner.map(a=>a.reserved.money.minorUnits)},
@@ -184,7 +207,7 @@ function run(seed,sequence,plan) {
     const regrant=refusal(()=>provision("control.grant",[permission]));
     observation("parentCancellation",{before:before.data.entity.id===child,ledger,read,regrant},
       {before:true,ledger:false,read:"BINDING_STALE",regrant:"BINDING_STALE"});
-    return {seed,sequence,plan,trace};
+    return {seed,sequence,plan,trace,money};
   } catch(error) {
     writeFileSync(join(reports,"authority-counterexample.json"),JSON.stringify({seed,sequence,plan,trace,error:String(error),stack:error.stack},null,2)+"\n");throw error;
   } finally {db.close();}

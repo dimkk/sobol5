@@ -17,7 +17,7 @@ from review_mcp_routes import REVIEW
 from review_mcp_reads import READS
 
 MANDATE = ("MC-01","MC-04","MC-05","MC-25","MC-28")
-GROUPS = {"core":MANDATE, "read":tuple(READS), "branches":("MC-09","MC-10"), "scale":("MC-30",), "browser":("MC-16","MC-17")}
+GROUPS = {"core":MANDATE, "read":tuple(READS), "input":("MC-27",), "branches":("MC-09","MC-10"), "scale":("MC-30",), "browser":("MC-16","MC-17")}
 
 
 def matching(rows, action, name=None):
@@ -128,6 +128,9 @@ def evaluate(case, rows, qualification):
     if case == "MC-30":
         from review_mcp_scale import bounded_context
         return bounded_context(rows)
+    if case == "MC-27":
+        from review_mcp_input import verify
+        return verify(rows, qualification)
     if case in READS:
         return READS[case](rows)
     if case in REVIEW:

@@ -167,7 +167,7 @@ function fields(v:unknown,keys:string[]):v is Record<string,unknown>{
 function unit(x:unknown):x is number{return typeof x==="number"&&Number.isSafeInteger(x)&&x>=0;}
 export function validAmount(v:unknown):v is Amount{
   return fields(v,["money","tokens","wallTimeMs"])&&(v.tokens===null||unit(v.tokens))&&(v.wallTimeMs===null||unit(v.wallTimeMs))&&
-    (v.money===null||(fields(v.money,["currency","minorUnits"])&&/^[A-Z]{3}$/.test(String(v.money.currency))&&unit(v.money.minorUnits)))&&
+    (v.money===null||(fields(v.money,["currency","minorUnits"])&&typeof v.money.currency==="string"&&/^[A-Z]{3}$/.test(v.money.currency)&&unit(v.money.minorUnits)))&&
     (v.money!==null||v.tokens!==null||v.wallTimeMs!==null);
 }
 function validTariff(value: unknown): value is Tariff {

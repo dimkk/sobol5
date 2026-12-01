@@ -185,6 +185,23 @@ jobs:
         id: offline-test
         if: ${{ !cancelled() && steps.prerequisites.outputs.qualified_build == 'true' }}
         run: bash platform/greenfield/ops/recovery/qualify_install.sh "$RUNNER_TEMP/sobol-a1" "$RUNNER_TEMP/sobol-a1/offline-install.json"
+      - name: Preserve the exact stock executable when pre-delivery health fails
+        if: ${{ !cancelled() && env.SOBOL_EXPORT_OFFLINE == '1' && steps.offline-test.outcome == 'failure' }}
+        id: startup-evidence
+        run: |
+          demo="$RUNNER_TEMP/sobol-a1"
+          if [[ -s "$demo/pre-delivery-health/health-status" ]]; then
+            python3 -B platform/greenfield/ops/recovery/retain_failed_startup.py "$demo" "$demo/pre-delivery-health" \
+              "$RUNNER_TEMP/unqualified-native-startup" "$(git rev-parse HEAD)"
+            echo 'retained=true' >> "$GITHUB_OUTPUT"
+          fi
+      - if: ${{ !cancelled() && steps.startup-evidence.outputs.retained == 'true' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: unqualified-native-startup-linux-x64
+          path: ${{ runner.temp }}/unqualified-native-startup/
+          if-no-files-found: error
+          retention-days: 30
       - name: Deliver the qualified engineering runtime
         if: ${{ !cancelled() && env.SOBOL_EXPORT_OFFLINE == '1' && steps.offline-test.outputs.runtime_sha != '' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -195,7 +212,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
       - name: Assemble the exact compiled inputs and check the unsigned release decision
-        if: ${{ !cancelled() && steps.prerequisites.outputs.qualified_build == 'true' }}
+        if: ${{ !cancelled() && steps.offline-test.outcome == 'success' }}
         run: python3 platform/greenfield/ops/release/qualify_build.py "$RUNNER_TEMP/sobol-a1" "$RUNNER_TEMP/sobol-a1/release-fixture.json"
       - name: Repair one observed interaction in the bound native session
         id: repair
@@ -640,7 +657,17 @@ jobs:
     if: ${{ !cancelled() && needs.native.outputs.runtime_sha != '' && needs.native.outputs.generation != '' && needs.native.outputs.extractor_sha != '' }}
     uses: ./.github/workflows/h2-office-browser-profile.yml
     with:
-      campaigns: '["visual","pressure"]'
+      campaigns: '["visual"]'
+      runtime_sha256: ${{ needs.native.outputs.runtime_sha }}
+      generation: ${{ needs.native.outputs.generation }}
+      extractor_sha256: ${{ needs.native.outputs.extractor_sha }}
+
+  installed-office-pressure:
+    needs: native
+    if: ${{ !cancelled() && needs.native.outputs.runtime_sha != '' && needs.native.outputs.generation != '' && needs.native.outputs.extractor_sha != '' }}
+    uses: ./.github/workflows/h2-office-browser-profile.yml
+    with:
+      campaigns: '["pressure"]'
       runtime_sha256: ${{ needs.native.outputs.runtime_sha }}
       generation: ${{ needs.native.outputs.generation }}
       extractor_sha256: ${{ needs.native.outputs.extractor_sha }}
@@ -677,6 +704,7 @@ jobs:
       - installed-repair-parity
       - installed-experiment-parity
       - installed-office-browser-profile
+      - installed-office-pressure
       - installed-office-timestamp
     runs-on: ubuntu-24.04
     permissions: {}
@@ -693,7 +721,7 @@ jobs:
 
           installed = {
               "independent-offline-install", "independent-recover-installed",
-              "installed-native-cutover", "installed-office-browser-profile", "installed-office-timestamp", "installed-transfer-variants", "installed-repair-variants", "installed-repair-parity", "installed-experiment-parity",
+              "installed-native-cutover", "installed-office-browser-profile", "installed-office-pressure", "installed-office-timestamp", "installed-transfer-variants", "installed-repair-variants", "installed-repair-parity", "installed-experiment-parity",
           }
           jobs = json.loads(os.environ["JOBS"])
           full = os.environ["SOBOL_EXPORT_OFFLINE"] == "1"
@@ -894,6 +922,10 @@ jobs:
     if: ${{ !cancelled() && needs.handoff2-release-subject.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      assessed_manifest: ${{ steps.anchors.outputs.manifest }}
+      assessed_trust: ${{ steps.anchors.outputs.trust }}
+      assessment: ${{ steps.anchors.outputs.assessment }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -950,6 +982,11 @@ jobs:
         with:
           name: ${{ needs.handoff2-contract-review.outputs.review_artifact }}
           path: ${{ runner.temp }}/contract-receipts
+      - if: ${{ needs.handoff2-contract-review.outputs.manifest_review_sha256 != '' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.handoff2-contract-review.outputs.manifest_artifact }}
+          path: ${{ runner.temp }}/manifest-receipts
       - if: ${{ needs.handoff2-intent-review.outputs.review_sha256 != '' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -965,6 +1002,11 @@ jobs:
         with:
           name: ${{ needs.handoff2-mcp-review.outputs.read_review_artifact }}
           path: ${{ runner.temp }}/mcp-read-receipts
+      - if: ${{ needs.handoff2-mcp-review.outputs.input_review_sha256 != '' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.handoff2-mcp-review.outputs.input_review_artifact }}
+          path: ${{ runner.temp }}/mcp-input-receipts
       - if: ${{ needs.handoff2-mcp-browser-review.outputs.review_sha256 != '' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -1022,6 +1064,8 @@ jobs:
           LIFECYCLE: ${{ needs.handoff2-lifecycle-review.result }}
           LIFECYCLE_REVIEW: ${{ needs.handoff2-lifecycle-review.outputs.review_sha256 }}
           LIFECYCLE_TRUST: ${{ needs.handoff2-lifecycle-review.outputs.trust_sha256 }}
+          MANIFEST_REVIEW: ${{ needs.handoff2-contract-review.outputs.manifest_review_sha256 }}
+          MANIFEST_TRUST: ${{ needs.handoff2-contract-review.outputs.manifest_trust_sha256 }}
           CONTRACT_REVIEW: ${{ needs.handoff2-contract-review.outputs.review_sha256 }}
           CONTRACT_TRUST: ${{ needs.handoff2-contract-review.outputs.trust_sha256 }}
           INTENT_REVIEW: ${{ needs.handoff2-intent-review.outputs.review_sha256 }}
@@ -1030,6 +1074,8 @@ jobs:
           MCP_TRUST: ${{ needs.handoff2-mcp-review.outputs.trust_sha256 }}
           MCP_READ_REVIEW: ${{ needs.handoff2-mcp-review.outputs.read_review_sha256 }}
           MCP_READ_TRUST: ${{ needs.handoff2-mcp-review.outputs.read_trust_sha256 }}
+          MCP_INPUT_REVIEW: ${{ needs.handoff2-mcp-review.outputs.input_review_sha256 }}
+          MCP_INPUT_TRUST: ${{ needs.handoff2-mcp-review.outputs.input_trust_sha256 }}
           MCP_BROWSER_REVIEW: ${{ needs.handoff2-mcp-browser-review.outputs.review_sha256 }}
           MCP_BROWSER_TRUST: ${{ needs.handoff2-mcp-browser-review.outputs.trust_sha256 }}
           PHYSICAL_REVIEW: ${{ needs.handoff2-physical-review.outputs.review_sha256 }}
@@ -1064,6 +1110,9 @@ jobs:
           args=()
           if [[ "$RECEIVER" == success ]]; then
             args=(--receipt "$RUNNER_TEMP/second-host/offline-receiver.json")
+          elif [[ "$RECEIVER" == failure && -s "$RUNNER_TEMP/counterexample/installed-runtime-health-failure.json" && -s "$RUNNER_TEMP/counterexample/installed-delivery-controls.json" && -s "$RUNNER_TEMP/counterexample/installed-worker-store.json" ]]; then
+            args=(--startup-failure "$RUNNER_TEMP/counterexample/installed-runtime-health-failure.json"
+                  "$RUNNER_TEMP/counterexample/installed-delivery-controls.json" "$RUNNER_TEMP/counterexample/installed-worker-store.json")
           elif [[ -f "$RUNNER_TEMP/counterexample/installed-office-mcp.json" ]] && jq -e '.schema == "sobol.h2.receiver-counterexample.v1"' "$RUNNER_TEMP/counterexample/installed-office-mcp.json" >/dev/null; then
             args=(--counterexample "$RUNNER_TEMP/counterexample/installed-office-mcp.json")
           fi
@@ -1076,6 +1125,9 @@ jobs:
           if [[ -n "$CONTRACT_REVIEW" ]]; then
             args+=(--review contract "$RUNNER_TEMP/contract-receipts" "$CONTRACT_REVIEW" "$CONTRACT_TRUST")
           fi
+          if [[ -n "$MANIFEST_REVIEW" && -n "$MANIFEST_TRUST" ]]; then
+            args+=(--review manifest "$RUNNER_TEMP/manifest-receipts" "$MANIFEST_REVIEW" "$MANIFEST_TRUST")
+          fi
           if [[ -n "$INTENT_REVIEW" ]]; then
             args+=(--review intent "$RUNNER_TEMP/intent-receipts" "$INTENT_REVIEW" "$INTENT_TRUST")
           fi
@@ -1084,6 +1136,9 @@ jobs:
           fi
           if [[ -n "$MCP_READ_REVIEW" ]]; then
             args+=(--review mcp-read "$RUNNER_TEMP/mcp-read-receipts" "$MCP_READ_REVIEW" "$MCP_READ_TRUST")
+          fi
+          if [[ -n "$MCP_INPUT_REVIEW" ]]; then
+            args+=(--review mcp-input "$RUNNER_TEMP/mcp-input-receipts" "$MCP_INPUT_REVIEW" "$MCP_INPUT_TRUST")
           fi
           if [[ -n "$MCP_BROWSER_REVIEW" ]]; then
             args+=(--review mcp-browser "$RUNNER_TEMP/mcp-browser-receipts" "$MCP_BROWSER_REVIEW" "$MCP_BROWSER_TRUST")
@@ -1128,6 +1183,28 @@ jobs:
             else
               echo 'E2E-01 signer rejected the parity evidence. See the verifier exception in this job. E2E-01 has no signed receipt.' >> "$GITHUB_STEP_SUMMARY"
               echo '::error::E2E-01 signer rejected the evidence from the receiving job.'
+            fi
+          elif [[ -n "$REPAIR_PARITY" && "$REPAIR_DISPOSITION" == hold ]]; then
+            parity_dir="$RUNNER_TEMP/cutover-observations/h2-installed-repair-parity-$GITHUB_RUN_ATTEMPT"
+            repair_review="$RUNNER_TEMP/repair-counterexample-receipts"
+            if python3 -B platform/greenfield/qualification/handoff2/independent/review_repair_counterexample.py \
+              "$RUNNER_TEMP/frozen" "$parity_dir" "$repair_review" --subject "$SUBJECT" --manifest "$MANIFEST" \
+              --parity-sha "$REPAIR_PARITY" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/repair-failure-anchors.json"; then
+              args+=(--review repair "$repair_review" "$(jq -er .review "$RUNNER_TEMP/repair-failure-anchors.json")" "$(jq -er .trust "$RUNNER_TEMP/repair-failure-anchors.json")")
+            else
+              echo 'E2E-01 HOLD. The retained observations did not establish the three terminal S15 failures.' >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          if [[ -n "$EXPERIMENT_PARITY" ]]; then
+            experiment_review="$RUNNER_TEMP/experiment-receipts"
+            if python3 -I platform/greenfield/qualification/handoff2/independent/test_experiment_predicates.py >&2 && \
+              python3 -B platform/greenfield/qualification/handoff2/independent/review_experiment_parity.py \
+              "$RUNNER_TEMP/frozen" "$RUNNER_TEMP/experiment-parity" "$RUNNER_TEMP/cutover-observations" "$experiment_review" \
+              --subject "$SUBJECT" --manifest "$MANIFEST" --parity-sha "$EXPERIMENT_PARITY" \
+              --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" > "$RUNNER_TEMP/experiment-anchors.json"; then
+              args+=(--review experiment "$experiment_review" "$(jq -er .review "$RUNNER_TEMP/experiment-anchors.json")" "$(jq -er .trust "$RUNNER_TEMP/experiment-anchors.json")")
+            else
+              echo 'E2E-02 independent review has no admissible verdict. See the verifier exception.' >> "$GITHUB_STEP_SUMMARY"
             fi
           fi
           python3 -B platform/greenfield/ops/release/review_handoff2_install.py "$RUNNER_TEMP/frozen" \
@@ -1187,8 +1264,30 @@ jobs:
           retention-days: 30
           compression-level: 1
           if-no-files-found: error
+      - name: Pin the retained assessment for independently completed profiles
+        id: anchors
+        run: |
+          cd "$RUNNER_TEMP/reviewed"
+          echo "manifest=$(sha256sum dossier/manifest.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "trust=$(sha256sum engineering-trust.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "assessment=$(sha256sum assessment.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - name: Require the full release decision
         run: jq -e '.decision == "qualified_for_scope" and .activated == false' "$RUNNER_TEMP/reviewed/assessment.json"
+
+  handoff2-pressure-supplement:
+    needs: [installed-office-pressure, handoff2-release-subject, handoff2-release-assessment]
+    if: ${{ !cancelled() && needs.handoff2-release-assessment.outputs.assessment != '' && (needs.installed-office-pressure.result == 'success' || needs.installed-office-pressure.result == 'failure') }}
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/h2-office-pressure-review.yml
+    with:
+      source: ${{ github.event.pull_request.head.sha || github.sha }}
+      subject: ${{ needs.handoff2-release-subject.outputs.subject }}
+      manifest: ${{ needs.handoff2-release-subject.outputs.manifest }}
+      assessed_manifest: ${{ needs.handoff2-release-assessment.outputs.assessed_manifest }}
+      assessed_trust: ${{ needs.handoff2-release-assessment.outputs.assessed_trust }}
+      assessment: ${{ needs.handoff2-release-assessment.outputs.assessment }}
 
   retain-handoff2-candidate:
     needs:
@@ -1210,6 +1309,7 @@ jobs:
       - installed-repair-parity
       - installed-experiment-parity
       - installed-office-browser-profile
+      - installed-office-pressure
       - installed-office-timestamp
       - linux-suite-completeness
       - handoff2-release-subject
@@ -1229,6 +1329,7 @@ jobs:
       - handoff2-concurrency-review
       - handoff2-sqlite-review
       - handoff2-release-assessment
+      - handoff2-pressure-supplement
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/qualification/offline-bundle' && github.repository == 'dimkk/sobol5' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
