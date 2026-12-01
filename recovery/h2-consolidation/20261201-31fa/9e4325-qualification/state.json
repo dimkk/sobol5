@@ -1,6 +1,6 @@
 {
   "format": "sobol.h2.qualification-state.v1",
-  "observedAt": "2026-12-01T04:22:38.992Z",
+  "observedAt": "2026-12-01T04:31:21.731Z",
   "source": "9e4325f153dbe836726f3e70db8fcec630b348cf",
   "run": 46573609935,
   "subject": "23376154a54ad339fcfb05cf6bf4a9ef4157ad59d303beedac92a63fdb064338",
@@ -57,18 +57,18 @@
     {
       "name": "independent-offline-install",
       "id": 142395048635,
-      "status": "in_progress",
-      "conclusion": null
-    },
-    {
-      "name": "handoff2-release-subject / freeze",
-      "id": 142395048824,
       "status": "completed",
-      "conclusion": "success"
+      "conclusion": "failure"
     },
     {
       "name": "installed-office-timestamp / packaged-office (timestamp)",
       "id": 142395048707,
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "name": "handoff2-release-subject / freeze",
+      "id": 142395048824,
       "status": "completed",
       "conclusion": "success"
     },
@@ -91,27 +91,84 @@
       "conclusion": "success"
     },
     {
-      "name": "handoff2-office-primary-review / sign",
-      "id": 142396087798,
-      "status": "queued",
-      "conclusion": null
-    },
-    {
       "name": "handoff2-sqlite-review / observe",
       "id": 142395349741,
       "status": "completed",
       "conclusion": "success"
     },
     {
+      "name": "handoff2-office-time-review / review",
+      "id": 142395425575,
+      "status": "completed",
+      "conclusion": "failure"
+    },
+    {
+      "name": "handoff2-sqlite-review / review",
+      "id": 142395926660,
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "name": "handoff2-office-primary-review / sign",
+      "id": 142396087798,
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
       "name": "handoff2-release-assessment",
-      "status": "not_listed_at_checkpoint"
+      "id": 142398846048,
+      "status": "completed",
+      "conclusion": "failure"
     },
     {
       "name": "handoff2-pressure-supplement / supplement",
       "status": "not_listed_at_checkpoint"
     }
   ],
-  "releaseAssessment": null,
+  "releaseAssessment": {
+    "job": 142398846048,
+    "id": 15452528552,
+    "sha256": "9ec4f856eb0e090a0ed15e97a387b2280ee160ff05126df489fca9fb220004cc",
+    "bytes": 122794615,
+    "manifest": "d9475c0f7f80ef1d277d7f69d10e0e216e740da3d80d43a308cb765ecb4960a2",
+    "trust": "03d148ceebd9f7c3005590ce09d99cee2dd47106ccc4e82f17ed0f8be90fd6b9",
+    "assessment": "47d8230307b94f939be07446efa7fc60935679f70c948b865a4b25bf91ceecdd",
+    "decision": "hold",
+    "activated": false,
+    "required": 146,
+    "pass": 45,
+    "fail": [
+      "E2E-02",
+      "MC-09"
+    ],
+    "notRun": [
+      "LIFE-01"
+    ],
+    "missing": 98,
+    "invariantCells": 27,
+    "invariantRequired": 77,
+    "independentInstallation": {
+      "job": 142395048635,
+      "status": "failure",
+      "scenario": "agentNativeMcp"
+    },
+    "office05": {
+      "outcome": "pass",
+      "receipt": "77c77d3831bf6fe74f162145273c40059be2e6ebf09d6b34be496b815c3cfb5b"
+    },
+    "office12": {
+      "status": "missing",
+      "reason": "The as-issued verifier expected the preceding timestamp job name.",
+      "reviewJob": 142395425575,
+      "timestampArtifact": 15451593541
+    },
+    "inv05": [
+      "concurrency",
+      "crash-restart",
+      "positive",
+      "targeted-mutation"
+    ]
+  },
   "priorBuild": {
     "source": "6f67d78f5c43beb9be7c1575932a190865d69a8c",
     "run": 46570900471,
@@ -141,5 +198,12 @@
     "invariantRequired": 77,
     "decision": "hold",
     "activated": false
+  },
+  "rehearsal": {
+    "run": 46575683730,
+    "workflowSource": "5c0785b32b469948153057611f0557c528ad05bf",
+    "candidate": "9e4325f153dbe836726f3e70db8fcec630b348cf",
+    "predecessor": "1383f934fe7ab6df323de1b5ab0a1fa44c2dfd6f",
+    "assessmentSource": "separate"
   }
 }

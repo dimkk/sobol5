@@ -1,0 +1,76 @@
+name: Reassess the original 9e4325 Office timestamp receiver
+on:
+  push:
+    branches: [recovery/h2-observations-bed368d3]
+    paths: ['recovery/h2-consolidation/20261201-31fa/9e4325-office-time/coordinates.json']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  assess:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      COORDINATES: ${{ github.workspace }}/replay/recovery/h2-consolidation/20261201-31fa/9e4325-office-time/coordinates.json
+      SCRIPT: ${{ github.workspace }}/replay/recovery/h2-consolidation/20261201-31fa/9e4325-office-time/replay.py
+      PYTHONPATH: ${{ github.workspace }}/verifier/platform/greenfield/ops/release
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          path: replay
+          sparse-checkout: recovery/h2-consolidation/20261201-31fa/9e4325-office-time
+          persist-credentials: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: a3196b6df3d61ec82528a55ebed5bf16e78873d9
+          fetch-depth: 2
+          path: verifier
+          sparse-checkout: platform/greenfield
+          persist-credentials: false
+      - name: Fetch and hash the three original artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          v="$GITHUB_WORKSPACE/verifier"
+          test "$(git -C "$v" rev-parse HEAD^)" = "$(jq -er .source "$COORDINATES")"
+          test "$(git -C "$v" rev-parse HEAD)" = "$(jq -er .verifier "$COORDINATES")"
+          test "$(git -C "$v" rev-parse HEAD:platform/greenfield/qualification/handoff2/independent/review_office_time.py)" = "e67031b3341be2a6e13ae855356f944c08e32c6e"
+          python3 -B "$SCRIPT" stage "$COORDINATES"
+      - name: Issue a separate mandate for the installed timestamp criterion
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir authority
+          openssl genpkey -algorithm ED25519 -out authority/reviewer.key
+          openssl pkey -in authority/reviewer.key -pubout -out authority/reviewer.pub
+          python3 -B "$SCRIPT" mandate "$COORDINATES"
+      - name: Independently replay the retained browser and native observations
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          trap 'rm -f -- authority/reviewer.key' EXIT
+          python3 -B "$GITHUB_WORKSPACE/verifier/platform/greenfield/qualification/handoff2/independent/review_office_time.py" \
+            --source "$(jq -er .source "$COORDINATES")" --verifier "$(jq -er .verifier "$COORDINATES")" \
+            --subject "$(jq -er .subject "$COORDINATES")" --manifest "$(jq -er .freeze.manifest "$COORDINATES")" \
+            --frozen freeze --archive timestamp.zip --provenance provenance.json \
+            --provenance-sha "$(sha256sum provenance.json | cut -d' ' -f1)" \
+            --private-key authority/reviewer.key --trust authority/trust.json \
+            --trust-sha "$(sha256sum authority/trust.json | cut -d' ' -f1)" --output signed > signed.json
+      - name: Validate all original signatures and assess the frozen subject
+        working-directory: ${{ runner.temp }}
+        run: python3 -B "$SCRIPT" append "$COORDINATES"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: h2-9e4325-office-time-assessment
+          path: |
+            ${{ runner.temp }}/public/manifest.json
+            ${{ runner.temp }}/public/assessment.json
+            ${{ runner.temp }}/public/engineering-trust.json
+            ${{ runner.temp }}/public/OF-12.receipt.json
+            ${{ runner.temp }}/public/package-index.json
+          if-no-files-found: error
+          retention-days: 30
