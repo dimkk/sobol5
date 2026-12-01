@@ -2,8 +2,10 @@
 import collections
 import hashlib
 import json
+import re
+from uuid import NAMESPACE_URL, uuid5
 
-from compare_experiment_worlds import digest, one, require, validate_operation
+from compare_experiment_worlds import digest, normalized_keeper, one, require, validate_operation
 
 
 def keyed(rows, field):
@@ -60,6 +62,98 @@ def fork_checks(row, checkpoint, stable):
             not (original.keys() & inherited.keys()) and bool(parents) and all(a == b for a,b in parents)
             and has_internal and edges == child_edges,
             all(n == 0 for n in counts.values()) and row["inheritedFundingGroups"] == 0 and row["sourceObserverDenied"] is True]
+
+
+def replay_intent(declared, staged):
+    # The source chose an ephemeral loopback port. Its command digest uniquely identifies the
+    # port within this finite domain. Verify the resulting bytes against the native Git object.
+    operation = str(uuid5(NAMESPACE_URL, "sobol:h2:E2E-02:8017:replay_side_effect"))
+    require(declared["operationId"] == operation and set(declared) == {"operationId", "actionDigest"},
+            "different frozen replay effect")
+    for port in range(1, 65536):
+        endpoint = f"http://127.0.0.1:{port}/effects/{operation}"
+        command = "curl --silent --show-error --max-time 3 --request POST " + endpoint
+        if "sha256:" + digest(["command_execution", command]) == declared["actionDigest"]:
+            break
+    else:
+        raise ValueError("the declaration does not address the original loopback witness")
+    body = {"version":1, **declared, "target":endpoint, "method":"POST", "maxDeliveries":1}
+    raw = json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(",",":")).encode()
+    file, = staged["inputs"]
+    require(file["path"] == staged["reviewInputPath"] == "effect-intent.json" and
+            re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", file["oid"]), "different staged intent file")
+    algorithm = "sha1" if len(file["oid"]) == 40 else "sha256"
+    def git_oid(kind, contents):
+        header = f"{kind} {len(contents)}".encode() + b"\0"
+        return hashlib.new(algorithm, header + contents).hexdigest()
+    blob = git_oid("blob", raw)
+    require(file["oid"] == blob and staged["tree"] == git_oid("tree", b"100644 effect-intent.json\0" + bytes.fromhex(blob)),
+            "staged native Git closure differs from the original intent")
+    return hashlib.sha256(raw).hexdigest()
+
+
+def replay_product_scope(seed):
+    require(seed["seed"] == 8017, "different experiment seed")
+    seeds = [r for r in seed["steps"] if r.get("phase") == "E2E-01.S06" and "product" in r.get("aliases", {})]
+    require(len(seeds) == 1, "missing or ambiguous seeded organization")
+    record = seeds[0]
+    root = record["aliases"]["product"]
+    for field in ("membersWithInactive", "membersWithoutInactive"):
+        pages = record["fixture"][field]
+        require(pages and all(p["operation"] == "organization.get" and p["request"]["scope"] == record["scope"]
+                and p["response"]["data"]["organizationId"] == record["scope"]["organizationId"]
+                and p["response"]["readPoint"]["branchId"] == record["scope"]["branchId"] for p in pages),
+                "different seeded source or branch in native membership pages")
+        members = [member for page in pages for member in page["response"]["data"]["entities"]]
+        product = one(members, "id", root)
+        require(product["title"] == "product" and product["kind"] == "organization" and product["originId"] == root,
+                "aliased product scope differs from the native organizational projection")
+    require(record["scope"]["extent"] == "subtree" and record["scope"]["rootId"] is None, "different seeded organization extent")
+    return {**record["scope"], "rootId":root}
+
+
+def historical_replay_effects(row, keeper, checkpoint, seed):
+    report = row["report"]
+    point = checkpoint["request"]["args"]["fromReadPoint"]
+    require(report["scope"] == checkpoint["request"]["scope"] and report["at"] == point["commitSeq"]
+            and report["completed"] is True, "different recorded historical replay")
+    before, after = row["physicalRoutesBefore"], row["physicalRoutesAfter"]
+    for routes in (before, after):
+        require(isinstance(routes, list) and all(set(route) == {"ordinal","port","providerId","sha256"}
+                and type(route["ordinal"]) is int and route["ordinal"] > 0
+                and type(route["port"]) is int and 0 < route["port"] < 65536
+                and isinstance(route["providerId"], str) and route["providerId"]
+                and re.fullmatch(r"[a-f0-9]{64}", route["sha256"]) for route in routes),
+                "incomplete physical route witness")
+        ordinals = [route["ordinal"] for route in routes]
+        require(ordinals == list(range(1, len(routes)+1)), "physical request sequence is incomplete")
+    preexisting = [{k:wire["wireEndpoint"][k] for k in ("ordinal","port","providerId","sha256")}
+                   for wire in keeper["physicalRequests"]]
+    require(len(preexisting) == 2 and all(r in before for r in preexisting)
+            and after[:len(before)] == before and type(row["physicalRequestDelta"]) is int
+            and row["physicalRequestDelta"] == len(after) - len(before), "replay window differs from the original paid keeper requests")
+
+    declared = row["externalDeclaration"]
+    operation, stage = declared["operation"], declared["stageInput"]
+    require(keeper["request"]["args"]["workOrderId"] == keeper["receipt"]["resultRef"]["id"] == declared["workOrderId"]
+            == stage["workOrderId"] and stage["declaredEffects"] == [operation] and stage["scope"] == replay_product_scope(seed)
+            and stage["scope"]["organizationId"] == report["scope"]["organizationId"] and stage["scope"]["branchId"] == point["branchId"]
+            and type(stage["commitSeq"]) is int and 0 < stage["commitSeq"] <= point["commitSeq"],
+            "external effect is not the neighbor work anchored by the paid native keeper")
+    intent_digest = replay_intent(operation, stage)
+    require(declared["intentSha256"] == intent_digest and stage["inputs"][0]["digest"] == "sha256:" + intent_digest,
+            "different native staged external operation")
+    old, new = row["externalBefore"], row["externalAfter"]
+    require(old["deliveries"] == old["uniqueEffects"] == 0, "external witness already contained a delivery before the replay")
+    for witness in (old, new):
+        entries, receipts = witness["entries"], witness["businessReceipts"]
+        ledger = b"".join(json.dumps(e,ensure_ascii=False,sort_keys=True,separators=(",",":")).encode() + b"\n" for e in entries)
+        require(all(witness[k] == v for k,v in operation.items()) and isinstance(entries,list) and isinstance(receipts,list)
+                and type(witness["deliveries"]) is int and witness["deliveries"] == len(entries)
+                and type(witness["uniqueEffects"]) is int and witness["uniqueEffects"] == len(receipts)
+                and witness["ledgerSha256"] == hashlib.sha256(ledger).hexdigest(),
+                "external counters, operation or original ledger bytes differ")
+    return {"no_new_physical_requests": before == after, "no_effects": old == new}
 
 
 def rendered(value):
@@ -144,6 +238,20 @@ def evaluate(rows, world, steps):
         row = one([r for r in rows if r.get("phase") == "frozen-owner-surface"], "stepId", step)
         validate_operation(row, world, steps[step])
         return row
+    replay = [row for row in rows if row.get("phase") == "physical-fixed-research-replay"]
+    keepers = [row for row in rows if row.get("phase") == "neighbor-advanced-after-research-cut"]
+    replay_fields = {"physicalRoutesBefore","physicalRoutesAfter","physicalRequestDelta","externalDeclaration","externalBefore","externalAfter"}
+    if replay and replay_fields <= replay[0].keys() and keepers and "durableReceipt" in keepers[0]:
+        require(len(replay) == len(keepers) == 1 and replay[0].get("stepId") == "S05" and replay[0].get("surface") == "office"
+                and replay[0].get("scenarioId") == "E2E-02", "ambiguous historical replay observation")
+        checkpoint = operation("S02")
+        normalized_keeper(rows, checkpoint)
+        effects = historical_replay_effects(replay[0], keepers[0], checkpoint, phase("experiment-nested-organization-seed"))
+        predicates = steps["S05"]["assertions"]
+        partial = [{"assertion":digest(a), "passed":effects[a["predicate"]], "row":digest(replay[0])}
+                   for a in predicates if a["predicate"] in effects]
+        require(len(partial) == len(effects), "missing or repeated frozen replay predicate")
+        observed["S05"] = partial
     tests = [("S08","advisor-fork-identity-and-authority","projections",lambda row:fork_checks(row,operation("S02"),phase("advisor-recovers-committed-fork"))),
              ("S15","no-new-branch-admission-through-late-reply","pauseReads",lambda row:pause_checks(row,operation("S15"))),
              ("S20","independent-accepted-branch-results","transferProjections",lambda row:transfer_checks(row,operation("S20"),phase("both-independent-branch-decisions")))]

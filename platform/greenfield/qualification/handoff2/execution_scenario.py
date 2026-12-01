@@ -213,6 +213,53 @@ def frozen_seed(args):
     return {"app.mjs":good.replace(GOOD,BAD),"reviewer-contract.py":(directory / "tally_contract.py").read_bytes()}
 
 
+def scoped_result(read, scope, order, ref, proof):
+    # A live cursor belongs to the live request. Start the fixed query at page one
+    # and keep the same scope, credential, page limit and read point on every page.
+    head = read("organization.get", scope, page={"limit":1})["readPoint"]
+    if head["branchId"] != scope["branchId"]:
+        raise AssertionError("artifact head belongs to a different branch")
+    point = {"mode":"at", "branchId":scope["branchId"], "commitSeq":head["commitSeq"]}
+    proof["cut"] = head
+    ids, cursors = set(), set()
+    matched = []
+    cursor = None
+    while True:
+        page_args = {"limit":50}
+        if cursor is not None:
+            page_args["cursor"] = cursor
+        result = read("organization.get", scope, point, page=page_args)
+        if result["readPoint"] != head or result["data"]["organizationId"] != scope["organizationId"]:
+            raise AssertionError("artifact enumeration left its fixed scope or cut")
+        entities, page = result["data"]["entities"], result["page"]
+        nxt = page["nextCursor"]
+        if (type(page["hasMore"]) is not bool or type(page["returned"]) is not int
+                or not 0 <= page["returned"] == len(entities) <= page_args["limit"]
+                or (page["hasMore"] and (not entities or not isinstance(nxt,str) or not nxt or nxt in cursors))
+                or (not page["hasMore"] and nxt is not None)):
+            raise AssertionError("inconsistent public artifact continuation")
+        hits = [e for e in entities if e["id"] == ref["id"]]
+        digest = lambda token: hashlib.sha256(token.encode()).hexdigest() if token is not None else None
+        proof["pages"].append({"returned":len(entities), "cursorSha256":digest(cursor), "nextCursorSha256":digest(nxt),
+                               "hasMore":page["hasMore"], "targetMatches":len(hits)})
+        for entity in entities:
+            if entity["id"] in ids:
+                raise AssertionError("public artifact enumeration repeated an entity")
+            ids.add(entity["id"])
+        matched.extend(hits)
+        if not page["hasMore"]:
+            break
+        cursors.add(nxt)
+        cursor = nxt
+    if len(matched) != 1 or matched[0]["kind"] != "artifact":
+        raise AssertionError("sealed artifact did not appear in the complete canonical scope")
+    located = read("artifact.get",scope,point,arguments={"artifactRef":ref})
+    artifact = located["data"]["artifact"]
+    proof["actual"] = {k:artifact[k] for k in ("id","digest","producerWorkOrderId","availability")}
+    if (located["readPoint"] != head or proof["actual"] != {**ref,"producerWorkOrderId":order,"availability":"available"}):
+        raise AssertionError("artifact bytes, scope, producer or availability differs at the fixed cut")
+
+
 def output_artifact(args, database, order, scope, thread, read, expected, *, repair=False, marker=None):
     from tally_grading import grade
     deadline = time.monotonic() + 30
@@ -235,14 +282,12 @@ def output_artifact(args, database, order, scope, thread, read, expected, *, rep
         raise AssertionError("published producer artifact differs from the independently frozen defect")
     # Resolve the public entity ID from the source snapshot. Source keys
     # never authorize read access. The public artifact receipt proves scope.
-    cut = read("organization.get",scope)
     public_id = "s5." + base64.urlsafe_b64encode(bytes.fromhex(namespace)).rstrip(b"=").decode() + "." + base64.urlsafe_b64encode(str(key).encode()).rstrip(b"=").decode()
-    if public_id not in {e["id"] for e in cut["data"]["entities"] if e["kind"]=="artifact"}:
-        raise AssertionError("sealed artifact did not appear in the canonical scope")
     ref = {"id":public_id,"digest":"sha256:"+hashlib.sha256(blob).hexdigest()}
-    artifact = read("artifact.get",scope,arguments={"artifactRef":ref})["data"]["artifact"]
-    if artifact["producerWorkOrderId"] != order or artifact["availability"] != "available":
-        raise AssertionError("owner and native public artifact disagree on producer or availability")
+    proof = {"phase":"installed-scoped-output-artifact", "stage":marker or ("fixed" if repair else "defective"),
+             "scope":dict(scope), "expected":{**ref,"producerWorkOrderId":order}, "pages":[]}
+    args.verified.append(proof)
+    scoped_result(read, scope, order, ref, proof)
     marker = marker or ("fixed" if repair else "defective")
     frozen = args.output.with_suffix("."+marker+".tally.mjs")
     with frozen.open("xb") as out:
