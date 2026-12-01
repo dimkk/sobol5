@@ -66,8 +66,60 @@
   },
   "targetedVerification": {
     "run": 46584801139,
-    "conclusion": "success",
-    "scope": "MCP fixed-slice visibility and page boundary"
+    "job": 142427947217,
+    "verifier": "a8fb104e47a07d4500cbb0ad41c383a8e3e4e330",
+    "artifact": 15457300950,
+    "zipSha256": "7dbe65f931d73e004b82451345fe89944ab0db47b42827a51a838e3f35069852",
+    "observationSha256": "e8d31962db3664aa73fca9b9a1440cb58ac3502cde52774aca92ad409720e444",
+    "source": "318bac9818d418d3a937b5c64c8dce00ac80da7a",
+    "subject": "fbf9f91aef1294ed48ab9c1473374d6034fc1524265f670cfa63f284b0cac9e5",
+    "world": "mcp",
+    "terminal": true,
+    "observedPhases": [
+      "S01",
+      "S02",
+      "S03",
+      "S04",
+      "S05",
+      "S06",
+      "S07",
+      "S08",
+      "S09",
+      "S10",
+      "S11",
+      "S12",
+      "S13",
+      "S14",
+      "S15",
+      "S16",
+      "S17",
+      "S18",
+      "S19",
+      "S20"
+    ],
+    "fixedCutPages": [
+      {
+        "returned": 50,
+        "targetMatches": 0,
+        "hasMore": true
+      },
+      {
+        "returned": 12,
+        "targetMatches": 1,
+        "hasMore": false
+      }
+    ],
+    "reviews": [
+      {
+        "phase": "E2E-01.S13",
+        "verdict": "repair"
+      },
+      {
+        "phase": "E2E-01.S18",
+        "verdict": "accepted"
+      }
+    ],
+    "conclusion": "success"
   },
   "sourcePublication": "https://github.com/dimkk/sobol5/issues/11#issuecomment-7302089043"
 }
