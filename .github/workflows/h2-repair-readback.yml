@@ -1,0 +1,137 @@
+name: Inspect bounded repair and experiment counterexamples
+on:
+  push:
+    branches: [recovery/h2-retention-bed368d3]
+    paths: [.github/workflows/h2-repair-readback.yml]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  inspect:
+    if: github.repository == 'dimkk/sobol5'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 1383f934fe7ab6df323de1b5ab0a1fa44c2dfd6f
+          sparse-checkout: platform/greenfield/qualification/handoff2
+          persist-credentials: false
+      - name: Read original failures and emit bounded source coordinates
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib, io, json, os, re, subprocess, zipfile
+          from pathlib import PurePosixPath
+          base = "repos/dimkk/sobol5/actions/artifacts/"
+          run = 46562579948
+          verifier = "ae9c7db056aede872c6892390902a9ac1fe5cbb9"
+          pins = [(15447856006,"api",2387,"0604fe2043f246652a400bb6f82f395ee6349bd66d4dcdb372d3049ebfd93570"),
+                  (15447097969,"office",2390,"51bf4f6539ccab0b0d00333bf86e6e8b02cec205312875d2e5f17dd75569f944")]
+          names = set("""verify_grading_input.py host_exchange.py subprocess.py pathlib.py _local.py _abc.py __init__.py
+                       signed_scenario.py rendezvous.py execution_scenario.py statev2.sqlite statev2.sqlite-shm statev2.sqlite-wal
+                       artifacts.git artifact.mjs worker.oci.tar oci.json receipt.json observed.json verdict.json
+                       clean-install.json conmon.pid pidfile storage.lock shadow subuid subgid
+                       aardvark-dns.log netns cgroup.procs cgroup.controllers cgroup.subtree_control cgroup.events
+                       system.slice mountinfo max pids.max limits python python3 git user.slice
+                       effective_cpuset sysfs conmon fuse-overlayfs slirp4netns cat grep sed stat find cp
+                       installed.py receiver_namespace.sh start_cutover.sh qualify_receiver_worker.sh""".split())
+          operations = set("""access open openat chdir chmod stat fstat lstat newfstatat readlink
+                             readlinkat execve lookup mount umount unlink rename mkdir kill getcwd
+                             cat grep sed stat find cp ls readlink unmount""".split())
+          errors = set("""FileNotFoundError PermissionError NotADirectoryError OSError ValueError KeyError TypeError
+                          sqlite3.OperationalError sqlite3.DatabaseError sqlite3.ProgrammingError AttributeError
+                          IndexError RuntimeError AssertionError JSONDecodeError json.decoder.JSONDecodeError
+                          subprocess.CalledProcessError subprocess.TimeoutExpired StopIteration""".split())
+          fields = set("""database native producer reviewer thread threadId run run_id runId attempt runAttemptId nativeSessionId
+                          native_session artifactOid workspaceTree input artifact criteria plan generation binding workOrderId digest
+                          order_id sealed_tree prompt reviewInput model modelId phase status path oid criteriaRef tree resultDelivery
+                          resultRef id settled sealed result planRef reviewInputRef operation candidates accepted rejected
+                          sobol_control_native_results sobol_control_native_orders sobol_control_activations
+                          orchestration_v2_projection_runs orchestration_v2_projection_run_attempts invocation
+                          sobol_control_native_orders.sealed_tree j.sealed_tree j.native_session r.status t.status""".split())
+          fixed = ("unexpected product database for independent signing", "identity differs from its observed terminal native run",
+                   "reviewer could not verify the issued product, input, criteria, plan or settled workspace",
+                   "independent native artifact observation differs from transferred source", "invalid public control receipt",
+                   "No such file or directory", "Permission denied", "not a git repository", "unable to open database file",
+                   "no such table", "no such column", "ambiguous column name", "not enough values to unpack",
+                   "object is not subscriptable", "indices must be integers", "not in the working tree",
+                   "could not get current working directory", "not allowed to execute", "can't open file",
+                   "returned non-zero exit status", "command not found", "No such device", "Input/output error")
+          def readmeta(endpoint):
+              return json.loads(subprocess.check_output(["gh","api",endpoint]))
+          def summarize(text):
+              frames, findings = [], []
+              for line in text.splitlines():
+                  stripped = line.strip()
+                  if stripped.startswith('File "') and '", line ' in stripped:
+                      file, _, tail = stripped[6:].partition('", line ')
+                      lineno = tail.split(",")[0].strip()
+                      fname = PurePosixPath(file).name
+                      if fname in names and lineno.isdigit():
+                          frames.append([fname,int(lineno)])
+                  label = stripped.partition(":")[0]
+                  tags = [s for s in fixed if s.lower() in stripped.lower()]
+                  if label not in errors and not tags:
+                      continue
+                  tokens = set(re.findall(r"[\w.-]+", stripped))
+                  opts = {"error":label if label in errors else None,"messages":tags,"basenames":sorted(tokens & names),
+                          "fields":sorted(tokens & fields),"operations":sorted(tokens & operations)}
+                  n = re.search(r"\[Errno ([0-9]{1,3})\]",stripped)
+                  code = re.search(r"exit status ([0-9]{1,3})",stripped)
+                  if n: opts["errno"] = int(n[1])
+                  if code: opts["exit"] = int(code[1])
+                  findings.append(opts)
+              return {"frames":frames[:40],"errors":findings[:24]}
+          for aid,variant,count,digest in pins:
+              endpoint = base + str(aid)
+              meta = readmeta(endpoint)
+              assert (meta["name"],meta["id"],meta["digest"],meta["workflow_run"]["id"],meta["workflow_run"]["head_sha"],meta["size_in_bytes"]) == (
+                     "h2-installed-repair-"+variant+"-1",aid,"sha256:"+digest,run,verifier,count)
+              raw = subprocess.check_output(["gh","api",endpoint+"/zip"])
+              assert len(raw) == count and hashlib.sha256(raw).hexdigest() == digest
+              with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                  for member in ("reviewer-control.log","supervisor.log"):
+                      assert archive.namelist().count(member) == 1 and archive.getinfo(member).file_size <= (1 << 20)
+                      data = archive.read(member)
+                      print("original_grader_diagnostic", variant, member,
+                            json.dumps(summarize(data.decode(errors="replace")),sort_keys=True), flush=True)
+          from pathlib import Path
+          import ast
+          root = Path("platform/greenfield/qualification/handoff2")
+          known = set()
+          for path in root.glob("*.py"):
+              for node in ast.walk(ast.parse(path.read_text())):
+                  expr = node.exc if isinstance(node, ast.Raise) else None
+                  if (isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name) and expr.func.id in
+                          {"ValueError","AssertionError","TimeoutError","RuntimeError"} and len(expr.args)==1 and
+                          isinstance(expr.args[0],ast.Constant) and isinstance(expr.args[0].value,str)):
+                      known.add(expr.args[0].value)
+          source = "1383f934fe7ab6df323de1b5ab0a1fa44c2dfd6f"
+          for aid,name,count,expected in [[15447657476,"h2-installed-experiment-mcp-1",27844,"c82ac51229b419cce558aa50da214047b3bdd67e62c8164232ef5d9de67a4121"],[15446613575,"h2-installed-experiment-1",7013768,"b9acaeaa6ca8901d0bb39bd4a55a156be6856bd1aecd77223c8a8d9598877e30"],[15446479624,"h2-installed-experiment-office-1",7005243,"aff997186206e0ea3073a7102b4b59d1a28f993da2b9f790893afcadab21065c"]]:
+              endpoint = base + str(aid)
+              meta = readmeta(endpoint)
+              assert (meta["name"],meta["id"],meta["digest"],meta["workflow_run"]["id"],meta["workflow_run"]["head_sha"],meta["size_in_bytes"]) == (
+                     name,aid,"sha256:"+expected,46563230153,source,count)
+              raw = subprocess.check_output(["gh","api",endpoint+"/zip"])
+              assert len(raw) == count and hashlib.sha256(raw).hexdigest() == expected
+              with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+                  if "receipt.json" not in archive.namelist():
+                      print("original_experiment_diagnostic",name,"receipt.json missing",flush=True)
+                      continue
+                  assert archive.namelist().count("receipt.json")==1 and archive.getinfo("receipt.json").file_size < 8<<20
+                  receipt = json.loads(archive.read("receipt.json"))
+              short = lambda value: value if isinstance(value,str) and re.fullmatch(r"[a-zA-Z0-9._:-]{1,120}",value) else None
+              phases = receipt.get("completed",receipt.get("verified",[]))
+              reason = receipt.get("reason")
+              frame = receipt.get("file")
+              output = {"schema":short(receipt.get("schema")),"phase":short(receipt.get("phase")),
+                        "completed":[p for x in phases if isinstance(x,dict) and (p:=short(x.get("phase")))],
+                        "errorType":short(receipt.get("errorType")),"file":frame if frame in {f.name for f in root.glob("*.py")} else None,
+                        "line":receipt.get("line") if isinstance(receipt.get("line"),int) else None,
+                        "reason":reason if reason in known else None,
+                        "reasonSha256":hashlib.sha256(reason.encode()).hexdigest() if isinstance(reason,str) else None}
+              print("original_experiment_diagnostic",name,json.dumps(output,sort_keys=True),flush=True)
+          PY
