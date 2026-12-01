@@ -68,9 +68,58 @@ def provenance(meta, source):
     return run, job, artifact
 
 
-def validate_distinct_history(report):
+def retained_history(report, progress):
+    goals = (10_000, 100_000, 1_000_000)
+    rows = report["history"]
+    total = require_uint(report["durableReceipts"])
+    counts = report["phaseCounts"]
+    base = require_uint(report["fixture"]["commitSeq"])
+    require(type(rows) is list and 0 < len(rows) <= len(goals) and
+            set(counts) == {"initial-pause", "confirm-paused", "headless-before", "five-clients", "headless-after",
+                            "steady", "burst", "history"} and total == sum(require_uint(n) for n in counts.values()) and
+            report["completedAtCommitSeq"] == base + total and
+            re.fullmatch(r"[a-f0-9]{64}", report["receiptSequenceSha256"]), "inconsistent native receipt corpus")
+    completed = []
+    for position, row in enumerate(rows):
+        goal = goals[position]
+        require(require_uint(row["target"]) == goal, "out-of-order history target")
+        if "reached" in row:
+            require(set(row) == {"target", "reached", "committed", "reason"} and row["reached"] is False
+                    and row["reason"] == "receiver time budget exhausted" and position == len(rows) - 1
+                    and require_uint(row["committed"]) == total and (goals[position-1] if position else 0) <= total < goal,
+                    "invalid terminal partial history")
+            break
+        require(require_uint(row["successfullyCommittedNativeCommands"]) == goal
+                and row["eventsReadMs"]["samples"] == 20 and row["compareMs"]["samples"] == 5,
+                "incomplete historical measurements")
+        completed.append(row)
+    require(progress["history"] == completed and progress["baselines"] == report["baselines"],
+            "different historical samples or baselines")
+    if len(completed) == len(rows):
+        require(len(completed) == len(goals) and total == goals[-1] and progress["phaseCounts"] == counts,
+                "missing completed native history")
+    else:
+        # The receiver persists a verified prefix at each milestone, then every 10,016 writes.
+        # Only the final report contains the terminal timeout marker and the last batch count.
+        prefix = progress["phaseCounts"]
+        require(set(prefix) == set(counts) and "history" in counts and
+                all(prefix[k] == counts[k] for k in counts if k != "history"),
+                "unrelated counters changed in history prefix")
+        prefix_total = sum(require_uint(n) for n in prefix.values())
+        require(0 <= total - prefix_total < 10_048 and prefix["history"] <= counts["history"]
+                and (completed[-1]["target"] if completed else 0) <= prefix_total,
+                "history progress is not a bounded prefix")
+        if "committed" in progress or "lastSeq" in progress:
+            require(require_uint(progress["committed"]) == prefix_total and progress["lastSeq"] == base + prefix_total
+                    and prefix_total % 10_016 < 32, "inconsistent history progress watermark")
+        else:
+            require(completed and prefix_total == completed[-1]["target"], "history prefix has no persisted watermark")
+    return completed
+
+
+def validate_distinct_history(report, completed):
     fixture_head, branch = report["fixture"]["commitSeq"], report["scope"]["branchId"]
-    for row in report["history"]:
+    for row in completed:
         count = row["successfullyCommittedNativeCommands"]
         cuts = [fixture_head + count * n // 100 for n in (10, 40, 80, 95)]
         require(row["cuts"] == cuts and row["beforeReads"] == row["afterReads"] and
@@ -95,15 +144,7 @@ def inspect_profile(report, loaded, history):
     for earlier in (loaded, history):
         for key in ("scope", "fixture", "phases", "thresholds", "hardware", "seed"):
             require(canonical(earlier[key]) == canonical(report[key]), "different pressure checkpoint: " + key)
-    for key in ("history", "phaseCounts", "baselines"):
-        require(canonical(history[key]) == canonical(report[key]), "different history checkpoint: " + key)
     counts = report["phaseCounts"]
-    require(report["durableReceipts"] == sum(require_uint(n) for n in counts.values()) == 1_000_000 and
-            report["completedAtCommitSeq"] == 1_000_000 + report["fixture"]["commitSeq"]
-            and re.fullmatch(r"[a-f0-9]{64}", report["receiptSequenceSha256"]), "incomplete native receipt corpus")
-    require([(r["target"], r["successfullyCommittedNativeCommands"], r["eventsReadMs"]["samples"],
-              r["compareMs"]["samples"]) for r in report["history"]] ==
-            [(n, n, 20, 5) for n in (10_000, 100_000, 1_000_000)], "incomplete physical history")
     tabs = report["browserRpcProfile"]["clients"]
     require(all(type(t["slowed"]) is bool and type(t["client"]) is int for t in tabs) and
             [t["client"] for t in tabs] == list(range(1, 6)) and
@@ -123,7 +164,7 @@ def inspect_profile(report, loaded, history):
         target = rate * seconds
         success, skipped, window = [require_uint(p[k]) for k in ("successful", "skipped", "maxAcksInTargetWindow")]
         require((p["name"], p["targetRate"], p["seconds"], p["scheduled"]) == (label, rate, seconds, target)
-                and counts[label] == success and success > 0 and success + skipped == target and window <= success and
+                and counts[label] == success and success > 0 and success + skipped == target and 0 < window <= success and
                 p["ackMs"]["samples"] == success and 0 < p["outstandingPeak"] <= 64,
                 "substituted scheduling or incomplete writer accounting")
         require(p["committedThrough"] == last_cut + success, "acknowledgements differ from native commit interval")
@@ -176,10 +217,13 @@ def replay(a):
             and require_uint(receipt["modelAttemptDelta"]) == require_uint(receipt["physicalProviderRequests"]) == 0,
             "different installed kit, pressure report or job conclusion")
     report = json.loads(primary)
+    history = json.loads(members["office-history-progress.json"])
+    completed = retained_history(report, history)
     if actual_inputs["office_pressure.mjs"] == DISTINCT_HISTORY:
-        validate_distinct_history(report)
-    outcome, failed, phases = inspect_profile(report, json.loads(members["office-load-progress.json"]),
-                                             json.loads(members["office-history-progress.json"]))
+        validate_distinct_history(report, completed)
+    outcome, failed, phases = inspect_profile(report, json.loads(members["office-load-progress.json"]), history)
+    if len(completed) < len(report["history"]):
+        require(outcome == "fail" and failed, "partial history without an independent failed load window")
     require(outcome != "fail" or receipt["qualified"] is False, "measured failure conflicts with completed receiver")
     verifier = git("rev-parse","HEAD").decode().strip()
     require(verifier == a.verifier and git("show",verifier+":"+BASE+"independent/"+Path(__file__).name) ==
@@ -191,6 +235,9 @@ def replay(a):
                 "durableReceipts":report["durableReceipts"], "receiptSequenceSha256":report["receiptSequenceSha256"],
                 "tabs":5, "slowedTab":5, "phases":phases, "violated":failed, "verdict":outcome,
                 "unmeasured":["per-client queue bytes and references","overflow, drops and explicit resnapshot","calibrated commit-to-visible latency"]}
+    if len(completed) < len(report["history"]):
+        observed["incompleteHistory"] = {"target":report["history"][-1]["target"], "retained":report["durableReceipts"],
+                                         "completedTargets":[row["target"] for row in completed]}
     a.output.mkdir()
     witness = a.output/"pressure-review.json"
     witness.write_bytes(canonical(observed))
