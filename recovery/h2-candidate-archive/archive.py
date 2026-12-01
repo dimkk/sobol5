@@ -113,7 +113,25 @@ def capture_snapshot():
             inventory[item["id"]]=item
     require(set(checkpoints)<=set(inventory),"externally pinned artifact missing")
     scope = REQUEST.get("scope", "complete")
-    require(scope in {"complete", "installation-bytes", "issued-assessment", "pressure-profile", "signed-pressure", "visual-profile", "signed-cold-transfer", "reviewed-dcdc-assessment"}, "unknown archival scope")
+    require(scope in {"complete", "installation-bytes", "issued-assessment", "pressure-profile", "signed-pressure", "visual-profile", "signed-cold-transfer", "reviewed-dcdc-assessment", "normal-signed-pressure"}, "unknown archival scope")
+    if scope == "normal-signed-pressure":
+        expected = {"id": 15461033820, "name": "h2-pressure-supplement-1", "bytes": 12513,
+                    "zip": "506f4f1205f15951c1a230435be1179ccbee9f6277c8ade196392fad02550d1f",
+                    "sha": "dcdc5e6c4b0ccb02a91a1bd90f1eab5df9d62eeb", "run": 46586012995}
+        require(REQUEST["artifacts"] == [expected] and SOURCE == expected["sha"] and RUN == expected["run"]
+                and expected_workflow == "Linux candidate" and run["path"] == ".github/workflows/candidate.yml"
+                and run["event"] == "push" and run["head_branch"] == "qualification/offline-bundle",
+                "different original normal pressure assessment")
+        job = api(f"{API}/actions/jobs/142464344901")
+        artifact = api(f"{API}/actions/artifacts/{expected['id']}")
+        steps = {step["name"]: step["conclusion"] for step in job["steps"]}
+        require(job["run_id"] == RUN and job["head_sha"] == SOURCE and job["run_attempt"] == run["run_attempt"] == 1
+                and job["name"] == "handoff2-pressure-supplement / supplement"
+                and job["status"] == "completed" and job["conclusion"] == "success"
+                and steps.get("Verify the installed pressure counterexample and append it to the original assessment") == "success"
+                and job["started_at"] <= artifact["created_at"] <= job["completed_at"],
+                "different pressure signer, attempt or issue time")
+        return [inventory[expected["id"]]]
     if scope == "reviewed-dcdc-assessment":
         ids = list(checkpoints.values())
         require(expected_workflow == "Handoff 2 detached assessment" and run["path"] == ".github/workflows/h2-dcdc-assessment.yml"
