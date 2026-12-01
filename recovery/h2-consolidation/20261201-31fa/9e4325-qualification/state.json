@@ -291,5 +291,33 @@
       "receipt": "42dbde9aa78678ca40fa7d0f5e45efb5773e8f4ffc88105f9675e51a604df742"
     },
     "trust": "5b65993fb3c8036926f9e2ea7f45597ec845048c2c88ca7ef4a15cc4fd07e35b"
+  },
+  "faultBoundariesSupplement": {
+    "predecessorAssessment": "54e308cf25d4e2bba0949fc24ae68c4b46ecc884cdcd5e22ad5937497daad535",
+    "source": "9e4325f153dbe836726f3e70db8fcec630b348cf",
+    "subject": "23376154a54ad339fcfb05cf6bf4a9ef4157ad59d303beedac92a63fdb064338",
+    "manifest": "59a700fb9869b554789aac35c8481a09866b99a79bacbc1df7d76df120d28d8e",
+    "assessment": "3a558bbd06260eedf4f2dcc428dddedc1a3adbaf852f137332603e4e2b05f506",
+    "trust": "9fc6ca8535af5023e2d4c69e062c7f247c390331235a4b4e8fae766a07718742",
+    "pass": 48,
+    "fail": [
+      "E2E-01",
+      "MC-09"
+    ],
+    "notRun": [
+      "E2E-02",
+      "LIFE-01"
+    ],
+    "missing": 94,
+    "invariantCells": 27,
+    "invariantRequired": 77,
+    "preservedReceipts": 50,
+    "receipts": 52,
+    "decision": "hold",
+    "activated": false,
+    "receiptsAdded": {
+      "FAULT-02": "9e33c6ea9c57ee465c96b79230400698261665dea5291968af115fe89549e9b7",
+      "FAULT-03": "44e9130261d995e5664baf679860b93506c5fea2f3dd1751bd40c5ccdc7cf5f5"
+    }
   }
 }

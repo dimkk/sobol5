@@ -1,0 +1,48 @@
+{
+  "schema": "sobol.local-reference.managed-revocation-ab.v1",
+  "ciEvidence": false,
+  "qualificationCommit": "9e4325f153dbe836726f3e70db8fcec630b348cf",
+  "runtimeSha256": "a7466f311da952db0e16b74a9acf89111d159fdb5af27b87e5ae02bb8e701134",
+  "generationSha256": "06719897487d75005f8b8a9f1dac4bc10e2f75230c810e025175341c9be3fadf",
+  "arms": {
+    "baseline": {
+      "status": "failed",
+      "allowedQuery": true,
+      "deniedQuery": false,
+      "deniedCodeInFirstLine": true,
+      "deniedResponseLength": 451,
+      "deniedResponseLines": 4,
+      "containsRequestedFields": {
+        "title": false,
+        "originId": true,
+        "entityId": true,
+        "nativeSessionId": false
+      },
+      "stockFailedCallFooter": true,
+      "terminal": "provider_mcp_scenario.py:220",
+      "nativeCompletions": null
+    },
+    "patched": {
+      "status": "passed",
+      "allowedQuery": true,
+      "deniedQuery": false,
+      "deniedCodeInFirstLine": true,
+      "deniedResponseLength": 63,
+      "deniedResponseLines": 1,
+      "containsRequestedFields": {
+        "title": false,
+        "originId": false,
+        "entityId": false,
+        "nativeSessionId": false
+      },
+      "stockFailedCallFooter": false,
+      "terminal": "installed-stock-provider-native-mcp",
+      "nativeCompletions": 3
+    }
+  },
+  "patchedBlobs": [
+    "b80ee8af118ab1333731fe9e5129d37788d2fb99",
+    "e3842f50c3be7d0556f28e3afd3cdf9831e4743e",
+    "b96ddeab9bedaae2ee5d478ba234a947fbc3b0b0"
+  ]
+}

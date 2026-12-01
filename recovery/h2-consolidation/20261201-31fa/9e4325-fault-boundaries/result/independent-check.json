@@ -1,0 +1,26 @@
+{
+  "format": "sobol.h2.fault-boundary-review/v1",
+  "source": "9e4325f153dbe836726f3e70db8fcec630b348cf",
+  "subject": "23376154a54ad339fcfb05cf6bf4a9ef4157ad59d303beedac92a63fdb064338",
+  "profile": "handoff2-linux-x64",
+  "requiredLayer": "G-INTEGRATION; production path required at declared test layer",
+  "observedPath": "Actual product stageOfficeInput writer and Node SQLite on a real WAL database, child process SIGKILL and a new connection. Both signed execution indexes record installed=false.",
+  "registry": "platform/greenfield/qualification/handoff2/TEST_CASE_REGISTRY.json",
+  "anchoredInputs": {
+    "sourceRun": 46573609935,
+    "observeJob": 142395349741,
+    "reviewJob": 142395926660,
+    "artifact": 15451734094,
+    "report": "6ea879381c309e488e10c894f1a4f88baf24cb68af78b047e01f1b9b4b90cb06",
+    "observer": "4b683458deb0759899228226171d38d8df31c335671a602a7cd991cd7afa5e2e",
+    "fixture": "a35049b5c798a14d4d5f6fb9729c4cf47c59ae6fe9de4d951d15b8c8d5857255"
+  },
+  "schedule": "One fixed transaction schedule. The raw report captures the exact request, scope, revision and generated request ID. Each criterion bound eight altered observations rejected by its verifier.",
+  "claims": {
+    "FAULT-02": "A SIGKILL before the receipt insertion and four separately aborted SQL writes left the old revision and all five tracked collections unchanged. A successful transaction exposed the complete new tuple. Ten checked predicates.",
+    "FAULT-03": "The process died after write commit and before caller ACK. Reopening and delivering the same saved request returned the original full receipt with exactly one journal operation and one effect intent. Eight checked predicates."
+  },
+  "externalScope": "No OS-install or external-dispatch credit was issued. The previous INT-01 receipt stays independently verifiable.",
+  "assessment": "3a558bbd06260eedf4f2dcc428dddedc1a3adbaf852f137332603e4e2b05f506",
+  "retainedPriorManifestReceipts": 50
+}

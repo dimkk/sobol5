@@ -1,0 +1,10 @@
+{
+  "format": "sobol.h2.local-diagnostic-index/v1",
+  "nextSource": "95848bec8f3e38d76b20ff16d72361549fc725e3",
+  "nextRun": 46578259232,
+  "sourcePublication": "https://github.com/dimkk/sobol5/issues/11#issuecomment-7301117311",
+  "measuredBaseline": "9e4325f153dbe836726f3e70db8fcec630b348cf",
+  "observedLocalReference": "managed-revocation-preflight.json",
+  "sha256": "5be1d18509a08e390b6ea3c4096bfd2ca05744c5ad92a0e71636bb9c8a1caca4",
+  "qualificationDecision": null
+}
