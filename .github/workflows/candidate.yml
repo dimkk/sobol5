@@ -640,6 +640,17 @@ jobs:
     if: ${{ !cancelled() && needs.native.outputs.runtime_sha != '' && needs.native.outputs.generation != '' && needs.native.outputs.extractor_sha != '' }}
     uses: ./.github/workflows/h2-office-browser-profile.yml
     with:
+      campaigns: '["visual","pressure"]'
+      runtime_sha256: ${{ needs.native.outputs.runtime_sha }}
+      generation: ${{ needs.native.outputs.generation }}
+      extractor_sha256: ${{ needs.native.outputs.extractor_sha }}
+
+  installed-office-timestamp:
+    needs: native
+    if: ${{ !cancelled() && needs.native.outputs.runtime_sha != '' && needs.native.outputs.generation != '' && needs.native.outputs.extractor_sha != '' }}
+    uses: ./.github/workflows/h2-office-browser-profile.yml
+    with:
+      campaigns: '["timestamp"]'
       runtime_sha256: ${{ needs.native.outputs.runtime_sha }}
       generation: ${{ needs.native.outputs.generation }}
       extractor_sha256: ${{ needs.native.outputs.extractor_sha }}
@@ -666,6 +677,7 @@ jobs:
       - installed-repair-parity
       - installed-experiment-parity
       - installed-office-browser-profile
+      - installed-office-timestamp
     runs-on: ubuntu-24.04
     permissions: {}
     timeout-minutes: 3
@@ -681,7 +693,7 @@ jobs:
 
           installed = {
               "independent-offline-install", "independent-recover-installed",
-              "installed-native-cutover", "installed-office-browser-profile", "installed-transfer-variants", "installed-repair-variants", "installed-repair-parity", "installed-experiment-parity",
+              "installed-native-cutover", "installed-office-browser-profile", "installed-office-timestamp", "installed-transfer-variants", "installed-repair-variants", "installed-repair-parity", "installed-experiment-parity",
           }
           jobs = json.loads(os.environ["JOBS"])
           full = os.environ["SOBOL_EXPORT_OFFLINE"] == "1"
@@ -796,14 +808,14 @@ jobs:
       extractor: ${{ needs.native.outputs.extractor_sha }}
 
   handoff2-office-time-review:
-    needs: [handoff2-release-subject, installed-office-browser-profile]
-    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/qualification/offline-bundle' && needs.handoff2-release-subject.result == 'success' }}
+    needs: [handoff2-release-subject, installed-office-timestamp]
+    if: ${{ !cancelled() && needs.handoff2-release-subject.result == 'success' }}
     permissions:
       contents: read
       actions: read
     uses: ./.github/workflows/h2-office-time-review.yml
     with:
-      source: ${{ github.sha }}
+      source: ${{ github.event.pull_request.head.sha || github.sha }}
       subject: ${{ needs.handoff2-release-subject.outputs.subject }}
       manifest: ${{ needs.handoff2-release-subject.outputs.manifest }}
 
@@ -837,7 +849,7 @@ jobs:
       extractor: ${{ needs.native.outputs.extractor_sha }}
 
   handoff2-physical-review:
-    needs: [handoff2-release-subject, independent-offline-install]
+    needs: [handoff2-release-subject, independent-offline-install, installed-repair-variants]
     if: ${{ !cancelled() && needs.handoff2-release-subject.result == 'success' && (needs.independent-offline-install.result == 'success' || needs.independent-offline-install.result == 'failure') }}
     uses: ./.github/workflows/h2-physical-release-review.yml
     with:
@@ -869,8 +881,16 @@ jobs:
       pause_artifact: ${{ needs.handoff2-physical-review.outputs.pause_artifact }}
       pause_sha256: ${{ needs.handoff2-physical-review.outputs.pause_sha256 }}
 
+  handoff2-sqlite-review:
+    needs: handoff2-release-subject
+    uses: ./.github/workflows/h2-sqlite-integrations.yml
+    with:
+      source: ${{ github.event.pull_request.head.sha || github.sha }}
+      subject: ${{ needs.handoff2-release-subject.outputs.subject }}
+      manifest: ${{ needs.handoff2-release-subject.outputs.manifest }}
+
   handoff2-release-assessment:
-    needs: [handoff2-release-subject, independent-offline-install, handoff2-mutation-review, handoff2-graph-review, handoff2-delivery-review, handoff2-mcp-review, handoff2-mcp-browser-review, handoff2-mcp-branches-review, handoff2-mcp-scale-review, handoff2-concurrency-review, handoff2-physical-review, handoff2-lifecycle-review, handoff2-contract-review, handoff2-intent-review, installed-native-cutover, installed-transfer-variants, installed-repair-variants, installed-repair-parity, installed-experiment-parity, handoff2-office-primary-review, handoff2-office-time-review]
+    needs: [handoff2-release-subject, independent-offline-install, handoff2-mutation-review, handoff2-graph-review, handoff2-delivery-review, handoff2-mcp-review, handoff2-mcp-browser-review, handoff2-mcp-branches-review, handoff2-mcp-scale-review, handoff2-concurrency-review, handoff2-sqlite-review, handoff2-physical-review, handoff2-lifecycle-review, handoff2-contract-review, handoff2-intent-review, installed-native-cutover, installed-transfer-variants, installed-repair-variants, installed-repair-parity, installed-experiment-parity, handoff2-office-primary-review, handoff2-office-time-review]
     if: ${{ !cancelled() && needs.handoff2-release-subject.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -940,6 +960,11 @@ jobs:
         with:
           name: ${{ needs.handoff2-mcp-review.outputs.review_artifact }}
           path: ${{ runner.temp }}/mcp-receipts
+      - if: ${{ needs.handoff2-mcp-review.outputs.read_review_sha256 != '' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.handoff2-mcp-review.outputs.read_review_artifact }}
+          path: ${{ runner.temp }}/mcp-read-receipts
       - if: ${{ needs.handoff2-mcp-browser-review.outputs.review_sha256 != '' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -960,6 +985,11 @@ jobs:
         with:
           name: ${{ needs.handoff2-concurrency-review.outputs.review_artifact }}
           path: ${{ runner.temp }}/concurrency-receipts
+      - if: ${{ needs.handoff2-sqlite-review.outputs.writer_review != '' || needs.handoff2-sqlite-review.outputs.stream_review != '' }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ needs.handoff2-sqlite-review.outputs.artifact }}
+          path: ${{ runner.temp }}/sqlite-receipts
       - if: ${{ needs.handoff2-office-time-review.outputs.review_artifact != '' }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
@@ -998,6 +1028,8 @@ jobs:
           INTENT_TRUST: ${{ needs.handoff2-intent-review.outputs.trust_sha256 }}
           MCP_REVIEW: ${{ needs.handoff2-mcp-review.outputs.review_sha256 }}
           MCP_TRUST: ${{ needs.handoff2-mcp-review.outputs.trust_sha256 }}
+          MCP_READ_REVIEW: ${{ needs.handoff2-mcp-review.outputs.read_review_sha256 }}
+          MCP_READ_TRUST: ${{ needs.handoff2-mcp-review.outputs.read_trust_sha256 }}
           MCP_BROWSER_REVIEW: ${{ needs.handoff2-mcp-browser-review.outputs.review_sha256 }}
           MCP_BROWSER_TRUST: ${{ needs.handoff2-mcp-browser-review.outputs.trust_sha256 }}
           PHYSICAL_REVIEW: ${{ needs.handoff2-physical-review.outputs.review_sha256 }}
@@ -1011,6 +1043,10 @@ jobs:
           OFFICE_PRIMARY_TRUST: ${{ needs.handoff2-office-primary-review.outputs.trust_sha256 }}
           MCP_SCALE_REVIEW: ${{ needs.handoff2-mcp-scale-review.outputs.review_sha256 }}
           MCP_SCALE_TRUST: ${{ needs.handoff2-mcp-scale-review.outputs.trust_sha256 }}
+          SQLITE_WRITER_REVIEW: ${{ needs.handoff2-sqlite-review.outputs.writer_review }}
+          SQLITE_WRITER_TRUST: ${{ needs.handoff2-sqlite-review.outputs.writer_trust }}
+          SQLITE_STREAM_REVIEW: ${{ needs.handoff2-sqlite-review.outputs.stream_review }}
+          SQLITE_STREAM_TRUST: ${{ needs.handoff2-sqlite-review.outputs.stream_trust }}
           CONCURRENCY_REVIEW: ${{ needs.handoff2-concurrency-review.outputs.review_sha256 }}
           CONCURRENCY_TRUST: ${{ needs.handoff2-concurrency-review.outputs.trust_sha256 }}
           GRAPH: ${{ needs.handoff2-graph-review.result }}
@@ -1046,6 +1082,9 @@ jobs:
           if [[ -n "$MCP_REVIEW" ]]; then
             args+=(--review mcp "$RUNNER_TEMP/mcp-receipts" "$MCP_REVIEW" "$MCP_TRUST")
           fi
+          if [[ -n "$MCP_READ_REVIEW" ]]; then
+            args+=(--review mcp-read "$RUNNER_TEMP/mcp-read-receipts" "$MCP_READ_REVIEW" "$MCP_READ_TRUST")
+          fi
           if [[ -n "$MCP_BROWSER_REVIEW" ]]; then
             args+=(--review mcp-browser "$RUNNER_TEMP/mcp-browser-receipts" "$MCP_BROWSER_REVIEW" "$MCP_BROWSER_TRUST")
           fi
@@ -1066,6 +1105,12 @@ jobs:
           fi
           if [[ -n "$CONCURRENCY_REVIEW" ]]; then
             args+=(--review concurrency "$RUNNER_TEMP/concurrency-receipts" "$CONCURRENCY_REVIEW" "$CONCURRENCY_TRUST")
+          fi
+          if [[ -n "$SQLITE_WRITER_REVIEW" ]]; then
+            args+=(--review sqlite-writer "$RUNNER_TEMP/sqlite-receipts/writer" "$SQLITE_WRITER_REVIEW" "$SQLITE_WRITER_TRUST")
+          fi
+          if [[ -n "$SQLITE_STREAM_REVIEW" ]]; then
+            args+=(--review sqlite-stream "$RUNNER_TEMP/sqlite-receipts/stream" "$SQLITE_STREAM_REVIEW" "$SQLITE_STREAM_TRUST")
           fi
           if [[ "$GRAPH" == success ]]; then
             args+=(--review graph "$RUNNER_TEMP/graph-receipts" "$GRAPH_SHA" "$GRAPH_TRUST")
@@ -1165,6 +1210,7 @@ jobs:
       - installed-repair-parity
       - installed-experiment-parity
       - installed-office-browser-profile
+      - installed-office-timestamp
       - linux-suite-completeness
       - handoff2-release-subject
       - handoff2-mutation-review
@@ -1181,6 +1227,7 @@ jobs:
       - handoff2-physical-review
       - handoff2-lifecycle-review
       - handoff2-concurrency-review
+      - handoff2-sqlite-review
       - handoff2-release-assessment
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/qualification/offline-bundle' && github.repository == 'dimkk/sobol5' }}
     runs-on: ubuntu-24.04

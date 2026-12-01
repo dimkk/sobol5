@@ -1,0 +1,110 @@
+name: Native SQLite transaction and subscription boundaries
+on:
+  workflow_call:
+    inputs:
+      source: {type: string, required: true}
+      subject: {type: string, required: true}
+      manifest: {type: string, required: true}
+    outputs:
+      writer_review: {value: '${{ jobs.review.outputs.writer_review }}'}
+      writer_trust: {value: '${{ jobs.review.outputs.writer_trust }}'}
+      stream_review: {value: '${{ jobs.review.outputs.stream_review }}'}
+      stream_trust: {value: '${{ jobs.review.outputs.stream_trust }}'}
+      artifact: {value: '${{ jobs.review.outputs.artifact }}'}
+permissions:
+  contents: read
+jobs:
+  observe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      sha: ${{ steps.observe.outputs.sha }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.source }}
+          persist-credentials: false
+          sparse-checkout: |
+            platform/greenfield/qualification/handoff2/independent
+            platform/greenfield/qualification/owner-ui
+            platform/greenfield/ops/demo-tools
+            product/apps/server/src/sobol
+            product/apps/server/src/persistence/Migrations
+            product/packages/contracts
+            product/packages/shared
+      - id: observe
+        env:
+          SOURCE: ${{ inputs.source }}
+        run: |
+          set -euo pipefail
+          [[ $(git rev-parse HEAD) == "$SOURCE" ]]
+          cp -R platform/greenfield/ops/demo-tools "$RUNNER_TEMP/tools"
+          npm ci --prefix "$RUNNER_TEMP/tools" --include=optional --ignore-scripts --no-audit --no-fund
+          npm ci --prefix platform/greenfield/qualification/owner-ui --ignore-scripts --no-audit --no-fund
+          mkdir -p product/node_modules/@t3tools
+          ln -s ../../packages/contracts product/node_modules/@t3tools/contracts
+          ln -s ../../packages/shared product/node_modules/@t3tools/shared
+          ln -s "$PWD/platform/greenfield/qualification/owner-ui/node_modules/effect" product/node_modules/effect
+          "$RUNNER_TEMP/tools/node_modules/node-linux-x64/bin/node" \
+            platform/greenfield/qualification/handoff2/independent/observe_sqlite_boundaries.mjs "$RUNNER_TEMP/sqlite-boundaries.json"
+          echo "sha=$(sha256sum "$RUNNER_TEMP/sqlite-boundaries.json" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: h2-native-sqlite-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/sqlite-boundaries.json
+          if-no-files-found: error
+  review:
+    needs: observe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    outputs:
+      writer_review: ${{ steps.sign.outputs.writer_review }}
+      writer_trust: ${{ steps.sign.outputs.writer_trust }}
+      stream_review: ${{ steps.sign.outputs.stream_review }}
+      stream_trust: ${{ steps.sign.outputs.stream_trust }}
+      artifact: ${{ steps.sign.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.source }}
+          persist-credentials: false
+          sparse-checkout: platform/greenfield
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: h2-release-subject
+          path: ${{ runner.temp }}/subject
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: h2-native-sqlite-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/observed
+      - id: sign
+        env:
+          SOURCE: ${{ inputs.source }}
+          SUBJECT: ${{ inputs.subject }}
+          MANIFEST: ${{ inputs.manifest }}
+          RAW: ${{ needs.observe.outputs.sha }}
+        run: |
+          set -euo pipefail
+          [[ $(git rev-parse HEAD) == "$SOURCE" ]]
+          suite="$PWD/platform/greenfield/qualification/handoff2/independent/review_sqlite_boundaries.py"
+          cd "$RUNNER_TEMP"
+          mkdir frozen signed
+          python3 -m tarfile --filter data -e subject/h2-release-subject.tar frozen
+          failed=0
+          for pair in writer:INT-01 stream:INT-02; do
+            family=${pair%:*}; criterion=${pair#*:}
+            if python3 -B "$suite" "$criterion" "$GITHUB_WORKSPACE" observed/sqlite-boundaries.json sign \
+                frozen "signed/$family" "$RAW" "$SUBJECT" "$MANIFEST" > "$family-anchors.json"; then
+              jq -er --arg k "$family" '($k + "_review=" + .review), ($k + "_trust=" + .trust)' "$family-anchors.json" >> "$GITHUB_OUTPUT"
+            else
+              failed=1
+            fi
+          done
+          echo "artifact=h2-sqlite-receipts-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+          exit "$failed"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() && (steps.sign.outputs.writer_review != '' || steps.sign.outputs.stream_review != '') }}
+        with:
+          name: ${{ steps.sign.outputs.artifact }}
+          path: ${{ runner.temp }}/signed
+          if-no-files-found: error

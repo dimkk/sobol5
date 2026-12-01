@@ -168,13 +168,33 @@ export function* activationReceipt(original:string,cut=Number.MAX_SAFE_INTEGER) 
   return latest ? JSON.parse(String(latest.receipt)) : r;
 }
 
-export function* readActivation(id:string, catalog:ModelCatalog,repairEvidence?:ActivationEvidence["repair"],reviewer?:ActivationEvidence["review"]):Program<{a:OrgRow;jobs:OrgRow[]}|null> {
+// Only the primary POST delivering this signed repair receipt can contribute these two
+// budget revisions. Every graph event since the immutable queue cut must have its own
+// matching ledger row from that exact keeper attempt, in reservation/settlement order.
+function* onlyKeeperDelivery(a:OrgRow,g:Graph):Program<boolean>{
+  const cut=Number(a.revision),delta=g.at-cut;
+  if(delta!==1 && delta!==2)return false;
+  const journals=yield* rows("SELECT name FROM sqlite_schema WHERE name IN ('sobol_control_charge_evidence','sobol_control_keeper_continuations')");
+  if(journals.length!==2)return false;
+  const events=yield* rows(`SELECT e.rev,u.action FROM sobol_control_keeper_continuations c
+    JOIN sobol_control_native_physical p ON p.attempt=c.attempt AND p.kind='primary'
+    JOIN sobol_control_native_orders issuer ON issuer.order_id=p.work_order_id AND issuer.attempt=p.turn_attempt
+      AND issuer.native_session=p.session_id AND 'native:'||issuer.thread=?
+    JOIN sobol_control_charge_evidence u ON u.attempt=c.attempt AND u.branch=? AND u.work=issuer.order_key
+    JOIN sobol_org_events e ON e.branch=u.branch AND e.rev=u.rev AND e.kind='put' AND e.subject=u.account
+    WHERE c.operation=? AND e.rev>? AND e.rev<=? ORDER BY e.rev`,String(a.principal),g.branch,String(a.id),cut,g.at);
+  return events.length===delta && events.every((e,i)=>e.rev===cut+i+1 && e.action===(i===0?"reserve":"settle"));
+}
+
+export function* readActivation(id:string, catalog:ModelCatalog,repairEvidence?:ActivationEvidence["repair"],reviewer?:ActivationEvidence["review"]):Program<{a:OrgRow;jobs:OrgRow[];revision:number}|null> {
   const [a]=yield* rows("SELECT * FROM sobol_control_activations WHERE id=?",id);
   if (!a || !["preparing","ready"].includes(String(a.status))) return null;
   if(a.status==="ready" && (yield* rows("SELECT 1 FROM sobol_control_native_orders WHERE activation=? AND settled=0 AND (submitted=1 OR attempt IS NOT NULL) LIMIT 1",id)).length)return null;
   const g=yield* historicalOrgGraph(String(a.branch));
   const {actor,branch,resume}=yield* assertActivationAuthority(a,g);
-  if(a.status==="preparing" && (a.generation!==branch.generation || a.revision!==g.at)) fail("GENERATION_CHANGED","Preparation was superseded.");
+  if(a.status==="preparing" && (a.generation!==branch.generation ||
+      (a.revision!==g.at && !(resume.marker && (yield* onlyKeeperDelivery(a,g))))))
+    fail("GENERATION_CHANGED","Preparation was superseded.");
   const allowed=yield* permittedModelIds(actor,branch,resume.grantScope,g,catalog);
   const jobs=yield* rows("SELECT * FROM sobol_control_native_orders WHERE activation=? ORDER BY thread",id);
   for (const j of jobs) {
@@ -185,7 +205,7 @@ export function* readActivation(id:string, catalog:ModelCatalog,repairEvidence?:
     if (!model || !allowed.includes(String(j.model_id)) || model.instanceId!==j.instance || model.model!==j.model)
       fail("MODEL_NOT_ALLOWED","The native instance or selected model is unavailable.");
   }
-  return {a,jobs};
+  return {a,jobs,revision:g.at};
 }
 
 export function* assertReviewerCurrent(g:Graph,job:OrgRow,evidence:ActivationEvidence["review"]){
@@ -196,6 +216,9 @@ export function* assertReviewerCurrent(g:Graph,job:OrgRow,evidence:ActivationEvi
 }
 export function* assertRepairCurrent(g:Graph,job:OrgRow,evidence:ActivationEvidence["repair"]){
   if(!job.repair_marker)return;
+  const [prior]=yield* rows("SELECT sealed_tree FROM sobol_control_native_orders WHERE thread=? AND order_id=? AND settled=1",
+    String(job.previous_thread),String(job.order_id));
+  if(!prior?.sealed_tree || prior.sealed_tree!==job.tree_oid)fail("EVIDENCE_INVALID","The repair must use the sealed producer workspace.");
   const current=evidence?yield* evidence(g,String(job.order_key),String(job.previous_thread)):null;
   if(!current || current.marker!==job.repair_marker || hash(current)!==hash(JSON.parse(String(job.repair_evidence))))
     fail("EVIDENCE_INVALID","Independent repair evidence changed before delivery.");
@@ -205,7 +228,7 @@ export function* releasePreparedActivation(id:string,catalog:ModelCatalog,eviden
   if(!batch || batch.a.status!=="preparing")return;
   if(batch.jobs.some(j=>!j.prepared))fail("TEMPORARILY_UNAVAILABLE","Native threads are still being prepared.");
   const a=batch.a,branch=String(a.branch);
-  yield* orgProgram({op:"resume",branch,root:a.root,scope:a.extent,request:"h2."+id,expected:a.revision,fenceAt:a.revision});
+  yield* orgProgram({op:"resume",branch,root:a.root,scope:a.extent,request:"h2."+id,expected:batch.revision,fenceAt:a.revision});
   for(const j of batch.jobs)if(!(yield* orgAdmissionProgram(String(j.order_id))).allowed)
     fail("PAUSED","A native order remains fenced.");
   yield* rows("UPDATE sobol_control_branches SET generation=generation+1 WHERE branch=?",branch);

@@ -16,6 +16,7 @@ import {officeRead} from "./officeRead.ts";
 import {nativeHistorySchema,publishNative} from "./officeNativeHistory.ts";
 import { admitNativePhysical, issuePhysicalGrant } from "./officePhysicalAdmission.ts";
 import { officeKeeperContinuationSchema } from "./officeKeeperContinuationSchema.ts";
+import {officeUsageSchema} from "./officeUsageSchema.ts";
 import { officePhysicalPriceSchema } from "./officePhysicalPriceSchema.ts";
 import { officePhysicalSchema } from "./officePhysicalSchema.ts";
 import migration150 from "../persistence/Migrations/150_SobolManagedReview.ts";
@@ -24,12 +25,12 @@ import {artifactView,readDecision,resolveArtifactResource,resolveAcceptedResult}
 import {officeReviewerContext} from "./officeManagedReview.ts";
 import {officeProgram} from "./officeProgram.ts";
 import {officeBudgetSchema} from "./officeBudgetSchema.ts";
-import {openOfficeBudget} from "./officeBudget.ts";
+import {chargeOfficeAttempt,openOfficeBudget} from "./officeBudget.ts";
 import {officeDelegationSchema} from "./officeDelegationSchema.ts";
 import {delegationProgram} from "./delegation.ts";
 import {nativeSelectionId} from "./nativeModelSelection.ts";
 import {officeRepairEvidence} from "./officeRepairEvidence.ts";
-import {releasePreparedActivation} from "./officeActivation.ts";
+import {readActivation,releasePreparedActivation} from "./officeActivation.ts";
 import {admitOfficeNativeTurn,nativeOfficeActor,nativeOfficePhysicalActor} from "./officeNativeAdmission.ts";
 import {officePlanAt} from "./officePlans.ts";
 import {rows,type Scope} from "./officeAuthority.ts";
@@ -87,7 +88,7 @@ test(`native managed submission requires terminal producer + reviewer T3 project
         yield* put("product","organization","org");
         yield* put("keeper","matryoshka","product",{text:JSON.stringify({officeV1:{role:"guardian"}})});
         yield* put("product","organization","org",{links:[{rel:"guardian",to:"keeper"}],text:JSON.stringify({officeV1:{module:true}})});
-        for(const statement of [...officeDelegationSchema,...officeBudgetSchema,...officePhysicalSchema,...officePhysicalPriceSchema,...officeKeeperContinuationSchema])yield* sql.unsafe(statement);
+        for(const statement of [...officeDelegationSchema,...officeBudgetSchema,...officePhysicalSchema,...officePhysicalPriceSchema,...officeKeeperContinuationSchema,...officeUsageSchema])yield* sql.unsafe(statement);
       }
       const producerWorker=yield* put("worker","matryoshka",keeperCase?"product":"org"),reviewerWorker=yield* put("reviewer","matryoshka","org");
       const keeperOrder=yield* put("keeper-work","order",keeperCase?"keeper":"org");
@@ -303,6 +304,57 @@ test(`native managed submission requires terminal producer + reviewer T3 project
         const [j]=yield* sql<{thread:string;message:string;repair_marker:string}>`SELECT thread,message,repair_marker FROM sobol_control_native_orders WHERE activation=${resumed.operationId}`;
         assert.equal(j!.repair_marker,claimed.resultRef.id);
         yield* sql.unsafe("UPDATE sobol_control_native_orders SET prepared=1 WHERE thread=?",[j!.thread]);
+        const packet={kind:"office.model.reserve",rootSession:"keep-native",sessionID:"keep-native",model:"inert",
+          logicalID:randomUUID(), attemptID:randomUUID(),requestKind:"primary",maxInputTokens:20,maxOutputTokens:8,
+          maxWallMs:1000,bodyDigest:"c".repeat(64),turnAttempt:"keep-x",endpoint:"http://127.0.0.1:4387/v1/chat/completions"};
+        const submit=(fields:Record<string,unknown>)=>admitNativePhysical(sql,"Bearer "+physical.bearer,{...packet,...fields});
+        const sideband={completedOfficeOperations:[resumed.operationId]};
+        // The guardian can receive its own result before the outbox releases the child.
+        const inspect=()=>execute(sql,readActivation(resumed.operationId,catalog,officeRepairEvidence));
+        const release=()=>execute(sql,releasePreparedActivation(resumed.operationId,catalog,officeRepairEvidence));
+        const rejected=Effect.fn(function*(code:string){
+          const failure=yield* Effect.flip(release());
+          assert.equal((failure as {cause?:{code?:string}}).cause?.code,code);
+        });
+        yield* sql.withTransaction(Effect.gen(function*(){
+          yield* sql.unsafe("SAVEPOINT before_keeper_delivery");
+          assert.equal((yield* submit({completedOfficeOperations:[randomUUID()]})).allowed,false);
+          assert.equal((yield* submit({...sideband,sessionID:"another-session"})).allowed,false);
+          assert.equal((yield* submit(sideband)).allowed,true);
+          assert.equal((yield* submit({...sideband,attemptID:randomUUID()})).allowed,false);
+          assert.ok(yield* inspect(),"the authenticated delivery reservation can precede child preparation");
+          yield* sql.unsafe("SAVEPOINT with_keeper_reservation");
+          yield* put("foreign-write","knowledge","org",{text:"A concurrent owner decision"});
+          yield* rejected("GENERATION_CHANGED");
+          yield* sql.unsafe("ROLLBACK TO with_keeper_reservation");
+          yield* execute(sql,chargeOfficeAttempt(controller.id,randomUUID(),"reserve",0,0,
+            {inputTokens:4,outputTokens:4,wallTimeMs:1000},modelId));
+          yield* rejected("GENERATION_CHANGED");
+          yield* sql.unsafe("ROLLBACK TO with_keeper_reservation");
+          yield* sql.unsafe("RELEASE with_keeper_reservation");
+          assert.equal((yield* submit({...sideband,kind:"office.model.settle",inputTokens:8,outputTokens:3})).allowed,true);
+          assert.ok(yield* inspect(),"both exact ledger revisions may precede release");
+          yield* sql.unsafe("SAVEPOINT with_keeper_settlement");
+          yield* sql`UPDATE orchestration_v2_projection_run_attempts SET status='completed' WHERE attempt_id='keep-x'`;
+          yield* rejected("BINDING_STALE");
+          yield* sql.unsafe("ROLLBACK TO with_keeper_settlement");
+          yield* grant(["sobol:read"]);
+          yield* rejected("POLICY_CHANGED");
+          yield* sql.unsafe("ROLLBACK TO with_keeper_settlement");
+          const interrupt=yield* officeRequest(sql,caller,"scope.pause",{scope,expected:yield* cas(),requestId:randomUUID(),args:{reason:"The owner stopped this branch"}});
+          assert.equal((interrupt as {status:string}).status,"succeeded");
+          assert.equal(yield* inspect(),null);
+          assert.equal((yield* sql`SELECT status FROM sobol_control_activations WHERE id=${resumed.operationId}`)[0]!.status,"cancelled");
+          yield* sql.unsafe("ROLLBACK TO with_keeper_settlement");
+          yield* sql`UPDATE sobol_control_native_orders SET tree_oid=${"b".repeat(40)} WHERE thread=${j!.thread}`;
+          yield* rejected("EVIDENCE_INVALID");
+          yield* sql.unsafe("ROLLBACK TO with_keeper_settlement");
+          yield* release();
+          assert.equal((yield* sql`SELECT status FROM sobol_control_activations WHERE id=${resumed.operationId}`)[0]!.status,"ready");
+          yield* sql.unsafe("ROLLBACK TO before_keeper_delivery");
+          yield* sql.unsafe("RELEASE before_keeper_delivery");
+        }));
+        // The opposite outbox order must authorize the same delivery only once as well.
         yield* execute(sql,releasePreparedActivation(resumed.operationId,catalog,officeRepairEvidence));
         assert.equal(yield* execute(sql,nativeOfficeActor(k,"opencode","keep-credential")),undefined);
         assert.equal(yield* execute(sql,nativeOfficeActor(k,"opencode","keep-credential",false,"another-activation")),undefined);
@@ -311,11 +363,6 @@ test(`native managed submission requires terminal producer + reviewer T3 project
         assert.equal(observation?.continuationID,resumed.operationId);
         assert.equal(observation?.workOrder,controller.id);
         assert.equal(yield* execute(sql,nativeOfficePhysicalActor(k,"opencode","foreign-credential")),undefined);
-        const packet={kind:"office.model.reserve",rootSession:"keep-native",sessionID:"keep-native",model:"inert",
-          logicalID:randomUUID(), attemptID:randomUUID(),requestKind:"primary",maxInputTokens:20,maxOutputTokens:8,
-          maxWallMs:1000,bodyDigest:"c".repeat(64),turnAttempt:"keep-x",endpoint:"http://127.0.0.1:4387/v1/chat/completions"};
-        const submit=(fields:Record<string,unknown>)=>admitNativePhysical(sql,"Bearer "+physical.bearer,{...packet,...fields});
-        const sideband={completedOfficeOperations:[resumed.operationId]};
         for (const wrong of [{},{completedOfficeOperations:[randomUUID()]},{...sideband,sessionID:"other-session"},
           {...sideband,requestKind:"compaction"},{...sideband,maxInputTokens:6000}]) assert.equal((yield* submit(wrong)).allowed,false);
         assert.equal((yield* sql`SELECT 1 FROM sobol_control_keeper_continuations`).length,0);

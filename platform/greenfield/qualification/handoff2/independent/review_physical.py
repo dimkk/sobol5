@@ -121,6 +121,13 @@ def review(args):
            [("transport.json",args.transport),("office.json",args.office),("pause.json",args.pause)]}
     raw["builder.json"] = read_pinned(args.builder, closure["files"][NATIVE][0], 32 << 20)
     transport, office, pause, builder = [json.loads(raw[name+".json"]) for name in ("transport","office","pause","builder")]
+    origin = None
+    if getattr(args, "repair_office", False):
+        from physical_observations import verify_repair_wallet_source
+        from scenario_evidence import DEFINITIONS
+        origin = verify_repair_wallet_source(office, generation, archive, DEFINITIONS["E2E-01"])
+    elif office.get("schema") == "sobol.h2.installed-repair.v1":
+        raise ValueError("a repair receipt requires its explicit receiving world")
     params = (elf,generation,archive,fixture), (generation,archive,fixture), (generation,archive,elf,fixture)
     smokes = PACKAGE / "ops/recovery"
     require(transport["fixtureSha256"] == sha((smokes/"native_inference.py").read_bytes()) and
@@ -130,6 +137,8 @@ def review(args):
             pause["node"] == closure["files"]["bin/node"][0] and pause["deliverySha256"] == subject["inputs"]["runtimeDelivery"],
             "receiver used different source, fixture, runtime or operators")
     observed = {"transport":verify_transport(transport,*params[0]),"office":verify_office(office,*params[1]),"pause":verify_pause(pause,*params[2])}
+    if origin is not None:
+        observed["officeSource"] = origin
     compare_builder(builder,lock,elf,fixture,transport)
     controls = reject_changes(transport,office,pause,*params)
     out = args.output
@@ -171,4 +180,5 @@ if __name__ == "__main__":
         p.add_argument("--"+name,type=Path,required=True)
     for name in ("source","subject","manifest"):
         p.add_argument("--"+name,required=True)
+    p.add_argument("--repair-office", action="store_true")
     print(json.dumps(review(p.parse_args()),sort_keys=True))

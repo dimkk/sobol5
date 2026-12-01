@@ -50,9 +50,12 @@ jobs:
               query = subprocess.check_output(["gh","api","--paginate","--slurp",path+"?per_page=100"])
               return [row for page in json.loads(query) for row in page[key]]
           run = fetch(api)
-          assert run["head_sha"] == os.environ["SOURCE"] and run["run_attempt"] == int(os.environ["GITHUB_RUN_ATTEMPT"])
+          source = os.environ["SOURCE"]
+          pull_heads = {pr["head"]["sha"] for pr in run.get("pull_requests", [])} if run["event"] == "pull_request" else set()
+          if (run["head_sha"] != source and source not in pull_heads) or run["run_attempt"] != int(os.environ["GITHUB_RUN_ATTEMPT"]):
+              raise ValueError("timestamp receiver belongs to a different source or attempt")
           jobs = [j for j in collect(api+"/attempts/"+str(run["run_attempt"])+"/jobs","jobs")
-                  if j["name"] == "installed-office-browser-profile / packaged-office (timestamp)"]
+                  if j["name"] == "installed-office-timestamp / packaged-office (timestamp)"]
           if len(jobs) == 1 and jobs[0]["status"] == "completed" and jobs[0]["conclusion"] == "success":
               job = jobs[0]
               artifacts = [a for a in collect(api+"/artifacts","artifacts")

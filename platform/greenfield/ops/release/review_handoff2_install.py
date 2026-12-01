@@ -123,8 +123,10 @@ def review(frozen, expected_subject, expected_manifest, catalog_path, receipt, d
         collect_review(mutations, mutation_review_sha, mutation_trust_sha, expected_subject, scope["source"],
                        {f"MUT-{number:02d}" for number in range(1, 12)}, trust, spec)
     mandates = {"office-time": {"OF-12"}, "repair": {"E2E-01"}, "office-primary":{"OF-01", "OF-04", "OF-11"}, "concurrency":{"MODEL-02"}, "mcp-scale":{"MC-30"}, "intent":{"UT-05"}, "physical":{"INT-04"}, "graph": {"PROP-01", "PROP-02", "PROP-03", "PROP-04"}, "delivery": {"LIFE-06"},
+                "sqlite-writer": {"INT-01"}, "sqlite-stream": {"INT-02"},
                 "contract": {"CON-01"},
                 "lifecycle": {"LIFE-02", "LIFE-03", "LIFE-04"},
+                "mcp-read": {"MC-12", "MC-13", "MC-14", "MC-18"},
                 "mcp-browser":{"MC-16","MC-17"}, "mcp-branches":{"MC-09","MC-10"},
                 "mcp": {"MC-01", "MC-04", "MC-05", "MC-25", "MC-28"}}
     for family, directory, review_sha, trust_sha in packages:

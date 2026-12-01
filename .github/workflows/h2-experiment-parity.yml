@@ -41,7 +41,7 @@ jobs:
           EXPECTED_GENERATION: ${{ inputs.generation }}
         run: |
           mkdir -p evidence
-          python3 -I platform/greenfield/qualification/handoff2/compare_experiment_worlds.py \
+          python3 -I platform/greenfield/qualification/handoff2/independent/observe_experiment_worlds.py \
             --api receipts/api/receipt.json --mcp receipts/mcp/receipt.json --office receipts/office/receipt.json \
             --runtime-sha256 "$EXPECTED_RUNTIME" --generation "$EXPECTED_GENERATION" --output evidence/parity.json
       - name: Reject independently substituted inputs, owner identities and rendered receipts

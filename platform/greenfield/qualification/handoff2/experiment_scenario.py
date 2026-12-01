@@ -443,6 +443,9 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
             source_bytes,criteria,staged,source_plan,main_job,main_artifact,read,write)
         accepted_child=grade_result(args,origin,secret,owner,http,database,witness,child,follow,branch_reviewer,"b",
             source_bytes,criteria,child_good,child_plan,next_job,child_artifact,read,write)
+        args.verified.append({"phase":"both-independent-branch-decisions","scenarioId":"E2E-02","stepId":"S18",
+                              "surface":"real_runtime","coverage":"operation_and_assertions",
+                              "left":accepted_main,"right":accepted_child})
         surface.prepare("S20","result.transfer",study)
         if surface.variant=="mcp":
             grant_surface(child,["sobol:history:read","sobol:evidence:read"])

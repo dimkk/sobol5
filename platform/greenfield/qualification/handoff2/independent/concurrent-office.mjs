@@ -267,6 +267,19 @@ async function history(db,lanes,seed,sequence){
     stream:{registration,frames:framesSeen.map(f=>({kind:f.kind,through:f.deliveredThroughCommitSeq,reason:f.reason,head:f.headCommitSeq,events:f.events?.map(e=>({seq:e.commitSeq,id:e.id,transaction:e.transactionId,index:e.transactionIndex,count:e.transactionCount,branch:e.branchId,request:e.causationRequestId,kind:e.type}))}))}};
 }
 
+export async function boundaryFixture(file) {
+  const db = database(file);
+  await initialize(db);
+  const created = invoke(db, {op:"organization.create", caller:owner, input:{
+    requestId:randomUUID(), expected:{policyRevision:db.prepare("SELECT policy FROM sobol_control_authority").get().policy},
+    args:{name:"Office transaction boundaries", initialState:"paused", advisorDefinitionRef:ref},
+  }});
+  const scope = created.resultRef.scope;
+  const work = invoke(db, command(db, scope, "workOrder.create", order("Boundary observation")));
+  return {db, scope, workOrderId:work.resultRef.id, expected:()=>cas(db,scope),
+    snapshot:()=>query(db,scope,"workOrders.list")};
+}
+
 async function main(){
   const [out,seedArg,seqArg]=process.argv.slice(2);assert.ok(out,"pass evidence directory");
   mkdirSync(out,{recursive:true});

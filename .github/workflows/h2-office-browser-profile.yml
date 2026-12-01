@@ -5,6 +5,7 @@ on:
       runtime_sha256: {type: string, required: true}
       generation: {type: string, required: true}
       extractor_sha256: {type: string, required: true}
+      campaigns: {type: string, default: '["visual","pressure","timestamp"]'}
 permissions:
   contents: read
 jobs:
@@ -12,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        campaign: [visual, pressure, timestamp]
+        campaign: ${{ fromJSON(inputs.campaigns) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 170
     steps:
