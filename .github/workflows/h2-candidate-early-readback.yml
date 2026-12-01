@@ -1,0 +1,20 @@
+name: Read H2 failure phases from pinned originals
+on:
+  push:
+    branches: ['recovery/h2-observations-bed368d3']
+    paths: ['.github/workflows/h2-candidate-early-readback.yml', 'recovery/h2-candidate-archive/early-1383/**']
+permissions: {}
+jobs:
+  readback:
+    if: github.repository == 'dimkk/sobol5' && github.ref == 'refs/heads/recovery/h2-observations-bed368d3'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions: {actions: read, contents: read}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {path: capture, sparse-checkout: recovery/h2-candidate-archive, persist-credentials: false}
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {path: subject, ref: '1383f934fe7ab6df323de1b5ab0a1fa44c2dfd6f', persist-credentials: false}
+      - name: Verify each original twice and print allowlisted diagnostic fields
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: python3 -B capture/recovery/h2-candidate-archive/early-1383/readback.py
