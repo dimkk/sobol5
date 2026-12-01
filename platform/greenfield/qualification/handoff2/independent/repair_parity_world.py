@@ -2,7 +2,7 @@
 import base64
 from collections import Counter
 from urllib.parse import urlsplit
-from repair_seed import managed_calls, mutation
+from repair_seed import check_guard, check_review_grant, managed_calls, mutation
 from repair_parity_bytes import GIT, HEX, canonical, grade, parse, png, require, sha
 
 WORLD = "sobol.h2.scenario-variant-world.v1"
@@ -329,7 +329,7 @@ def sealed_review(event):
             "sealed retry changed the signed review, authority, original refusal, or publication order")
 
 
-def review_commands(o, phases, requires_sealed):
+def review_commands(o, phases, requires_sealed, *, guarded):
     aliases, routes = o["aliases"], o["physicalRoutes"]
     base = {"branchId":aliases["branch"], "organizationId":aliases["organization"], "extent":"subtree"}
     for step, end, slot, role, verdict in (("S12","S14","rejection","reviewer_a","rejected"),
@@ -359,14 +359,50 @@ def review_commands(o, phases, requires_sealed):
             ref = mutation(name, command, result, "native:"+binding["threadId"], "mcp")
             require(ref["kind"] == kind and ref["id"] == target and ref["scope"] == scope, "managed review committed another marker")
             managed_calls(name, command, result, binding, event["settlement"], event["calls"], routes, order, 2)
-            grants = event["grants"]
-            require([g["operation"] for g in grants] == ["control.grant","control.revoke"]
-                    and grants[0]["commitSeq"] < result["commitSeq"] < grants[1]["commitSeq"]
-                    and all(g["permissions"] == ["sobol:"+name.replace(".",":")] and g["scope"] == scope for g in grants),
-                    "managed review used a different or persistent grant")
+            check_review_grant(command, result, event["calls"], event["grants"], "sobol:"+name.replace(".",":"),
+                               guarded=guarded and name == "acceptance.request")
 
 
-def repair_allowance(o, phase, repair, prior, continued):
+def check_resume_grant(routes, original, phase, command, issue, issued_scope, guarded):
+    controller = dict(issued_scope, rootId=phase["keeperWorkOrderId"], extent="subtree")
+    require(controller["rootId"] != phase["producerWorkOrderId"] and len(phase["grants"]) == 1, "unexpected keeper authority for repair")
+    [grant] = phase["grants"]
+    selections = {(row["model"], row["model_id"]) for row in routes if row["body_digest"] in original}
+    require(len(selections) == 1, "original producer used an ambiguous model selection")
+    model, model_id = selections.pop()
+    require(model_id == "t3."+sha(canonical(["opencode",model])), "repair used a different original model identity")
+    rights = ["sobol:control","sobol:model:select:"+model_id]
+    if guarded:
+        rights.append("sobol:read")
+    require(grant["operation"] == "control.grant" and grant["scope"] == controller and grant["permissions"] == sorted(rights)
+            and type(grant["commitSeq"]) is int and 0 < grant["commitSeq"] < issue["commitSeq"],
+            "keeper did not receive the exact scoped control and original model authority")
+    check_guard(phase["calls"][0], controller, command, issue, guarded)
+
+
+def live_repair_admission(progress, phase, issue, binding, job, continuation):
+    live = progress["whileKeeperLive"]
+    activation = live["activation"]
+    [live_job] = live["jobs"]
+    [pending] = live["keeperContinuation"]
+    require(progress["acceptedOperationId"] == issue["operationId"] and progress["keeperBinding"] == binding
+            and progress["keeperWorkOrderId"] == phase["keeperWorkOrderId"] and progress["producerWorkOrderId"] == phase["producerWorkOrderId"]
+            and progress["priorProducer"] == phase["priorProducer"] and progress["signedReturnId"] == phase["signedReturnId"]
+            and progress["keeperSettlement"] == phase["settlement"], "admission observation belongs to another repair")
+    require(activation["principal"] == "native:"+binding["threadId"] and activation["extent"] == "self"
+            and activation["root"] == live_job["order_key"] == phase["before"]["order"]
+            and activation["status"] in ("preparing","ready","running")
+            and live_job["run_status"] in ("running","completed") and live_job["attempt_status"] in ("running","completed")
+            and live_job["order_id"] == phase["producerWorkOrderId"] and all(live_job[k] == job[k] for k in
+                ("thread","previous_thread","run","attempt","native_session","tree_oid","repair_marker"))
+            and live_job["prior_tree"] == job["original_tree"], "live keeper did not admit its exact signed child")
+    require(pending["settlement"] is None and continuation["settlement"] is not None
+            and all(pending[k] == continuation[k] for k in ("attempt","turn_attempt","work_order_id","session_id",
+                                                           "thread","run","kind","body_digest")),
+            "keeper settlement does not follow admission on the same live continuation")
+
+
+def repair_allowance(o, phase, repair, prior, continued, *, guarded, progress):
     aliases = o["aliases"]
     child, parent = aliases["producerOrder"], aliases["keeperOrder"]
     issue, binding = phase["receipt"], phase["keeperBinding"]
@@ -413,6 +449,7 @@ def repair_allowance(o, phase, repair, prior, continued):
     require(command["scope"] == issued_scope and command["args"]["reason"], "different signed resume intent")
     mutation("scope.resume", command, issue, "native:"+binding["threadId"], "mcp", ("accepted","running","succeeded"))
     managed_calls("scope.resume", command, issue, binding, phase["settlement"], phase["calls"], o["physicalRoutes"], phase["keeperWorkOrderId"], 1)
+    check_resume_grant(o["physicalRoutes"], original, phase, command, issue, issued_scope, guarded)
     canonical_route = single(o["physicalRoutes"], "attempt", continuation["attempt"])
     require(continuation["operation"] == issue["operationId"] and continuation["work_order_id"] == phase["keeperWorkOrderId"]
             and continuation["thread"] == binding["threadId"] and continuation["run"] == binding["runId"]
@@ -420,6 +457,8 @@ def repair_allowance(o, phase, repair, prior, continued):
             and continuation["kind"] == "primary" and continuation["body_digest"] == phase["calls"][0]["physicalRequestSha256"]
             and all(canonical_route[k] == continuation[k] for k in ("turn_attempt","work_order_id","session_id","kind","body_digest"))
             and parse(continuation["settlement"]) == canonical_route["settlement"], "different guardian paid for the scoped resume")
+    if progress is not None:
+        live_repair_admission(progress, phase, issue, binding, job, continuation)
     before, after = phase["before"], phase["after"]
     require(len(original) > 0 and len(resumed) > 0 and len(set(original + resumed)) == len(original) + len(resumed)
             and set(resumed) == set(repair["physicalRequestSha256"]) and before["spent"] == len(original)
