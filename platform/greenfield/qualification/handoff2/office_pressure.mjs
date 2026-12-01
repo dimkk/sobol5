@@ -50,6 +50,56 @@ function browserRpcProfile(phase){
   };
 }
 
+export async function measureHistorical(query,scope,firstCommitSeq,head,target,actualCount){
+  const cuts=[.1,.4,.8,.95].map(f=>firstCommitSeq+Math.floor(f*actualCount)).filter(c=>c<=head);
+  const samples=[],compare=[],wire=[],distinctPairs=[];
+  // Keep the five original same-cut calls for continuity. Measure additional
+  // forward and reverse cuts independently of the modulo used for events.read.
+  const pairs = [[0,1],[0,2],[0,3],[3,0],[1,3]];
+  async function readHead() {
+    const current=await query("events.read",scope,{afterCommitSeq:head},{mode:"live"},{limit:1});
+    assert(!current.error,current.error?.code);
+    assert.equal(current.readPoint.branchId,scope.branchId);
+    assert.equal(current.readPoint.commitSeq,head);
+    assert.deepEqual(current.data.events,[]);
+    return current.readPoint;
+  }
+  const beforeReads=await readHead();
+  for(let i=0;i<20;i++){
+    const cut=cuts[i%cuts.length],at={mode:"at",branchId:scope.branchId,commitSeq:cut};
+    const before=clock(),result=await query("events.read",scope,{afterCommitSeq:Math.max(firstCommitSeq,cut-120)},at,{limit:50});
+    const elapsed=clock()-before;assert(!result.error,result.error?.code);
+    assert.equal(result.readPoint.commitSeq,cut);
+    assert(result.data.events.every(e=>e.commitSeq<=cut));
+    samples.push(elapsed);wire.push(Buffer.byteLength(JSON.stringify(result)));
+    if(i%4===0){
+      const from={mode:"at",branchId:scope.branchId,commitSeq:cuts[0]},t=clock();
+      const view=await query("compare",scope,{left:{scope,readPoint:from},right:{scope,readPoint:at},dimensions:["structure","state"]},at,{limit:50});
+      assert(!view.error,view.error?.code);compare.push(clock()-t);
+      assert.equal(view.data.leftReadPoint.commitSeq,from.commitSeq);assert.equal(view.data.rightReadPoint.commitSeq,cut);
+      const [li,ri]=pairs[i/4];
+      const left={...from,commitSeq:cuts[li]},right={...from,commitSeq:cuts[ri]};
+      assert.notEqual(left.commitSeq,right.commitSeq);
+      const start=clock();
+      const distinct=await query("compare",scope,{left:{scope,readPoint:left},right:{scope,readPoint:right},dimensions:["structure","state"]},left,{limit:50});
+      const elapsedMs=clock()-start;
+      assert(!distinct.error,distinct.error?.code);
+      assert.equal(distinct.readPoint.commitSeq,left.commitSeq);
+      for(const [observed,requested] of [[distinct.data.leftReadPoint,left],[distinct.data.rightReadPoint,right]]){
+        assert.equal(observed.branchId,requested.branchId);
+        assert.equal(observed.commitSeq,requested.commitSeq);
+      }
+      const body=JSON.stringify(distinct);
+      distinctPairs.push({left:distinct.data.leftReadPoint,right:distinct.data.rightReadPoint,elapsedMs,
+        responseBytes:Buffer.byteLength(body),responseSha256:createHash("sha256").update(body).digest("hex")});
+    }
+  }
+  const afterReads=await readHead();
+  assert.deepEqual(afterReads,beforeReads);
+  return {target,successfullyCommittedNativeCommands:actualCount,cuts,eventsReadMs:stats(samples),compareMs:stats(compare),
+    distinctCompareMs:stats(distinctPairs.map(pair=>pair.elapsedMs)),distinctPairs,beforeReads,afterReads,bytes:stats(wire)};
+}
+
 export async function runOfficePressure({browser,context,ownerRpc,origin,outputDirectory,historyMinutes=80}){
   assert(["127.0.0.1","localhost","[::1]"].includes(new URL(origin).hostname));
   await mkdir(outputDirectory,{recursive:true});
@@ -140,41 +190,29 @@ export async function runOfficePressure({browser,context,ownerRpc,origin,outputD
     for(const client of participants){
       const deadline=clock()+15000;
       while((client.visible.at(-1)?.seq??0)<final&&clock()<deadline)await sleep(10);
-      let cursor=0;const values=[],sorted=[...sent].sort((a,b)=>a.seq-b.seq);
+      let cursor=0;const values=[],ackToCallback=[],sorted=[...sent].sort((a,b)=>a.seq-b.seq);
       for(const write of sorted){
         while(cursor<client.visible.length&&client.visible[cursor].seq<write.seq)cursor++;
-        if(cursor<client.visible.length)values.push(client.visible[cursor].at-write.submitted);
+        if(cursor<client.visible.length){
+          const visible=client.visible[cursor].at;
+          values.push(visible-write.submitted);
+          // The observer callback and the RPC reply can arrive in either order.
+          // This interval includes browser-to-receiver delivery.
+          ackToCallback.push(visible-write.ack);
+        }
       }
-      records.push({slowed:client.slowed,observedEligible:values.length,submitToVisibleMs:stats(values),renderedThrough:client.visible.at(-1)?.seq,
+      records.push({slowed:client.slowed,observedEligible:values.length,submitToVisibleMs:stats(values),
+        ackToDomCallbackMs:stats(ackToCallback),renderedThrough:client.visible.at(-1)?.seq,
         observedDomCuts:client.visible.length,streamSubscriptions:client.wire.observeRequests,maxFrameBytes:client.wire.maxFrameBytes});
     }
     const duration=(Math.max(...sent.map(r=>r.ack))-start)/1000;
     const stamps=sent.map(r=>r.ack).sort((a,b)=>a-b);let left=0,best=0;
     for(let right=0;right<stamps.length;right++){while(stamps[right]-stamps[left]>=seconds*1000)left++;best=Math.max(best,right-left+1);}
-    const outcome={name,maxAcksInTargetWindow:best,targetRate:rate,seconds,scheduled:rate*seconds,skipped,successful:sent.length,committedThrough:final,
+    const outcome={name,latencyClock:"Receiver process.hrtime at RPC submission, successful reply and delivered DOM observer callback",
+      maxAcksInTargetWindow:best,targetRate:rate,seconds,scheduled:rate*seconds,skipped,successful:sent.length,committedThrough:final,
       outstandingPeak:backlog,throughputPerSecond:sent.length/Math.max(seconds,duration),ackMs:stats(sent.map(s=>s.ack-s.submitted)),clients:records};
     phases.push(outcome);await save(outputDirectory,"office-load-progress.json",manifest);
     return outcome;
-  }
-  async function historical(target,actualCount){
-    const cuts=[.1,.4,.8,.95].map(f=>fixture.lastCommitSeq+Math.floor(f*actualCount)).filter(c=>c<=head);
-    const samples=[],compare=[],wire=[];
-    for(let i=0;i<20;i++){
-      const cut=cuts[i%cuts.length],at={mode:"at",branchId:scope.branchId,commitSeq:cut};
-      const before=clock(),result=await query("events.read",scope,{afterCommitSeq:Math.max(fixture.lastCommitSeq,cut-120)},at,{limit:50});
-      const elapsed=clock()-before;assert(!result.error,result.error?.code);
-      assert.equal(result.readPoint.commitSeq,cut);
-      assert(result.data.events.every(e=>e.commitSeq<=cut));
-      samples.push(elapsed);wire.push(Buffer.byteLength(JSON.stringify(result)));
-      if(i%4===0){
-        const from={mode:"at",branchId:scope.branchId,commitSeq:cuts[0]},t=clock();
-        const view=await query("compare",scope,{left:{scope,readPoint:from},right:{scope,readPoint:at},dimensions:["structure","state"]},at,{limit:50});
-        assert(!view.error,view.error?.code);compare.push(clock()-t);
-        assert.equal(view.data.leftReadPoint.commitSeq,from.commitSeq);assert.equal(view.data.rightReadPoint.commitSeq,cut);
-      }
-    }
-    history.push({target,successfullyCommittedNativeCommands:actualCount,cuts,eventsReadMs:stats(samples),compareMs:stats(compare),bytes:stats(wire)});
-    await save(outputDirectory,"office-history-progress.json",manifest);
   }
   try{
     const pre=await baseline(80,"headless-before");
@@ -198,7 +236,8 @@ export async function runOfficePressure({browser,context,ownerRpc,origin,outputD
         if(count%10016<32)await save(outputDirectory,"office-history-progress.json",{...manifest,committed:count,lastSeq:head});
       }
       if(count<target){history.push({target,reached:false,committed:count,reason:"receiver time budget exhausted"});break;}
-      await historical(target,count);
+      history.push(await measureHistorical(query,scope,fixture.lastCommitSeq,head,target,count));
+      await save(outputDirectory,"office-history-progress.json",manifest);
     }
     checks.history10k=history.some(h=>h.target===10000&&h.eventsReadMs?.p95<=2000);
     checks.volumeReports=[100000,1000000].every(target=>history.some(h=>h.target===target&&h.eventsReadMs?.samples>0));

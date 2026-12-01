@@ -1,0 +1,69 @@
+name: Rehearse the two installed Handoff 2 generations
+on:
+  push:
+    branches: [qualification/h2-measured-upgrade-9e4325]
+    paths: [.github/workflows/h2-two-generation-rehearsal.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          sparse-checkout: platform/greenfield
+      - name: Verify the two original archives, source locks and generations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/rehearsal"
+          mkdir -m 700 "$root" "$root/state"
+          tools="$PWD/platform/greenfield/ops/recovery"
+          while read -r label run artifact source zip tar generation; do
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact" > "$root/$label-origin.json"
+            jq -e --arg sha "sha256:$zip" --arg s "$source" --argjson run "$run" \
+              '.name == "engineering-runtime-linux-x64" and .digest == $sha and .workflow_run.id == $run and .workflow_run.head_sha == $s' "$root/$label-origin.json" >/dev/null
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" > "$root/$label.zip"
+            echo "$zip  $root/$label.zip" | sha256sum --strict -c -
+            unzip -p "$root/$label.zip" sobol-engineering-linux-x64.tar.gz > "$root/$label.tar.gz"
+            python3 -B "$tools/offline_bundle.py" extract "$root/$label.tar.gz" "$tar" "$root/$label" > "$root/$label-delivery.json"
+            jq -e --arg g "$generation" --arg t "$tar" '.generation==$g and .tarSha256==$t' "$root/$label-delivery.json" >/dev/null
+            gh api -H 'Accept: application/vnd.github.raw+json' "repos/$GITHUB_REPOSITORY/contents/platform/greenfield/candidate.lock.json?ref=$source" > "$root/$label-lock.json"
+            cmp "$root/$label-lock.json" "$root/$label/generation/components/evidence/candidate.lock.json"
+            rm "$root/$label.zip" "$root/$label.tar.gz"
+          done <<'ORIGINS'
+          prior 46563230153 15447706967 1383f934fe7ab6df323de1b5ab0a1fa44c2dfd6f 4931157bb8efc789b6558d8b7f5c00a218607dd4656efd8d2052e40d63f0e772 ffcd8ea6cb8614911ed357be7fa44cce9531628779fbcfd85baef986bd9d0b35 68ba1fd705328297a1321b829d4ffd85f21173d86048464783244807c24d804b
+          candidate 46573609935 15451993027 9e4325f153dbe836726f3e70db8fcec630b348cf e8c7656984b168a6a2969c19994c411c25f782440471fc988c0338bf98de9a73 a7466f311da952db0e16b74a9acf89111d159fdb5af27b87e5ae02bb8e701134 06719897487d75005f8b8a9f1dac4bc10e2f75230c810e025175341c9be3fadf
+          ORIGINS
+      - name: Run the installed applications against one disposable organization
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/rehearsal"
+          probe="$PWD/platform/greenfield/ops/recovery/application_upgrade.py"
+          old=$(jq -er .generation "$root/prior-delivery.json")
+          new=$(jq -er .generation "$root/candidate-delivery.json")
+          result=0
+          sudo unshare --net -- bash -euc '
+            ip link set lo up
+            exec setpriv --reuid="$1" --regid="$2" --init-groups env -i HOME="$3/state" PATH=/usr/bin:/bin LANG=C.UTF-8 \
+              /usr/bin/python3 -B "$4" "$3/prior/generation" "$5" "$3/candidate/generation" "$6" --receipt "$3/application-upgrade.json"
+          ' _ "$(id -u)" "$(id -g)" "$root" "$probe" "$old" "$new" || result=$?
+          if test -f "$root/application-upgrade.json"; then
+            jq -c '{verdict,changed,steps:[.steps[]|{phase,outcome,operation,reason,httpStatus,revisionBefore,revisionAfter,sameDatabaseInode,gitContentSha256,nativeBindings,nativeModelAttempts,nativeToolReservations}]}' \
+              "$root/application-upgrade.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$result"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ always() }}
+        with:
+          name: h2-two-generation-rehearsal
+          path: |
+            ${{ runner.temp }}/rehearsal/*-delivery.json
+            ${{ runner.temp }}/rehearsal/*-origin.json
+            ${{ runner.temp }}/rehearsal/application-upgrade.json
+          if-no-files-found: warn
+          retention-days: 30

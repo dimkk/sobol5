@@ -320,6 +320,11 @@ def check_office_assets(root, listen):
     return received
 
 
+def standalone_probe_env(env, password):
+    # The extra health process must not open the managed provider's SQLite/WAL.
+    return {**env, "OPENCODE_PASSWORD": password, "OPENCODE_DB": "standalone-health.sqlite"}
+
+
 def _fresh_drill(root, owner_tools=None):
     with tempfile.TemporaryDirectory(prefix="sobol-installed-health-") as tmp, contextlib.ExitStack() as stack:
         state = Path(tmp)
@@ -348,7 +353,7 @@ def _fresh_drill(root, owner_tools=None):
         password = secrets.token_hex(32)
         # T3 starts its configured provider on this same home. The independent
         # stock server probes its own on-disk database, including cold migrations.
-        probe_env = {**env, "OPENCODE_PASSWORD": password, "OPENCODE_DB": "standalone-health.sqlite"}
+        probe_env = standalone_probe_env(env, password)
         oc = subprocess.Popen([root / "bin/opencode", "serve", "--hostname=127.0.0.1", f"--port={ocport}"],
                               cwd=project,env=probe_env,stdout=oclog,stderr=oclog,start_new_session=True)
         stack.callback(stop,oc)
