@@ -14,7 +14,7 @@ function visible(nodes,root,advisor){
 }
 
 /** Verify the same independently supplied fixed organization through its native UI and signed-in query surface. */
-export async function captureHistoricalReplay({browser,context,origin,scope,studyMember,at,expectedNodes,outputDirectory,ownerRpc}){
+export async function captureHistoricalReplay({browser,context,origin,scope,studyMember,at,expectedNodes,outputDirectory,ownerRpc,onSelection=()=>{}}){
   assert(Number.isSafeInteger(at)&&at>=0&&Array.isArray(expectedNodes)&&expectedNodes.length>0);
   await mkdir(outputDirectory,{recursive:true});
   const independent=await browser.newContext({storageState:await context.storageState(),viewport:{width:1440,height:900},deviceScaleFactor:1});
@@ -29,10 +29,15 @@ export async function captureHistoricalReplay({browser,context,origin,scope,stud
       return outcome;
     };
   });
-  const page=await independent.newPage(),report={schema:"sobol.office-historical-replay.v1",scope,studyMember,at,levels:[],speeds:[],shots:[]};
+  const report={schema:"sobol.office-historical-replay.v1",scope,studyMember,at,levels:[],spatial:[],speeds:[],repetitions:[],shots:[]};
+  let page,graph,table,space;
   const button=name=>page.getByRole("button",{name,exact:true});
-  const graph=page.getByRole("list",{name:"Организационные связи"});
-  const table=page.getByRole("table").first(),space=page.getByRole("region",{name:"Пространство Claw3D"});
+  async function freshPage(){
+    if(page)await page.close();
+    page=await independent.newPage();
+    graph=page.getByRole("list",{name:"Организационные связи"});
+    table=page.getByRole("table").first();space=page.getByRole("region",{name:"Пространство Claw3D"});
+  }
   const cut={mode:"at",branchId:scope.branchId,commitSeq:at};
   async function query(root,seq){
     let cursor=null,advisor,all=[];
@@ -44,9 +49,9 @@ export async function captureHistoricalReplay({browser,context,origin,scope,stud
     }while(cursor);
     assert.equal(new Set(all.map(e=>e.id)).size,all.length);return {all:sort(all),advisor};
   }
-  function coordinate(root,seq){
+  function coordinate(root,seq,view="space"){
     const u=new URL("/office/"+encodeURIComponent(scope.organizationId),origin);u.searchParams.set("branch",scope.branchId);
-    u.searchParams.set("cut",String(seq));u.searchParams.set("view","space");u.searchParams.set("selected",studyMember);
+    u.searchParams.set("cut",String(seq));u.searchParams.set("view",view);u.searchParams.set("selected",studyMember);
     if(root)u.searchParams.set("root",root);return u.href;
   }
   async function stationary(root,seq){
@@ -54,6 +59,9 @@ export async function captureHistoricalReplay({browser,context,origin,scope,stud
     assert.equal(u.searchParams.get("root"),root);assert.equal(u.searchParams.get("selected"),studyMember);
     assert.equal(u.searchParams.get("cut"),String(seq));
     await page.waitForFunction(n=>document.querySelector('[data-testid="office-commit"]')?.textContent===String(n),seq);
+    assert.equal(decodeURIComponent(u.pathname.split("/").at(-1)),scope.organizationId);
+    return {organizationId:scope.organizationId,branchId:u.searchParams.get("branch"),root:u.searchParams.get("root"),
+      selected:u.searchParams.get("selected"),commitSeq:Number(u.searchParams.get("cut")),view:u.searchParams.get("view")};
   }
   async function shot(name){
     const file="replay-"+name+".png",bytes=await page.screenshot({path:join(outputDirectory,file),animations:"disabled"});
@@ -67,16 +75,47 @@ export async function captureHistoricalReplay({browser,context,origin,scope,stud
     const drawn=await space.locator("canvas").evaluate(c=>({draws:window.__officeHistoricalDraws,webgl:!!c.getContext("webgl2")}));
     assert(drawn.webgl&&drawn.draws>0);return {rooms:found,drawn};
   }
-  async function verifyLevel(root,label){
+  async function graphEdges(roomPins,full){
+    const displayed=await graph.locator("li").evaluateAll(items=>items.map(row=>({
+      title:row.querySelector("button")?.textContent,
+      labels:[...row.querySelectorAll(":scope > small")].map(label=>label.textContent),
+    })));
+    const byId=new Map(full.map(entity=>[entity.id,entity]));
+    const edges=displayed.map(({title,labels})=>{
+      // Room pins carry the public entity ID. Graph rows show names and parent arrows.
+      const pins=roomPins.filter(pin=>pin.title===title);
+      assert.equal(pins.length,1,"displayed graph title does not identify exactly one spatial room");
+      const {id}=pins[0],entity=byId.get(id);
+      assert.equal(labels.at(-1),`${entity.role??entity.kind} · ${entity.executionState}`);
+      assert([1,2].includes(labels.length),"historical graph parent and metadata");
+      let parentId=null;
+      if(labels.length===2){
+        assert(labels[0].endsWith(" → "),"missing displayed graph parent arrow");
+        const parentText=labels[0].slice(0,-3),matches=full.filter(candidate=>candidate.title===parentText);
+        assert(matches.length<=1,"ambiguous displayed parent in historical graph");
+        parentId=matches.length?matches[0].id:parentText;
+      }
+      return {id,parentId,title};
+    });
+    return {edges:sort(edges),displayed};
+  }
+  async function verifyLevel(root,label,repetition){
+    const prefix=repetition===1?"":"r2-";
     const full=await query(root,at),members=visible(full.all,root,full.advisor);
+    report.activeCheck=label+".open";
     await page.goto(coordinate(root,at));await page.getByRole("heading",{name:new RegExp("^"+label+" ·")}).waitFor();
     await stationary(root,at);await space.locator("canvas").waitFor();
-    const first=await visibleRoomKeys(members);await shot(label+"-3d");
+    report.activeCheck=label+".spatial";
+    const first=await visibleRoomKeys(members);await shot(prefix+label+"-3d");
+    const selected={label,root,repetition,...first,shot:report.shots.at(-1),coordinate:await stationary(root,at)};
+    report.spatial.push(selected);
+    if(label==="L1"&&repetition===1)await onSelection(selected);
+    report.activeCheck=label+".graph";
     await button("Граф").click();await graph.waitFor();
-    const edges=await graph.locator("li").evaluateAll(nodes=>nodes.map(e=>({id:e.dataset.entityId,parentId:e.dataset.parentId||null,
-      title:e.querySelector("button")?.textContent})).sort((a,b)=>a.id.localeCompare(b.id)));
+    const {edges,displayed}=await graphEdges(first.rooms,full.all);
     assert.deepEqual(edges,sort(members).map(e=>({id:e.id,parentId:e.parentId,title:e.title})));
-    await stationary(root,at);await shot(label+"-graph");
+    await stationary(root,at);await shot(prefix+label+"-graph");
+    report.activeCheck=label+".table";
     await button("Таблица").click();await table.waitFor();
     while(await button("Показать ещё").isVisible()){
       const initial=await table.locator("tbody tr").count();await button("Показать ещё").click();
@@ -86,10 +125,11 @@ export async function captureHistoricalReplay({browser,context,origin,scope,stud
       title:row.querySelector("td button")?.textContent,role:row.cells[1].textContent,state:row.cells[2].textContent,selected:row.getAttribute("aria-selected")==="true"}))
       .sort((a,b)=>a.id.localeCompare(b.id)));
     assert.deepEqual(rows,full.all.map(e=>({id:e.id,title:e.title,role:e.role??e.kind,state:e.executionState,selected:e.id===studyMember})));
-    await stationary(root,at);await shot(label+"-table");
+    await stationary(root,at);await shot(prefix+label+"-table");
+    report.activeCheck=label+".spatial-return";
     await button("Пространство").click();await space.locator("canvas").waitFor();
     const again=await visibleRoomKeys(members);assert.deepEqual(first.rooms,again.rooms);await stationary(root,at);
-    report.levels.push({root,label,edges,rows,rooms:again.rooms,draws:again.drawn.draws});
+    return {root,label,edges,displayedGraph:displayed,rows,rooms:again.rooms,draws:again.drawn.draws};
   }
   try{
     const exact=await query(scope.rootId,at);
@@ -101,10 +141,21 @@ export async function captureHistoricalReplay({browser,context,origin,scope,stud
       visited.add(parent.id);parent=whole.all.find(e=>e.id===parent.parentId);
     }
     assert(parent?.parentId,"no selected L2 module");
-    for(const [root,label] of [[null,"L1"],[parent.id,"L2"],[studyMember,"L3"]])await verifyLevel(root,label);
+    for(const repetition of [1,2]){
+      await freshPage();
+      const pass={repetition,at,studyMember,levels:[]};report.repetitions.push(pass);
+      for(const [root,label] of [[null,"L1"],[parent.id,"L2"],[studyMember,"L3"]]){
+        const level=await verifyLevel(root,label,repetition);pass.levels.push(level);
+        if(repetition===1)report.levels.push(level);
+      }
+    }
+    const projection=pass=>pass.levels.map(({root,label,edges,displayedGraph,rows,rooms})=>({root,label,edges,displayedGraph,rows,rooms}));
+    assert.deepEqual(projection(report.repetitions[0]),projection(report.repetitions[1]),"repeated historical replay changed its visible projection");
     const root=scope.rootId;
     for(const speed of [1,4,10]){
-      await page.goto(coordinate(root,at));await stationary(root,at);
+      await freshPage();
+      report.activeCheck="playback."+speed;
+      await page.goto(coordinate(root,at,"table"));await stationary(root,at);
       await button("История").click();await page.getByLabel("Скорость").selectOption(String(speed));
       await page.waitForFunction(()=>[...document.querySelectorAll("button")].some(b=>b.textContent==="Воспроизвести выборку"&&!b.disabled));
       const clock=await page.evaluate(()=>{
@@ -125,7 +176,7 @@ export async function captureHistoricalReplay({browser,context,origin,scope,stud
       report.speeds.push({speed,facts});await shot("speed-"+speed);
     }
     for(const sample of report.speeds.slice(1))assert.deepEqual(report.speeds[0].facts.map(r=>[r.seq,r.entities]),sample.facts.map(r=>[r.seq,r.entities]),"replay speed changed witness or canonical facts");
-    report.completed=true;return report;
+    delete report.activeCheck;report.completed=true;return report;
   }finally{
     await writeFile(join(outputDirectory,"office-historical-replay.json"),JSON.stringify(report,null,2)+"\n");
     await independent.close();

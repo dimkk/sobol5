@@ -13,6 +13,43 @@ function stats(data){
 }
 async function save(dir,name,data){await writeFile(join(dir,name),JSON.stringify(data,null,2)+"\n");}
 
+// Attribute a terminal reply to the phase in which the browser submitted its request.
+const rpcSampleLimit=256;
+function browserRpcProfile(phase){
+  const phases=new Map();
+  return {
+    start(tag,operation){
+      const name=phase();
+      if(!phases.has(name))phases.set(name,new Map());
+      const rows=phases.get(name);
+      const procedure=tag==="sobol.officeObserve"?tag:tag+"/"+(typeof operation==="string"?operation:"unknown");
+      if(!rows.has(procedure))rows.set(procedure,{sent:0,completed:0,disconnected:0,failed:0,refused:0,
+        totalMs:0,maxMs:null,samples:[]});
+      const row=rows.get(procedure);
+      row.sent++;
+      return row;
+    },
+    finish(row,exit,elapsed){
+      row.completed++;
+      if(exit?._tag!=="Success")row.failed++;
+      else if(exit.value?.error||exit.value?.status==="rejected")row.refused++;
+      if(elapsed===null)return;
+      row.totalMs+=elapsed;
+      row.maxMs=row.maxMs===null?elapsed:Math.max(row.maxMs,elapsed);
+      if(row.samples.length<rpcSampleLimit)row.samples.push(elapsed);
+    },
+    report(){
+      return Array.from(phases,([phase,rows])=>({phase,procedures:Array.from(rows,([procedure,row])=>({
+        procedure,sent:row.sent,completed:row.completed,nonSuccessExits:row.failed,
+        applicationRefusals:row.refused,disconnectedBeforeExit:row.disconnected,
+        outstanding:row.sent-row.completed-row.disconnected,
+        roundTripMs:row.maxMs===null?null:{mean:row.totalMs/row.completed,max:row.maxMs,
+          firstCompleted:stats(row.samples)}
+      }))}));
+    }
+  };
+}
+
 export async function runOfficePressure({browser,context,ownerRpc,origin,outputDirectory,historyMinutes=80}){
   assert(["127.0.0.1","localhost","[::1]"].includes(new URL(origin).hostname));
   await mkdir(outputDirectory,{recursive:true});
@@ -23,7 +60,11 @@ export async function runOfficePressure({browser,context,ownerRpc,origin,outputD
     assert(!result.error);return result.data.items.find(b=>b.id===scope.branchId);};
   let expected=fixture.last,head=fixture.lastCommitSeq,count=0;
   const seal=createHash("sha256"),phaseCounts={},checks={},history=[],phases=[],participants=[],baselines=[];
-  const manifest={schemaVersion:"sobol.office-pressure.v1",scope,seed:4387,hardware:{os:release(),arch:arch(),
+  const permanentIdentities=new Set([fixture.advisor,fixture.guardian,fixture.deep,...fixture.workers]);
+  let browserPhase="startup";
+  const browserProfiles=[];
+  const manifest={schemaVersion:"sobol.office-pressure.v1",scope,seed:4387,
+    fixture:{permanentIdentities:permanentIdentities.size,nativeMutations:fixture.mutationCount,commitSeq:fixture.lastCommitSeq},hardware:{os:release(),arch:arch(),
     cpu:cpus()[0]?.model,logicalCpus:cpus().length,ramBytes:totalmem(),browser:browser.version(),dpr:1,network:"private Linux loopback",
     viewport:{width:1280,height:720},mode:"paused native control writer and authenticated Office table clients"},
     thresholds:{steady:50,burst:500,burstSeconds:10,clients:5,frameBytes:65536,localMs:1000,scoped10kMs:2000,overheadPct:5},
@@ -46,6 +87,7 @@ export async function runOfficePressure({browser,context,ownerRpc,origin,outputD
   const again=await command("confirm-paused");
   assert.equal(again.revision,expected.branchRevision);
   async function baseline(n,name){
+    if(participants.length)browserPhase=name;
     const values=[];
     for(let i=0;i<n;i++){const item=await command(name);values.push(item.ack-item.submitted);}
     baselines.push({name,clients:participants.length,...stats(values)});return values;
@@ -54,7 +96,9 @@ export async function runOfficePressure({browser,context,ownerRpc,origin,outputD
     const state=await context.storageState();
     for(let i=0;i<5;i++){
       const next=await browser.newContext({storageState:state,viewport:{width:1280,height:720},deviceScaleFactor:1});
-      const tab=await next.newPage(),wire=watchSocket(tab),visible=[];
+      const profile=browserRpcProfile(()=>browserPhase);
+      browserProfiles.push({client:i+1,slowed:i===4,profile});
+      const tab=await next.newPage(),wire=watchSocket(tab,profile),visible=[];
       const cdp=await next.newCDPSession(tab);
       if(i===4)await cdp.send("Emulation.setCPUThrottlingRate",{rate:6});
       await tab.exposeFunction("__officePressureObserved",seq=>{
@@ -75,6 +119,7 @@ export async function runOfficePressure({browser,context,ownerRpc,origin,outputD
     }
   }
   async function pace(rate,seconds,name){
+    browserPhase=name;
     const start=clock(),end=start+seconds*1000,sent=[],active=new Set();
     let scheduled=0,skipped=0,failed=null,backlog=0;
     while(clock()<end&&!failed){
@@ -159,7 +204,12 @@ export async function runOfficePressure({browser,context,ownerRpc,origin,outputD
     checks.volumeReports=[100000,1000000].every(target=>history.some(h=>h.target===target&&h.eventsReadMs?.samples>0));
     manifest.checks=checks;return manifest;
   }finally{
-    await stopClients();manifest.durableReceipts=count;manifest.completedAtCommitSeq=head;manifest.receiptSequenceSha256=seal.digest("hex");
+    await stopClients();
+    manifest.browserRpcProfile={scope:"Office tab WebSockets at /ws",phaseAt:"request submission",
+      latency:"observed request to terminal Exit; open subscriptions have no unary latency",
+      unarySampleLimitPerClientPhaseProcedure:rpcSampleLimit,
+      clients:browserProfiles.map(({client,slowed,profile})=>({client,slowed,phases:profile.report()}))};
+    manifest.durableReceipts=count;manifest.completedAtCommitSeq=head;manifest.receiptSequenceSha256=seal.digest("hex");
     await save(outputDirectory,"office-pressure.json",manifest);
   }
 }

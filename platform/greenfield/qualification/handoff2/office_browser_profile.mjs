@@ -23,7 +23,7 @@ async function output(dir,name,data){
   await mkdir(dir,{recursive:true});
   await writeFile(join(dir,name),JSON.stringify(data,null,2)+"\n");
 }
-export function watchSocket(page){
+export function watchSocket(page,rpcProfile){
   const metrics={opened:0,closed:0,officeRequests:0,observeRequests:0,bytes:[],maxFrameBytes:0,bootReplyBytes:0,ready:false,queryMs:[]};
   page.on("websocket",socket=>{
     if(new URL(socket.url()).pathname!=="/ws")return;
@@ -34,7 +34,9 @@ export function watchSocket(page){
     }
     socket.on("framesent",({payload})=>{
       for(const msg of packets(payload))if(msg?._tag==="Request"&&["sobol.officeQuery","sobol.officeCommand","sobol.officeObserve"].includes(msg.tag)){
-        pending.set(String(msg.id),{tag:msg.tag,at:clock()});metrics.officeRequests++;
+        const request={tag:msg.tag,at:clock()};
+        if(rpcProfile)request.profile=rpcProfile.start(msg.tag,msg.payload?.operation);
+        pending.set(String(msg.id),request);metrics.officeRequests++;
         if(msg.tag==="sobol.officeObserve")metrics.observeRequests++;
       }
     });
@@ -48,12 +50,21 @@ export function watchSocket(page){
       for(const message of relevant){
         const key=String(message.requestId),request=pending.get(key);
         if(message._tag==="Exit"){
-          if(request?.tag==="sobol.officeQuery"&&metrics.queryMs.length<5000)metrics.queryMs.push(ms(request.at,clock()));
+          if(!request)continue;
+          const sampleQuery=request.tag==="sobol.officeQuery"&&metrics.queryMs.length<5000;
+          const measureUnary=sampleQuery||(request.profile&&request.tag!=="sobol.officeObserve");
+          const elapsed=measureUnary?ms(request.at,clock()):null;
+          if(sampleQuery)metrics.queryMs.push(elapsed);
+          if(request.profile)rpcProfile.finish(request.profile,message.exit,elapsed);
           pending.delete(key);
         }
       }
     });
-    socket.on("close",()=>{metrics.closed++;pending.clear();});
+    socket.on("close",()=>{
+      metrics.closed++;
+      if(rpcProfile)for(const request of pending.values())request.profile.disconnected++;
+      pending.clear();
+    });
   });
   return metrics;
 }

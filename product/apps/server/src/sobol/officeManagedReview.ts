@@ -123,7 +123,7 @@ export function* submitManagedReview(record:ReviewFact):Program<{decision:string
   if(g.at!==cmd.expected||!order||!item||criterion?.kind!=="criteria")return invalid("Stale managed review tuple.");
   const reviewer=g.nodes.get(String(v.order_key));
   if(reviewer?.kind!=="order")return invalid("Missing independent native reviewer order.");
-  yield* independentReviewIdentity(g,order,reviewer,record);
+  const reviewerIdentity=yield* independentReviewIdentity(g,order,reviewer,record);
   const [req]=yield* rows(`SELECT 1 FROM sobol_office_review_requests WHERE review_origin=? AND producer_origin=? AND artifact_origin=?
     AND criteria_origin=? AND artifact_digest=? AND criteria_digest=?`,g.nodes.get(String(v.order_key))?.origin??"",order.origin!,item.origin!,criterion.origin!,
     "sha256:"+proof.artifact,"sha256:"+proof.criteria);
@@ -135,7 +135,11 @@ export function* submitManagedReview(record:ReviewFact):Program<{decision:string
   const eventId="managed-review."+randomUUID(),nativeId=reviewCommandId(cmd.request),date=new Date().toISOString();
   const [same]=yield* rows("SELECT 1 FROM orchestration_events WHERE aggregate_kind='sobol-office-review' AND correlation_id=? AND json_extract(payload_json,'$.record.command.receiptOid')=? LIMIT 1",record.workOrderId,cmd.receiptOid);
   if(same)return invalid("The signed independent decision already exists.");
-  yield* recordManagedReviewDecision(g,cmd,proof.decision,proof.proof);
+  yield* recordManagedReviewDecision(g,cmd,proof.decision,proof.proof,{
+    format:"sobol.office.managed-review.v1",issuerBranch:g.branch,issuerNamespace:g.namespace,
+    spki:record.spki,producerOrigin:order.origin,reviewerOrigin:reviewer.origin,reviewerIdentity,
+    inputPath:tuple.input.path,criteriaRevision:tuple.criteria.revision,plan:tuple.plan,eventId,recordedAt:date,
+  });
   const [e]=yield* rows(`INSERT INTO orchestration_events
     (event_id,aggregate_kind,stream_id,stream_version,event_type,occurred_at,command_id,correlation_id,actor_kind,payload_json,metadata_json,application_event_version)
     SELECT ?,'sobol-office-review',?,COALESCE(MAX(stream_version),0)+1,'sobol.review.recorded',?,?,?,'server',?,?,2

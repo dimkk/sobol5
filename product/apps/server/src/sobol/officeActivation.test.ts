@@ -1,3 +1,4 @@
+import { normalizeClaudeTurnTokenUsage } from "../provider/ClaudeTurnTokenUsage.ts";
 import { provisionProgram } from "./officeProvision.ts";
 import { sobolOperation } from "@t3tools/contracts/sobol-office";
 import assert from "node:assert/strict";
@@ -181,8 +182,17 @@ test("native identity, grant, physical reservation, receipt and terminal usage s
     f.db.prepare("UPDATE orchestration_v2_projection_runs SET status='completed'").run();
     f.tx(settleOfficeNativeUsage(turn.threadId));
     assert.equal(f.db.prepare("SELECT settled FROM sobol_control_native_orders").get()?.settled,0);
-    f.db.prepare("INSERT INTO orchestration_v2_projection_provider_turns VALUES (?,?,'completed',?)").run(turn.threadId,turn.attemptId,JSON.stringify({tokenUsage:{inputTokens:2,outputTokens:1},turnTokenUsage:{usageScope:"main_agent",usageStatus:"complete",hasSubagents:false,inputTokens:7,outputTokens:3}}));
+    const recordTurn=f.db.prepare("INSERT INTO orchestration_v2_projection_provider_turns VALUES (?,?,'completed',?)");
+    const localUsage=normalizeClaudeTurnTokenUsage({subtype:"success",local_command:"/status",usage:{input_tokens:0,output_tokens:0}},
+      true,"completed",[],{ledger:{inputTokens:3,outputTokens:2}});
+    assert.deepEqual(localUsage.otherUsage,{inputTokens:3,outputTokens:2});
+    recordTurn.run(turn.threadId,turn.attemptId,JSON.stringify({turnTokenUsage:localUsage}));
+    f.tx(settleOfficeNativeUsage(turn.threadId));
+    assert.equal(f.db.prepare("SELECT settled FROM sobol_control_native_orders").get()?.settled,0);
+    recordTurn.run(turn.threadId,turn.attemptId,JSON.stringify({tokenUsage:{inputTokens:2,outputTokens:1},
+      turnTokenUsage:{usageScope:"main_agent",usageStatus:"complete",hasSubagents:false,inputTokens:4,outputTokens:1}}));
     f.tx(settleOfficeNativeUsage(turn.threadId));f.tx(settleOfficeNativeUsage(turn.threadId));
+    assert.equal(f.db.prepare("SELECT settled FROM sobol_control_native_orders").get()?.settled,1);
     assert.equal(f.db.prepare("SELECT COUNT(*) n FROM sobol_control_charges WHERE settlement IS NOT NULL").get()?.n,2);
     assert.equal(f.tx(nativeOfficeActor(turn.threadId,turn.providerInstanceId,turn.mcpCredentialId!)),undefined);
     const detail=(readPoint:object)=>f.request("entity.get",{scope:f.scope,readPoint,args:{entityId:row.order_id}});
@@ -242,6 +252,22 @@ test("incomplete and over-budget historical turn telemetry preserves the outstan
     assert.equal(JSON.parse(String(wallet.hold)).tokens,500);assert.equal(wallet.settlement,null);
     assert.equal(f.db.prepare("SELECT status FROM orchestration_v2_projection_runs WHERE run_id=?").get(turn.runId)?.status,"completed");
     assert.equal(JSON.parse(String(f.db.prepare("SELECT body FROM sobol_control_native_observations ORDER BY seq DESC LIMIT 1").get()?.body)).tokens,751);
+    // A completed local command can still carry measured model work outside its main agent.
+    const normalized=normalizeClaudeTurnTokenUsage({subtype:"success",local_command:"/status",usage:{input_tokens:0,output_tokens:0}},
+      true,"completed",[],{ledger:{inputTokens:34,outputTokens:10}});
+    assert.equal(normalized.usageStatus,"complete");
+    assert.equal(normalized.localCommand,true);
+    const updateUsage=f.db.prepare("UPDATE orchestration_v2_projection_provider_turns SET payload_json=?");
+    for(const invalid of [{...normalized,otherUsage:{inputTokens:-1,outputTokens:10}},{...normalized,localCommand:"true"}]){
+      updateUsage.run(JSON.stringify({turnTokenUsage:invalid}));
+      f.tx(settleOfficeNativeUsage(turn.threadId));
+      assert.equal(f.db.prepare("SELECT settlement FROM sobol_control_charges WHERE attempt=?").get(turn.attemptId)?.settlement,null);
+    }
+    updateUsage.run(JSON.stringify({turnTokenUsage:normalized}));
+    f.tx(settleOfficeNativeUsage(turn.threadId));
+    const settled=f.db.prepare("SELECT settlement FROM sobol_control_charges WHERE attempt=?").get(turn.attemptId)!;
+    assert.deepEqual(JSON.parse(String(settled.settlement)),[34,10]);
+    assert.equal(f.db.prepare("SELECT settled FROM sobol_control_native_orders").get()?.settled,1);
   }finally{f.db.close();}
 });
 

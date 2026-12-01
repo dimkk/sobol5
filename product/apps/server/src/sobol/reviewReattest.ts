@@ -1,6 +1,9 @@
 // Destination verifier for portable signed results. A local receipt on an isolated
 // branch restores only result-transfer authority; no execution or funds are granted.
-import { createPublicKey } from "node:crypto";
+import { installedVerifierKeys } from "./reviewVerifierKeys.ts";
+import { verifyManagedReattestation } from "./officeImportedReview.ts";
+// The native audit runs synchronously against the installed public trust file.
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import { readFileSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import * as Effect from "effect/Effect";
@@ -18,7 +21,8 @@ import {
   type OrgRow,
 } from "./orgTime.ts";
 import { execute } from "./orgRuntime.ts";
-import { pinReview, prepareReview } from "./reviewGit.ts";
+import { publishNative } from "./officeNativeHistory.ts";
+import { pinReview, prepareReview, readReviewBlob } from "./reviewGit.ts";
 import {
   canonical as signedCanonical,
   fact,
@@ -41,7 +45,7 @@ async function prepare(raw: unknown, dir?: string, trust?: string) {
       typeof raw.checkpoint === "string" &&
       hash.test(raw.checkpoint),
   );
-  const { op: _op, checkpoint, ...rest } = raw;
+  const { op: _op, checkpoint, sourceReceiptOid, ...rest } = raw;
   const verified = await prepareReview(
     { ...rest, op: "review.submit" },
     dir,
@@ -50,9 +54,15 @@ async function prepare(raw: unknown, dir?: string, trust?: string) {
   const { cmd, proof } = fact(verified);
   check(proof.decision === "accepted" && dir);
   await pinReview(dir, cmd, proof.proof);
-  return { checkpoint, record: verified };
+  if (sourceReceiptOid === undefined) return { checkpoint, record: verified };
+  check(typeof sourceReceiptOid==="string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sourceReceiptOid) && sourceReceiptOid!==cmd.receiptOid);
+  const bytes=await readReviewBlob(dir,sourceReceiptOid,65536);
+  const sourceReceipt:unknown=JSON.parse(bytes.toString());
+  check(bytes.equals(Buffer.from(signedCanonical(sourceReceipt))));
+  return { checkpoint, record: verified, sourceReceiptOid, sourceReceipt };
 }
-type Envelope = { checkpoint: string; record: ReviewFact };
+export type ReattestationEnvelope = { checkpoint: string; record: ReviewFact; sourceReceiptOid?:string;sourceReceipt?:unknown };
+type Envelope=ReattestationEnvelope;
 
 function* subject(
   envelope: Envelope,
@@ -70,13 +80,19 @@ function* subject(
   check(
     isRecord(snapshot) &&
       snapshot.format === "sobol.org.snapshot.v1" &&
-      snapshot.nativeCoverage === "observed" &&
+      (snapshot.nativeCoverage === "observed" || (envelope.sourceReceiptOid!==undefined && snapshot.nativeCoverage === "unavailable")) &&
       snapshot.digest === envelope.checkpoint &&
       typeof snapshot.sourceId === "string" &&
       Array.isArray(snapshot.entities),
   );
   const { digest: _digest, ...raw } = snapshot;
   check(uid(raw) === envelope.checkpoint);
+  if(envelope.sourceReceiptOid!==undefined){
+    const {decision}=yield* verifyManagedReattestation(graph,snapshot,envelope);
+    const version=uid(decision);
+    return {version,text:decision.text!,reply:{format:kind,branch:cmd.branch,namespace:graph.namespace,at:cmd.expected,
+      key:cmd.key,digest:version,checkpoint:envelope.checkpoint,principal:proof.principal,proof:proof.proof,result:"verified"}};
+  }
   // A re-export changes the checkpoint owner. The original signed run, decision and
   // native plan retain the namespace in which the verifier actually saw the work.
   const signingOrder = parseInstanceId(proof.workOrderId);
@@ -188,6 +204,15 @@ function* subject(
   };
   return { version, text: decision.text, reply };
 }
+function* publishedReview(branch:string,request:string,stamp:string):Program<number>{
+  const [cut]=yield {
+    sql:`SELECT seq FROM sobol_control_commits WHERE branch=? AND principal='native-writer'
+      AND request=? AND digest=? AND operation='native.observe'`,
+    params:[branch,request,"sha256:"+stamp],
+  };
+  check(cut && Number.isSafeInteger(cut.seq) && Number(cut.seq)>0);
+  return Number(cut.seq);
+}
 function* attest(envelope: Envelope): Program<Record<string, unknown>> {
   const { cmd } = fact(envelope.record);
   const request = prefix + shaBytes(cmd.request);
@@ -200,10 +225,11 @@ function* attest(envelope: Envelope): Program<Record<string, unknown>> {
   const payload = signedCanonical({ ...s.reply, envelope });
   if (prior) {
     check(prior.digest === stamp && prior.reply === payload);
-    return s.reply;
+    return envelope.sourceReceiptOid ? {...s.reply,commitSeq:yield* publishedReview(cmd.branch,request,stamp)} : s.reply;
   }
   const current = yield* historicalOrgGraph(cmd.branch);
   check(current.at === cmd.expected);
+  if(envelope.sourceReceiptOid)yield* publishNative(cmd.branch);
   const [known] = yield {
     sql: "SELECT body FROM sobol_org_approvals WHERE digest=?",
     params: [s.version],
@@ -218,6 +244,10 @@ function* attest(envelope: Envelope): Program<Record<string, unknown>> {
     sql: "INSERT INTO sobol_org_receipts(request,digest,reply) VALUES(?,?,?)",
     params: [request, stamp, payload],
   };
+  if(envelope.sourceReceiptOid){
+    yield* publishNative(cmd.branch,{request,digest:"sha256:"+stamp});
+    return {...s.reply,commitSeq:yield* publishedReview(cmd.branch,request,stamp)};
+  }
   return s.reply;
 }
 export function submitReattestation(
@@ -251,14 +281,7 @@ export function verifyPortableReviews(
   if (rows.length && !trusted) {
     const path = process.env.SOBOL_VERIFIER_PUBLIC_KEY;
     check(path);
-    trusted = new Set([
-      shaBytes(
-        createPublicKey(readFileSync(path)).export({
-          type: "spki",
-          format: "der",
-        }),
-      ),
-    ]);
+    trusted = new Set(installedVerifierKeys(readFileSync(path)).map(spki=>shaBytes(Buffer.from(spki,"base64"))));
   }
   for (const row of rows) {
     const stored: unknown = JSON.parse(String(row.reply));
@@ -280,6 +303,7 @@ export function verifyPortableReviews(
       reply: Record<string, unknown>;
     };
     check(row.reply === signedCanonical({ ...s.reply, envelope }));
+    if(envelope.sourceReceiptOid)runOrg(db,null,publishedReview(cmd.branch,String(row.request),String(row.digest)));
     const seal = db
       .prepare("SELECT body FROM sobol_org_approvals WHERE digest=?")
       .get(s.version);

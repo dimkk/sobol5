@@ -67,7 +67,7 @@ sudo chown -hR "$(id -u):$(id -g)" "$generation" "$older"
 # This disposable installation is owned by the build account after the UID switch.
 # Give its worker runtime the same private-directory guarantee as the receiver.
 install -d -m 700 "$private/routine-runtime"
-XDG_RUNTIME_DIR="$private/routine-runtime" python3 -B "$tools/../release/qualify_routine.py" "$older" "$older_anchor" "$generation" "$anchor" \
+SOBOL_RUNTIME_START_DIAGNOSTICS=1 XDG_RUNTIME_DIR="$private/routine-runtime" python3 -B "$tools/../release/qualify_routine.py" "$older" "$older_anchor" "$generation" "$anchor" \
   "$receipt" "$demo/routine-update.json"
 
 # Export the exact public file manifest exercised above. It contains only

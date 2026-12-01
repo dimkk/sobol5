@@ -11,6 +11,7 @@ import {fact,reviewCommandId,shaBytes,canonical as reviewCanonical,type ReviewFa
 import {isRecord} from "./intent.ts";
 import {reviewObject} from "./officeReviewObjects.ts";
 import {independentReviewIdentity} from "./officeReviewerIdentity.ts";
+import {importedDecision,importedMarkers,isTransportedMarker} from "./officeImportedReview.ts";
 import {managedCriterion,orderCriterion} from "./officeManagedReview.ts";
 import {signedRepairImages} from "./officeSignedAssets.ts";
 import type {Change} from "./officeProgram.ts";
@@ -167,7 +168,8 @@ export function* recordAcceptance(actor:Actor,g:Graph,scope:Scope,args:Args<"acc
   return {scope,rev:Number(result.at),kind:"acceptance",id:String(result.id),key:result.key,digest:"sha256:"+result.digest,event:"acceptance.recorded",phase:null};
 }
 
-export function* readDecision(g:Graph,s:Scope,marker:Entity) {
+export function* readDecision(g:Graph,s:Scope,marker:Entity,cut=0) {
+  if(isTransportedMarker(g,marker))return yield* importedDecision(g,s,marker,cut);
   const [row]=yield* rows(`SELECT r.*,q.producer_origin,q.artifact_origin,q.criteria_origin,q.artifact_digest,q.criteria_digest,q.criteria_revision
     FROM sobol_office_review_records r JOIN sobol_office_review_requests q ON q.review_origin=r.review_origin WHERE r.marker_origin=?`,marker.origin!);
   if(!row||row.marker_digest!==hash(marker))return fail("NOT_FOUND","Independent decision is unavailable at this cut.");
@@ -188,29 +190,31 @@ export function* readDecision(g:Graph,s:Scope,marker:Entity) {
   const active={item,decision,criteria};
   return {data,active};
 }
-export function* acceptanceView(g:Graph,s:Scope,args:Args<"acceptance.get">) {
+export function* acceptanceView(g:Graph,s:Scope,args:Args<"acceptance.get">,cut=0) {
   const marker=selected(g,s,args.acceptanceId,"decision");
-  return {decision:(yield* readDecision(g,s,marker)).data};
+  return {decision:(yield* readDecision(g,s,marker,cut)).data};
 }
-export function* resolveAcceptedResult(actor:Actor,s:Scope,g:Graph,args:Transfer):Program<{itemKey:string;decisionKey:string;criteriaKey:string;artifactDigest:string}>{
+export function* resolveAcceptedResult(actor:Actor,s:Scope,g:Graph,args:Transfer,cut=0):Program<{itemKey:string;decisionKey:string;criteriaKey:string;artifactDigest:string}>{
   const [branch]=yield* rows("SELECT * FROM sobol_control_branches WHERE branch=? AND org=?",s.branchId,s.organizationId);
   if(!branch||g.branch!==s.branchId)return fail("FORBIDDEN","Source branch is unavailable.");
   yield* authorize(actor,branch,s,"sobol:evidence:read",yield* historicalOrgGraph(s.branchId));
   yield* authorize(actor,branch,s,"sobol:evidence:read",g);
   const marker=selected(g,s,args.acceptanceRef.id,"decision");
   if("sha256:"+hash(marker)!==args.acceptanceRef.digest)return fail("EVIDENCE_INVALID","Immutable decision digest differs.");
-  const {data,active}=yield* readDecision(g,s,marker);
+  const {data,active}=yield* readDecision(g,s,marker,cut);
   if(data.decision!=="accepted"||!data.validForReadPoint||canonical(data.artifactRef)!==canonical(args.artifactRef)||
     canonical(data.criteriaRef)!==canonical(args.criteriaRef))return fail("EVIDENCE_INVALID","Decision does not accept this source result and criteria.");
   return {itemKey:active.item.key,decisionKey:active.decision.key,criteriaKey:active.criteria.key,artifactDigest:data.artifactRef.digest};
 }
-function* markers(g:Graph,visible:Set<string>,origin:string) {
+function* markers(g:Graph,visible:Set<string>,origin:string,cut:number) {
   const list=yield* rows(`SELECT marker_origin FROM sobol_office_review_records r JOIN sobol_office_review_requests q ON q.review_origin=r.review_origin
     WHERE q.artifact_origin=? ORDER BY marker_origin`,origin);
   const origins=new Set(list.map(r=>r.marker_origin));
-  return [...g.nodes.values()].filter(e=>visible.has(e.key)&&origins.has(e.origin));
+  const locals=[...g.nodes.values()].filter(e=>visible.has(e.key)&&origins.has(e.origin)&&!isTransportedMarker(g,e));
+  const imported=yield* importedMarkers(g,visible,origin,cut);
+  return [...new Map([...locals,...imported].map(e=>[e.key,e])).values()];
 }
-export function* artifactView(g:Graph,s:Scope,args:Args<"artifact.get">,visible:Set<string>) {
+export function* artifactView(g:Graph,s:Scope,args:Args<"artifact.get">,visible:Set<string>,cut=0) {
   const e=selected(g,s,args.artifactRef.id,"artifact");
   const info=reviewObject(oid(e,"artifact"),12*1024*1024,true);
   if(info.digest!==args.artifactRef.digest)return fail("ARTIFACT_CHANGED","Pinned artifact bytes differ.");
@@ -228,12 +232,12 @@ export function* artifactView(g:Graph,s:Scope,args:Args<"artifact.get">,visible:
   }
   const producer=owningOrder(g,e);
   if(!seen(g,s,producer.key))return fail("FORBIDDEN","Producer identity is outside the selected scope.");
-  const decisions=yield* markers(g,visible,e.origin!);
+  const decisions=yield* markers(g,visible,e.origin!,cut);
   if(decisions.length>50)return fail("PAYLOAD_TOO_LARGE","Artifact has more review bindings than this contract version can return.");
   return {artifact:{id:id(g,e),...info,name:String(meta(e).title??e.key).slice(0,160),mediaType:"application/octet-stream",
     producerWorkOrderId:id(g,producer),createdAt:null,acceptanceIds:decisions.map(d=>id(g,d)),availability:"available",linkRef:null}};
 }
-export function* orderEvidence(g:Graph,s:Scope,e:Entity,visible:Set<string>) {
+export function* orderEvidence(g:Graph,s:Scope,e:Entity,visible:Set<string>,cut:number) {
   const resultRefs:Ref[]=[];
   let acceptanceState:Extract<SobolOutput<"workOrders.list">,{data:unknown}>["data"]["items"][number]["acceptanceState"]="none";
   const artifacts=[...g.nodes.values()].filter(i=>producerOutput(i) && !(i.key.startsWith("n.")&&!i.refs.some(ref=>ref.kind==="artifact")) && visible.has(i.key)&&contains(g,e.key,i.key)&&owningOrder(g,i).key===e.key);
@@ -241,9 +245,9 @@ export function* orderEvidence(g:Graph,s:Scope,e:Entity,visible:Set<string>) {
   for(const item of artifacts){
     try{
       resultRefs.push({id:id(g,item),digest:reviewObject(oid(item,"artifact"),12*1024*1024).digest});
-      const reviews=yield* markers(g,visible,item.origin!);
+      const reviews=yield* markers(g,visible,item.origin!,cut);
       for(const marker of reviews){
-        const verified=yield* readDecision(g,s,marker);
+        const verified=yield* readDecision(g,s,marker,cut);
         acceptanceState=verified.data.validForReadPoint?(verified.data.decision==="accepted"?"independently_accepted":"rejected"):"stale";
       }
       if(!reviews.length){

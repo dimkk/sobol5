@@ -156,12 +156,48 @@ def public_snapshot(read, scope, point):
     return entities
 
 
+def retired_mcp_denial(mcp, tool, scope):
+    from native_mcp import ProtocolFailure
+    query = {"scope":scope, "args":{}, "readPoint":{"mode":"live"}}
+    try:
+        reply = mcp.post("tools/call", {"name":tool, "arguments":query})
+    except ProtocolFailure as exc:
+        refusal = re.fullmatch(r"MCP (-?\d+): FORBIDDEN", str(exc))
+        if refusal is None:
+            raise AssertionError("old source MCP received a different protocol refusal") from exc
+        result = {"code":int(refusal.group(1)), "message":"FORBIDDEN"}
+    else:
+        result = reply.get("structuredContent") or {}
+        error = result.get("error") if isinstance(result,dict) else None
+        if not reply.get("isError") or not isinstance(error,dict) or error.get("code") != "FORBIDDEN":
+            raise AssertionError("old source MCP retained read authority after retirement")
+    return {"tool":tool, "arguments":query, "response":result}
+
+
+def retired_resume_denial(args, origin, bootstrap, scope, expected):
+    request = {"operation":"scope.resume", "input":{"scope":scope, "requestId":request_id(), "expected":expected,
+               "args":{"reason":"Verify exclusive source fence"}}}
+    reply = rendezvous.rpc_exit(args, origin, bootstrap, "sobol.officeCommand", request)
+    if reply.get("_tag") == "Failure":
+        failures = reply.get("cause")
+        refused = isinstance(failures,list) and len(failures)==1 and failures[0] == {"_tag":"Fail","error":"BINDING_STALE"}
+    else:
+        error = (reply.get("value") or {}).get("error")
+        refused = reply.get("_tag") == "Success" and isinstance(error,dict) and error.get("code") == "BINDING_STALE"
+    if not refused:
+        raise AssertionError("retired source resume did not return the native stale-binding refusal")
+    return {"request":request, "response":reply}
+
+
 def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart, bootstrap):
     from native_mcp import Mcp
     from transfer_surface import observe_control, product_command, receipt_query
     surface = getattr(args, "transfer_surface", None)
     destination = args.transport_out
     destination.mkdir(mode=0o700, parents=True, exist_ok=False)
+    # Measure the donor before S08 so no network reply intervenes between
+    # the acknowledged S09 export and the requested native crash.
+    before_crash = machine(origin)
     # A new owner grant advances the native head. Acquire it before freezing a
     # managed workspace, whose portable checkpoint must refer to its current cut.
     if surface:
@@ -183,7 +219,15 @@ def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart
     path = state / "manifests" / (ref["id"] + ".json")
     if path.is_symlink() or ref["digest"] != "sha256:" + sha or file_sha(path) != sha:
         raise AssertionError("owner-visible portable bytes differ from the native MCP receipt")
-    crash_and_restart()
+    restart = crash_and_restart()
+    after_crash = machine(origin)
+    if before_crash != after_crash:
+        raise AssertionError("recovery did not return to the same donor boot and installation")
+    crash = {"process":restart, "donorBefore":before_crash, "donorAfter":after_crash,
+             "checkpointBefore":ckpt, "exportBefore":receipt, "manifestBeforeSha256":sha}
+    if surface:
+        args.verified.append({"phase":"native-export-process-restarted", "scenarioId":"E2E-03", "stepId":"S10",
+                              "surface":surface.variant, "role":"donor", "worldSha256":surface.world_digest, **crash})
     restored = Mcp(origin, mcp.token)
     restored.initialize()
     lookup = {"scope":scope, "args":{"requestId":command["requestId"]}, "readPoint":{"mode":"live"}}
@@ -195,7 +239,7 @@ def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart
         raise AssertionError("physical donor crash lost the acknowledged source checkpoint")
     if retained["data"]["receipt"] != receipt or file_sha(path) != sha:
         raise AssertionError("physical donor crash lost acknowledged export or receipt")
-    observe_control(surface,"S10","process.crash",{"signal":"SIGKILL","checkpoint":checked,
+    observe_control(surface,"S10","process.crash",{"signal":restart["signal"],**crash,"checkpoint":checked,
             "export":retained["data"]["receipt"],"manifestSha256":sha})
     def fresh_read(op, scope):
         return restored.call(name(op), {"scope": scope, "args": {}, "readPoint": {"mode": "live"}})
@@ -267,22 +311,22 @@ def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart
         if (proof["phase"] != "receiver-authorized" or proof["sealDigest"] != native["sealDigest"]
                 or proof["authority"] != native["target"]["authority"]):
             raise AssertionError("receiving operator did not attest the source's single authorized seal")
-        crash_and_restart()
+        retired_restart = crash_and_restart()
+        if machine(origin) != before_crash:
+            raise AssertionError("the retired donor restarted under a different native installation or boot")
         restored = Mcp(origin, mcp.token)
         restored.initialize()
         owner = administrative_token(origin, bootstrap, http)
         current = rendezvous.assert_retired(origin, owner, http, scope, native)
         expected = {"branchRevision": current["branchRevision"], "policyRevision": current["policyRevision"],
                     "activationGeneration": current["generation"]}
-        assert_denied(restored, name("organization.get"), {"scope": scope, "args": {}, "readPoint": {"mode": "live"}}, "FORBIDDEN")
-        rendezvous.owner_rpc(args, origin, bootstrap, "Command", "scope.resume", {"scope": scope,
-                 "requestId": request_id(), "expected": expected, "args": {"reason": "Verify exclusive source fence"}},
-                 denied="BINDING_STALE")
+        old_grant = retired_mcp_denial(restored,name("organization.get"),scope)
+        stale_resume = retired_resume_denial(args,origin,bootstrap,scope,expected)
         competing = acknowledged["competingTarget"]
         rendezvous.validate_target(competing)
         if competing["authority"] in {current["authority"], proof["authority"]}:
             raise AssertionError("competing installation did not produce a distinct native authority")
-        rendezvous.reject_owner(origin, owner, http, {"op": "cutover.retire", "scope": scope, "expected": expected,
+        retarget = rendezvous.reject_owner(origin, owner, http, {"op": "cutover.retire", "scope": scope, "expected": expected,
                "manifestDigest": "sha256:" + sha, "target": competing}, "BINDING_STALE")
         rendezvous.assert_retired(origin, owner, http, scope, native)
         after = args.external_effect_witness()
@@ -290,10 +334,13 @@ def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart
             raise AssertionError("cold replay, reconciliation or resume physically repeated the external delivery")
         recovered = acknowledged["resumedWork"]
         if surface:
-            observe_control(surface,"S19","host.activation_cutover",{"installationContext":"disposable-qualification",
+            observe_control(surface,"S19","host.activation_cutover",{"installationContext":"disposable-qualification","retiredDonorRestart":retired_restart,
                     "sourceFence":native["sealDigest"],"sourceAuthority":current["authority"],"sourceGeneration":current["generation"],
                     "receivingActivation":proof,"sourceSessionFingerprints":recovered["sourceSessionFingerprints"],
-                    "receiverSessionFingerprints":recovered["receiverSessionFingerprints"],"refusedSecondTarget":competing})
+                    "receiverSessionFingerprints":recovered["receiverSessionFingerprints"],"refusedSecondTarget":competing,
+                    "oldMcpDenied":old_grant,"sourceResumeDenied":stale_resume,"sourceRetargetDenied":retarget,
+                    "competingReceiverDenied":acknowledged["competingReceiverRefusal"]})
+            replay_window = replay_effect_window(manifest, acknowledged["receiverReplay"], after)
             from late_tool_scenario import submit_to_closed_request
             delayed = submit_to_closed_request(args,origin,bootstrap,state,scope,effect)
             observe_control(surface,"S21","runtime.await",{"sourceStoredDescriptor":effect["pending"],"receiverFreshWorkspace":recovered,
@@ -301,11 +348,56 @@ def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart
             rendezvous.signal(args.rendezvous,"late-checked.json",{"schema":"sobol.h2.retired-tool-refusal.v1",
                     "generation":args.generation,"runtimeSha256":args.runtime_sha256,"variant":surface.variant,
                     "sealDigest":native["sealDigest"],"businessId":effect["physical"]["operationId"],
-                    "observation":delayed,
+                    "observation":delayed,"replayEffectWindow":replay_window,
                     "observationSha256":hashlib.sha256(canonical(delayed)).hexdigest()})
-        pins.update({"retiredAfterSecondRestart": True, "resumeRefused": True, "secondTargetRefused": True,
+        pins.update({"retiredAfterSecondRestart": True, "retiredDonorRestart":retired_restart,
+                     "resumeRefused": True, "secondTargetRefused": True,
                      "witnessAfterReceiverResume":after})
     return pins
+
+
+def replay_effect_window(manifest, replay, ledger_after):
+    """Bind the receiver's actual replay to two append-only donor witness observations."""
+    ledger_before = manifest["externalEffect"]["physical"]
+    entry, = ledger_before["entries"]
+    business, = ledger_before["businessReceipts"]
+    ledger_sha = hashlib.sha256(canonical(entry) + b"\n").hexdigest()
+    if (ledger_before != ledger_after or ledger_before["deliveries"] != 1 or ledger_before["uniqueEffects"] != 1
+            or ledger_before["ledgerSha256"] != ledger_sha or ledger_before["entry"] != entry
+            or entry["applied"] is not True or entry["method"] != "POST" or business["applied"] is not True
+            or business["businessId"] != entry["operationId"] or entry["operationId"] != ledger_before["operationId"]
+            or business["actionDigest"] != ledger_before["actionDigest"]):
+        raise AssertionError("cold replay changed the independent business ledger")
+    distinct_runners(manifest["producerRunner"],replay["receiverRunner"],manifest["scenarioVariant"])
+    if any(not re.fullmatch(r"[a-f0-9]{64}",replay["receiver"][k]) for k in ("installationSha256","bootSha256")):
+        raise AssertionError("replay receiver has no measured native installation or boot")
+    if (replay["bundleSha256"] != manifest["bundleSha256"] or replay["verifiedSourceGraphSha256"] != manifest["semanticSha256"]
+            or replay["sealDigest"] != manifest["nativeCutover"]["sealDigest"]
+            or replay["variant"] != manifest["scenarioVariant"]
+            or replay["receiver"]["installationSha256"] == manifest["producer"]["installationSha256"]
+            or replay["receiver"]["bootSha256"] == manifest["producer"]["bootSha256"]):
+        raise AssertionError("replay was not tied to this donor and distinct receiving installation")
+    views = replay["views"]
+    if ([v["repeat"] for v in views] != [1, 2] or len({v["tableRowsSha256"] for v in views}) != 1
+            or any(v["readPoint"] != replay["restoreCommitSeq"] or v["renderedRows"] != manifest["entityCount"]
+                   or v["realWebGl"] is not True for v in views)):
+        raise AssertionError("cold replay did not retain both actual views at the restored cut")
+    for v in views:
+        if any(not re.fullmatch(r"[a-f0-9]{64}",v[key]) for key in ("tableRowsSha256","spacePngSha256","tablePngSha256")):
+            raise AssertionError("receiver replay lacks its measured rows or images")
+    from effect_scenario import restored_witness_address
+    port, _ = restored_witness_address(manifest["externalEffect"])
+    destination = {"observation":"receiver-loopback-posts","port":port,"operationId":ledger_before["operationId"],
+                   "actionDigest":ledger_before["actionDigest"],"attempts":[]}
+    if replay["receiverDeliveriesBefore"] != destination or replay["receiverDeliveriesAfter"] != destination:
+        raise AssertionError("the new host attempted to repeat the original external delivery")
+    allowance = replay["admissionsBefore"]
+    if (allowance != replay["admissionsAfter"] or type(allowance["nativeAttempts"]) is not int
+            or allowance["nativeAttempts"] < 0 or not isinstance(allowance["physicalRequestDigests"], list)
+            or any(not re.fullmatch(r"[a-f0-9]{64}",d) for d in allowance["physicalRequestDigests"])):
+        raise AssertionError("replay changed physical requests or authorized native attempts")
+    return {"schema":"sobol.h2.receiver-replay-effect-window.v1","receiverReplaySha256":hashlib.sha256(canonical(replay)).hexdigest(),
+            "beforeSignedSourcePublication":ledger_before,"afterReceiverActivationAcknowledgement":ledger_after}
 
 
 def verify_transport(directory, manifest_sha, signer_sha, args, origin):
@@ -332,6 +424,11 @@ def verify_transport(directory, manifest_sha, signer_sha, args, origin):
 
 
 def accept_export(args, origin, secret, session_id, mcp, state, specs):
+    with contextlib.ExitStack() as lifetime:
+        return receive_export(args,origin,secret,session_id,mcp,state,specs,lifetime)
+
+
+def receive_export(args, origin, secret, session_id, mcp, state, specs, lifetime):
     directory = args.transport_in
     if args.rendezvous:
         http = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
@@ -347,6 +444,15 @@ def accept_export(args, origin, secret, session_id, mcp, state, specs):
         raise AssertionError("donor and receiver did not use the same frozen surface")
     args.transfer_surface = surface
     if surface:
+        from effect_scenario import receiver_delivery_witness
+        observe_deliveries = lifetime.enter_context(receiver_delivery_witness(record["externalEffect"]))
+        destination_before = observe_deliveries()
+        def checked_deliveries(phase):
+            measured = observe_deliveries()
+            args.verified.append({"phase":"receiver-loopback-effect-observation","at":phase,"observation":measured})
+            if measured["attempts"]:
+                raise AssertionError("the restored installation repeated the external delivery at "+phase)
+            return measured
         marker = json.loads((state/"clean-first-launch.json").read_bytes())
         if (marker.get("schema")!="sobol.h2.clean-first-launch.v1" or marker.get("generation")!=args.generation
                 or marker.get("databaseExistedBeforeLaunch") is not False or marker.get("databaseCreatedByLaunch") is not True
@@ -364,6 +470,13 @@ def accept_export(args, origin, secret, session_id, mcp, state, specs):
     replay = {"scope": target, "commitSeq": received["commitSeq"],
               "entities": [{"id": e["id"], "title": e["title"]} for e in entities]}
     replay_results = []
+    def receiver_admissions():
+        with contextlib.closing(sqlite3.connect(args.receiver_database.as_uri()+"?mode=ro",uri=True)) as db:
+            attempts = db.execute("SELECT COUNT(*) FROM sobol_model_attempts").fetchone()[0]
+        return {"nativeAttempts":attempts,"physicalRequestDigests":list(args.physical_witness.request_digests)}
+
+    if args.rendezvous:
+        prior_replay = receiver_admissions()
     for repeat in range(1,3 if args.rendezvous else 2):
         with owner_browser(args, origin, secret, restored={**replay,"repeat":repeat}) as viewer:
             rendered = receive(viewer)
@@ -375,18 +488,20 @@ def accept_export(args, origin, secret, session_id, mcp, state, specs):
         raise AssertionError("repeated cold replay displayed different rows at the same cut")
     transfer = {}
     if args.rendezvous:
-        import sqlite3
-        import contextlib
-        def model_attempts():
-            with contextlib.closing(sqlite3.connect(args.receiver_database.as_uri()+"?mode=ro",uri=True)) as db:
-                return db.execute("SELECT COUNT(*) FROM sobol_model_attempts").fetchone()[0]
-        before_model=args.receiver_initial_attempts
-        before_physical=args.receiver_initial_requests
-        if len(args.physical_witness.request_digests)!=before_physical or model_attempts()!=before_model:
+        after_replay = receiver_admissions()
+        if (after_replay != prior_replay or after_replay["nativeAttempts"] != args.receiver_initial_attempts
+                or len(after_replay["physicalRequestDigests"]) != args.receiver_initial_requests):
             raise AssertionError("cold receiver replay created a physical or native model attempt")
-        observe_control(surface,"S16","ui.replay",{"verifiedSourceGraphSha256":record["semanticSha256"],
-                 "views":replay_results,"nativeAttemptDelta":0,"physicalRequestDelta":0})
         native = record["nativeCutover"]
+        if surface:
+            receiver_replay = {"variant":surface.variant,"receiver":here,"receiverRunner":assignments["receiver"],
+                               "sealDigest":native["sealDigest"],
+                               "bundleSha256":record["bundleSha256"],"restoreCommitSeq":received["commitSeq"],
+                               "verifiedSourceGraphSha256":record["semanticSha256"],"views":replay_results,
+                               "admissionsBefore":prior_replay,"admissionsAfter":after_replay,
+                               "receiverDeliveriesBefore":destination_before,"receiverDeliveriesAfter":checked_deliveries("S16"),
+                               "nativeAttemptDelta":0,"physicalRequestDelta":0}
+            observe_control(surface,"S16","ui.replay",receiver_replay)
         if target_handle != native["target"]:
             raise AssertionError("native donor seal was addressed to a different reservation")
         from effect_scenario import reconcile_receiver
@@ -420,19 +535,23 @@ def accept_export(args, origin, secret, session_id, mcp, state, specs):
             before_other = rendezvous.status(other_origin, other_owner, other_http, other_target)
             if before_other["phase"] != "restore-awaiting-cutover" or before_other["authority"] == activated["authority"]:
                 raise AssertionError("competing receiver must be separately initialized and fenced")
-            rendezvous.reject_owner(other_origin, other_owner, other_http, {"op": "cutover.activate", "scope": other_target,
+            wrong_target=rendezvous.reject_owner(other_origin, other_owner, other_http, {"op": "cutover.activate", "scope": other_target,
                   "expected": branch_expected(other_read, other_target), "seal": native["seal"],
                   "expectedSealDigest": pins["sealDigest"]}, "FORBIDDEN")
             if before_other != rendezvous.status(other_origin, other_owner, other_http, other_target):
                 raise AssertionError("denied competing handover changed receiver authority")
-        transfer = {"activated": activated, "competingTarget": competing, "otherReceiverRefused": True, "effectReconciled":reconciled,"archivedAcceptance":rechecked}
-        if model_attempts()!=before_model or len(args.physical_witness.request_digests)!=before_physical:
+        transfer = {"activated": activated, "competingTarget": competing, "otherReceiverRefused": True,
+                    "competingReceiverRefusal":wrong_target,"effectReconciled":reconciled,"archivedAcceptance":rechecked}
+        if receiver_admissions() != after_replay:
             raise AssertionError("receiver replay, reconciliation or activation triggered an unexpected model call")
         transfer["checkedIdleModelAttempts"]=0
         from effect_scenario import resume_receiver
         transfer["resumedWork"]=resume_receiver(args,origin,secret,owner,http,mcp,session_id,target,bootstrap_scope,read,
                                                 record,specs,entities)
         args.verified.append(transfer["resumedWork"])
+        if surface:
+            checked_deliveries("S20")
+            transfer["receiverReplay"] = receiver_replay
         rendezvous.signal(args.rendezvous, "activated.json", transfer)
         if surface:
             peer = rendezvous.await_signal(args.rendezvous,"late-checked.json")
@@ -443,6 +562,15 @@ def accept_export(args, origin, secret, session_id, mcp, state, specs):
                 raise AssertionError("S22 lacks the retired donor's observed earlier S21 tool response refusal")
             from late_tool_scenario import verify_retired_result
             verify_retired_result(peer["observation"],record["externalEffect"])
+            fence = peer["observation"]["sourceAdmissions"]
+            if (fence!=record["externalEffect"]["admissionFence"] or fence["runningThreads"] or fence["openReservations"]):
+                raise AssertionError("S22 lacks a matching quiescent source fence for the original delayed response")
+            bracket = peer["replayEffectWindow"]
+            if bracket != replay_effect_window(record,receiver_replay,bracket["afterReceiverActivationAcknowledgement"]):
+                raise AssertionError("donor attestation refers to another receiver replay or pre-transfer ledger")
+            args.verified.append({"phase":"cross-host-replay-witness","scenarioId":"E2E-03","stepId":"S16",
+                                  "role":"receiver","surface":surface.variant,"worldSha256":surface.world_digest,
+                                  "evidence":bracket,"evidenceSha256":hashlib.sha256(canonical(bracket)).hexdigest()})
             args.verified.append({"phase":"peer-retired-response-refusal",**peer})
             surface.prepare("S22","operation.get",bootstrap_scope)
             point = read("organization.get",bootstrap_scope)["readPoint"]
@@ -454,6 +582,7 @@ def accept_export(args, origin, secret, session_id, mcp, state, specs):
             created = branch_ids - args.before_restore_branches
             if recovered["data"]["receipt"] != received or created != {target["branchId"]}:
                 raise AssertionError("same original restore request did not retain one single receiver branch")
+            checked_deliveries("S22")
             surface.observations[-1].update({"input":query,"response":recovered})
             args.verified.append({"phase":"same-restore-once","scenarioId":"E2E-03","stepId":"S22",
                     "surface":surface.variant,"coverage":"operation_and_assertions","requestId":received["requestId"],

@@ -161,13 +161,35 @@ def verify_bundle(args):
     totals = corroborate(source, product)
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
-        observed = chromium_observation(args.chromium, args.node, product, root)
-        cells = observed["cells"]
-        require(all(cells[k] == str(v) for k, v in totals.items()) and
-                [cells[k] for k in ("subject","period","percentage","gap-placement","gap-units")] ==
-                ["Exhibit North","2026-11","80%","P2","1"] and
-                observed["link"] == ["annex.csv","Evidence and calculations by placement"] and
-                "Signed records confirm 4 units" in observed["body"], "visible conclusion disagrees with primary source")
+        diagnosis = {"format": "sobol.independent-native-audit-dom-diagnostic.v1", "verdict": "fail",
+                     "workOrderId": args.work_order, "inputSha256": args.input, "artifact": findings["after"]["artifact"]}
+        try:
+            observed = chromium_observation(args.chromium, args.node, product, root)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            print(json.dumps({**diagnosis, "reason": "chromium-observation-unavailable"}, sort_keys=True), flush=True)
+            raise
+        cells = observed.get("cells", {})
+        body = observed.get("body")
+        link = observed.get("link")
+        expected = {**{k: str(v) for k, v in totals.items()}, "subject": "Exhibit North", "period": "2026-11",
+                    "percentage": "80%", "gap-placement": "P2", "gap-units": "1"}
+        checks = {k: cells.get(k) == v for k, v in expected.items()}
+        checks["annexLink"] = link == ["annex.csv", "Evidence and calculations by placement"]
+        checks["bodyStatement"] = isinstance(body, str) and "Signed records confirm 4 units" in body
+        if not all(checks.values()):
+            # The frozen artifact contains the original XHTML. Keep only the rendered
+            # field identities and lengths here, without publishing arbitrary page text.
+            def fingerprint(value):
+                if value is None:
+                    return None
+                raw = value.encode("utf-8")
+                return {"bytes": len(raw), "sha256": digest(raw)}
+            print(json.dumps({**diagnosis, "reason": "visible-conclusion-mismatch", "matches": checks,
+                              "cells": {k: fingerprint(cells.get(k)) for k in expected},
+                              "body": fingerprint(body),
+                              "annexLink": [fingerprint(v) for v in link] if link else None},
+                             sort_keys=True), flush=True)
+            raise ValueError("visible conclusion disagrees with primary source")
         negatives = rejected_citations(product, root)
         variant = verify_variant(source, HERE / "native/produce.mjs", args.node, root / "variant")
     return {"format": "sobol.independent-native-audit-review.v1", "verdict": "pass", "workOrderId": args.work_order,

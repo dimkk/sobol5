@@ -2,6 +2,38 @@ import { rows, type Program } from "./officeAuthority.ts";
 import { validAmount } from "./officeBudget.ts";
 import { observeNativeOrder } from "./officeOrderHistory.ts";
 
+export function tokenCount(value:unknown):value is number {
+  return typeof value==="number" && Number.isSafeInteger(value) && value>=0;
+}
+
+function partialModelTokens(payload:unknown):{input:number;output:number}|null {
+  if (typeof payload!=="string") return null;
+  try {
+    const report=JSON.parse(payload);
+    if (!report || typeof report!=="object" || Array.isArray(report)) return null;
+    const usage=report.turnTokenUsage;
+    if (usage===undefined) return {input:0,output:0};
+    if (!usage || usage.usageScope!=="main_agent" || typeof usage.hasSubagents!=="boolean" ||
+        !["partial","unavailable"].includes(usage.usageStatus) ||
+        (usage.localCommand!==undefined && typeof usage.localCommand!=="boolean")) return null;
+    const {inputTokens,outputTokens,cacheCreationTokens,cachedInputTokens,reasoningTokens,otherUsage}=usage;
+    for (const count of [inputTokens,outputTokens,cacheCreationTokens,cachedInputTokens,reasoningTokens]) {
+      if (count!==undefined && !tokenCount(count)) return null;
+    }
+    if (otherUsage!==undefined && (!otherUsage || !tokenCount(otherUsage.inputTokens) ||
+        !tokenCount(otherUsage.outputTokens))) return null;
+    // Local command counters describe its result. Separately reported provider
+    // work still represents physical model requests, including subagents.
+    if (usage.localCommand) return {input:otherUsage?.inputTokens??0,output:otherUsage?.outputTokens??0};
+    const cache=(cacheCreationTokens??0)+(cachedInputTokens??0);
+    const reasoning=reasoningTokens??0;
+    if ((inputTokens!==undefined && inputTokens<cache) ||
+        (outputTokens!==undefined && outputTokens<reasoning)) return null;
+    return {input:(inputTokens??cache)+(otherUsage?.inputTokens??0),
+      output:(outputTokens??reasoning)+(otherUsage?.outputTokens??0)};
+  } catch { return null; }
+}
+
 /** Interrupted provider turns can lack their aggregate report after a native form is cancelled.
  * The admitted per-request ledger is authoritative only when the same worker's complete
  * set of priced requests already has a bounded settlement for every original reservation. */
@@ -24,10 +56,6 @@ export function* interruptedPhysicalTokens(thread:string):Program<number|null> {
     FROM sobol_control_native_orders j JOIN sobol_control_activations a ON a.id=j.activation
     JOIN sobol_control_native_grants g ON g.thread=j.thread AND g.turn_attempt=j.attempt
     WHERE j.thread=? AND j.settled=0 AND j.usage_problem IS NULL
-      AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_provider_turns v
-        WHERE v.thread_id=j.thread AND v.run_attempt_id=j.attempt
-          AND json_extract(v.payload_json,'$.turnTokenUsage') IS NOT NULL
-          AND COALESCE(json_extract(v.payload_json,'$.turnTokenUsage.usageStatus'),'invalid') NOT IN ('partial','unavailable'))
       AND NOT EXISTS (SELECT 1 FROM sobol_control_charges c WHERE c.attempt=j.attempt)
       AND NOT EXISTS (SELECT 1 FROM sobol_control_charges c LEFT JOIN sobol_control_charge_evidence e
         ON e.attempt=c.attempt AND e.action='reserve' LEFT JOIN sobol_control_native_physical p ON p.attempt=c.attempt
@@ -44,7 +72,7 @@ export function* interruptedPhysicalTokens(thread:string):Program<number|null> {
       AND settled.branch=c.branch AND settled.account=c.account AND settled.work=?
     WHERE p.turn_attempt=?`,String(job.order_key),String(job.order_key),String(job.attempt));
   if (!physical.some(row=>row.session_id===job.native_session)) return null;
-  let total=0;
+  let paidInput=0,paidOutput=0;
   for (const entry of physical) {
     if (entry.work_order_id!==job.order_id || entry.generation!==job.generation || entry.branch!==job.branch ||
         entry.model!==job.model || entry.model_id!==job.model_id || typeof entry.settlement!=="string" ||
@@ -70,10 +98,26 @@ export function* interruptedPhysicalTokens(thread:string):Program<number|null> {
         (hold.tokens===null ? paid.tokens!==null : paid.tokens!==input+output || hold.tokens!==Number(entry.max_input)+Number(entry.max_output)) ||
         (hold.wallTimeMs===null ? paid.wallTimeMs!==null :
           paid.wallTimeMs===null || paid.wallTimeMs>hold.wallTimeMs || hold.wallTimeMs!==entry.max_wall)) return null;
-    total+=input+output;
-    if (!Number.isSafeInteger(total)) return null;
+    paidInput+=input;
+    paidOutput+=output;
+    if (!Number.isSafeInteger(paidInput+paidOutput)) return null;
   }
-  return total;
+
+  let remainingInput=paidInput,remainingOutput=paidOutput;
+  // Terminal per-turn telemetry can arrive before or after the wallet settles. Its
+  // partial model counters are lower bounds, including any separately reported work.
+  const turns=yield* rows(`SELECT status,payload_json FROM orchestration_v2_projection_provider_turns
+    WHERE thread_id=? AND run_attempt_id=?`,thread,String(job.attempt));
+  if (!turns.length) return null;
+  for (const turn of turns) {
+    if (!["completed","cancelled","interrupted","failed"].includes(String(turn.status))) return null;
+    const lowerBound=partialModelTokens(turn.payload_json);
+    if (!lowerBound) return null;
+    remainingInput-=lowerBound.input;
+    remainingOutput-=lowerBound.output;
+    if (remainingInput<0 || remainingOutput<0) return null;
+  }
+  return paidInput+paidOutput;
 }
 
 export function* finishMeasuredInterruption(thread:string):Program<boolean> {

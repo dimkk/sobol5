@@ -4,7 +4,7 @@ import {authorizeResume} from "./officeKeeperRepair.ts";
 import {delegatedKeeperChild} from "./officeKeeperReview.ts";
 import {designatedFinalizer,emptyNativeToolEscrow,reviewFinalizationPath} from "./officeReviewFinalizer.ts";
 import { checkDelegatedOrder } from "./delegation.ts";
-import { finishMeasuredInterruption } from "./officeInterruptedUsage.ts";
+import { finishMeasuredInterruption, tokenCount } from "./officeInterruptedUsage.ts";
 import { observeNativeOrder } from "./officeOrderHistory.ts";
 import { assertOfficeHostCanRun } from "./officeHostAuthority.ts";
 import { historicalOrgGraph, orgAdmissionProgram, officeFileKey, recordNativeOrderWorkspace } from "./orgTime.ts";
@@ -191,15 +191,21 @@ export function* settleOfficeNativeUsage(thread:string):Program<{operation:strin
   let input=0,output=0;
   for(const turn of turns){
     const usage=typeof turn.usage==="string"?JSON.parse(turn.usage):null;
+    const other=usage?.otherUsage;
     if(turn.status!=="completed" || usage?.usageStatus!=="complete" || usage.usageScope!=="main_agent" ||
-       !Number.isSafeInteger(usage.inputTokens)||!Number.isSafeInteger(usage.outputTokens)||
-       (usage.hasSubagents && !usage.otherUsage)){
+       !tokenCount(usage.inputTokens) || !tokenCount(usage.outputTokens) ||
+       (usage.localCommand!==undefined && typeof usage.localCommand!=="boolean") ||
+       (other!==undefined && (!other || !tokenCount(other.inputTokens) || !tokenCount(other.outputTokens))) ||
+       (usage.hasSubagents && !other)){
       yield* observeNativeOrder(thread,state);
       return;
     }
-    if(usage.localCommand)continue;
-    input+=usage.inputTokens+(usage.otherUsage?.inputTokens??0);
-    output+=usage.outputTokens+(usage.otherUsage?.outputTokens??0);
+    if(!usage.localCommand){
+      input+=usage.inputTokens;
+      output+=usage.outputTokens;
+    }
+    input+=other?.inputTokens??0;
+    output+=other?.outputTokens??0;
   }
   if(!turns.length){yield* observeNativeOrder(thread,state);return;}
   yield* rows("SAVEPOINT sobol_native_usage");

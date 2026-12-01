@@ -28,6 +28,15 @@ jobs:
           persist-credentials: false
       - run: python3 -m unittest discover -s platform/greenfield/tests -v
       - run: python3 -m unittest discover -s platform/greenfield/ops/recovery/tests -p 'test_office_delivery.py' -v
+      - name: Check packaged receiver startup and staged scripts
+        run: |
+          python3 -m unittest discover -s platform/greenfield/ops/recovery/tests -p 'test_runtime_startup.py' -v
+          python3 -m compileall -q platform/greenfield/qualification/handoff2
+          for script in platform/greenfield/qualification/handoff2/{start_cutover,stage_receiver,qualify_office_profile}.sh \
+              platform/greenfield/ops/recovery/{qualify_receiver_worker,qualify_install}.sh; do
+            bash -n "$script"
+          done
+          node --check platform/greenfield/qualification/handoff2/office_pressure.mjs
       - run: python3 -m venv "$RUNNER_TEMP/source-checks"
       - run: "$RUNNER_TEMP/source-checks/bin/pip install --disable-pip-version-check --only-binary=:all: -r platform/greenfield/ops/migrate/legacy/passport-requirements.txt"
       - run: "$RUNNER_TEMP/source-checks/bin/python -m unittest discover -s platform/greenfield/ops/migrate/tests -v"
@@ -1053,6 +1062,22 @@ jobs:
           }
           preserve_parity "$REPAIR_PARITY" "$RUNNER_TEMP/cutover-observations/h2-installed-repair-parity-$GITHUB_RUN_ATTEMPT" E2E-01
           preserve_parity "$EXPERIMENT_PARITY" "$RUNNER_TEMP/experiment-parity" E2E-02
+          jq -er --arg frozen "$MANIFEST" '
+            . as $gate
+            | ([.verified | to_entries[] | {id: .key, outcome: .value.outcome, receipt: .value.receipt}]
+                + [.missing[] | {id: ., outcome: "missing", receipt: ""}]) as $rows
+            | if ($rows | length) != .required then error("incomplete criterion index") else . end
+            | ["# Handoff 2 release gate", "", "Decision: " + $gate.decision,
+               "Subject: `" + $gate.subject + "`", "Frozen manifest: `" + $frozen + "`",
+               "Assessed manifest: `" + $gate.manifest + "`", "",
+               "| Outcome | Criteria |", "| --- | ---: |",
+               (["pass","fail","not_run","missing"][] as $state
+                | "| " + $state + " | " + ([$rows[] | select(.outcome == $state)] | length | tostring) + " |"),
+               "", "| Criterion | Outcome | Signed receipt SHA-256 |", "| --- | --- | --- |",
+               ($rows | sort_by(.id)[] | "| " + .id + " | " + .outcome + " | " + .receipt + " |")]
+            | .[]' "$RUNNER_TEMP/reviewed/assessment.json" > "$RUNNER_TEMP/reviewed/release-gate.md"
+          jq -c '{subject, manifest, decision, required, outcomes: ([.verified[].outcome] | group_by(.) | map({key: .[0], value: length}) | from_entries), missing: (.missing | length), invariantMissing: (.invariantCoverage.missing | length)}' "$RUNNER_TEMP/reviewed/assessment.json"
+          cat "$RUNNER_TEMP/reviewed/release-gate.md" >> "$GITHUB_STEP_SUMMARY"
           tar -C "$RUNNER_TEMP/reviewed" -cf "$RUNNER_TEMP/h2-release-assessed.tar" .
           jq -r '"Release decision: " + .decision + "; missing " + (.missing | length | tostring) + " of " + (.required | tostring)' "$RUNNER_TEMP/reviewed/assessment.json" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -1064,3 +1089,63 @@ jobs:
           if-no-files-found: error
       - name: Require the full release decision
         run: jq -e '.decision == "qualified_for_scope" and .activated == false' "$RUNNER_TEMP/reviewed/assessment.json"
+
+  retain-handoff2-candidate:
+    needs:
+      - native-business-mutations
+      - office-control
+      - source
+      - worker
+      - opencode
+      - native
+      - independent-product
+      - independent-restored-workspace
+      - independent-offline-install
+      - independent-recover-installed
+      - independently-review-audit
+      - independent-siblings
+      - installed-native-cutover
+      - installed-transfer-variants
+      - installed-repair-variants
+      - installed-repair-parity
+      - installed-experiment-parity
+      - installed-office-browser-profile
+      - linux-suite-completeness
+      - handoff2-release-subject
+      - handoff2-mutation-review
+      - handoff2-graph-review
+      - handoff2-delivery-review
+      - handoff2-contract-review
+      - handoff2-intent-review
+      - handoff2-mcp-review
+      - handoff2-mcp-browser-review
+      - handoff2-office-primary-review
+      - handoff2-mcp-branches-review
+      - handoff2-mcp-scale-review
+      - handoff2-physical-review
+      - handoff2-lifecycle-review
+      - handoff2-concurrency-review
+      - handoff2-release-assessment
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/qualification/offline-bundle' && github.repository == 'dimkk/sobol5' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Check out the pinned archive verifier
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 5b24b8e3b9441520b16c3e38738cb65b5778ab0f
+          sparse-checkout: recovery/h2-candidate-archive
+          persist-credentials: false
+      - name: Preserve installed bytes and signed or failed observations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          jq -n --arg source "$GITHUB_SHA" --argjson run "$GITHUB_RUN_ID" \
+            '{source: $source, run: $run, workflow: "Linux candidate", artifacts: []}' \
+            > recovery/h2-candidate-archive/candidate-request.json
+          python3 -B recovery/h2-candidate-archive/archive.py

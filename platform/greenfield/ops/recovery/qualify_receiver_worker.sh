@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Called inside the isolated receiving account, before starting Office.
 set -euo pipefail
+# Podman must not read the enclosing receiver program from bash -s on stdin.
+exec </dev/null
 archive=$1; expected=$2; worker=$3; operator=$4; output=$5
 # The same account and local store are used by the service after its private HOME is selected.
 mkdir -p "$HOME/.config/containers"
@@ -29,6 +31,9 @@ if(!dom.includes("sobol-delivered"))throw Error("restored Chromium DOM unavailab
 ' > "$output/browser.txt"
 bind_worker retire "$container" receiver-install 1
 trap - EXIT
+# The installed launcher shares this receiving account with the rootless worker.
+[[ -d "$XDG_RUNTIME_DIR" && ! -L "$XDG_RUNTIME_DIR" && -O "$XDG_RUNTIME_DIR" ]]
+chmod 700 -- "$XDG_RUNTIME_DIR"
 python3 - "$output" <<'REPORT'
 import json, os, pathlib, sys
 out = pathlib.Path(sys.argv[1])

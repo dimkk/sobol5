@@ -47,10 +47,40 @@ function account(g:Graph,id:string,scope:Scope){
   return a;
 }
 function positive(a:Amount){return dimensions.some(k=>(numbers(a)[k]??0)>0);}
-export function* officeBudgetReady(g:Graph,scope:Scope):Program<boolean>{
-  const key=keyOf(g,scope.rootId);
-  const root=key??[...g.nodes.values()].find(e=>e.parent===null)?.key??null;
-  return officeAccounts(g).some(a=>contains(g,a.subject,root)&&dimensions.every(k=>numbers(free(a))[k]!==0));
+function walletLookup(wallets: Account[]) {
+  const bySubject = new Map<string, Account | null>();
+  for (const wallet of wallets) {
+    bySubject.set(wallet.subject, bySubject.has(wallet.subject) ? null : wallet);
+  }
+  return (g: Graph, subject: string | null): Account | undefined => {
+    while (subject !== null) {
+      const account = bySubject.get(subject);
+      if (account === null) fail("INVALID_ARGUMENT", "An order requires one unambiguous active envelope.");
+      if (account) return account;
+      subject = g.nodes.get(subject)?.parent ?? null;
+    }
+    return undefined;
+  };
+}
+
+export function* officeBudgetReady(g: Graph, scope: Scope): Program<boolean> {
+  if (scope.branchId !== g.branch) return false;
+  const root = keyOf(g, scope.rootId) ?? [...g.nodes.values()].find(e => e.parent === null)?.key ?? null;
+  const nearest = walletLookup(officeAccounts(g));
+  const funded = (subject: string | null) => {
+    const wallet = nearest(g, subject);
+    if (!wallet) return false;
+    const available = free(wallet);
+    return positive(available) && dimensions.every(k => numbers(available)[k] !== 0);
+  };
+  if (scope.extent === "self") return funded(root);
+  let hasOrders = false;
+  for (const order of g.nodes.values()) {
+    if (order.kind !== "order" || !contains(g, root, order.key)) continue;
+    hasOrders = true;
+    if (funded(order.key)) return true;
+  }
+  return !hasOrders && funded(root);
 }
 export function* transferBudget(actor:Actor,g:Graph,scope:Scope,args:SobolInput<"budget.allocate">["args"]|SobolInput<"budget.adjust">["args"],policy:number,delegation?:{parent:string;child:string}):Program<Change>{
   const target=args.targetScope;
@@ -209,14 +239,7 @@ export function* openOfficeBudget(sessionId:string,cmd:unknown):Program<unknown>
   return result;
 }
 export function dispatchAccount(g: Graph, key: string, wallets = officeAccounts(g)): Account {
-  let subject: string | null = key;
-  while (subject !== null) {
-    const eligible = wallets.filter(wallet => wallet.subject === subject);
-    if (eligible.length > 1) fail("INVALID_ARGUMENT","An order requires one unambiguous active envelope.");
-    if (eligible.length) return eligible[0]!;
-    subject = g.nodes.get(subject)?.parent ?? null;
-  }
-  return fail("INSUFFICIENT_BUDGET","Work order has no active scoped budget.");
+  return walletLookup(wallets)(g, key) ?? fail("INSUFFICIENT_BUDGET", "Work order has no active scoped budget.");
 }
 
 export function dispatchHold(available: Amount, inputRate: number, outputRate: number, ceiling: DispatchCeiling): Amount {

@@ -15,10 +15,11 @@ sudo useradd --no-create-home --home-dir "$work/home" --user-group "$user"
 sudo install -d -m 700 -o "$user" -g "$user" "$work/home"
 install -d -m 755 "$work/independent" "$work/independent/driver" "$output"
 here=$(cd "$(dirname "$0")" && pwd)
-install -m 444 "$here"/{office_profile_host.py,office_profile_cli.mjs,office_browser_profile.mjs,office_pressure.mjs,installed.py,native_mcp.py} "$work/independent/"
+install -m 444 "$here"/{office_profile_host.py,office_profile_cli.mjs,office_browser_profile.mjs,office_pressure.mjs,installed.py,native_mcp.py,office_mcp_scenario.py} "$work/independent/"
+install -m 444 "$here/fixtures/organization.fixture.v1.json" "$work/independent/"
 if [[ "$mode" == timestamp ]]; then
   install -d -m 755 "$work/independent/independent"
-  install -m 444 "$here"/{office_mcp_scenario.py,mcp_receiver_owner.mjs} "$work/independent/"
+  install -m 444 "$here/mcp_receiver_owner.mjs" "$work/independent/"
   install -m 444 "$here"/independent/{installed_office_time.py,office_time.mjs} "$work/independent/independent/"
   install -m 444 "$(dirname "$archive")/delivery.json" "$work/delivery.json"
 fi

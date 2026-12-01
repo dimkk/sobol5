@@ -237,25 +237,35 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
                           "issuedNativeActor":"native:"+keeper.binding["threadId"],"request":update,"receipt":updated,
                           "durableReceipt":json.loads(durable[0]["receipt"]),"fixedBefore":before_neighbor,
                           "fixedAfter":fixed_neighbor,"liveAfter":live_neighbor,"physicalRequests":physical})
-    history={"scope":study,"studyMember":ids["researcher_a"],"at":point["commitSeq"],"expectedNodes":source_data}
+    history={"scope":study,"studyMember":ids["researcher_a"],"at":point["commitSeq"],"expectedNodes":source_data,"reportSelection":True}
     def exposed_routes():
         # Includes rejected physical traffic, which does not enter request_digests.
         return [{key:record[key] for key in ("providerId","port","ordinal","sha256")} for record in witness.received]
     before_replay=exposed_routes()
     effect_before=external["inspect"]()
     with owner_browser(args,origin,secret,historical=history) as view:
+        selection=receive(view)["historicalSelection"]
+        coordinate={"organizationId":study["organizationId"],"branchId":point["branchId"],"root":None,
+                    "selected":ids["researcher_a"],"commitSeq":point["commitSeq"],"view":"space"}
+        shot=selection["shot"]
+        if (selection["coordinate"]!=coordinate or selection["label"]!="L1" or selection["root"] is not None or
+                selection["repetition"]!=1 or not selection["rooms"] or selection["drawn"]["webgl"] is not True or
+                selection["drawn"]["draws"]<=0 or shot["file"]!="replay-L1-3d.png" or shot["name"]!="replay-L1-3d"):
+            raise AssertionError("the selected physical L1 Claw3D view differs from the requested historical research cut")
+        png=args.output.parent/"historical-replay"/"replay-L1-3d.png"
+        image=png.read_bytes()
+        if (image[:8]!=b"\x89PNG\r\n\x1a\n" or hashlib.sha256(image).hexdigest()!=shot["sha256"]):
+            raise AssertionError("the L1 Claw3D screenshot differs from the browser's receipt")
+        args.verified.append({"phase":"physical-fixed-research-selection","scenarioId":"E2E-02","stepId":"S04",
+                              "surface":"office","coverage":"operation_and_assertions","readPoint":point,"level":selection,"screenshot":shot})
         replay=receive(view)["replay"]
         if view.wait(timeout=40) or not replay.get("completed") or exposed_routes()!=before_replay:
             raise AssertionError("replaying the historical research cut produced side effects or failed factual UI checks")
     effect_after=external["inspect"]()
     if effect_before!=effect_after or effect_before["deliveries"] or effect_before["uniqueEffects"]:
         raise AssertionError("the declared independent external ledger changed while replaying a fixed cut")
-    l1=next(level for level in replay["levels"] if level["label"]=="L1" and level["root"] is None)
-    l1_shot=next(shot for shot in replay["shots"] if shot["name"]=="replay-L1-3d")
-    if replay["at"]!=point["commitSeq"] or not l1["draws"] or not l1["rooms"]:
-        raise AssertionError("the physical L1 Claw3D view did not retain the requested research cut")
-    args.verified.append({"phase":"physical-fixed-research-selection","scenarioId":"E2E-02","stepId":"S04",
-                          "surface":"office","coverage":"operation_and_assertions","readPoint":point,"level":l1,"screenshot":l1_shot})
+    if replay["spatial"][0]!=selection or replay["at"]!=point["commitSeq"] or len(replay["repetitions"])!=2:
+        raise AssertionError("historical replay does not contain both runs or the observed original L1 selection")
     args.verified.append({"phase":"physical-fixed-research-replay","scenarioId":"E2E-02","stepId":"S05","surface":"office",
                           "coverage":"partial","physicalRequestDelta":len(exposed_routes())-len(before_replay),
                           "physicalRoutesBefore":before_replay,"physicalRoutesAfter":exposed_routes(),
@@ -273,11 +283,16 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
         perms=sorted({by_op[k]["neededPermission"] for k in ("events.read","branch.fork","operation.get","budget.allocate","compare","organization.get","resources.get")})
         actor.grant(study,perms)
         query=lambda region,at=None,arguments=None:{"scope":region,"readPoint":at or {"mode":"live"},"args":arguments or {}}
-        event_cut=actor.call("events.read",query(study,point))
-        if event_cut["readPoint"]["commitSeq"]!=point["commitSeq"]:
+        event_query=query(study,point)
+        event_cut=actor.call("events.read",event_query)
+        events=event_cut["data"]
+        if (event_cut["readPoint"]["branchId"]!=point["branchId"] or event_cut["readPoint"]["commitSeq"]!=point["commitSeq"] or
+                events["headCommitSeq"]!=point["commitSeq"] or events["deliveredThroughCommitSeq"]>point["commitSeq"] or
+                any(e["branchId"]!=point["branchId"] or e["commitSeq"]>point["commitSeq"] for e in events["events"])):
             raise AssertionError("advisor historical read escaped the fixed research cut")
         args.verified.append({"phase":"advisor-reads-fixed-research-events","scenarioId":"E2E-02","stepId":"S06",
                               "surface":"mcp_native","coverage":"operation_and_assertions","readPoint":event_cut["readPoint"],
+                              "issuedNativeActor":"native:"+actor.binding["threadId"],"request":event_query,"result":event_cut,
                               "observation":actor.calls[-1]})
         intent=envelope(study,{"checkpointRef":ref,"name":"experiment/model-b","initialState":"paused","continuation":"portable"})
         source_before=members(study)
@@ -293,13 +308,17 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
         if known!=recovered or recovered["status"]!="succeeded":
             raise AssertionError("the advisor could not recover the same committed branch receipt")
         child=recovered["resultRef"]["scope"]
-        branches=read("branches.list",study)["data"]["items"]
-        if (sum(b["name"]=="experiment/model-b" for b in branches)!=1 or
+        # A subtree reader only sees its current branch. The independent installation
+        # owner lists children of the donor and binds the one result to the fork receipt.
+        branches=read("branches.list",scope,arguments={"parentBranchId":study["branchId"]})["data"]["items"]
+        named=[b for b in branches if b["name"]=="experiment/model-b"]
+        if (len(named)!=1 or named[0]["id"]!=child["branchId"] or
+                named[0]["parentBranchId"]!=study["branchId"] or named[0]["sourceCheckpoint"]["digest"]!=ref["digest"] or
                 members(study)!=source_before):
             raise AssertionError("retry created another branch or mutated the source")
         args.verified.append({"phase":"advisor-recovers-committed-fork","scenarioId":"E2E-02","stepId":"S09",
                               "surface":"mcp_native","coverage":"partial","request":actual_fork,"queried":known,"retried":recovered,
-                              "recoveredBranches":1,"nativeCalls":actor.calls[-2:]})
+                              "recoveredBranches":len(named),"branchObservation":named[0],"nativeCalls":actor.calls[-2:]})
         if read("resources.get",child)["data"]["groups"]:
             raise AssertionError("the newly forked research scope inherited active funds")
         child_authority=verify_inactive_branch(database,child)
