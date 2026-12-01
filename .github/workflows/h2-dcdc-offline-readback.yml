@@ -1,0 +1,79 @@
+name: Verify the retained dcdc offline engineering handoff
+on:
+  push:
+    branches: [qualification/h2-dcdc-offline-readback]
+    paths:
+      - .github/workflows/h2-dcdc-offline-readback.yml
+      - recovery/dcdc-offline/readback.py
+permissions:
+  contents: read
+jobs:
+  offline-readback:
+    if: github.repository == 'dimkk/sobol5' && github.ref == 'refs/heads/qualification/h2-dcdc-offline-readback'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: verifier
+          persist-credentials: false
+          sparse-checkout: recovery/dcdc-offline
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: dcdc5e6c4b0ccb02a91a1bd90f1eab5df9d62eeb
+          path: source
+          persist-credentials: false
+          sparse-checkout: |
+            platform/greenfield/acceptance
+            platform/greenfield/ops/release
+            platform/greenfield/ops/recovery
+            platform/greenfield/qualification/handoff2
+      - name: Fetch and hash seven permanent release assets and pin the stock assessor
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          work=$(mktemp -d /tmp/s5off-XXXXXXXX)
+          echo "OFFLINE_STAGE=$work" >> "$GITHUB_ENV"
+          source_sha=dcdc5e6c4b0ccb02a91a1bd90f1eab5df9d62eeb
+          [[ "$RUNNER_ENVIRONMENT" == github-hosted && "$RUNNER_NAME" != "GitHub Actions 1000013770" ]]
+          install -m 0444 verifier/recovery/dcdc-offline/readback.py "$work/readback.py"
+          cd source
+          [[ "$(git rev-parse HEAD)" == "$source_sha" ]]
+          git show "$source_sha:platform/greenfield/ops/recovery/receiver_namespace.sh" > "$work/receiver_namespace.sh"
+          python3 -I "$work/readback.py" prepare "$work/inputs"
+      - name: Reproduce installation, health, worker verification and the original HOLD on a loopback-only account
+        run: |
+          set -euo pipefail
+          work=$OFFLINE_STAGE
+          receiver="sobol-recv-${work##*-}"
+          receiver=${receiver,,}
+          sudo useradd --no-create-home --user-group --home-dir "$work/home" "$receiver"
+          trap 'sudo userdel "$receiver"' EXIT
+          sudo install -d -m 0700 -o "$receiver" -g "$receiver" "$work/home" "$work/run"
+          chmod 0711 "$work"
+          sudo chown -R "root:$receiver" "$work/inputs"
+          sudo chmod 0550 "$work/inputs"
+          sudo find "$work/inputs" -type f -exec chmod 0440 {} +
+          SOBOL_RECEIVER_NO_NEW_PRIVILEGES=1 bash "$work/receiver_namespace.sh" "$work" "$receiver" "$work" <<'OFFLINE'
+          python3 -I "$1/readback.py" verify "$1/inputs" "$HOME/engineering" > "$HOME/result.json"
+          OFFLINE
+          sudo -u "$receiver" cat "$work/home/result.json" > "$RUNNER_TEMP/dcdc-offline-result.json"
+          cat "$RUNNER_TEMP/dcdc-offline-result.json"
+          {
+            echo '## dcdc permanent-release readback'
+            echo
+            echo 'Installed bytes, loopback Office health, OCI and the original release assessment were independently checked.'
+            echo
+            printf 'Receiver `%s`. Original offline receiver `GitHub Actions 1000013770`.\n\n' "$RUNNER_NAME"
+            echo '~~~json'
+            jq . "$RUNNER_TEMP/dcdc-offline-result.json"
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Release the isolated workspace
+        if: always() && env.OFFLINE_STAGE != ''
+        run: |
+          set -euo pipefail
+          [[ "$OFFLINE_STAGE" =~ ^/tmp/s5off-[A-Za-z0-9]{8}$ ]]
+          sudo rm -rf -- "$OFFLINE_STAGE"
