@@ -1,0 +1,70 @@
+name: Measure native cursor dimensions on dcdc
+on:
+  push:
+    branches: [qualification/h2-cursor-controls]
+permissions:
+  contents: read
+jobs:
+  cursor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      SOURCE: dcdc5e6c4b0ccb02a91a1bd90f1eab5df9d62eeb
+      PRODUCT: 75465ade9c93f90d6b278cc838b7bfe0ff0be37c
+      OBSERVER: platform/greenfield/qualification/handoff2/independent/observe_cursor_controls.mjs
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          path: reviewer
+          persist-credentials: false
+          sparse-checkout: platform/greenfield/qualification/handoff2/independent
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.SOURCE }}
+          path: subject
+          persist-credentials: false
+          sparse-checkout: |
+            platform/greenfield/qualification/handoff2/independent
+            platform/greenfield/qualification/owner-ui
+            platform/greenfield/ops/demo-tools
+            product/apps/server/src/sobol
+            product/apps/server/src/persistence/Migrations
+            product/packages/contracts
+            product/packages/shared
+      - name: Prepare the subject-pinned native component runtime
+        working-directory: subject
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          test "$(git rev-parse HEAD:product)" = "$PRODUCT"
+          test "$(git -C ../reviewer rev-parse HEAD)" = "$GITHUB_SHA"
+          cp -R platform/greenfield/ops/demo-tools "$RUNNER_TEMP/cursor-tools"
+          npm ci --prefix "$RUNNER_TEMP/cursor-tools" --include=optional --ignore-scripts --no-audit --no-fund
+          npm ci --prefix platform/greenfield/qualification/owner-ui --ignore-scripts --no-audit --no-fund
+          mkdir -p product/node_modules/@t3tools
+          ln -s ../../packages/contracts product/node_modules/@t3tools/contracts
+          ln -s ../../packages/shared product/node_modules/@t3tools/shared
+          ln -s "$PWD/platform/greenfield/qualification/owner-ui/node_modules/effect" product/node_modules/effect
+          test "$("$RUNNER_TEMP/cursor-tools/node_modules/node-linux-x64/bin/node" --version)" = v26.13.1
+      - name: Observe fixed order, selected cut, operation and retained authority
+        run: |
+          set -euo pipefail
+          runtime="$RUNNER_TEMP/cursor-tools/node_modules/node-linux-x64/bin/node"
+          "$runtime" "reviewer/$OBSERVER" subject "$SOURCE" | tee "$RUNNER_TEMP/cursor-controls.json"
+          jq -e --arg product "$PRODUCT" --arg source "$SOURCE" --arg observer "$(sha256sum "reviewer/$OBSERVER" | cut -d" " -f1)" --arg runtime "$(sha256sum "$runtime" | cut -d" " -f1)" '
+            .format == "sobol.cursor-controls.v1" and .source == $source and .productTree == $product and
+            .observerSha256 == $observer and .runtimeSha256 == $runtime and .completed == true and
+            .order.pages > 2 and .order.pages == .order.keys and .order.idsSha256 == .order.oracleSha256 and
+            .cut.to > .cut.from and .cut.originalSecond and .cut.freshNewCut and .cut.refusal == "CURSOR_EXPIRED" and
+            .operation.freshOther and .operation.refusal == "CURSOR_EXPIRED" and
+            .policy.after > .policy.before and .policy.samePrincipal and .policy.sameEpoch and .policy.freshContinuation and
+            .policy.refusal == "CURSOR_EXPIRED" and .unobserved == ["schema-version-change","sort-profile-change"]
+          ' "$RUNNER_TEMP/cursor-controls.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: dcdc-native-cursor-controls
+          path: ${{ runner.temp }}/cursor-controls.json
+          if-no-files-found: warn
+          retention-days: 30
