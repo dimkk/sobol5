@@ -1,0 +1,71 @@
+name: Independently review frozen UT-01
+on:
+  push:
+    branches: [qualification/h2-org-transition-review]
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    env:
+      SOURCE: dcdc5e6c4b0ccb02a91a1bd90f1eab5df9d62eeb
+      OBSERVER: b6403cdd444e211f95159967b701fd75698a1816
+      REVIEW_DIR: platform/greenfield/qualification/handoff2/independent
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the original observer and freeze, then download their exact archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$SOURCE" "$OBSERVER"
+          git merge-base --is-ancestor "$SOURCE" HEAD
+          git diff --exit-code "$SOURCE" HEAD -- . ":(exclude)$REVIEW_DIR/org_transition_evidence.py" ":(exclude)$REVIEW_DIR/review_org_transition.py" ':(exclude).github/workflows/h2-org-transition-review.yml'
+          git diff --exit-code "$SOURCE" "$OBSERVER" -- . ":(exclude)$REVIEW_DIR/observe_org_transitions.mjs" ':(exclude).github/workflows/h2-org-transition-controls.yml'
+          for ids in '46593828555 142457927808' '46586012995 142437583725'; do
+            read -r run job <<< "$ids"
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" > "$RUNNER_TEMP/$run.json"
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" > "$RUNNER_TEMP/$run-jobs.json"
+            JOB="$job" RUN="$run" python3 - <<'PY'
+          import json,os
+          from pathlib import Path
+          tmp=Path(os.environ["RUNNER_TEMP"])
+          run=os.environ["RUN"]
+          metadata=json.loads((tmp/(run+".json")).read_bytes())
+          if run=="46593828555":
+              head=os.environ["OBSERVER"]
+              assert metadata["path"]==".github/workflows/h2-org-transition-controls.yml" and metadata["conclusion"]=="success"
+          else:
+              head=os.environ["SOURCE"]
+              assert metadata["path"]==".github/workflows/candidate.yml"
+          assert metadata["head_sha"]==head and metadata["run_attempt"]==1
+          jobs=json.loads((tmp/(run+"-jobs.json")).read_bytes())["jobs"]
+          [job]=[j for j in jobs if j["id"]==int(os.environ["JOB"])]
+          assert job["conclusion"]=="success" and job["head_sha"]==head
+          PY
+          done
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15460273096/zip" > "$RUNNER_TEMP/original.zip"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15457184131/zip" > "$RUNNER_TEMP/frozen.zip"
+          echo "5f361b2ea30bd1519e9cfb7d98e5e4039460680edb117ad1ca0205e92068f083  $RUNNER_TEMP/original.zip" | sha256sum --check --strict
+          echo "346d34570bd3644b03d130ccae76f15bf3c5872e3b0cc52da6a92fcb2417df09  $RUNNER_TEMP/frozen.zip" | sha256sum --check --strict
+          mkdir "$RUNNER_TEMP/ut-frozen"
+          unzip -p "$RUNNER_TEMP/frozen.zip" h2-release-subject.tar | tar --extract --directory="$RUNNER_TEMP/ut-frozen"
+      - name: Check original component transitions and refusal controls
+        run: |
+          python3 "$REVIEW_DIR/review_org_transition.py" --repo "$PWD" --frozen "$RUNNER_TEMP/ut-frozen" --archive "$RUNNER_TEMP/original.zip" --output "$RUNNER_TEMP/reviewed" --check-only
+      - name: Sign UT-01 and verify the verdict with the stock assessor
+        run: |
+          python3 "$REVIEW_DIR/review_org_transition.py" --repo "$PWD" --frozen "$RUNNER_TEMP/ut-frozen" --archive "$RUNNER_TEMP/original.zip" --output "$RUNNER_TEMP/reviewed"
+      - name: Publish the independent UT-01 review package
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: h2-reviewed-UT-01-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/reviewed/*
+          if-no-files-found: error
+          retention-days: 30
