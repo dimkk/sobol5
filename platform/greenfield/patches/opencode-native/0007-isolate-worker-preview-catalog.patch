@@ -1,0 +1,312 @@
+diff --git a/packages/core/src/plugin/internal.ts b/packages/core/src/plugin/internal.ts
+index fb5c457332e494022a1d48bed083780174179605..51f17c16a114a56da92196465a22811293aa611b 100644
+--- a/packages/core/src/plugin/internal.ts
++++ b/packages/core/src/plugin/internal.ts
+@@ -71,7 +71,6 @@ import { Snapshot } from "../snapshot.js"
+ import { Skill } from "../skill.js"
+ import { SkillDiscovery } from "../skill/discovery.js"
+ import { Watcher } from "../filesystem/watcher.js"
+-import * as ManagedWorkerTool from "../tool/plugin/managed-worker.js"
+ import * as ManagedPlanTool from "../tool/plugin/managed-plan.js"
+ import {configured as nativeAdmission} from "../session/native-physical.js"
+ import { PatchTool } from "../tool/plugin/patch.js"
+@@ -220,7 +219,7 @@ const pre = [
+   ModelsDevPlugin,
+   ...ProviderPlugins,
+   ...WebSearchPlugins,
+-  ...(nativeAdmission() ? [ManagedPlanTool.Plugin, ManagedWorkerTool.Plugin] : []),
++  ...(nativeAdmission() ? [ManagedPlanTool.Plugin] : []),
+   PatchTool.Plugin,
+   ...OptimizePlugin.Plugins,
+   VerbosityPlugin.Plugin,
+diff --git a/packages/core/src/session/context.ts b/packages/core/src/session/context.ts
+index 35655c9c8609daa369d72b2abca0ea00a190775e..4946072cb6414fdd082f2bbbab3471da3ef3b03f 100644
+--- a/packages/core/src/session/context.ts
++++ b/packages/core/src/session/context.ts
+@@ -186,14 +186,19 @@ const layer = Layer.effect(
+           websearch: hasWebSearch,
+           fullCodeMode: fullCodeMode && Tool.codeModeAvailable(policy),
+         })
++      let managedWorkerCapture = false
+       if(Physical.configured() && !session.parentID) {
+         // Discovery may also inspect a session before its dispatch marker exists.
+         // The actual request still requires the signed marker in SessionModelRequest.
+         let grant:ReturnType<typeof Physical.marker>|undefined
+         try {grant=Physical.marker(session.id)} catch {}
+-        if(grant?.mode==="managed" && grant.managedWorkPlan)selectedTools.direct.add("shell")
++        if (grant?.mode === "managed" && grant.managedWorkPlan) {
++          selectedTools.direct.add("shell")
++          managedWorkerCapture = grant.workerCapture === true
++        }
+       }
+       const tools = yield* registry.snapshot(policy, {
++        managedWorkerCapture,
+         services,
+         // `opencode://` reaches this server's own API, which a confined workspace environment must not.
+         api: Context.make(
+diff --git a/packages/core/src/session/model-request.ts b/packages/core/src/session/model-request.ts
+index b27dfe41be3156ea76830c3c163ceb5d2b2874e7..62da892980476e9bb8625c1f890854bbe382dbdb 100644
+--- a/packages/core/src/session/model-request.ts
++++ b/packages/core/src/session/model-request.ts
+@@ -279,7 +279,7 @@ export const layer = Layer.effect(
+       const session = input.session
+       const model = input.model
+       const scope = { sessionID: session.id, agent: input.agent, model: model.ref, kind }
+-      const tools = input.tools ?? {
++      const tools: Tool.Snapshot = input.tools ?? {
+         definitions: [],
+         execute: () => new Tool.Error({ message: "Tools are not available for this request" }),
+       }
+@@ -353,11 +353,18 @@ export const layer = Layer.effect(
+           generation = { ...generation, maxTokens }
+         }
+       }
+-      for(const [alias,tool] of hooked) {
+-        if(finiteProducer && !snapshot || (snapshot ? alias!==tool.name || !ManagedTool.inManagedCatalog(snapshot,alias) :
+-           tool.name==="recordPlan" || tool.name==="browser_screenshot")) hooked.delete(alias)
++      for (const [alias, tool] of hooked) {
++        if (finiteProducer && !snapshot || (snapshot
++          ? alias !== tool.name || !ManagedTool.inManagedCatalog(snapshot, alias) ||
++            (alias === "browser_screenshot" && !tools.managedWorkerCapture)
++          : tool.name === "recordPlan" || tool.name === "browser_screenshot")) hooked.delete(alias)
++      }
++      if (snapshot?.requiresPlan) {
++        for (const name of ["recordPlan", "browser_screenshot"]) {
++          if (ManagedTool.inManagedCatalog(snapshot, name) && !hooked.has(name))
++            throw new Error("Missing required managed plan tool: " + name)
++        }
+       }
+-      if(snapshot?.requiresPlan && !hooked.has("recordPlan"))throw new Error("Missing required managed plan tool")
+       const managedMessages=snapshot?[...shaped.messages,Message.user(Plan.capsule(snapshot))]:shaped.messages
+       const affinity = SessionAffinity.get(session)
+       const base = ai.request({
+diff --git a/packages/core/src/tool.ts b/packages/core/src/tool.ts
+index 25024e8c64d658ca397211f59fc010e50ffaf693..364dd9012eefc8363bbd784f2ccbdc67b6abcdca 100644
+--- a/packages/core/src/tool.ts
++++ b/packages/core/src/tool.ts
+@@ -2,6 +2,7 @@ export * as Tool from "./tool.js"
+ export { CallID, Content, Error, FileContent, TextContent } from "@opencode/schema/tool"
+ export type { Calls, Context, Info, Metadata, Namespace, Options, Result } from "@opencode/schema/tool"
+ 
++import * as ManagedWorker from "./tool/plugin/managed-worker.js"
+ import * as ManagedPlan from "./session/managed-plan.js"
+ import {inManagedCatalog} from "./session/managed-tool.js"
+ import { ToolDefinition, type ToolCall } from "@opencode/ai/effect"
+@@ -69,6 +70,7 @@ export interface Policy {
+ }
+ 
+ export interface SnapshotOptions {
++  readonly managedWorkerCapture?: boolean
+   /**
+    * With `full_codemode`, Code Mode gets the experimental `path` and `Bun` globals, which act through `services`: the
+    * session's Location and file services.
+@@ -111,6 +113,7 @@ export interface NormalizedResult extends Tool.Result {
+ }
+ 
+ export interface Snapshot {
++  readonly managedWorkerCapture?: true
+   readonly definitions: ReadonlyArray<ToolDefinition>
+   readonly codeModeCatalog?: CodeModeCatalog.Inventory
+   readonly execute: (input: {
+@@ -134,6 +137,8 @@ const layer = Layer.effect(
+     const hooks = yield* PluginHooks.Service
+     const image = yield* Image.Service
+     const permission = yield* Permission.Service
++    const worker = ManagedWorker.tool(permission)
++    const workerDefinition = definition(worker)
+     const flags = yield* Flag.Service
+ 
+     type NormalizedItem = Tool.Content | "decode" | "size"
+@@ -361,7 +366,11 @@ const layer = Layer.effect(
+           const keepDirect = options?.tools?.direct
+           const direct = new Map<string, Tool.Info>()
+           const codemodeEntries: Array<[string, Tool.Info]> = []
++          const capture = options?.managedWorkerCapture === true && !hidden?.has(worker.name) &&
++            !PermissionPolicy.isActionDenied(policy, worker.name)
++          if (capture) direct.set(worker.name, worker)
+           for (const [name, tool] of data.tools) {
++            if (options?.managedWorkerCapture && name === worker.name) continue
+             if (hidden?.has(name)) continue
+             if (PermissionPolicy.isActionDenied(policy, tool.options?.permission ?? name)) continue
+             if (codeModeEnabled && defaultCodeMode(tool) && !keepDirect?.has(name)) {
+@@ -412,11 +421,12 @@ const layer = Layer.effect(
+                 return { tool, inventory, catalog: entry.value, definition: entry.definition }
+               })()
+           return {
++            ...(capture ? { managedWorkerCapture: true as const } : {}),
+             ...(codemode === undefined ? {} : { codeModeCatalog: codemode.catalog }),
+             definitions: [
+               ...Array.from(direct)
+                 .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+-                .map(([name]) => data.definitions.get(name)!),
++                .map(([name, tool]) => tool === worker ? workerDefinition : data.definitions.get(name)!),
+               ...(codemode ? [codemode.definition] : []),
+             ],
+             execute: Effect.fnUntraced(function* (input: Parameters<Snapshot["execute"]>[0]) {
+diff --git a/packages/core/src/tool/plugin/managed-worker.ts b/packages/core/src/tool/plugin/managed-worker.ts
+index 7280383787777fd1778c4deeb8d92bbb2db6e3ef..4f8611a49ed7559a2a1a7d14108801e9e60ef2c3 100644
+--- a/packages/core/src/tool/plugin/managed-worker.ts
++++ b/packages/core/src/tool/plugin/managed-worker.ts
+@@ -1,29 +1,36 @@
+-import {ToolFailure} from "@opencode/ai/effect"
+-import type {Context} from "@opencode/plugin/effect/plugin"
++import { Tool } from "@opencode/schema/tool"
+ import {Effect,Schema} from "effect"
+ import {Permission} from "../../permission.js"
+ import * as Plan from "../../session/managed-plan.js"
+ import {screenshot} from "../../session/managed-worker.js"
+ 
+-export const Plugin={
+-  id:"sobol.tool.managed-worker",
+-  effect:Effect.fn("Sobol.ManagedWorker")(function* (ctx:Context) {
+-    const permission=yield* Permission.Service
+-    yield* ctx.tool.transform(editor=>editor.add({
+-      name:"browser_screenshot",
+-      description:"Capture the provisioned preview in this producer's isolated browser.",
+-      input:Schema.Struct({url:Schema.String}),output:Schema.Struct({sha256:Schema.String}),
+-      options:{codemode:false},
+-      execute:({url},context)=>Effect.gen(function* () {
+-        const bound=yield* Plan.Current
+-        if(!bound?.grant.workerCapture || bound.grant.rootSession!==context.sessionID || bound.context!==context.messageID ||
+-           context.agent!=="build" || !context.id)return yield* new ToolFailure({message:"No managed worker bound to this producer"})
+-        yield* permission.assert({action:"browser_screenshot",resources:[url],save:[],metadata:{},...Permission.invocation(context)})
+-        const observed=yield* Effect.tryPromise({try:signal=>screenshot(bound.grant,context.id,url,signal,bound.context),
+-          catch:()=>new ToolFailure({message:"Worker screenshot unavailable"})})
+-        return {output:{sha256:observed.sha256},content:[{type:"file" as const,mime:"image/png",name:"viewport.png",
+-          uri:"data:image/png;base64,"+observed.data}]}
+-      }),
+-    })).pipe(Effect.orDie)
++const Input = Schema.Struct({ url: Schema.String })
++const Output = Schema.Struct({ sha256: Schema.String })
++export const name = "browser_screenshot"
++
++// The desktop browser owns the same public name in Code Mode. Keep the two
++// executors separate and select this one only for an issued worker snapshot.
++export const tool = (permission: Permission.Interface): Tool.Info<typeof Input, typeof Output> => ({
++  name,
++  description: "Capture the provisioned preview in this producer's isolated browser.",
++  input: Input,
++  output: Output,
++  options: { codemode: false },
++  execute: ({ url }, context) => Effect.gen(function* () {
++    const bound = yield* Plan.Current
++    if (!bound?.grant.workerCapture || bound.grant.rootSession !== context.sessionID ||
++        bound.context !== context.messageID || context.agent !== "build" || !context.id)
++      return yield* new Tool.Error({ message: "No managed worker bound to this producer" })
++    yield* permission.assert({ action: name, resources: [url], save: [], metadata: {}, ...Permission.invocation(context) }).pipe(
++      Effect.mapError(error => new Tool.Error({ message: error.message })),
++    )
++    const observed = yield* Effect.tryPromise({
++      try: signal => screenshot(bound.grant, context.id, url, signal, bound.context),
++      catch: () => new Tool.Error({ message: "Worker screenshot unavailable" }),
++    })
++    return {
++      output: { sha256: observed.sha256 },
++      content: [{ type: "file" as const, mime: "image/png", name: "viewport.png", uri: "data:image/png;base64," + observed.data }],
++    }
+   }),
+-}
++})
+diff --git a/packages/core/test/session/native-browser-catalog.test.ts b/packages/core/test/session/native-browser-catalog.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..454b94bc94fe25aafb3230c3b8f198a8b8858eab
+--- /dev/null
++++ b/packages/core/test/session/native-browser-catalog.test.ts
+@@ -0,0 +1,97 @@
++import { expect } from "bun:test"
++import { createHash } from "node:crypto"
++import { Agent } from "@opencode/core/agent"
++import { Session } from "@opencode/core/session"
++import { SessionMessage } from "@opencode/core/session/message"
++import * as Plan from "../../src/session/managed-plan.js"
++import { AppNodeBuilder } from "@opencode/core/effect/app-node-builder"
++import { Flag } from "@opencode/core/flag"
++import { Permission } from "@opencode/core/permission"
++import { PluginHooks } from "@opencode/core/plugin/hooks"
++import { Tool } from "@opencode/core/tool"
++import { LayerNode } from "@opencode/util/effect/layer-node"
++import { Effect, Layer } from "effect"
++import { BrowserTools } from "../../../plugin-browser/src/tools.js"
++import type { BrowserConnection } from "../../../plugin-browser/src/connection.js"
++import { host } from "../plugin/host"
++import { testEffect } from "../lib/effect"
++import { permissionLayer } from "../lib/permission"
++import { codeModeListings, toolNodeReplacements } from "../lib/tool"
++
++const permissions = permissionLayer({ assert: input => input.action === "browser_screenshot"
++  ? Effect.void : Effect.die(new Error("Unexpected worker permission action")) })
++const layer = AppNodeBuilder.build(LayerNode.group([Tool.node, PluginHooks.node]), toolNodeReplacements(permissions))
++const it = testEffect(layer.pipe(Layer.provide(Layer.succeed(Flag.Overrides, undefined))))
++const name = "browser_screenshot"
++const capture = { managedWorkerCapture: true }
++const desktop = (snap: Tool.Snapshot) => codeModeListings(snap.codeModeCatalog!).some(item => item.path === "browser.screenshot")
++const definition = (snap: Tool.Snapshot) => snap.definitions.find(item => item.name === name)
++
++it.effect("isolates the signed worker preview from the stock desktop browser catalog", Effect.gen(function* () {
++  const registry = yield* Tool.Service
++  const domains = host()
++  const ctx = host({
++    tool: { ...domains.tool, transform: registry.transform },
++    skill: { ...domains.skill, transform: () => Effect.succeed({ dispose: Effect.void }) },
++  })
++  // No desktop connection is needed to register its authentic namespace and operation schemas.
++  const connection = new Proxy({} as BrowserConnection.Connection, {
++    get() { throw new Error("this registry test must not reach a desktop") },
++  })
++  yield* BrowserTools.register(ctx, connection)
++
++  const ordinary = yield* registry.snapshot()
++  expect(desktop(ordinary)).toBe(true)
++  expect(definition(ordinary)).toBeUndefined()
++  const managed = yield* registry.snapshot(undefined, capture)
++  expect(definition(managed)?.inputSchema).toMatchObject({ properties: { url: { type: "string" } }, required: ["url"] })
++  expect(managed.managedWorkerCapture).toBe(true)
++  expect(desktop(managed)).toBe(false)
++  expect(desktop(yield* registry.snapshot())).toBe(true)
++
++  const sessionID = Session.ID.make("ses_signed_preview")
++  const messageID = SessionMessage.ID.make("msg_signed_preview")
++  const preview = "http://127.0.0.1:41073/"
++  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=", "base64")
++  const hash = createHash("sha256").update(png).digest("hex")
++  const requests: unknown[] = []
++  const server = yield* Effect.acquireRelease(Effect.sync(() => Bun.serve({
++    hostname: "127.0.0.1", port: 0,
++    async fetch(req) {
++      const body = await req.json()
++      requests.push(body)
++      return Response.json({ ...body, allowed: true, workOrderId: "order", generation: 3, previewUrl: preview,
++        mediaType: "image/png", data: png.toString("base64"), sizeBytes: png.length, pngSha256: hash,
++        pngOid: createHash("sha1").update("blob " + png.length + "\0").update(png).digest("hex") })
++    },
++  })), server => Effect.sync(() => server.stop(true)))
++  const bound: Plan.Capture = { context: messageID, requiresPlan: true, revision: 1, digest: "a".repeat(64), steps: [],
++    grant: { protocol: "sobol.native-physical.v1", mode: "managed", bearer: "1".repeat(64), rootSession: sessionID,
++      workOrderId: "order", turnAttempt: "turn", generation: 3, model: "fixture", managedWorkPlan: true, workerCapture: true,
++      endpoint: new URL("/api/sobol/v1/admit", server.url).href } }
++  const input = { sessionID, messageID, agent: Agent.ID.make("build"),
++    call: { type: "tool-call" as const, id: "call_worker", name, input: { url: preview } },
++    definitions: new Map(managed.definitions.map(tool => [tool.name, tool])) }
++  for (const context of [undefined, { ...bound, context: "msg_foreign" }]) {
++    expect((yield* managed.execute(input).pipe(Effect.provideService(Plan.Current, context), Effect.flip)).message).toBeTruthy()
++  }
++  expect(requests).toHaveLength(0)
++  const result = yield* managed.execute(input).pipe(Effect.provideService(Plan.Current, bound))
++  expect(requests).toEqual([{ kind: "office.worker.screenshot", rootSession: sessionID, sessionID, model: "fixture",
++    turnAttempt: "turn", invocation: "call_worker", url: preview, planContext: messageID }])
++  expect(result.output).toEqual({ sha256: hash })
++  expect(result.content).toMatchObject([{ type: "file", mime: "image/png", uri: "data:image/png;base64," + png.toString("base64") }])
++
++  const noCodeMode = Permission.Policy.fromRules([{ action: "execute", resource: "*", effect: "deny" }])
++  expect(definition(yield* registry.snapshot(noCodeMode))?.inputSchema).toMatchObject({ required: ["tabID"] })
++  expect(definition(yield* registry.snapshot(noCodeMode, capture))?.inputSchema).toMatchObject({ required: ["url"] })
++  const denied = Permission.Policy.fromRules([{ action: name, resource: "*", effect: "deny" }])
++  for (const blocked of [
++    yield* registry.snapshot(denied, capture),
++    yield* registry.snapshot(undefined, { ...capture, tools: { hidden: new Set([name]) } }),
++  ]) {
++    expect(definition(blocked)).toBeUndefined()
++    expect(blocked.managedWorkerCapture).toBeUndefined()
++    expect(desktop(blocked)).toBe(false)
++  }
++}))

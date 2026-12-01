@@ -2,14 +2,98 @@ name: Clean installed lifecycle transfer
 on:
   push:
     branches: [qualification/h2-lifecycle-receiver]
+    paths:
+      - .github/workflows/h2-frozen-lifecycle-transfer.yml
+      - platform/greenfield/qualification/handoff2/clean_lifecycle_transfer.py
+      - platform/greenfield/qualification/handoff2/installed.py
+      - platform/greenfield/qualification/handoff2/start_cutover.sh
+      - platform/greenfield/qualification/handoff2/stage_receiver.sh
+      - platform/greenfield/qualification/handoff2/host_exchange.py
+      - platform/greenfield/qualification/handoff2/handoff_host.py
+      - platform/greenfield/qualification/handoff2/rendezvous.py
+      - platform/greenfield/qualification/handoff2/fixtures/organization.fixture.v1.json
+      - platform/greenfield/qualification/handoff2/independent/lifecycle_delivery.py
+      - platform/greenfield/qualification/handoff2/independent/review_lifecycle_transfer.py
+      - platform/greenfield/qualification/handoff2/independent/lifecycle_git.py
+      - platform/greenfield/qualification/handoff2/independent/test_lifecycle_delivery.py
+      - platform/greenfield/qualification/handoff2/independent/test_release_origin.py
+      - platform/greenfield/ops/release/assess.py
+      - platform/greenfield/ops/release/attest.py
+      - platform/greenfield/ops/release/h2-registry.json
 permissions:
   contents: read
   actions: read
 env:
   VERIFIER: platform/greenfield/qualification/handoff2
-  STATE: qualification-state/recovery/95848-qualification/state.json
+  CANDIDATE_SOURCE: dcdc5e6c4b0ccb02a91a1bd90f1eab5df9d62eeb
+  CANDIDATE_RUN: '46586012995'
 jobs:
+  source-controls:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          sparse-checkout: |
+            .github/workflows
+            platform/greenfield
+          persist-credentials: false
+      - name: Parse the actual workflow and check every shell step
+        run: |
+          set -euo pipefail
+          ruby -ryaml -ropen3 - .github/workflows/h2-frozen-lifecycle-transfer.yml <<'RUBY'
+          jobs = YAML.safe_load_file(ARGV.fetch(0)).fetch("jobs")
+          raise "missing prerequisite" unless jobs.fetch("bind").fetch("needs") == "source-controls"
+          raise "missing original binding" unless jobs.fetch("physical-installation").fetch("needs") == "bind"
+          raise "review precedes observation" unless jobs.fetch("review").fetch("needs") == ["bind", "physical-installation"]
+          jobs.each_value do |job|
+            job.fetch("steps").each do |step|
+              next unless step["run"]
+              _, error, status = Open3.capture3("bash", "-n", stdin_data: step.fetch("run"))
+              abort error unless status.success?
+            end
+          end
+          RUBY
+          bash -n "$VERIFIER/start_cutover.sh"
+      - name: Compile the observers and independent signer
+        run: |
+          python3 -m py_compile "$VERIFIER/installed.py" "$VERIFIER/clean_lifecycle_transfer.py" \
+            "$VERIFIER/independent/"{lifecycle_delivery,lifecycle_git,review_lifecycle_transfer,test_lifecycle_delivery,test_release_origin}.py
+      - name: Exercise delivery and independent origin controls
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PYTHONPATH="$VERIFIER/independent" python3 -B - <<'PY'
+          import unittest
+          suite = unittest.TestSuite()
+          for name in ("test_lifecycle_delivery", "test_release_origin"):
+              cases = unittest.defaultTestLoader.loadTestsFromName(name)
+              if not cases.countTestCases():
+                  raise SystemExit("empty " + name)
+              suite.addTests(cases)
+          raise SystemExit(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful())
+          PY
+  bind:
+    needs: source-controls
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    outputs:
+      binding: ${{ steps.origin.outputs.binding }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          sparse-checkout: platform/greenfield
+          persist-credentials: false
+      - name: Bind the original published delivery and empty release subject
+        id: origin
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B "$VERIFIER/independent/lifecycle_delivery.py" bind
   physical-installation:
+    needs: bind
     name: physical-installation (${{ matrix.role }})
     strategy:
       fail-fast: false
@@ -27,18 +111,12 @@ jobs:
           fetch-depth: 0
           sparse-checkout: platform/greenfield
           persist-credentials: false
-      - name: Read the immutable qualification state
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: 6f705de9419ddd0fe7f0f60e99f0445ca00e8f5b
-          path: qualification-state
-          sparse-checkout: recovery/95848-qualification
-          persist-credentials: false
       - name: Verify the original installed runtime and worker
         id: delivery
         env:
           ROLE: ${{ matrix.role }}
-        run: python3 -B "$VERIFIER/independent/lifecycle_delivery.py" "$STATE" "$ROLE"
+          LIFECYCLE_BINDING: ${{ needs.bind.outputs.binding }}
+        run: python3 -B "$VERIFIER/independent/lifecycle_delivery.py" "$ROLE"
       - name: Start verified product on this machine
         env:
           RUNTIME_SHA: ${{ steps.delivery.outputs.runtime }}
@@ -132,7 +210,7 @@ jobs:
             ${{ env.CUTOVER_WORK }}/runner-identity.json
           if-no-files-found: warn
   review:
-    needs: physical-installation
+    needs: [bind, physical-installation]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -146,17 +224,11 @@ jobs:
           fetch-depth: 0
           sparse-checkout: platform/greenfield
           persist-credentials: false
-      - name: Read the immutable qualification state
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: 6f705de9419ddd0fe7f0f60e99f0445ca00e8f5b
-          path: qualification-state
-          sparse-checkout: recovery/95848-qualification
-          persist-credentials: false
       - name: Verify original frozen subject
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -B "$VERIFIER/independent/lifecycle_delivery.py" "$STATE" review
+          LIFECYCLE_BINDING: ${{ needs.bind.outputs.binding }}
+        run: python3 -B "$VERIFIER/independent/lifecycle_delivery.py" review
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           pattern: h2-*-${{ github.run_attempt }}

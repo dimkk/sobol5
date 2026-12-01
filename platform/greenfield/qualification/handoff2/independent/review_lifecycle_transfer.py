@@ -1,6 +1,8 @@
 """Independently verify and sign LIFE-05 for a clean installed two-host transfer."""
 import argparse
 import base64
+from datetime import datetime, timedelta
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,6 +11,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tarfile
+import zipfile
 
 HERE=Path(__file__).resolve().parent
 sys.path.insert(0,str(HERE.parents[2]/"ops/release"))
@@ -16,9 +20,6 @@ from assess import H2_PROFILE, canonical, key_identity, object_record, require, 
 from attest import sign
 from lifecycle_git import verify_git
 
-SOURCE="95848bec8f3e38d76b20ff16d72361549fc725e3"
-SUBJECT="46c45b2abf9ec3b6b897ecae0c5ddb00a5e027b6e758bcc64c034761ddf3ae69"
-MANIFEST="f08b15249a3486cfde99a4a2f83e3d04d1c952a3749aca3298b06824e681c475"
 CASE="LIFE-05"
 HEX=re.compile(r"[a-f0-9]{64}")
 
@@ -26,6 +27,131 @@ HEX=re.compile(r"[a-f0-9]{64}")
 def read(path):
     require(path.is_file() and not path.is_symlink(),"missing or replaced original")
     return json.loads(path.read_bytes())
+
+
+
+REPOSITORY = "dimkk/sobol5"
+REPOSITORY_ID = 1477518656
+FIRST_ATTEMPT = 1
+WORKFLOW = ".github/workflows/candidate.yml"
+BRANCH = "qualification/offline-bundle"
+FREEZE_STEP = "Freeze the exact artifacts and publish the independent review coordinates"
+UPLOAD_STEP = "Run actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"
+
+
+def gh_bytes(route):
+    return subprocess.check_output(["gh","api","--hostname","github.com",route],timeout=90)
+
+
+def assigned_origin():
+    source,number=os.environ["CANDIDATE_SOURCE"],os.environ["CANDIDATE_RUN"]
+    require(re.fullmatch(r"[a-f0-9]{40}",source) and re.fullmatch(r"[1-9][0-9]*",number),"invalid pinned candidate source or run")
+    return source,int(number)
+
+
+def read_origin_actions(expected_run):
+    prefix="repos/"+REPOSITORY+"/actions/runs/"+str(expected_run)
+    attempt=prefix+"/attempts/"+str(FIRST_ATTEMPT)
+    run=json.loads(gh_bytes(attempt))
+    jobs=json.loads(gh_bytes(attempt+"/jobs?per_page=100"))["jobs"]
+    candidates=[j for j in jobs if j["name"]=="handoff2-release-subject / freeze"]
+    require(len(candidates)==1,"different authenticated freeze job")
+    job=candidates[0]
+    lookup=json.loads(gh_bytes(prefix+"/artifacts?name=h2-release-subject&per_page=100"))
+    archives=[a for a in lookup["artifacts"] if a["name"]=="h2-release-subject"]
+    require(lookup["total_count"]==len(archives)==1,"missing or ambiguous frozen artifact")
+    log=gh_bytes("repos/"+REPOSITORY+"/actions/jobs/"+str(job["id"])+"/logs")
+    return run,job,archives[0],log
+
+
+def instant(s):
+    return datetime.fromisoformat(s.replace("Z","+00:00"))
+
+
+def within_step(time, step):
+    # The job API states seconds. Artifact and log timestamps can include fractions.
+    return instant(step["started_at"])<=instant(time)<instant(step["completed_at"])+timedelta(seconds=1)
+
+
+def action_anchors(origin, run, job, artifact, log, *, expected_source, expected_run):
+    require(origin["format"]=="sobol.h2.lifecycle-origin.v1" and origin["repository"]==REPOSITORY
+            and origin["workflow"]==run["path"]==WORKFLOW and origin["source"]==run["head_sha"]==expected_source
+            and type(origin["originRun"]) is int and origin["originRun"]==run["id"]==expected_run
+            and type(origin["originAttempt"]) is int and origin["originAttempt"]==run["run_attempt"]==FIRST_ATTEMPT
+            and run["workflow_id"]==435373704 and run["event"]=="push" and run["head_branch"]==BRANCH
+            and run["repository"]["full_name"]==REPOSITORY and run["repository"]["id"]==run["head_repository"]["id"]==REPOSITORY_ID,
+            "different originating qualification run or repository")
+    require(job["name"]=="handoff2-release-subject / freeze" and job["id"]==origin["jobs"]["freeze"]
+            and job["run_id"]==run["id"] and job["run_attempt"]==FIRST_ATTEMPT and job["head_sha"]==expected_source
+            and job["status"]=="completed" and job["conclusion"]=="success","original freeze job did not succeed")
+    def step(name):
+        matches=[s for s in job["steps"] if s["name"]==name]
+        require(len(matches)==1 and matches[0]["status"]=="completed" and matches[0]["conclusion"]=="success",
+                "missing successful original freeze or upload step")
+        return matches[0]
+    freeze,upload=step(FREEZE_STEP),step(UPLOAD_STEP)
+    original=origin["artifacts"]["frozen"]
+    assoc=artifact["workflow_run"]
+    require(type(original["id"]) is int and original["id"]==artifact["id"] and original["name"]==artifact["name"]=="h2-release-subject"
+            and artifact["expired"] is False and original["zipBytes"]==artifact["size_in_bytes"]>0
+            and HEX.fullmatch(original["zipSha256"]) and artifact["digest"]=="sha256:"+original["zipSha256"]
+            and assoc["id"]==run["id"] and assoc["repository_id"]==assoc["head_repository_id"]==REPOSITORY_ID
+            and assoc["head_branch"]==BRANCH and assoc["head_sha"]==expected_source and within_step(artifact["created_at"],upload),
+            "different immutable artifact or upload")
+    records=[];uploads=[]
+    for line in log.decode("utf-8-sig").splitlines():
+        stamp,sep,body=line.partition(" ")
+        if not sep or re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z",stamp) is None:
+            continue
+        if body.startswith("{") and within_step(stamp,freeze):
+            try:
+                entry=json.loads(body)
+            except ValueError:
+                continue
+            if isinstance(entry,dict) and set(entry)=={"manifest","profile","receiptCount","subject"}:
+                records.append(entry)
+        if body=="Artifact h2-release-subject.zip successfully finalized. Artifact ID "+str(artifact["id"]):
+            uploads.append(within_step(stamp,upload))
+    require(len(records)==1 and uploads==[True] and records[0]==origin["anchors"],"anchors or artifact disagree with original job stdout")
+    anchors=records[0]
+    require(anchors["profile"]==H2_PROFILE and type(anchors["receiptCount"]) is int and anchors["receiptCount"]==0
+            and all(isinstance(anchors[k],str) and HEX.fullmatch(anchors[k]) for k in ("subject","manifest")),
+            "original freeze was not empty or lacked release anchors")
+    return anchors
+
+
+def unpack_original(directory, output, pin):
+    original=directory/"h2-release-subject.zip"
+    archive=directory/"h2-release-subject.tar"
+    require(all(p.is_file() and not p.is_symlink() for p in (original,archive)),"missing original frozen ZIP or TAR")
+    with original.open("rb") as f:
+        require(original.stat().st_size==pin["zipBytes"] and hashlib.file_digest(f,"sha256").hexdigest()==pin["zipSha256"],
+                "frozen archive differs from authenticated Actions metadata")
+    with zipfile.ZipFile(original) as z,archive.open("rb") as local:
+        require(z.namelist()==["h2-release-subject.tar"] and z.getinfo("h2-release-subject.tar").file_size==archive.stat().st_size,
+                "unexpected frozen archive members")
+        with z.open("h2-release-subject.tar") as member:
+            require(hashlib.file_digest(member,"sha256").digest()==hashlib.file_digest(local,"sha256").digest(),
+                    "supplied TAR is not the original archived member")
+    with tarfile.open(archive) as t:
+        members=t.getmembers(); paths=[Path(m.name) for m in members]
+        require(len(paths)==len(set(paths)) and all((m.isdir() or m.isfile()) and not p.is_absolute() and ".." not in p.parts
+                for m,p in zip(members,paths)),"ambiguous or unsafe frozen delivery")
+        t.extractall(output,members=members,filter="data")
+
+
+def verified_freeze(directory, output):
+    origin=read(directory/"origin.json")
+    source,run=assigned_origin()
+    anchors=action_anchors(origin,*read_origin_actions(run),expected_source=source,expected_run=run)
+    original=origin["artifacts"]["frozen"]
+    unpack_original(directory,output,original)
+    require(read(output/"anchors.json")==anchors,"packaged anchors differ from the original freeze stdout")
+    tree=subprocess.check_output(["git","rev-parse","--verify",source+":product"],text=True,timeout=30).strip()
+    require(re.fullmatch(r"[a-f0-9]{40}",tree) and tree==origin["productTree"],"source Git product tree differs")
+    return output/"dossier",anchors,{"repository":REPOSITORY,"source":source,"run":run,
+            "attempt":FIRST_ATTEMPT,"freezeJob":origin["jobs"]["freeze"],"artifact":original["id"],"zipSha256":original["zipSha256"],
+            "productTree":tree,"manifest":anchors["manifest"],"subject":anchors["subject"]}
 
 
 def graph(entities):
@@ -280,14 +406,22 @@ def reject_controls(inputs,runtime,jobs,run,attempt,head):
     return tested
 
 
-def signed_review(frozen,args):
-    require(object_record(frozen/"manifest.json",MANIFEST)=={"format":"sobol.release-dossier/v1","subject":SUBJECT,"receipts":[]},
+def frozen_identity(frozen,anchors,source):
+    subject_pin, manifest_pin=anchors["subject"],anchors["manifest"]
+    require(object_record(frozen/"manifest.json",manifest_pin)=={"format":"sobol.release-dossier/v1","subject":subject_pin,"receipts":[]},
             "different original frozen subject or populated manifest")
-    subject=object_record(frozen/"subject.json",SUBJECT)
+    subject=object_record(frozen/"subject.json",subject_pin)
     require(subject["profile"]==H2_PROFILE and subject["registry"]==sha((HERE.parents[2]/"ops/release/h2-registry.json").read_bytes()),
             "unexpected release registry")
     scope=subject["inputs"]["migrationScope"]
-    require(object_record(frozen/"objects"/scope,scope)["source"]==SOURCE,"wrong source")
+    require(object_record(frozen/"objects"/scope,scope)["source"]==source,"wrong source")
+    return subject
+
+
+def signed_review(frozen,args,anchors,release_origin):
+    source=release_origin["source"]
+    subject_pin=anchors["subject"]
+    subject=frozen_identity(frozen,anchors,source)
     runtime,worker=validate_h2_delivery(frozen,subject["inputs"])
     run=int(os.environ["GITHUB_RUN_ID"]);attempt=int(os.environ["GITHUB_RUN_ATTEMPT"]);head=os.environ["GITHUB_SHA"]
     require(os.environ["GITHUB_REPOSITORY"]=="dimkk/sobol5" and re.fullmatch(r"[a-f0-9]{40}",head)
@@ -304,8 +438,8 @@ def signed_review(frozen,args):
            f"h2-cutover-activated-{attempt}/activated.json",*[f"h2-cutover-portable-{attempt}/"+name for name in
                ("portable.json","manifest.json","signer.pem","signature.bin")]]
     originals={k:sha((args.inputs/k).read_bytes()) for k in names}
-    report={"format":"sobol.h2.clean-transfer-observation.v1","source":SOURCE,"subject":SUBJECT,"criterion":CASE,"outcome":"pass",
-            "verifierSource":head,"run":run,"attempt":attempt,"seed":9001,"inputs":test_inputs,"artifacts":originals,
+    report={"format":"sobol.h2.clean-transfer-observation.v1","source":source,"subject":subject_pin,"criterion":CASE,"outcome":"pass",
+            "verifierSource":head,"releaseOrigin":release_origin,"run":run,"attempt":attempt,"seed":9001,"inputs":test_inputs,"artifacts":originals,
             "confirmed":facts,"negativeControls":rejected}
     args.output.parent.mkdir(exist_ok=True,parents=True)
     require(not args.output.exists(),"output already exists")
@@ -313,7 +447,7 @@ def signed_review(frozen,args):
         stage=Path(temp)/"review";stage.mkdir()
         note=stage/"observation.json";note.write_bytes(canonical(report))
         idx=stage/(CASE+".index.json")
-        idx.write_bytes(canonical({"format":"sobol.h2-execution.v1","subject":SUBJECT,"source":SOURCE,"criterion":CASE,"installed":True,
+        idx.write_bytes(canonical({"format":"sobol.h2-execution.v1","subject":subject_pin,"source":source,"criterion":CASE,"installed":True,
             "runtimeSha256":runtime["tarSha256"],"workerSha256":worker["archiveSha256"],"seed":9001,
             "observations":[sha(note.read_bytes())],"counts":{"executed":1,"assertions":len(facts["observations"]),"failed":0,"skipped":0}}))
         key=Path(temp)/"private";public=stage/"reviewer.pub"
@@ -324,9 +458,9 @@ def signed_review(frozen,args):
         trust.write_bytes(canonical({"format":"sobol.release-trust/v1","reviewers":{signer:{"publicKey":public.read_text(),"criteria":[CASE]}}}))
         trust_pin=sha(trust.read_bytes())
         rec=stage/(CASE+".receipt.json")
-        receipt=sign(frozen,SUBJECT,H2_PROFILE,trust,trust_pin,signer,key,CASE,"pass",[idx],rec)
+        receipt=sign(frozen,subject_pin,H2_PROFILE,trust,trust_pin,signer,key,CASE,"pass",[idx],rec)
         pack=stage/"review.json"
-        pack.write_bytes(canonical({"format":"sobol.h2-review-package.v1","profile":H2_PROFILE,"source":SOURCE,"subject":SUBJECT,
+        pack.write_bytes(canonical({"format":"sobol.h2-review-package.v1","profile":H2_PROFILE,"source":source,"subject":subject_pin,
             "reviewer":signer,"trust":{"path":"trust.json","sha256":trust_pin},"evidence":{idx.name:sha(idx.read_bytes()),note.name:sha(note.read_bytes())},
             "receipts":{rec.name:receipt}}))
         result={"criterion":CASE,"outcome":"pass","review":sha(pack.read_bytes()),"trust":trust_pin,"receipt":receipt}
@@ -335,17 +469,10 @@ def signed_review(frozen,args):
 
 
 if __name__=="__main__":
-    import tarfile
     parser=argparse.ArgumentParser(description=__doc__)
     for name in ("frozen","inputs","output"):
         parser.add_argument(name,type=Path)
     args=parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
-        source=args.frozen
-        if not (source/"dossier").is_dir():
-            archived=source/"h2-release-subject.tar"
-            require(archived.is_file() and not archived.is_symlink(),"missing frozen delivery")
-            with tarfile.open(archived) as package:
-                package.extractall(work,filter="data")
-            source=Path(work)
-        print(json.dumps(signed_review(source/"dossier",args),sort_keys=True))
+        frozen,anchors,origin=verified_freeze(args.frozen,Path(work))
+        print(json.dumps(signed_review(frozen,args,anchors,origin),sort_keys=True))

@@ -1,0 +1,37 @@
+name: Authenticate and inspect original candidate observations
+on:
+  push:
+    branches: [qualification/h2-lifecycle-receiver]
+    paths:
+      - '.github/workflows/h2-frozen-repair-review.yml'
+      - 'platform/greenfield/qualification/handoff2/independent/capture_repair_originals.py'
+      - 'platform/greenfield/qualification/handoff2/independent/inspect_repair_inputs.py'
+permissions: {contents: read, actions: read}
+env:
+  VERIFIER: platform/greenfield/qualification/handoff2
+  CANDIDATE_SOURCE: dcdc5e6c4b0ccb02a91a1bd90f1eab5df9d62eeb
+  CANDIDATE_RUN: '46586012995'
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          sparse-checkout: platform/greenfield
+          persist-credentials: false
+      - name: Authenticate candidate artifacts and report original scopes and stopping points
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: |
+          set -euo pipefail
+          python3 -m py_compile "$VERIFIER"/independent/{capture_repair_originals,inspect_repair_inputs}.py
+          python3 -B "$VERIFIER/independent/lifecycle_delivery.py" capture
+          python3 -B "$VERIFIER/independent/capture_repair_originals.py" "$RUNNER_TEMP/frozen/origin.json" "$RUNNER_TEMP"
+          python3 -B "$VERIFIER/independent/inspect_repair_inputs.py"
+      - name: Preserve bounded original-source observations
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: original-scope-and-first-stops-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/original-observations.json
+          if-no-files-found: error
