@@ -1,0 +1,87 @@
+name: Assess frozen 1383 independent physical transport and wallet evidence
+on:
+  push:
+    branches: [recovery/h2-observations-bed368d3]
+    paths: ['recovery/h2-consolidation/20261201-31fa/1383-physical-review/coordinates.json']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  assess:
+    if: github.repository == 'dimkk/sobol5'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: supplement
+          persist-credentials: false
+          sparse-checkout: recovery/h2-consolidation/20261201-31fa/1383-physical-review
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: predecessor
+          ref: 058e2a7566496ea3280b39d7dd9bfcd4403abf4e
+          persist-credentials: false
+          sparse-checkout: recovery/h2-consolidation/20261201-31fa/1383-mcp-review
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: candidate
+          ref: 1383f934fe7ab6df323de1b5ab0a1fa44c2dfd6f
+          persist-credentials: false
+          sparse-checkout: |
+            platform/greenfield
+            product/apps/server/src/sobol
+      - name: Validate the current and previous authenticated inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COORDINATES_BLOB: 1b80e83b1ac066c04c7746c652d008fb2d8580ab
+        shell: bash
+        run: |
+          set -euo pipefail
+          area="$RUNNER_TEMP/physical-supplement"
+          prev="$GITHUB_WORKSPACE/predecessor/recovery/h2-consolidation/20261201-31fa/1383-mcp-review"
+          new="$GITHUB_WORKSPACE/supplement/recovery/h2-consolidation/20261201-31fa/1383-physical-review"
+          export PYTHONPATH="$GITHUB_WORKSPACE/candidate/platform/greenfield/ops/release"
+          export PYTHONDONTWRITEBYTECODE=1
+          test "$(git hash-object "$new/coordinates.json")" = "$COORDINATES_BLOB"
+          python3 "$prev/stage.py" "$prev/coordinates.json" 810ba5acda033baf072d978c058ebea36b3aa633 "$area"
+          python3 "$new/verify_inputs.py" "$new/coordinates.json" "$prev/coordinates.json" "$area/physical"
+          python3 "$prev/reassess.py" "$area/frozen" "$area/prior" "$area/incoming" "$area/mcp" \
+            "$prev/coordinates.json" "$(sha256sum "$prev/coordinates.json" | cut -d' ' -f1)" > "$area/mcp-result.json"
+          cmp "$area/mcp/assessment.json" "$prev/result/assessment.json"
+          cmp "$area/mcp/engineering-trust.json" "$prev/result/engineering-trust.json"
+          cmp "$area/mcp/dossier/manifest.json" "$prev/result/manifest.json"
+          cmp "$area/mcp/supersession.json" "$prev/result/supersession.json"
+          cmp "$area/prior/assessment.json" "$prev/result/as-issued-assessment.json"
+      - name: Calibrate and invoke the original candidate's independent INT-04 signer
+        shell: bash
+        run: |
+          set -euo pipefail
+          area="$RUNNER_TEMP/physical-supplement"
+          code="$GITHUB_WORKSPACE/candidate/platform/greenfield/qualification/handoff2/independent"
+          export PYTHONDONTWRITEBYTECODE=1
+          python3 -B "$code/test_physical_observations.py"
+          python3 -B "$code/review_physical.py" \
+            --source 1383f934fe7ab6df323de1b5ab0a1fa44c2dfd6f --frozen "$area/frozen" \
+            --subject 15461d93cd807a1ed790c5649e6e00364b417753029a3b2b0473f062203bdcc3 \
+            --manifest 1086e390ae1b95803ca720af5164a2e834f19eaeee5b4832bfe612a9d0001b0e \
+            --office "$area/physical/office/receipt.json" --transport "$area/physical/transport/installed-native-physical.json" \
+            --pause "$area/physical/race/pause.json" --builder "$area/physical/race/builder.json" \
+            --output "$area/physical-signed" > "$area/physical-anchors.json"
+      - name: Independently assess all Handoff 2 criteria on the frozen subject
+        shell: bash
+        run: |
+          set -euo pipefail
+          area="$RUNNER_TEMP/physical-supplement"
+          new="$GITHUB_WORKSPACE/supplement/recovery/h2-consolidation/20261201-31fa/1383-physical-review"
+          export PYTHONPATH="$GITHUB_WORKSPACE/candidate/platform/greenfield/ops/release"
+          export PYTHONDONTWRITEBYTECODE=1
+          python3 "$new/reassess.py" "$new/coordinates.json" "$area/mcp" "$area/physical-signed" \
+            "$area/physical-anchors.json" "$area/rescored" "$area/public"
+          (cd "$area/public" && sha256sum *.json)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: h2-int04-supplemental-gate-index-1383
+          path: ${{ runner.temp }}/physical-supplement/public/
+          retention-days: 30
+          if-no-files-found: error
