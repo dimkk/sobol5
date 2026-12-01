@@ -1,0 +1,20 @@
+name: Inspect pinned installed observations from 9e4325
+on:
+  push:
+    branches: ['recovery/h2-installed-diagnostic-9e4325']
+    paths: ['.github/workflows/h2-receiver-outcome-9e4325.yml', 'recovery/installed-observer-9e4325.py']
+permissions: {}
+jobs:
+  inspect:
+    if: github.repository == 'dimkk/sobol5' && github.ref == 'refs/heads/recovery/h2-installed-diagnostic-9e4325'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions: {contents: read, actions: read}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {path: observer, sparse-checkout: recovery, persist-credentials: false}
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {path: subject, ref: '9e4325f153dbe836726f3e70db8fcec630b348cf', sparse-checkout: platform/greenfield/qualification/handoff2, persist-credentials: false}
+      - name: Verify the original archives and print the fixed diagnostic fields
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: python3 -B observer/recovery/installed-observer-9e4325.py
