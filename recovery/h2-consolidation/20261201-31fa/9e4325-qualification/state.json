@@ -352,5 +352,12 @@
     "preservedReceipts": 52,
     "receipts": 53,
     "verification": "Archived observer and source controls, two independent installed loopback fault captures; prior outcome and monetary accounting independently compared to reopen snapshots."
+  },
+  "earlyRetainedDelivery": {
+    "run": 46580506121,
+    "job": 142413553090,
+    "draftRelease": 464307471,
+    "inventoryAsset": 815878697,
+    "inventorySha256": "fc113c9d2975573b70ac85fcdd0120e43f807a289d66b32f3817f0c32b45602b"
   }
 }

@@ -87,7 +87,16 @@
       "covered": 27,
       "required": 77
     },
-    "asIssued": true
+    "asIssued": true,
+    "reproduced": {
+      "run": 46581207876,
+      "job": 142415937723,
+      "artifact": 15454303471,
+      "zipSha256": "7f65466089b396b49e85d05799570a8cfc1182e24b005bfeec0dcaf3513f7d21",
+      "tableSha256": "b800d7d5653815c18bc462af6fcc9d06249e8edbd1b821682d22a511b437aafd",
+      "receiptCount": 49,
+      "asIssuedByteIdentical": true
+    }
   },
   "localArchiveVerification": "Four outer Actions ZIPs were read back by the build coordinator. Its additional local extraction was interrupted before completion. Native installation and the separate freeze completed in Actions.",
   "previousAssessment": {
@@ -112,5 +121,15 @@
   "officeTimestampReviewer": {
     "job": 142410694780,
     "conclusion": "success"
+  },
+  "earlyRetainedDelivery": {
+    "run": 46580583469,
+    "job": 142414667237,
+    "draftRelease": 464309140,
+    "inventoryAsset": 815883688,
+    "inventorySha256": "3c9fde6d2855722ab205cfff2b0ed1b0a794c5cdf672a2d5cef708f3f72aca5e",
+    "runtimeAsset": 815882209,
+    "ociAsset": 815880236,
+    "frozenAsset": 815879582
   }
 }
