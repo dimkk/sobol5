@@ -10,6 +10,7 @@ from handoff_host import branch_expected, canonical
 from native_mcp import NoRedirect
 from office_mcp_scenario import administrative_token, owner_command, request_id
 from rendezvous import owner_rpc, public_rpc
+from scoped_office_call import choose_scoped
 
 
 def select_office_tool(request, name, arguments):
@@ -184,13 +185,18 @@ def exercise_bound_provider(args, origin, bootstrap, database, witness, previous
             raise AssertionError("owner did not commit the binding-specific grant transition")
         return receipt
 
+    def select_read(request):
+        if getattr(witness, "managed_office_code_mode", False):
+            return choose_scoped(request, "entity.get", "sobol_entity_get", arguments, mutation=False)
+        return select_office_tool(request, "sobol_entity_get", arguments)
+
     def model(request, ordinal):
         try:
             requests.append(ordinal)
             if len(requests) == 1:
                 binding.update(locate_binding(args, origin, bootstrap, read, scope, order))
                 proof["grant"] = change("control.grant")
-                proof["chosen"] = select_office_tool(request, "sobol_entity_get", arguments)
+                proof["chosen"] = select_read(request)
                 return proof["chosen"]
             call, content = tool_result(request, proof["chosen"])
             if len(requests) == 2:
@@ -203,7 +209,7 @@ def exercise_bound_provider(args, origin, bootstrap, database, witness, previous
                 proof["allowedCall"] = call
                 proof["readDigest"] = hashlib.sha256(canonical(value)).hexdigest()
                 proof["revoke"] = change("control.revoke")
-                if select_office_tool(request, "sobol_entity_get", arguments) != proof["chosen"]:
+                if select_read(request) != proof["chosen"]:
                     raise AssertionError("OpenCode removed or remapped the native tool mid-turn")
                 return proof["chosen"]
             if len(requests) != 3 or call == proof["allowedCall"]:

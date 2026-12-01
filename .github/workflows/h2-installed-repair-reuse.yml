@@ -1,4 +1,4 @@
-name: Reuse installed repair subject
+name: Replay full offline delivery on the pinned H2 installation
 on:
   push:
     branches: [qualification/h2-262df27b-installed-reuse-20261201]
@@ -26,17 +26,22 @@ jobs:
             platform/greenfield/ops/recovery
             platform/greenfield/qualification/handoff2
           persist-credentials: false
-      - name: Check both native plan formats and reject unbound managed evidence
-        run: python3 platform/greenfield/qualification/handoff2/tests/test_grading_plan.py
       - name: Exercise receiver script isolation and preserve real child exit status
         run: bash platform/greenfield/ops/recovery/tests/receiver_script_handoff.sh
+      - name: Verify the staged receiver and managed donor driver against the selected changes
+        run: |
+          set -euo pipefail
+          [[ $(git rev-parse HEAD:platform/greenfield/ops/recovery/receiver_namespace.sh) == 9c060399d8fe1d159104a7920404525689e36945 ]]
+          [[ $(git rev-parse HEAD:platform/greenfield/ops/recovery/tests/receiver_script_handoff.sh) == 323c11616f9fe13a45d567c7fea7e398a1f78c72 ]]
+          [[ $(git rev-parse HEAD:platform/greenfield/qualification/handoff2/installed.py) == 6f2c0db84bb0a97c3cd034795e0b25d0e5d5928c ]]
+          [[ $(git rev-parse HEAD:platform/greenfield/qualification/handoff2/provider_mcp_scenario.py) == ca0226384d1256a49cc99b91fcd39753d9759233 ]]
       - name: Verify the original artifact bytes and frozen coordinates
         id: pin
         env:
           GH_TOKEN: ${{ github.token }}
           PRODUCER_RUN: '46563230153'
           SOURCE: 1383f934fe7ab6df323de1b5ab0a1fa44c2dfd6f
-          PINS: '{"productTree":"8fd4880554036a5380dc10b584bd798cdb269058","artifacts":{"runtime":{"id":15447706967,"zipSha256":"4931157bb8efc789b6558d8b7f5c00a218607dd4656efd8d2052e40d63f0e772"},"frozen":{"id":15446413657,"zipSha256":"af086080a7fd00927ab8eaa7b2a01d8475f659d15b3d1f69c31eb6eb67825ab2"},"worker":{"id":15446801497,"zipSha256":"82041dc8fefb8ec290bc859eeb714960d2bb3b89977167f8245de6244c5e9469"}},"worker":"ad7a80eb3f2b547c46fd6db7edb4c2e0c0544c1d366de3b5b5c58d31f160e7a7","runtime":"ffcd8ea6cb8614911ed357be7fa44cce9531628779fbcfd85baef986bd9d0b35","extractor":"db248f033888639db3ed77d95cf2a578b673747346ac20a2d2b3e6a7622738e6","generation":"68ba1fd705328297a1321b829d4ffd85f21173d86048464783244807c24d804b","subject":"15461d93cd807a1ed790c5649e6e00364b417753029a3b2b0473f062203bdcc3","manifest":"1086e390ae1b95803ca720af5164a2e834f19eaeee5b4832bfe612a9d0001b0e"}'
+          PINS: '{"productTree":"8fd4880554036a5380dc10b584bd798cdb269058","artifacts":{"runtime":{"id":15447706967,"zipSha256":"4931157bb8efc789b6558d8b7f5c00a218607dd4656efd8d2052e40d63f0e772"},"frozen":{"id":15446413657,"zipSha256":"af086080a7fd00927ab8eaa7b2a01d8475f659d15b3d1f69c31eb6eb67825ab2"},"worker":{"id":15446801497,"zipSha256":"82041dc8fefb8ec290bc859eeb714960d2bb3b89977167f8245de6244c5e9469"},"physical":{"id":15446589424,"zipSha256":"b1b4752a6a168c301480b9e6a90b0458541e47c91b22faff906fec46b7d23fdb"}},"worker":"ad7a80eb3f2b547c46fd6db7edb4c2e0c0544c1d366de3b5b5c58d31f160e7a7","runtime":"ffcd8ea6cb8614911ed357be7fa44cce9531628779fbcfd85baef986bd9d0b35","extractor":"db248f033888639db3ed77d95cf2a578b673747346ac20a2d2b3e6a7622738e6","generation":"68ba1fd705328297a1321b829d4ffd85f21173d86048464783244807c24d804b","subject":"15461d93cd807a1ed790c5649e6e00364b417753029a3b2b0473f062203bdcc3","manifest":"1086e390ae1b95803ca720af5164a2e834f19eaeee5b4832bfe612a9d0001b0e"}'
         shell: bash
         run: |
           set -euo pipefail
@@ -64,7 +69,8 @@ jobs:
           require((producer["head_sha"], producer["name"], producer["head_branch"]) ==
                   (src, "Linux candidate", "qualification/offline-bundle"), "unexpected producer")
           raw = ["sobol-engineering-linux-x64.tar.gz", "extract_kit.py", "delivery.json", "README.md"]
-          jobs = [("runtime", "engineering-runtime-linux-x64", raw), ("frozen", "h2-release-subject", ["h2-release-subject.tar"])]
+          jobs = [("runtime", "engineering-runtime-linux-x64", raw), ("frozen", "h2-release-subject", ["h2-release-subject.tar"]),
+                  ("physical", "h2-physical-race-46563230153-1", ["pause.json", "builder.json"])]
           for label, name, members in jobs:
               item = expected["artifacts"][label]
               api = f"repos/{repo}/actions/artifacts/{item['id']}"
@@ -140,122 +146,301 @@ jobs:
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: h2-installed-repair-origin-${{ github.run_attempt }}
+          name: h2-offline-delivery-origin-${{ github.run_attempt }}
           path: ${{ runner.temp }}/pinned-originals.json
           if-no-files-found: error
           retention-days: 30
-  repair:
+  independent-offline-install:
     needs: [pin_originals]
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: [api, mcp, office]
+    outputs:
+      manifest_sha: ${{ steps.install.outputs.manifest_sha }}
+      signer_sha: ${{ steps.install.outputs.signer_sha }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 37
-    env:
-      VERIFIER: platform/greenfield/qualification/handoff2
-      SOBOL_SCENARIO_VARIANT: ${{ matrix.variant }}
-      RUNTIME_SHA: ffcd8ea6cb8614911ed357be7fa44cce9531628779fbcfd85baef986bd9d0b35
-      GENERATION: 68ba1fd705328297a1321b829d4ffd85f21173d86048464783244807c24d804b
-      EXTRACTOR_SHA: db248f033888639db3ed77d95cf2a578b673747346ac20a2d2b3e6a7622738e6
-      SOBOL_WORKER_OCI_SHA: ad7a80eb3f2b547c46fd6db7edb4c2e0c0544c1d366de3b5b5c58d31f160e7a7
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: h2-installed-repair-origin-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/verified-origin
-      - name: Verify the origin record shared by this installation
+          name: h2-offline-delivery-origin-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/origin
+      - name: Confirm observer source and exact release coordinates
         env:
           LINEAGE: ${{ needs.pin_originals.outputs.lineage_sha }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
-          python3 -m py_compile "$VERIFIER"/{execution_scenario,repair_scenario,host_exchange,rendezvous,verify_grading_input}.py
-          echo "$LINEAGE  $RUNNER_TEMP/verified-origin/pinned-originals.json" | sha256sum --check
+          [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
+          echo "$LINEAGE  $RUNNER_TEMP/origin/pinned-originals.json" | sha256sum --check
+          [[ $(git rev-parse HEAD:product) == $(jq -er .productTree "$RUNNER_TEMP/origin/pinned-originals.json") ]]
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: engineering-runtime-linux-x64
           path: ${{ runner.temp }}/incoming-runtime
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+          github-token: ${{ github.token }}
           run-id: 46563230153
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: engineering-worker-oci-linux-x64
           path: ${{ runner.temp }}/incoming-worker
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+          github-token: ${{ github.token }}
           run-id: 46563230153
-      - name: Start a new offline installation and its independent reviewers
+      - name: Start the delivered programs on the first independent Linux host
+        id: install
+        env:
+          SOBOL_H2_HANDOVER_ROLE: donor
+          RUNTIME_SHA: ${{ needs.pin_originals.outputs.runtime }}
+          GENERATION_SHA: ${{ needs.pin_originals.outputs.generation }}
+          OCI_SHA: ad7a80eb3f2b547c46fd6db7edb4c2e0c0544c1d366de3b5b5c58d31f160e7a7
+          EXTRACTOR_SHA: ${{ needs.pin_originals.outputs.extractor }}
         run: |
-          set -euo pipefail
-          work=$(mktemp -d /tmp/s5kit-XXXXXXXX)
-          echo "CUTOVER_WORK=$work" >> "$GITHUB_ENV"
-          export CUTOVER_WORK="$work"
-          cp "$RUNNER_TEMP/verified-origin/pinned-originals.json" "$work/pinned-originals.json"
-          nohup bash "$VERIFIER/start_cutover.sh" repair "$RUNTIME_SHA" "$GENERATION" "$EXTRACTOR_SHA" "$work" \
-            </dev/null >"$work/supervisor.log" 2>&1 &
-          nohup python3 "$VERIFIER/host_exchange.py" grade reviews </dev/null >"$work/reviewer-control.log" 2>&1 &
-      - name: Require a completed fresh repair world
+          bash platform/greenfield/ops/recovery/qualify_delivered.sh \
+            "$RUNNER_TEMP/incoming-runtime/sobol-engineering-linux-x64.tar.gz" \
+            "$RUNNER_TEMP/incoming-worker/worker.oci.tar" "$RUNTIME_SHA" "$GENERATION_SHA" "$OCI_SHA" \
+            "$RUNNER_TEMP/offline-receiver.json" "$EXTRACTOR_SHA"
+      - name: Retain the installed native engine's physical requests and admission decisions
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: installed-native-physical
+          path: ${{ runner.temp }}/installed-native-physical.json
+          if-no-files-found: warn
+      - name: Retain the installed application's independent receipt
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: installed-office-mcp-verdict
+          path: |
+            ${{ runner.temp }}/installed-office-mcp.json
+            ${{ runner.temp }}/installed-delivery-controls.json
+            ${{ runner.temp }}/installed-worker-store.json
+          if-no-files-found: warn
+      - name: Transfer the public signed organizational export
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: handoff-organizational-export
+          path: ${{ runner.temp }}/qualified-handoff
+          retention-days: 7
+          if-no-files-found: error
+      - name: Retain independent shipping evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: engineering-second-linux-host-verdict
+          path: ${{ runner.temp }}/offline-receiver.json
+          if-no-files-found: error
+
+      - name: Bind raw receiver outcomes to production and verifier identities
+        if: always() && hashFiles('platform/greenfield/ops/recovery/qualify_delivered.sh') != ''
+        env:
+          LINEAGE_SHA: ${{ needs.pin_originals.outputs.lineage_sha }}
         run: |
-          set -euo pipefail
-          python3 "$VERIFIER/host_exchange.py" wait end
-          [[ $(cat "$CUTOVER_WORK/end") == 0 ]]
-          python3 - "$CUTOVER_WORK/receipt.json" "$SOBOL_SCENARIO_VARIANT" <<'PY'
-          import json, sys
-          from pathlib import Path
-          receipt = json.loads(Path(sys.argv[1]).read_bytes())
-          if receipt.get("schema") != "sobol.h2.installed-repair.v1":
-              raise SystemExit("fresh repair did not produce an installed repair receipt")
-          if receipt.get("variant") != sys.argv[2]:
-              raise SystemExit("fresh repair receipt names a different owner surface")
-          PY
-      - name: Bind exact original observations to the installation and verifier
-        if: always() && env.CUTOVER_WORK != ''
-        run: |
-          set -euo pipefail
           python3 - <<'PY'
           import hashlib, json, os
           from pathlib import Path
-          work = Path(os.environ["CUTOVER_WORK"])
-          raw = (work/"pinned-originals.json").read_bytes()
-          pin = json.loads(raw)
-          receipt = work/"receipt.json"
-          wire = {"variant":os.environ["SOBOL_SCENARIO_VARIANT"], "source":pin["source"], "subject":pin["subject"],
-                  "exportRun":pin["exportRun"], "manifest":pin["manifest"], "verifierSource":os.environ["GITHUB_SHA"],
-                  "verifierRun":int(os.environ["GITHUB_RUN_ID"]), "verifierAttempt":int(os.environ["GITHUB_RUN_ATTEMPT"]),
-                  "lineageSha256":hashlib.sha256(raw).hexdigest(),
-                  "receiptSha256":hashlib.sha256(receipt.read_bytes()).hexdigest() if receipt.is_file() else None}
-          with (work/"reuse-source.json").open("x") as stream:
-              json.dump(wire,stream,sort_keys=True)
-              stream.write("\n")
+          root = Path(os.environ["RUNNER_TEMP"])
+          origin = root/"origin/pinned-originals.json"
+          raw = origin.read_bytes()
+          digest = lambda b: hashlib.sha256(b).hexdigest()
+          if digest(raw) != os.environ["LINEAGE_SHA"]: raise SystemExit("unbound source lineage")
+          record = json.loads(raw)
+          names = ["installed-native-physical.json", "installed-office-mcp.json",
+                   "installed-delivery-controls.json", "installed-worker-store.json", "offline-receiver.json"]
+          files = {name:digest((root/name).read_bytes()) for name in names if (root/name).is_file()}
+          (root/"receiver-origin.json").write_text(json.dumps({
+              "schema":"sobol.receiver-replay-origin.v1", "source":record["source"], "subject":record["subject"],
+              "producerRun":record["exportRun"], "manifest":record["manifest"], "verifierSource":os.environ["GITHUB_SHA"],
+              "verifierRun":int(os.environ["GITHUB_RUN_ID"]), "attempt":int(os.environ["GITHUB_RUN_ATTEMPT"]),
+              "job":os.environ["GITHUB_JOB"], "originSha256":digest(raw), "observations":files}, sort_keys=True)+"\n")
           PY
-      - name: Preserve original observations from this installation
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
+        with:
+          name: h2-offline-origin-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/receiver-origin.json
+          if-no-files-found: error
+
+  independent-recover-installed:
+    needs: [pin_originals, independent-offline-install]
+    if: ${{ !cancelled() && needs.independent-offline-install.result == 'success' && needs.independent-offline-install.outputs.manifest_sha != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: h2-offline-delivery-origin-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/origin
+      - name: Confirm observer source and exact release coordinates
+        env:
+          LINEAGE: ${{ needs.pin_originals.outputs.lineage_sha }}
+        run: |
+          set -euo pipefail
+          [[ $(git rev-parse HEAD) == "$GITHUB_SHA" ]]
+          echo "$LINEAGE  $RUNNER_TEMP/origin/pinned-originals.json" | sha256sum --check
+          [[ $(git rev-parse HEAD:product) == $(jq -er .productTree "$RUNNER_TEMP/origin/pinned-originals.json") ]]
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: engineering-runtime-linux-x64
+          path: ${{ runner.temp }}/incoming-runtime
+          github-token: ${{ github.token }}
+          run-id: 46563230153
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: engineering-worker-oci-linux-x64
+          path: ${{ runner.temp }}/incoming-worker
+          github-token: ${{ github.token }}
+          run-id: 46563230153
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: handoff-organizational-export
+          path: ${{ runner.temp }}/incoming-handoff
+      - name: Recover the pinned organization onto a distinct installed host
+        env:
+          SOBOL_H2_HANDOVER_ROLE: recipient
+          SOBOL_H2_INCOMING: ${{ runner.temp }}/incoming-handoff
+          SOBOL_H2_MANIFEST_SHA: ${{ needs.independent-offline-install.outputs.manifest_sha }}
+          SOBOL_H2_SIGNER_SHA: ${{ needs.independent-offline-install.outputs.signer_sha }}
+          RUNTIME_SHA: ${{ needs.pin_originals.outputs.runtime }}
+          GENERATION_SHA: ${{ needs.pin_originals.outputs.generation }}
+          OCI_SHA: ad7a80eb3f2b547c46fd6db7edb4c2e0c0544c1d366de3b5b5c58d31f160e7a7
+          EXTRACTOR_SHA: ${{ needs.pin_originals.outputs.extractor }}
+        run: |
+          bash platform/greenfield/ops/recovery/qualify_delivered.sh \
+            "$RUNNER_TEMP/incoming-runtime/sobol-engineering-linux-x64.tar.gz" \
+            "$RUNNER_TEMP/incoming-worker/worker.oci.tar" "$RUNTIME_SHA" "$GENERATION_SHA" "$OCI_SHA" \
+            "$RUNNER_TEMP/offline-receiver.json" "$EXTRACTOR_SHA"
+      - name: Retain the installed application's independent receipt
+        if: ${{ always() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: h2-installed-repair-${{ matrix.variant }}-${{ github.run_attempt }}
+          name: installed-cross-host-recovery-verdict
           path: |
-            ${{ env.CUTOVER_WORK }}/receipt.json
-            ${{ env.CUTOVER_WORK }}/reuse-source.json
-            ${{ env.CUTOVER_WORK }}/pinned-originals.json
-            ${{ env.CUTOVER_WORK }}/public/
-            ${{ env.CUTOVER_WORK }}/supervisor.log
-            ${{ env.CUTOVER_WORK }}/reviewer-control.log
+            ${{ runner.temp }}/installed-office-mcp.json
+            ${{ runner.temp }}/installed-worker-store.json
+          if-no-files-found: warn
+      - name: Retain independent shipping evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: engineering-recovered-linux-host-verdict
+          path: ${{ runner.temp }}/offline-receiver.json
+          if-no-files-found: error
+      - name: Bind raw receiver outcomes to production and verifier identities
+        if: always() && hashFiles('platform/greenfield/ops/recovery/qualify_delivered.sh') != ''
+        env:
+          LINEAGE_SHA: ${{ needs.pin_originals.outputs.lineage_sha }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"])
+          origin = root/"origin/pinned-originals.json"
+          raw = origin.read_bytes()
+          digest = lambda b: hashlib.sha256(b).hexdigest()
+          if digest(raw) != os.environ["LINEAGE_SHA"]: raise SystemExit("unbound source lineage")
+          record = json.loads(raw)
+          names = ["installed-native-physical.json", "installed-office-mcp.json",
+                   "installed-delivery-controls.json", "installed-worker-store.json", "offline-receiver.json"]
+          files = {name:digest((root/name).read_bytes()) for name in names if (root/name).is_file()}
+          (root/"receiver-origin.json").write_text(json.dumps({
+              "schema":"sobol.receiver-replay-origin.v1", "source":record["source"], "subject":record["subject"],
+              "producerRun":record["exportRun"], "manifest":record["manifest"], "verifierSource":os.environ["GITHUB_SHA"],
+              "verifierRun":int(os.environ["GITHUB_RUN_ID"]), "attempt":int(os.environ["GITHUB_RUN_ATTEMPT"]),
+              "job":os.environ["GITHUB_JOB"], "originSha256":digest(raw), "observations":files}, sort_keys=True)+"\n")
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: h2-offline-origin-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/receiver-origin.json
+          if-no-files-found: error
+  review-installed-physical:
+    needs: [pin_originals, independent-offline-install]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      review: ${{ steps.sign.outputs.review }}
+      trust: ${{ steps.sign.outputs.trust }}
+      artifact: ${{ steps.sign.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ needs.pin_originals.outputs.source }}
+          persist-credentials: false
+          sparse-checkout: |
+            platform/greenfield
+            product/apps/server/src/sobol
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: h2-release-subject
+          path: ${{ runner.temp }}/subject
+          github-token: ${{ github.token }}
+          run-id: 46563230153
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: installed-native-physical
+          path: ${{ runner.temp }}/transport
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: installed-office-mcp-verdict
+          path: ${{ runner.temp }}/office
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: h2-physical-race-46563230153-1
+          path: ${{ runner.temp }}/physical
+          github-token: ${{ github.token }}
+          run-id: 46563230153
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: h2-offline-origin-independent-offline-install-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/lineage
+      - name: Check observations against the pinned donor
+        env:
+          SUBJECT: ${{ needs.pin_originals.outputs.subject }}
+          PRODUCER_SOURCE: ${{ needs.pin_originals.outputs.source }}
+          LINEAGE: ${{ needs.pin_originals.outputs.lineage_sha }}
+        run: |
+          cd "$RUNNER_TEMP"
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+          origin=json.loads(Path("lineage/receiver-origin.json").read_bytes())
+          if not (origin["subject"]==os.environ["SUBJECT"] and origin["source"]==os.environ["PRODUCER_SOURCE"] and
+                  origin["verifierSource"]==os.environ["GITHUB_SHA"] and origin["originSha256"]==os.environ["LINEAGE"] and
+                  origin["verifierRun"]==int(os.environ["GITHUB_RUN_ID"]) and origin["attempt"]==int(os.environ["GITHUB_RUN_ATTEMPT"])):
+              raise SystemExit("receiver evidence belongs to a different replay")
+          for path in (Path("office/installed-office-mcp.json"), Path("transport/installed-native-physical.json")):
+              if hashlib.sha256(path.read_bytes()).hexdigest()!=origin["observations"][path.name]:
+                  raise SystemExit("observation changed after the donor run")
+          PY
+      - name: Calibrate response decoding and digest rejection against the live loopback receiver
+        run: python3 -B platform/greenfield/qualification/handoff2/independent/test_physical_observations.py
+      - id: sign
+        env:
+          SOURCE: ${{ needs.pin_originals.outputs.source }}
+          SUBJECT: ${{ needs.pin_originals.outputs.subject }}
+          MANIFEST: ${{ needs.pin_originals.outputs.manifest }}
+          WITNESS: f3ca6f45ca51b82e780c471ead69b445a2cfe973aebb0b89949ac0495acd5b6d
+          BUILDER: 0921baebf0408ed682aa2b05d63f63714af13f8bcc0d4519353333e021512b5c
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          [[ $(sha256sum physical/pause.json | cut -d' ' -f1) == "$WITNESS" ]]
+          [[ $(sha256sum physical/builder.json | cut -d' ' -f1) == "$BUILDER" ]]
+          mkdir frozen
+          python3 -m tarfile --filter data -e subject/h2-release-subject.tar frozen
+          python3 -B "$GITHUB_WORKSPACE/platform/greenfield/qualification/handoff2/independent/review_physical.py" \
+            --source "$SOURCE" --manifest "$MANIFEST" --subject "$SUBJECT" --frozen frozen --output reviewed \
+            --office office/installed-office-mcp.json --transport transport/installed-native-physical.json \
+            --pause physical/pause.json --builder physical/builder.json > anchors.json
+          jq -er '"review=" + .reviewSha256, "trust=" + .trustSha256' anchors.json >> "$GITHUB_OUTPUT"
+          echo "artifact=h2-physical-receipts-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ steps.sign.outputs.artifact }}
+          path: ${{ runner.temp }}/reviewed/
           if-no-files-found: error
           retention-days: 30
-  parity:
-    needs: [pin_originals, repair]
-    if: ${{ success() }}
-    permissions:
-      contents: read
-      actions: read
-    uses: ./.github/workflows/h2-repair-parity.yml
-    with:
-      source: 1383f934fe7ab6df323de1b5ab0a1fa44c2dfd6f
-      verifier_source: ${{ github.sha }}
-      reuse_lineage_sha: ${{ needs.pin_originals.outputs.lineage_sha }}
-      generation: 68ba1fd705328297a1321b829d4ffd85f21173d86048464783244807c24d804b
-      runtime_sha256: ffcd8ea6cb8614911ed357be7fa44cce9531628779fbcfd85baef986bd9d0b35
-      worker_sha256: ad7a80eb3f2b547c46fd6db7edb4c2e0c0544c1d366de3b5b5c58d31f160e7a7
