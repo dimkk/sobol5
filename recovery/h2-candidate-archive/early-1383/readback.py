@@ -192,7 +192,7 @@ def verify(pin,inventory,run,source):
     return a
 
 def read_original(a,path):
-    path.write_bytes(subprocess.check_output(["gh","api","--method","GET","-H","Accept: application/octet-stream",f"{API}/actions/artifacts/{a['id']}/zip"]))
+    path.write_bytes(subprocess.check_output(["gh","api","--method","GET","-H","Accept: application/vnd.github+json",f"{API}/actions/artifacts/{a['id']}/zip"]))
     require(path.stat().st_size==a["size_in_bytes"] and sha(path.read_bytes())==a["digest"][7:],"Actions byte mismatch")
 
 def main(work):
