@@ -1,0 +1,40 @@
+name: Native organization transition controls
+on:
+  push:
+    branches: [qualification/h2-org-transition-controls]
+permissions:
+  contents: read
+jobs:
+  transitions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PRODUCT_SOURCE: dcdc5e6c4b0ccb02a91a1bd90f1eab5df9d62eeb
+      OBSERVER: platform/greenfield/qualification/handoff2/independent/observe_org_transitions.mjs
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@395ad3262231945c25e8478fd5baf05154b1d79f
+        with:
+          node-version: 26.13.1
+          package-manager-cache: false
+      - name: Observe the frozen reducer over the component fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$PRODUCT_SOURCE" HEAD
+          git diff --quiet "$PRODUCT_SOURCE" HEAD -- . ":(exclude)$OBSERVER" ':(exclude).github/workflows/h2-org-transition-controls.yml'
+          test "$(git rev-parse HEAD:product)" = 75465ade9c93f90d6b278cc838b7bfe0ff0be37c
+          test "$(node --version)" = v26.13.1
+          node --check "$OBSERVER"
+          node "$OBSERVER" "$PWD" "$RUNNER_TEMP/org-transitions.json"
+          jq -c '{status,source,verifier,reducerSha256,sequenceSha256,cases:(.cases|length)}' "$RUNNER_TEMP/org-transitions.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: h2-native-org-transition-controls-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/org-transitions.json
+          if-no-files-found: error
+          retention-days: 30
