@@ -2707,6 +2707,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
               OrchestrationV2TurnItem,
               { type: "approval_request" }
             >["options"];
+            /** Native tool item that caused this permission request, when OpenCode identifies it. */
+            readonly parentNativeItemId?: string;
           }
         | {
             readonly type: "user_input_request";
@@ -2760,7 +2762,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
         providerThreadId: state.providerThread.id,
         providerTurnId: turn.providerTurn.id,
         nativeItemRef: ref(native.id),
-        parentItemId: null,
+        parentItemId:
+          body.type === "approval_request" && body.parentNativeItemId !== undefined
+            ? idAllocator.derive.turnItemFromProviderItem({
+                driver,
+                nativeItemId: `${turn.scope}${body.parentNativeItemId}`,
+              })
+            : null,
         ordinal: ordinalOf(turn, native.id),
         status: "waiting" as const,
         startedAt: now,
@@ -2818,6 +2826,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (
         {
           type: "approval_request",
           requestKind: openCodePermissionRequestKind(data.action, toolName),
+          ...(data.source === undefined ? {} : { parentNativeItemId: data.source.id }),
           prompt: data.resources.length === 0 ? data.action : data.resources.join("\n"),
           options: [
             { decision: "cancel", label: "Cancel" },

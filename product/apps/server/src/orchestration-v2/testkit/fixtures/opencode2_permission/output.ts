@@ -61,6 +61,10 @@ export function assertOpenCode2PermissionOutput(
 
   const shells = projection.turnItems.filter((item) => item.type === "command_execution");
   assert.deepEqual(
+    approvals.map((item) => item.parentItemId),
+    shells.map((item) => item.id),
+  );
+  assert.deepEqual(
     shells.map((item) => [
       item.type === "command_execution" ? item.input : null,
       item.status,
