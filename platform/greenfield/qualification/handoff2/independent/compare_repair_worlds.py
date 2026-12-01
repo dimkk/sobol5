@@ -1,10 +1,14 @@
 """Compare full independent installed repair worlds and cache verbatim public evidence, including on HOLD."""
 import argparse
+import ast
+from contextlib import contextmanager, nullcontext
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+import zipfile
 
 from repair_correspondence import semantic
 from repair_seed import delegation, topology
@@ -18,50 +22,171 @@ VARIANTS = ("api", "mcp", "office")
 GRADER_FILES = ("artifact.mjs", "input.json", "observed.json", "signed-body.json", "verdict.json", "tally.png", "tally-normalized.png")
 
 
-def collect_public(store):
+def collect_public(store, available=None):
+    root = store.root if available is None else available
     sources = ["receipt.json", "public/oci-image.json", "public/oci.json", "public/browser.txt",
                "public/installed-worker-store.json", "public/clean-install.json"]
     for slot in ("a", "b"):
         sources.extend("public/grading-" + slot + "/" + name for name in GRADER_FILES)
         sources.extend(["public/reviewer-" + slot + ".pub", "public/reviewer-" + slot + "-verdict.json"])
     for name in sources:
-        if (store.root/name).is_file():
+        if (root/name).is_file():
             store.read(name)
     # Only public product objects named in the original receipt can enter the cache.
-    if (store.root/"receipt.json").is_file():
+    if (root/"receipt.json").is_file():
         raw = store.read("receipt.json")
         allowed = set(re.findall(rb'"(repair-artifacts/[0-9a-f]{64}\.(?:mjs|py|png|json))"', raw))
         for name in sorted(allowed):
             relative = "public/" + name.decode()
-            if (store.root/relative).is_file():
+            if (root/relative).is_file():
                 body = store.read(relative)
                 require(sha(body) == Path(relative).stem, "named retained product object differs from bytes")
 
 
-def source_files(source):
+def git(*args):
+    return subprocess.check_output(["git", "-C", REPO, *args])
+
+
+def committed(revision, path):
+    return git("show", revision + ":" + path.relative_to(REPO).as_posix())
+
+
+def pinned(revision, path):
+    raw = committed(revision, path)
+    require(path.read_bytes() == raw, "untracked or stale " + path.name)
+    return raw
+
+
+def compiler(source, detached):
+    verifier = git("rev-parse", "HEAD").decode().strip()
     require(re.fullmatch(r"[a-f0-9]{40}", source), "invalid source SHA")
-    actual = subprocess.check_output(["git","-C",REPO,"rev-parse","HEAD"], text=True).strip()
-    require(actual == source, "exact checkout and source differ")
-    def pinned(path):
-        rel = path.relative_to(REPO)
-        raw = path.read_bytes()
-        require(raw == subprocess.check_output(["git","-C",REPO,"show",source+":"+str(rel)]), "untracked or stale " + rel.name)
-        return raw
-    for path in [Path(__file__), HERE/"repair_correspondence.py", HERE/"repair_seed.py", HERE/"repair_parity_bytes.py",
-                 HERE/"repair_parity_world.py", HERE/"repair_worker_preview.py", HERE/"replay_worker_preview.mjs",
-                 HERE.parent/"tally_grader.mjs", HERE.parent/"tally_grading.py"]:
-        pinned(path)
-    fixture = pinned(HERE.parent/"fixtures/organization.fixture.v1.json")
-    scenario = pinned(HERE.parent/"fixtures/scenarios/E2E-01-clean-install-repair.json")
-    clean = pinned(REPO/"platform/greenfield/worker/fixtures/shared-canvas.mjs")
-    signed_scenario = pinned(HERE.parent/"signed_scenario.py")
-    requires_sealed = b"actor.call_sealed_review(" in signed_scenario
-    if requires_sealed:
-        pinned(HERE.parent/"sealed_review_call.py")
-    return parse(fixture), scenario, clean, requires_sealed
+    if detached:
+        require(verifier == os.environ.get("GITHUB_SHA"), "verifier differs from dispatch")
+        subprocess.run(["git", "-C", REPO, "merge-base", "--is-ancestor", source, verifier], check=True)
+        require(git("rev-parse", source + ":product") == git("rev-parse", verifier + ":product"),
+                "verifier and installed source have different product trees")
+    else:
+        require(source == verifier, "exact checkout and source differ")
+    return verifier
 
 
-def per_world(store, runtime, generation, worker, fixture, scenario, clean, requires_sealed):
+def guarded_call(tree, operation):
+    methods = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Assign) or not isinstance(node.value, ast.Call):
+            continue
+        call = node.value
+        method = call.func
+        if (isinstance(method, ast.Attribute) and isinstance(method.value, ast.Name) and method.value.id == "actor"
+                and call.args and isinstance(call.args[0], ast.Constant) and call.args[0].value == operation):
+            if method.attr == "call_fresh":
+                argument = "command" if operation == "workOrder.delegate" else "payload"
+                require(len(call.args) == 2 and isinstance(call.args[1], ast.Name) and call.args[1].id == argument,
+                        "unrecognized guarded command for " + operation)
+                if operation == "scope.resume":
+                    require(len(call.keywords) == 1 and call.keywords[0].arg == "guard_scope"
+                            and isinstance(call.keywords[0].value, ast.Name) and call.keywords[0].value.id == "local",
+                            "unrecognized returned-work guard scope")
+                else:
+                    require(not call.keywords, "unexpected guarded command options")
+            methods.append(method.attr)
+    require(len(methods) == 1 and methods[0] in ("call", "call_fresh"), "ambiguous source guard for " + operation)
+    return methods[0] == "call_fresh"
+
+
+def source_files(source, detached=False):
+    verifier = compiler(source, detached)
+    for name in ("compare_repair_worlds.py", "repair_correspondence.py", "repair_seed.py", "repair_parity_bytes.py",
+                 "repair_parity_world.py", "repair_worker_preview.py", "replay_worker_preview.mjs"):
+        pinned(verifier, HERE / name)
+    if detached:
+        ui = HERE.parents[1] / "owner-ui"
+        effective_ui = Path(os.environ.get("SOBOL_PREVIEW_OWNER_UI", ui)).resolve()
+        for name in ("package.json", "package-lock.json"):
+            require((effective_ui / name).read_bytes() == committed(verifier, ui / name), "different replay browser dependency manifest")
+    original = committed if detached else pinned
+    for name in ("tally_grader.mjs", "tally_grading.py"):
+        original(source, HERE.parent / name)
+    fixture = original(source, HERE.parent / "fixtures/organization.fixture.v1.json")
+    scenario = original(source, HERE.parent / "fixtures/scenarios/E2E-01-clean-install-repair.json")
+    clean = original(source, REPO / "platform/greenfield/worker/fixtures/shared-canvas.mjs")
+    signed = ast.parse(original(source, HERE.parent / "signed_scenario.py"))
+    execution = ast.parse(original(source, HERE.parent / "execution_scenario.py"))
+    guarded = {op: guarded_call(tree, op) for op, tree in (
+        ("workOrder.delegate", execution), ("acceptance.request", signed), ("scope.resume", signed))}
+    calls = [node.func for node in ast.walk(signed) if isinstance(node, ast.Call)]
+    sealed = any(isinstance(f, ast.Attribute) and f.attr == "call_sealed_review"
+                 and isinstance(f.value, ast.Name) and f.value.id == "actor" for f in calls)
+    admission = any(isinstance(f, ast.Name) and f.id == "await_repair_admission" for f in calls)
+    if sealed:
+        original(source, HERE.parent / "sealed_review_call.py")
+    if any(guarded.values()):
+        original(source, HERE.parent / "scoped_office_call.py")
+    if admission:
+        original(source, HERE.parent / "repair_resume_witness.py")
+    return parse(fixture), scenario, clean, sealed, guarded, admission
+
+
+def upstream_binding(path, source):
+    data = path.read_bytes()
+    binding = parse(data)
+    require(binding["format"] == "sobol.h2.repair-regrade-input.v1" and set(binding["worlds"]) == set(VARIANTS),
+            "different upstream repair binding")
+    origin = binding["upstream"]
+    require(origin["format"] == "sobol.h2.lifecycle-origin.v1" and origin["source"] == source
+            and origin["repository"] == os.environ["GITHUB_REPOSITORY"] and origin["workflow"] == ".github/workflows/candidate.yml"
+            and origin["productTree"] == git("rev-parse", source + ":product").decode().strip(), "different original workflow or product")
+    run, attempt = origin["originRun"], origin["originAttempt"]
+    require(all(type(i) is int and i > 0 for i in (run, attempt)), "invalid original run or attempt")
+    current = (os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"])
+    require(all(re.fullmatch(r"[1-9][0-9]*", i) for i in current) and current[0] != str(run), "invalid detached verifier run")
+    records = {**binding["worlds"], "parity": binding["previousParity"]}
+    for variant, artifact in records.items():
+        job = "installed-repair-parity / parity" if variant == "parity" else f"installed-repair-variants / repair ({variant})"
+        require(artifact["jobName"] == job and artifact["name"] == f"h2-installed-repair-{variant}-{attempt}" and type(artifact["id"]) is int
+                and artifact["id"] > 0 and type(artifact["jobId"]) is int and artifact["jobId"] > 0
+                and type(artifact["zipBytes"]) is int and artifact["zipBytes"] > 0 and HEX.fullmatch(artifact["zipSha256"]),
+                "invalid original artifact identity")
+    require(all(len({r[k] for r in records.values()}) == len(records) for k in ("id", "jobId", "zipSha256")),
+            "reused original artifact or job")
+    return binding, {"upstreamBindingSha256": sha(data), "verifierSource": compiler(source, True),
+                     "sourceRun": run, "sourceAttempt": attempt}
+
+
+class ArchivedOriginals(Originals):
+    def __init__(self, variant, root, cache, archive):
+        super().__init__(variant, root, cache)
+        self.archive = archive
+
+    def read(self, name):
+        member = self.archive.getinfo(name)
+        if member.file_size > 32 << 20 or member.is_dir():
+            raise ValueError("invalid original member " + name)
+        path = self.root / name
+        if (not path.resolve().is_relative_to(self.root.resolve()) or path.is_symlink() or not path.is_file()
+                or path.stat().st_size != member.file_size):
+            raise RuntimeError("missing or reassigned extracted member: " + name)
+        body = self.archive.read(member)
+        if path.read_bytes() != body:
+            raise RuntimeError("extracted upstream member differs from original ZIP: " + name)
+        self.entries[name] = {"sha256": self.cache(body), "bytes": len(body)}
+        return body
+
+
+@contextmanager
+def original_zip(path, record):
+    require(path.is_file() and not path.is_symlink(), "missing original ZIP")
+    with path.open("rb") as stream:
+        require(os.fstat(stream.fileno()).st_size == record["zipBytes"]
+                and hashlib.file_digest(stream, "sha256").hexdigest() == record["zipSha256"], "different original ZIP bytes")
+        stream.seek(0)
+        with zipfile.ZipFile(stream) as archive:
+            names = archive.namelist()
+            require(len(names) == len(set(names)), "ambiguous original ZIP members")
+            yield archive
+
+
+def per_world(store, runtime, generation, worker, fixture, scenario, clean, requires_sealed, guarded, admission):
     receipt = store.json("receipt.json")
     require(receipt.get("schema") == "sobol.h2.installed-repair.v1", "terminal installed repair is absent: " +
             str(receipt.get("phase") or receipt.get("check") or receipt.get("schema") or "partial")[:140])
@@ -102,7 +227,8 @@ def per_world(store, runtime, generation, worker, fixture, scenario, clean, requ
             and seeded["fixture"]["commitSeq"] == max(r["commitSeq"] for r in ops if r["stepId"] == "S06")
             and seeded["fixture"]["nativeMutations"] == sum(r["stepId"] == "S06" for r in ops),
             "fixed seed topology differs from its selected-surface publications")
-    delegation(phases["S08"], seeded["scope"], o["aliases"], phases["S07"]["criteriaRef"], o["physicalRoutes"])
+    delegation(phases["S08"], seeded["scope"], o["aliases"], phases["S07"]["criteriaRef"], o["physicalRoutes"],
+               guarded=guarded["workOrder.delegate"])
     grades = {}
     for slot, name, step in (("a","rejection","S13"), ("b","acceptance","S18")):
         grades[name] = grade(store, slot, o["awards"][name], phases[step], clean)
@@ -114,9 +240,10 @@ def per_world(store, runtime, generation, worker, fixture, scenario, clean, requ
             "signed repair did not get a fresh producer attempt and independent reviewer")
     graph = terminal_view(point, single(ops,"stepId","S20"), after)
     native = routes(o, o["providers"], fixture)
-    review_commands(o, phases, requires_sealed)
+    review_commands(o, phases, requires_sealed, guarded=guarded["acceptance.request"])
     first_plan(o, phases["S11"], before["producer"])
-    repair_allowance(o, phases["S15"], phases["S16"], before, after)
+    repair_allowance(o, phases["S15"], phases["S16"], before, after, guarded=guarded["scope.resume"],
+                     progress=single(rows, "phase", "installed-signed-repair-resume") if admission else None)
     effect = worker_capture(store, rows, o, before, after)
     normalized, bijection = semantic(o, point, phases, ops, graph, grades, native)
     normalized["advisorDefinition"] = advisor
@@ -177,18 +304,27 @@ def main():
         p.add_argument("--"+arg, required=True)
     for arg in ("input","output"):
         p.add_argument("--"+arg, required=True,type=Path)
+    p.add_argument("--upstream-binding", type=Path)
+    p.add_argument("--original-zips", type=Path)
     args = p.parse_args()
+    require(bool(args.upstream_binding) == bool(args.original_zips), "detached comparison requires binding and upstream ZIPs")
     require(all(HEX.fullmatch(x) for x in (args.generation,args.runtime,args.worker)), "invalid subject digests")
-    fixture, scenario, clean, requires_sealed = source_files(args.source)
+    detached = args.upstream_binding is not None
+    fixture, scenario, clean, requires_sealed, guarded, admission = source_files(args.source, detached)
+    binding, provenance = upstream_binding(args.upstream_binding, args.source) if detached else (None, {})
     args.output.mkdir(parents=True, exist_ok=True)
     worlds, originals, reasons = {}, {}, {}
     for variant in VARIANTS:
-        store = Originals(variant,args.input/variant,args.output)
-        try:
-            collect_public(store)
-            worlds[variant] = per_world(store,args.runtime,args.generation,args.worker,fixture,scenario,clean,requires_sealed)
-        except (ValueError,KeyError,TypeError,OSError,IndexError,ImportError,subprocess.SubprocessError) as exc:
-            reasons[variant] = type(exc).__name__ + ": " + str(exc)[:280]
+        source_zip = original_zip(args.original_zips / (variant + ".zip"), binding["worlds"][variant]) if detached else nullcontext()
+        with source_zip as archive:
+            store = (ArchivedOriginals(variant, args.input / variant, args.output, archive) if detached
+                     else Originals(variant, args.input / variant, args.output))
+            try:
+                collect_public(store, zipfile.Path(archive) if detached else None)
+                worlds[variant] = per_world(store,args.runtime,args.generation,args.worker,fixture,scenario,clean,requires_sealed,
+                                            guarded,admission)
+            except (ValueError,KeyError,TypeError,OSError,IndexError,ImportError,subprocess.SubprocessError) as exc:
+                reasons[variant] = type(exc).__name__ + ": " + str(exc)[:280]
         originals[variant] = store.entries
     if not reasons:
         try:
@@ -205,6 +341,7 @@ def main():
               "originalReceiptSha256":{k:v["receipt.json"]["sha256"] for k,v in originals.items() if "receipt.json" in v},
               "observedBoots":{k:v["world"]["bootSha256"] for k,v in worlds.items()},
               "run":os.environ.get("GITHUB_RUN_ID"),"attempt":os.environ.get("GITHUB_RUN_ATTEMPT")}
+    report.update(provenance)
     save(args.output/"parity.json", report)
     print(json.dumps({"disposition":report["disposition"],"reasons":reasons},ensure_ascii=False))
 

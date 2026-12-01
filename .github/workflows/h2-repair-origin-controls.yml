@@ -1,0 +1,40 @@
+name: Repair verifier origin controls
+on:
+  push:
+    branches: [qualification/h2-repair-origin-controls]
+permissions:
+  contents: read
+jobs:
+  origin-controls:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PRODUCT_SOURCE: dcdc5e6c4b0ccb02a91a1bd90f1eab5df9d62eeb
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the origin-control sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$PRODUCT_SOURCE"
+          test "$(git rev-parse HEAD:product)" = "$(git rev-parse "$PRODUCT_SOURCE:product")"
+          here=platform/greenfield/qualification/handoff2/independent
+          git diff --quiet "$PRODUCT_SOURCE" HEAD -- . \
+            ":(exclude)$here/compare_repair_worlds.py" ":(exclude)$here/review_repair_parity.py" \
+            ":(exclude)$here/test_repair_regrade_origin.py" ':(exclude).github/workflows/h2-repair-origin-controls.yml'
+          test "$(git hash-object "$here/compare_repair_worlds.py")" = 4e69c36df265ec5fcb98d129000a0f118cc93061
+          test "$(git hash-object "$here/review_repair_parity.py")" = 87627151b2e990a37bbc52bfcbbdb1f124ce7eb6
+          test "$(git hash-object "$here/test_repair_regrade_origin.py")" = 2dbecc391db63bd617930494a6d65db9a75f8217
+          test "$(git hash-object "$here/repair_parity_world.py")" = 2e0fff2293fb0d2452e797a36c3e4ad979feaf37
+          printf 'Source %s\nVerifier %s\n' "$PRODUCT_SOURCE" "$GITHUB_SHA"
+      - name: Run seven offline CPython origin controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          /usr/bin/python3 -V
+          /usr/bin/python3 -B -m unittest discover \
+            -s platform/greenfield/qualification/handoff2/independent \
+            -p test_repair_regrade_origin.py -v

@@ -1,6 +1,7 @@
 """Bind the independent S21 comparison and its three installed worlds to the release dossier."""
 import argparse
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -11,14 +12,14 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2] / 'ops/release'))
 from assess import H2_PROFILE, canonical, key_identity, object_record, read_pinned, require, sha, validate_h2_delivery
 from attest import sign
-from compare_repair_worlds import VARIANTS, compare
+from compare_repair_worlds import REPO, VARIANTS, committed, compare, compiler, pinned, upstream_binding
 from scenario_evidence import DEFINITIONS, assertion_id, trace_evidence
 
 CASE = 'E2E-01'
 MAX_FILE = 32 << 20
 
 
-def admit_parity(report, source, runtime, worker, run, attempt):
+def admit_parity(report, source, runtime, worker, run, attempt, provenance=None):
     require(report.get('format') == 'sobol.h2.installed-repair-parity.v1' and report.get('scenarioId') == CASE
             and report.get('step') == 'S21' and report.get('disposition') == 'pass' and report.get('reasons') == {},
             'a completed independent repair comparison is required')
@@ -26,11 +27,14 @@ def admit_parity(report, source, runtime, worker, run, attempt):
             and report['generation'] == runtime['generation'] and report['workerSha256'] == worker['archiveSha256']
             and report['fixtureSha256'] == DEFINITIONS[CASE] and (report['run'], report['attempt']) == (run, attempt),
             'repair parity source, installed closure or run differs')
+    fields = {"upstreamBindingSha256", "verifierSource", "sourceRun", "sourceAttempt"}
+    require(fields.intersection(report) == (fields if provenance is not None else set())
+            and (provenance is None or all(report[k] == provenance[k] for k in fields)), "different detached verifier provenance")
     require(all(set(report[field]) == set(VARIANTS) for field in ('worldAudits', 'originalReceiptSha256', 'observedBoots')),
             'repair comparison has incomplete or additional worlds')
 
 
-def review(frozen, parity, destination, subject_sha, manifest_sha, parity_sha, run, attempt):
+def review(frozen, parity, destination, subject_sha, manifest_sha, parity_sha, run, attempt, upstream=None):
     dossier = frozen / 'dossier'
     require(object_record(dossier / 'manifest.json', manifest_sha) == {
         'format': 'sobol.release-dossier/v1', 'subject': subject_sha, 'receipts': []}, 'expected the original frozen manifest')
@@ -39,10 +43,25 @@ def review(frozen, parity, destination, subject_sha, manifest_sha, parity_sha, r
     runtime, worker = validate_h2_delivery(dossier, subject['inputs'])
     scope_sha = subject['inputs']['migrationScope']
     scope = object_record(dossier / 'objects' / scope_sha, scope_sha)
-    source = subprocess.check_output(['git', '-C', HERE, 'rev-parse', 'HEAD'], text=True).strip()
-    require(source == scope['source'], 'verifier and installed candidate have different sources')
+    source = scope['source']
+    verifier = compiler(source, upstream is not None)
+    provenance = None
+    if upstream is not None:
+        binding, provenance = upstream_binding(upstream, source)
+        anchor = binding["upstream"]["anchors"]
+        require(anchor["subject"] == subject_sha and anchor["manifest"] == manifest_sha
+                and (run, attempt) == (os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_RUN_ATTEMPT"]),
+                "different original freeze or verifier run")
+        # Include the imported release signer and its transitive repository-local readers.
+        for module in list(sys.modules.values()):
+            filename = getattr(module, "__file__", None)
+            if filename:
+                path = Path(filename).resolve()
+                if path.is_relative_to(REPO) and path.suffix == ".py":
+                    pinned(verifier, path)
+        pinned(verifier, HERE / "replay_worker_preview.mjs")
     report = object_record(parity / 'parity.json', parity_sha)
-    admit_parity(report, source, runtime, worker, run, attempt)
+    admit_parity(report, source, runtime, worker, run, attempt, provenance)
     origins = object_record(parity / 'origins.json', report['originsSha256'])
     require(origins.get('format') == 'sobol.h2.repair-originals.v1' and set(origins['variants']) == set(VARIANTS),
             'unrelated original file index')
@@ -68,8 +87,16 @@ def review(frozen, parity, destination, subject_sha, manifest_sha, parity_sha, r
 
     definition = DEFINITIONS[CASE]
     scenario_path = HERE.parent / 'fixtures/scenarios/E2E-01-clean-install-repair.json'
-    scenario = object_record(scenario_path, definition)
-    retain(scenario_path, definition)
+    if upstream is None:
+        scenario = object_record(scenario_path, definition)
+        retain(scenario_path, definition)
+    else:
+        scenario_raw = committed(source, scenario_path)
+        require(sha(scenario_raw) == definition, "different original scenario definition")
+        scenario = json.loads(scenario_raw)
+        (destination / definition).write_bytes(scenario_raw)
+        files[definition] = definition
+        retain(upstream, provenance["upstreamBindingSha256"])
     retain(parity / 'parity.json', parity_sha)
     retain(parity / 'origins.json', report['originsSha256'])
     variants = {}
@@ -120,6 +147,9 @@ def review(frozen, parity, destination, subject_sha, manifest_sha, parity_sha, r
              'scenario': definition, 'variants': variants, 'channels': {v: len(scenario['steps']) for v in variants},
              'counts': {'executed': step_count, 'assertions': assertion_count, 'failed': 0, 'skipped': 0},
              'observations': [parity_sha, report['originsSha256'], *report['worldAudits'].values()]}
+    if provenance is not None:
+        index.update(provenance, verifierRun=run, verifierAttempt=attempt)
+        index["observations"].append(provenance["upstreamBindingSha256"])
     # The independent comparator has already checked these objects against each world's original bytes.
     observations = (
         ('INV-06', 'external', '/worker', 'The external worker rejected the forbidden action and its marker and delivery witness stayed empty.'),
@@ -163,6 +193,7 @@ if __name__ == '__main__':
         parser.add_argument(arg, type=Path)
     for arg in ('subject', 'manifest', 'parity-sha', 'run', 'attempt'):
         parser.add_argument('--' + arg, required=True)
+    parser.add_argument("--upstream-binding", type=Path)
     args = parser.parse_args()
     print(json.dumps(review(args.frozen, args.parity, args.destination, args.subject, args.manifest, args.parity_sha,
-                            args.run, args.attempt)))
+                            args.run, args.attempt, args.upstream_binding)))
