@@ -38,18 +38,24 @@ def worker_files(root, runtime, generation, worker):
     return originals
 
 
-def witnessed_failure(raw, rows, audit):
-    failures = []
+def witnessed_operations(raw, rows, audit, required_speeds):
+    failures, gaps = [], []
     replay = audit.get("replay", {})
     reason = raw.get("reason", "")
     if (raw.get("schema") == "sobol.h2.receiver-counterexample.v1" and raw.get("phase") == "receive"
             and raw.get("file") == "office_mcp_scenario.py" and raw.get("errorType") == "AssertionError"
             and reason == "Installed Office phase historical-research-replay failed (TimeoutError)"
-            and re.fullmatch(r"playback\.(?:sample|(?:1|4|10)(?:\.[a-z-]+)?)", str(replay.get("activeCheck","")))
+            and re.fullmatch(r"playback\.(?:sample|[0-9]+(?:\.[a-z-]+)?)", str(replay.get("activeCheck","")))
             and replay.get("completed") is False and replay.get("screenshots",0) >= 18 and replay.get("repetitions") == 2
             and audit["steps"]["S04"]["observations"] and not audit["steps"]["S05"]["observations"]):
-        failures.append({"step":"S05", "finding":"required historical replay timed out at " + replay["activeCheck"],
-                         "evidence":[audit["files"]["public/historical-replay/office-historical-replay.json"]["sha256"]]})
+        phase = replay["activeCheck"]
+        match = re.fullmatch(r"playback\.([0-9]+)(?:\.(first-render|second-render))?", phase)
+        evidence = [audit["files"]["public/historical-replay/office-historical-replay.json"]["sha256"]]
+        if match and int(match[1]) in required_speeds and int(match[1]) not in replay.get("speeds",[]):
+            failures.append({"step":"S05", "finding":"required historical replay timed out at " + phase, "evidence":evidence})
+        else:
+            gaps.append({"step":"S05", "finding":"observer stopped without completing the frozen replay evidence at " + phase,
+                         "evidence":evidence})
     for r in rows:
         if r.get("scenarioId") != CASE or r.get("stepId") != "S07" or r.get("phase") != "fork-response-already-delivered-to-model":
             continue
@@ -71,9 +77,9 @@ def witnessed_failure(raw, rows, audit):
                 and receipt["audit"]["operation"] == "branch.fork" and receipt["audit"]["channel"] == "mcp"
                 and receipt["audit"]["actorRef"].startswith("native:") and receipt["status"] == "succeeded"
                 and receipt["commitSeq"] > 0, "paid fork delivery differs from the original durable operation and identical retry")
-        failures.append({"step":"S07", "finding":"original committed fork response reached the model",
+        gaps.append({"step":"S07", "finding":"transport loss was not exercised; the original committed fork response reached the model",
                          "evidence":[digest(r),digest(recovery[0]),model["physicalRequestSha256"]]})
-    return failures
+    return failures, gaps
 
 
 def adjudicate(paths, runtime, generation, worker):
@@ -94,12 +100,12 @@ def adjudicate(paths, runtime, generation, worker):
         world = one([r for r in rows if r.get("scenarioId") == CASE], "schema", WORLD_SCHEMA)
         audit = worlds[variant]
         checks = evaluate(rows, world, steps)
-        failures = witnessed_failure(raw, rows, audit)
+        failures, gaps = witnessed_operations(raw, rows, audit, steps["S05"]["input"]["speeds"])
         checked = [c for entries in checks.values() for c in entries]
         failed = any(c["passed"] is False for c in checked)
         results[variant] = {"installation":audit["world"], "artifact":audit.get("artifact"), "originalReceipt":sha(path.read_bytes()), "originalFiles":audit["files"],
             "workerSources":worker_files(path.parent,runtime,generation,worker), "steps":audit["steps"], "fixtureChecks":checks,
-            "operationFailures":failures, "installed":audit["installed"], "terminal":terminal,
+            "operationFailures":failures, "unexercisedConditions":gaps, "installed":audit["installed"], "terminal":terminal,
             "counts":{"reportedOperations":sum(bool(s["observations"]) for s in audit["steps"].values()),
                       "replayedPredicates":len(checked), "failedPredicates":sum(not c["passed"] for c in checked),
                       "failedOperations":len(failures)},
