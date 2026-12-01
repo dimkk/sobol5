@@ -45,6 +45,6 @@ jobs:
             jq -n --arg content "$b64" --arg branch "$branch" '{message:"Retain original two-generation upgrade and rollback observations",branch:$branch,content:$content}' > write.json
             gh api -X PUT "$endpoint" --input write.json | jq -r '.commit.sha'
           fi
-          gh api -H 'Accept: application/vnd.github.raw+json' --method GET "$endpoint" -f ref="$branch" > returned.zip
+          gh api --method GET "$endpoint" -f ref="$branch" --jq .content | base64 -d > returned.zip
           cmp original.zip returned.zip
           sha256sum returned.zip
