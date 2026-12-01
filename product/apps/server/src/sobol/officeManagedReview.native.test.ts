@@ -312,6 +312,32 @@ test(`native managed submission requires terminal producer + reviewer T3 project
         // The guardian can receive its own result before the outbox releases the child.
         const inspect=()=>execute(sql,readActivation(resumed.operationId,catalog,officeRepairEvidence));
         const release=()=>execute(sql,releasePreparedActivation(resumed.operationId,catalog,officeRepairEvidence));
+        const turn={mcpCredentialId:"new",mcpFingerprint:"5".repeat(64),t3ProviderSessionId:"new-provider",nativeMessageId:j!.message,threadId:j!.thread,
+          runId:"new-run",attemptId:"new-attempt",providerThreadId:"new-provider-thread",providerInstanceId:"opencode",model:"inert",driver:"opencode",sessionID:"new-session",physicalAdmissionSupported:true,catalogSelectionAvailable:true};
+        const exerciseChild=Effect.fn(function*(){
+          yield* sql.unsafe("INSERT INTO orchestration_v2_projection_threads VALUES(?,?,NULL,NULL)",[turn.threadId,turn.providerThreadId]);
+          yield* sql.unsafe("INSERT INTO orchestration_v2_projection_runs VALUES(?,?,'running',?)",
+            [turn.runId,turn.threadId,JSON.stringify({activeAttemptId:turn.attemptId})]);
+          yield* sql.unsafe("INSERT INTO orchestration_v2_projection_run_attempts VALUES(?,?,?,?,'running')",
+            [turn.attemptId,turn.runId,turn.providerThreadId,turn.threadId]);
+          yield* sql.unsafe("INSERT INTO orchestration_v2_projection_provider_threads VALUES(?,?,'active',NULL,?,?)",
+            [turn.providerThreadId,turn.threadId,JSON.stringify({providerInstanceId:turn.providerInstanceId,
+              nativeThreadRef:{nativeId:turn.sessionID,strength:"strong"}}),turn.t3ProviderSessionId]);
+          assert.equal(yield* execute(sql,admitOfficeNativeTurn(turn,officeRepairEvidence)),true);
+          const actor=()=>execute(sql,nativeOfficeActor(turn.threadId,turn.providerInstanceId,turn.mcpCredentialId));
+          assert.equal((yield* actor())?.workOrder,order.id);
+          const childGrant=yield* execute(sql,issuePhysicalGrant(turn.threadId,turn.attemptId));
+          const reserve=()=>admitNativePhysical(sql,"Bearer "+childGrant.bearer,{...packet,
+            rootSession:turn.sessionID,sessionID:turn.sessionID,turnAttempt:turn.attemptId,attemptID:randomUUID(),logicalID:randomUUID()});
+          assert.equal((yield* reserve()).allowed,true,"the native child must be able to reserve its first primary request");
+          // A sibling's later pause and resume leave this order runnable and its epoch unchanged.
+          // Its original grant must still remember the intervening owner fence.
+          for(const op of ["pause","resume"]){
+            yield* org({op,branch,root:"reviewer",scope:"self",expected:yield* at(),request:randomUUID()});
+            assert.equal(yield* actor(),undefined);
+            assert.equal((yield* reserve()).allowed,false);
+          }
+        });
         const rejected=Effect.fn(function*(code:string){
           const failure=yield* Effect.flip(release());
           assert.equal((failure as {cause?:{code?:string}}).cause?.code,code);
@@ -330,6 +356,9 @@ test(`native managed submission requires terminal producer + reviewer T3 project
           yield* execute(sql,chargeOfficeAttempt(controller.id,randomUUID(),"reserve",0,0,
             {inputTokens:4,outputTokens:4,wallTimeMs:1000},modelId));
           yield* rejected("GENERATION_CHANGED");
+          yield* sql.unsafe("ROLLBACK TO with_keeper_reservation");
+          yield* release();
+          yield* exerciseChild();
           yield* sql.unsafe("ROLLBACK TO with_keeper_reservation");
           yield* sql.unsafe("RELEASE with_keeper_reservation");
           assert.equal((yield* submit({...sideband,kind:"office.model.settle",inputTokens:8,outputTokens:3})).allowed,true);
@@ -351,6 +380,7 @@ test(`native managed submission requires terminal producer + reviewer T3 project
           yield* sql.unsafe("ROLLBACK TO with_keeper_settlement");
           yield* release();
           assert.equal((yield* sql`SELECT status FROM sobol_control_activations WHERE id=${resumed.operationId}`)[0]!.status,"ready");
+          yield* exerciseChild();
           yield* sql.unsafe("ROLLBACK TO before_keeper_delivery");
           yield* sql.unsafe("RELEASE before_keeper_delivery");
         }));
@@ -375,8 +405,6 @@ test(`native managed submission requires terminal producer + reviewer T3 project
         assert.deepEqual((yield* sql`SELECT operation,attempt FROM sobol_control_keeper_continuations`).map(row=>({...row})),
           [{operation:resumed.operationId,attempt:packet.attemptID}]);
 
-        const turn={mcpCredentialId:"new",mcpFingerprint:"5".repeat(64),t3ProviderSessionId:"new-provider",nativeMessageId:j!.message,threadId:j!.thread,
-          runId:"new-run",attemptId:"new-attempt",providerThreadId:"new-provider-thread",providerInstanceId:"opencode",model:"inert",driver:"opencode",sessionID:"new-session",physicalAdmissionSupported:true,catalogSelectionAvailable:true};
         assert.equal(yield* execute(sql,admitOfficeNativeTurn(turn,officeRepairEvidence)),true);
         const after=yield* org({op:"delegation.inspect",branch,order:"produce"});
         assert.equal(before.units,12);assert.equal(after.units,before.units);assert.equal(after.parentOrderId,before.parentOrderId);

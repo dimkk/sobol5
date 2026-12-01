@@ -1,0 +1,62 @@
+name: Signed repair native child grant regression
+on:
+  push:
+    branches: [qualification/h2-signed-child-grant-9e4325]
+permissions:
+  contents: read
+jobs:
+  sqlite:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Install pinned Node and locked native test dependencies
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 9e4325f153dbe836726f3e70db8fcec630b348cf
+          cp -R platform/greenfield/ops/demo-tools "$RUNNER_TEMP/child-grant-tools"
+          npm ci --prefix "$RUNNER_TEMP/child-grant-tools" --include=optional --ignore-scripts --no-audit --no-fund
+          tools="$RUNNER_TEMP/child-grant-tools/node_modules"
+          export PATH="$tools/node-linux-x64/bin:$tools/@pnpm/exe.linux-x64:$PATH"
+          echo "$tools/node-linux-x64/bin" >> "$GITHUB_PATH"
+          test "$(node --version)" = v26.13.1
+          test "$(pnpm --version)" = 12.14.0
+          cd product
+          pnpm --filter 't3...' install --frozen-lockfile --ignore-scripts --reporter=append-only
+      - name: Require the original actor lookup to reject the signed admitted child
+        run: |
+          set -euo pipefail
+          f=product/apps/server/src/sobol
+          test "$(git hash-object "$f/officeManagedReview.native.test.ts")" = 99353052b7e14505476b71edf0f53447ee574ff0
+          git show "HEAD^:$f/officeAdvisorGrant.ts" > "$f/officeAdvisorGrant.ts"
+          git show "HEAD^:$f/officeNativeAdmission.ts" > "$f/officeNativeAdmission.ts"
+          rc=0
+          node --test --test-reporter=tap --test-name-pattern='repair result \(reviewer\)' "$f/officeManagedReview.native.test.ts" > "$RUNNER_TEMP/child-original.tap" 2>&1 || rc=$?
+          python3 - "$rc" "$RUNNER_TEMP/child-original.tap" <<'PY'
+          import pathlib,re,sys
+          text=pathlib.Path(sys.argv[2]).read_text()
+          frames=sorted(set(re.findall(r'(?:^|[/ ])([A-Za-z0-9._-]+[.]ts):([0-9]+):[0-9]+',text,re.M)))
+          expected=('officeManagedReview.native.test.ts','328') in frames
+          print('original exit:',sys.argv[1],'exact child actor failure:',expected,'frames:',frames[:12])
+          if sys.argv[1]!='1' or not expected or '# fail 1' not in text: raise SystemExit(1)
+          PY
+      - name: Require the fixed child first primary POST and reject subsequent owner fences
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          f=product/apps/server/src/sobol
+          git restore --source=HEAD -- "$f/officeAdvisorGrant.ts" "$f/officeNativeAdmission.ts"
+          test "$(git hash-object "$f/officeAdvisorGrant.ts")" = ae469d35dedb39fa65d1376f91462b393ad76570
+          test "$(git hash-object "$f/officeNativeAdmission.ts")" = 6da6af68cd47ce37890290ddcb71ea26a6e6dc1d
+          rc=0
+          node --test --test-reporter=tap "$f/officeManagedReview.native.test.ts" "$f/officeActivation.test.ts" "$f/officeWorkerPlan.test.ts" > "$RUNNER_TEMP/child-fixed.tap" 2>&1 || rc=$?
+          python3 - "$rc" "$RUNNER_TEMP/child-fixed.tap" <<'PY'
+          import pathlib,re,sys
+          text=pathlib.Path(sys.argv[2]).read_text()
+          print('\n'.join(re.findall(r'^# (?:tests|pass|fail|skipped) [0-9]+$',text,re.M)))
+          print('failing frames:',sorted(set(re.findall(r'(?:^|[/ ])([A-Za-z0-9._-]+[.]ts):([0-9]+):[0-9]+',text,re.M)))[:16])
+          if sys.argv[1]!='0' or '# fail 0' not in text or not re.search(r'^# pass [1-9][0-9]+$',text,re.M): raise SystemExit(1)
+          PY
