@@ -205,5 +205,36 @@
     "candidate": "9e4325f153dbe836726f3e70db8fcec630b348cf",
     "predecessor": "1383f934fe7ab6df323de1b5ab0a1fa44c2dfd6f",
     "assessmentSource": "separate"
+  },
+  "officeTimeSupplement": {
+    "asIssuedAssessment": "47d8230307b94f939be07446efa7fc60935679f70c948b865a4b25bf91ceecdd",
+    "source": "9e4325f153dbe836726f3e70db8fcec630b348cf",
+    "verifier": "a3196b6df3d61ec82528a55ebed5bf16e78873d9",
+    "subject": "23376154a54ad339fcfb05cf6bf4a9ef4157ad59d303beedac92a63fdb064338",
+    "run": 46576416142,
+    "job": 142399900918,
+    "artifact": {
+      "id": 15453260587,
+      "name": "h2-9e4325-office-time-assessment",
+      "sha256": "ae4fb43561a7766b381152cc5082f90a34abdcd0b7c4942ec24798a9d633e727",
+      "bytes": 12351
+    },
+    "manifest": "847987b53c156a76791592962e40cadceb06679e1de03311c6282ba9b41eeb25",
+    "trust": "bc95fbebde1395d811570b247de19b74ff216a607f69fce7c034a8de65714bf5",
+    "assessment": "56f1fda35fe273f75d6dfe09bc4a7138eef77695abbff4e54face51a10dd19b5",
+    "receipt": "8689ca9c054416c4f01a8803f8546b1e85b939745924df7e8af96e1babee9139",
+    "outcomes": {
+      "fail": 2,
+      "not_run": 1,
+      "pass": 46
+    },
+    "missing": 97,
+    "invariantCoverage": {
+      "present": 27,
+      "required": 77
+    },
+    "decision": "hold",
+    "activated": false,
+    "preservedReceipts": 48
   }
 }
