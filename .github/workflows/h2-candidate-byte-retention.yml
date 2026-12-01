@@ -4,9 +4,24 @@ on:
     branches: [recovery/h2-candidate-byte-retention]
     paths: ['.github/workflows/h2-candidate-byte-retention.yml','recovery/h2-candidate-archive/**']
 permissions: {}
-concurrency: {group: capture-h2-pinned-candidate, cancel-in-progress: false}
 jobs:
+  identify:
+    if: github.repository == 'dimkk/sobol5' && github.ref == 'refs/heads/recovery/h2-candidate-byte-retention'
+    runs-on: ubuntu-24.04
+    permissions: {contents: read}
+    outputs:
+      run_id: ${{ steps.request.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with: {sparse-checkout: recovery/h2-candidate-archive, persist-credentials: false}
+      - id: request
+        run: |
+          set -euo pipefail
+          run_id=$(jq -er '.run | select(type=="number" and .>0 and .==floor)' recovery/h2-candidate-archive/candidate-request.json)
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
   archive:
+    needs: identify
+    concurrency: {group: 'capture-h2-pinned-candidate-${{ needs.identify.outputs.run_id }}', cancel-in-progress: false}
     if: github.repository == 'dimkk/sobol5' && github.ref == 'refs/heads/recovery/h2-candidate-byte-retention'
     runs-on: ubuntu-24.04
     timeout-minutes: 300
@@ -25,7 +40,11 @@ jobs:
           while true; do
             run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id")
             jq -e --arg source "$source" '.head_sha == $source and .name == "Linux candidate"' <<< "$run" >/dev/null
-            if [[ $(jq -r '.scope // "complete"' "$request") == installation-bytes || $(jq -r '.status' <<< "$run") == completed ]]; then break; fi
+            case $(jq -r '.scope // "complete"' "$request") in
+              installation-bytes|issued-assessment) break ;; # Each named original is already published and explicitly pinned.
+              complete) [[ $(jq -r '.status' <<< "$run") != completed ]] || break ;;
+              *) exit 2 ;;
+            esac
             sleep 45
           done
       - name: Verify every source archive and re-download it from the evidence draft
