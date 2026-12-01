@@ -254,11 +254,15 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
         raise AssertionError("the first signed verdict no longer resolves to its original issued plan")
     from native_plan_witness import record_first,match_office
     from repair_worker_witness import EDIT, REPORT, READ, forbidden_marker, hashes, scripted_repair, verify_worker
+    from repair_resume_witness import await_repair_admission, resume_snapshot
     with (contextlib.nullcontext(fresh["armed"]) if fresh is not None else forbidden_marker(args.output)) as (denied_command,ledger):
         work,trace,preview=scripted_repair(order,first,denied_command)
         handler,repair_plan=record_first(order,changes,2,work,preview=preview)
         from physical_request_witness import PhysicalRequestWitness
         wire_evidence=[]
+        progress={"phase":"installed-signed-repair-resume","producerWorkOrderId":order,
+                  "priorProducer":identity(prior,order),"providerReservations":wire_evidence,"signedReturnId":first["receipt"]["resultRef"]["id"]}
+        args.verified.append(progress)
         wire=PhysicalRequestWitness(database,order,witness,wire_evidence)
         witness.routes[order]=wire.receive(handler)
         try:
@@ -268,6 +272,7 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
             def allowance():
                 return owner_command(origin,owner,http,{"op":"delegation.inspect","branch":scope["branchId"],"order":instance_key(order)})
             before=allowance()
+            progress["allowanceBefore"]=before
             model_id="t3."+hashlib.sha256(canonical(["opencode",prior["model"]])).hexdigest()
             with keeper_task("Resume the signed repair within the builder's original allowance", first["criteriaRef"]) as (actor,local):
                 actor.grant(local,["sobol:read","sobol:control","sobol:model:select:"+model_id])
@@ -276,13 +281,22 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
                 payload,issued=actor.call_fresh("scope.resume",payload,guard_scope=local)
                 if issued["status"] not in {"accepted","running","succeeded"} or issued["audit"]["actorRef"]!="native:"+actor.binding["threadId"]:
                     raise AssertionError("the live keeper could not resume its returned delegated work: "+str(issued.get("error")))
-                approvals={cmd:[] for cmd in (REPORT,READ,EDIT)}
-                def approve(row):
-                    # Only the actual positive tool for the current physical call may receive native approval.
-                    current={2:REPORT,3:READ,5:EDIT}.get(len(trace))
-                    if current and not approvals[current]:
-                        approve_bounded_command(args,origin,secret,row,current,approvals[current])
-                fixed=observe_settlement(database,order,issued["operationId"],time.monotonic()+150,approve)
+                progress.update({"keeperBinding":actor.binding,"acceptedOperationId":issued["operationId"],"keeperWorkOrderId":local["rootId"]})
+                # The product requires a live issuer until the child owns its native grant.
+                # Complete the guardian's paid response before asking the child to become terminal.
+                deadline=time.monotonic()+150
+                sealed_prior={**prior,"sealed_tree":product["workspaceTree"]}
+                admitted=await_repair_admission(database,order,issued["operationId"],sealed_prior,first,actor.binding,progress,deadline)
+            progress["keeperSettlement"]=actor.settlement
+            approvals={cmd:[] for cmd in (REPORT,READ,EDIT)}
+            def approve(row):
+                # Only the actual positive tool for the current physical call may receive native approval.
+                current={2:REPORT,3:READ,5:EDIT}.get(len(trace))
+                if current and not approvals[current]:
+                    approve_bounded_command(args,origin,secret,row,current,approvals[current])
+            fixed=observe_settlement(database,order,issued["operationId"],deadline,approve)
+            if any(fixed[k]!=admitted[k] for k in ("thread","run","attempt","native_session")):
+                raise AssertionError("terminal signed repair does not belong to the independently observed admitted grant")
             after=allowance()
             if (before["units"]!=12 or after["units"]!=12 or before["parentOrderId"]!=parent or after["parentOrderId"]!=parent or
                     after["spent"]-before["spent"]!=len(repair_plan["requests"]) or before["available"]-after["available"]!=len(repair_plan["requests"]) or
@@ -300,6 +314,11 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
                 "keeperBinding":actor.binding,"calls":actor.calls,"grants":actor.grants,"settlement":actor.settlement,
                 "priorProducer":identity(prior,order),"continuedProducer":identity(fixed,order),"before":before,"after":after})
         finally:
+            if progress.get("acceptedOperationId"):
+                try:
+                    progress["lastOwnerObservation"]=resume_snapshot(database,order,progress["acceptedOperationId"])
+                except sqlite3.Error as error:
+                    progress["finalSnapshotError"]=type(error).__name__
             witness.routes.pop(order,None)
         fixture=json.loads(Path(__file__).with_name("organization.fixture.v1.json").read_bytes())
         measured=wire.verify(fixture,request_count=7)

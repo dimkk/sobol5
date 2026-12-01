@@ -248,6 +248,7 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
     const batch=yield* rows(projection+" AND s.seq>? AND s.seq<=? ORDER BY s.seq LIMIT 501",scope.branchId,after,cut);
     const limit=req.page?.limit??50,events=[];
     let through=after,encodedBytes=0,hasMore=false;
+    let previousGraph=g;
     for(const r of batch){
       if(events.length>=limit || (Number(r.seq)===Number(batch[500]?.seq))) {hasMore=true;break;}
       const native=r.principal==="native-writer",subject=r.subject===null?null:String(r.subject);
@@ -256,10 +257,13 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
       // change in their own scope without receiving another grant's receipt.
       const receipt=r.receipt?JSON.parse(String(r.receipt)):null;
       const branchWide=subject===null&&(native||["scope.paused","scope.resumed","coverage.changed"].includes(String(r.event_type)));
-      let wasVisible=root===null||branchWide;
-      if(!wasVisible && subject!==null && visible.has(subject)){
-        const at=Number(r.rev)===g.at?g:yield* historicalOrgGraph(scope.branchId,Number(r.rev));
-        wasVisible=scope.extent==="self"?root===subject:contains(at,root,subject);
+      let wasVisible=root===null;
+      if(root!==null && (branchWide || (subject!==null && visible.has(subject)))){
+        const revision=Number(r.rev);
+        const at=revision===g.at?g:revision===previousGraph.at?previousGraph:yield* historicalOrgGraph(scope.branchId,revision);
+        previousGraph=at;
+        // A branch-wide event only affects a scoped timeline while the scope exists.
+        wasVisible=at.nodes.has(root) && (branchWide || (scope.extent==="self"?root===subject:contains(at,root,subject)));
       }
       if(wasVisible && (owned||!receipt||receipt.status!=="rejected")
           && (args.subjectId===undefined||(subject&&args.subjectId===instanceId(g.namespace,subject)))

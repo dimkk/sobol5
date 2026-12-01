@@ -51,7 +51,8 @@ def digest(path):
 
 
 @contextlib.contextmanager
-def launch(kit, generation, exercise_provider, *, route_provider=True, alternate_model=None, fresh=None, separate_instances=False, provider_seed="4387"):
+def launch(kit, generation, exercise_provider, *, route_provider=True, alternate_model=None, fresh=None,
+           managed_office_code_mode=False, separate_instances=False, provider_seed="4387"):
     operators = kit / "platform/greenfield/ops/recovery"
     runtime = kit / "generation"
     subprocess.run([sys.executable, "-I", operators / "verify_toolkit.py", runtime,
@@ -103,7 +104,7 @@ def launch(kit, generation, exercise_provider, *, route_provider=True, alternate
             if settings["providerInstances"]["opencode"]["config"]["binaryPath"] != str(runtime / "bin/opencode"):
                 raise AssertionError("ordinary T3 selected a different packaged OpenCode executable")
             primary = settings["providerInstances"]["opencode"]
-            if fresh is not None:
+            if fresh is not None or managed_office_code_mode:
                 primary = {**primary, "config": {**primary["config"], "managedOfficeCodeMode": True}}
                 witness.managed_office_code_mode = True
             if separate_instances:
@@ -264,6 +265,7 @@ def run(args):
     service = launch(args.kit.resolve(strict=True), args.generation,
                      bool(args.playwright_root and args.catalog and not args.historical_control and (not args.transport_in or args.rendezvous)),
                      fresh=args if args.fresh_repair or args.branch_experiment else None,
+                     managed_office_code_mode=not args.transport_in,
                      separate_instances=args.fresh_repair or args.branch_experiment,
                      provider_seed="8017" if args.branch_experiment else "9001" if os.getenv("SOBOL_E2E03_SURFACE") else "4387")
     with service as (origin, secret, session_id, mcp, database, crash_and_restart, standard_turn, provider_count, witness):

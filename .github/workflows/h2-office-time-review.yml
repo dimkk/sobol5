@@ -1,0 +1,123 @@
+name: Independent signed Office timestamp observation
+
+on:
+  workflow_call:
+    inputs:
+      source: {type: string, required: true}
+      subject: {type: string, required: true}
+      manifest: {type: string, required: true}
+    outputs:
+      review_sha256: {value: '${{ jobs.review.outputs.review }}'}
+      trust_sha256: {value: '${{ jobs.review.outputs.trust }}'}
+      review_artifact: {value: '${{ jobs.review.outputs.artifact }}'}
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    outputs:
+      review: ${{ steps.verify.outputs.review }}
+      trust: ${{ steps.verify.outputs.trust }}
+      artifact: ${{ steps.upload.outputs.artifact-id && 'installed-office-time-receipts' || '' }}
+    env:
+      SOURCE: ${{ inputs.source }}
+      SUBJECT: ${{ inputs.subject }}
+      MANIFEST: ${{ inputs.manifest }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.source }}
+          persist-credentials: false
+          sparse-checkout: platform/greenfield
+      - name: Locate the completed timestamp receiver and its original artifact
+        id: locate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          api = "repos/" + os.environ["GITHUB_REPOSITORY"] + "/actions/runs/" + os.environ["GITHUB_RUN_ID"]
+          def fetch(path):
+              return json.loads(subprocess.check_output(["gh","api",path]))
+          def collect(path, key):
+              query = subprocess.check_output(["gh","api","--paginate","--slurp",path+"?per_page=100"])
+              return [row for page in json.loads(query) for row in page[key]]
+          run = fetch(api)
+          assert run["head_sha"] == os.environ["SOURCE"] and run["run_attempt"] == int(os.environ["GITHUB_RUN_ATTEMPT"])
+          jobs = [j for j in collect(api+"/attempts/"+str(run["run_attempt"])+"/jobs","jobs")
+                  if j["name"] == "installed-office-browser-profile / packaged-office (timestamp)"]
+          if len(jobs) == 1 and jobs[0]["status"] == "completed" and jobs[0]["conclusion"] == "success":
+              job = jobs[0]
+              artifacts = [a for a in collect(api+"/artifacts","artifacts")
+                           if a["name"] == "installed-office-browser-timestamp" and not a["expired"]
+                           and job["started_at"] <= a["created_at"] <= job["completed_at"]]
+              if len(artifacts) != 1:
+                  raise ValueError("successful timestamp receiver lacks a unique original artifact")
+              artifact = fetch("repos/"+os.environ["GITHUB_REPOSITORY"]+"/actions/artifacts/"+str(artifacts[0]["id"]))
+              Path("office-time-provenance.json").write_text(json.dumps({"run":run,"job":job,"artifact":artifact},sort_keys=True)+"\n")
+              with Path("office-time-primary.zip").open("xb") as f:
+                  subprocess.run(["gh","api","repos/"+os.environ["GITHUB_REPOSITORY"]+"/actions/artifacts/"+str(artifact["id"])+"/zip"],
+                                 stdout=f, check=True)
+              with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+                  print("found=true",file=out)
+          elif len(jobs) > 1:
+              raise ValueError("ambiguous timestamp receiver")
+          else:
+              print("The timestamp receiver did not complete successfully in this attempt.")
+          PY
+      - if: steps.locate.outputs.found == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: h2-release-subject
+          path: ${{ runner.temp }}/office-time-frozen-input
+      - name: Issue a separate single-criterion reviewer mandate
+        if: steps.locate.outputs.found == 'true'
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir office-time-mandate
+          openssl genpkey -algorithm ED25519 -out office-time-mandate/reviewer.key
+          openssl pkey -in office-time-mandate/reviewer.key -pubout -out office-time-mandate/reviewer.pub
+          PYTHONPATH="$GITHUB_WORKSPACE/platform/greenfield/ops/release" python3 - <<'PY'
+          from pathlib import Path
+          from assess import canonical, key_identity, sha
+          pub = Path("office-time-mandate/reviewer.pub")
+          trust = canonical({"format":"sobol.release-trust/v1","reviewers":{key_identity(pub):{"criteria":["OF-12"],"publicKey":pub.read_text()}}})
+          Path("office-time-mandate/trust.json").write_bytes(trust)
+          Path("office-time-mandate/trust.sha256").write_text(sha(trust))
+          PY
+      - name: Replay the native and browser observations and sign the bounded result
+        id: verify
+        if: steps.locate.outputs.found == 'true'
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          mkdir office-time-frozen
+          python3 -m tarfile --filter data -e office-time-frozen-input/h2-release-subject.tar office-time-frozen
+          python3 -B "$GITHUB_WORKSPACE/platform/greenfield/qualification/handoff2/independent/review_office_time.py" \
+            --source "$SOURCE" --verifier "$SOURCE" --subject "$SUBJECT" --manifest "$MANIFEST" \
+            --frozen office-time-frozen --archive office-time-primary.zip --provenance office-time-provenance.json \
+            --provenance-sha "$(sha256sum office-time-provenance.json | cut -d' ' -f1)" \
+            --private-key office-time-mandate/reviewer.key --trust office-time-mandate/trust.json \
+            --trust-sha "$(cat office-time-mandate/trust.sha256)" --output office-time-package > office-time-signed.json
+          jq -er '"review="+.review,"trust="+.trust' office-time-signed.json >> "$GITHUB_OUTPUT"
+      - name: Discard the ephemeral private key
+        if: always()
+        working-directory: ${{ runner.temp }}
+        run: rm -f -- office-time-mandate/reviewer.key
+      - id: upload
+        if: steps.verify.outputs.review != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: installed-office-time-receipts
+          path: ${{ runner.temp }}/office-time-package
+          retention-days: 30
+          if-no-files-found: error

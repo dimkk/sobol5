@@ -27,6 +27,8 @@ def await_signal(directory, name):
     path = directory / "in" / name
     timeout = time.monotonic() + 900
     while not path.exists():
+        if name in {"graded-a.json", "graded-b.json"} and (directory / "in/reviewer-failed").is_file():
+            raise AssertionError("independent host failed before issuing " + name)
         if time.monotonic() >= timeout:
             raise TimeoutError("independent host did not supply " + name)
         time.sleep(.5)

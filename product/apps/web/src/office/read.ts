@@ -187,3 +187,31 @@ export async function readBranches(
   }
   throw Error("Scope changed");
 }
+
+/** A bounded commit range can span multiple event pages under the native response byte budget. */
+export async function readHistoryEvents(call: Call, scope: Scope, seq: number, active: () => boolean) {
+  const readPoint = { mode: "at" as const, branchId: scope.branchId, commitSeq: seq };
+  const afterCommitSeq = Math.max(0, seq - 200);
+  const events: Extract<SobolOutput<"events.read">, { data: unknown }>["data"]["events"][number][] = [];
+  let cursor: string | null = null, through = afterCommitSeq;
+  while (active()) {
+    const result: Extract<SobolOutput<"events.read">, { data: unknown }> = checked(await call("events.read", {
+      scope, readPoint, args: { afterCommitSeq }, page: { limit: 200, cursor },
+    }));
+    if (!active()) throw Error("Scope changed");
+    const delivered = result.data.deliveredThroughCommitSeq;
+    if (result.readPoint.branchId !== scope.branchId || result.readPoint.commitSeq !== seq ||
+        result.data.headCommitSeq !== seq || delivered < through || delivered > seq ||
+        result.data.events.some((event) => event.branchId !== scope.branchId || event.commitSeq <= through || event.commitSeq > delivered))
+      throw Error("Сменился срез событий");
+    events.push(...result.data.events);
+    if (!result.page.hasMore) {
+      if (delivered !== seq) throw Error("Выборка событий не достигла среза");
+      return events;
+    }
+    cursor = result.page.nextCursor;
+    if (!cursor || delivered <= through) throw Error("Некорректный курсор событий");
+    through = delivered;
+  }
+  throw Error("Scope changed");
+}

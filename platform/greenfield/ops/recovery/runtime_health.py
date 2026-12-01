@@ -138,6 +138,18 @@ def stop(process):
         process.wait()
 
 
+def native_startup_failure(diagnostic):
+    kind = re.search(r"^(ServeError|PlatformError|SQLiteError|TypeError|Error):(?:\s|$)", diagnostic, re.MULTILINE)
+    if re.search(r"Failed to start server\. Is port [0-9]{1,5} in use\?", diagnostic):
+        reason = "LISTEN_FAILED"
+    else:
+        code = re.search(r"\b(ENOTDIR|ENOENT|EACCES|EPERM|EROFS|EADDRINUSE|EADDRNOTAVAIL|ENOSPC|ENOMEM|EPIPE|EMFILE|SQLITE_BUSY|SQLITE_CANTOPEN)\b", diagnostic)
+        reason = "UNCLASSIFIED" if diagnostic.strip() else "EMPTY_STDERR"
+        if code:
+            reason = code.group(1)
+    return kind.group(1) if kind else "Unclassified", reason
+
+
 def read_when_ready(proc, request, log, *, replayable=False):
     # A TCP reset or incomplete reply can occur after the server commits.
     # Only a read or a command bound to a stable idempotency key may be retried.
@@ -156,13 +168,23 @@ def read_when_ready(proc, request, log, *, replayable=False):
             program = Path(proc.args[0]).name
             outcome = f"signal {-status}" if status < 0 else f"exit {status}"
             details = [outcome, *codes]
+            if program == "opencode":
+                kind, reason = native_startup_failure(diagnostic)
+                details.append(kind)
+                if reason not in codes:
+                    details.append(reason)
+                if os.environ.get("SOBOL_RECEIVER_HEALTH_REPORT") == "1":
+                    # The receiver opens a dedicated descriptor for this parent.
+                    # Only fixed public labels and the child's status leave the probe.
+                    with contextlib.suppress(OSError):
+                        os.write(3, f"{kind} {reason} {status}\n".encode("ascii"))
             if "worker runtime directory must be owned and private" in diagnostic:
                 details.append("invalid worker runtime directory owner or mode")
             if os.environ.get("SOBOL_RUNTIME_START_DIAGNOSTICS") == "1":
                 if "SOBOL_START_EXEC_NODE" in diagnostic.splitlines():
                     details.append("reached packaged Node exec")
                 details.extend(START_FRAME.findall(diagnostic)[-6:])
-            if missing:
+            if missing and program != "opencode":
                 details.append("missing " + missing.group(1))
             raise RuntimeError(f"{program} exited during health probe ({', '.join(details)})")
         try:

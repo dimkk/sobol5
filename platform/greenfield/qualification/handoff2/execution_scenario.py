@@ -30,6 +30,18 @@ def approve_bounded_command(args, origin, bootstrap, row, command, approved):
         raise AssertionError("native approval does not identify the exact running producer attempt")
     command_item = next((x for x in items if x["type"]=="command_execution" and x["input"]==command and (
         x.get("parentItemId")==event["id"] or event.get("parentItemId")==x["id"])), None)
+    # Keep the original public item identities independently of the final repair verdict.
+    # A textual match or a missing association cannot establish the #120 parent binding.
+    exact_commands = [x for x in items if x["type"]=="command_execution" and x["input"]==command]
+    args.verified.append({"phase":"installed-bounded-native-approval","requestId":rid,
+                          "threadId":row["thread"],"runId":row["run"],"runAttemptId":turn["runAttemptId"],
+                          "providerTurnId":turn["id"],"approvalItemId":event["id"],
+                          "approvalParentItemId":event.get("parentItemId"),
+                          "expectedCommandSha256":hashlib.sha256(command.encode()).hexdigest(),
+                          "exactCommandItems":[{"id":x["id"],"parentItemId":x.get("parentItemId"),
+                                                "providerTurnId":x.get("providerTurnId")} for x in exact_commands],
+                          "matchedCommandItemId":command_item["id"] if command_item else None,
+                          "exactTextMatch":any(event.get(k)==command for k in ("prompt","reason","title"))})
     if not command_item and not any(event.get(k)==command for k in ("prompt","reason","title")):
         raise AssertionError("native approval does not identify the exact bounded fixture command")
     public_rpc(args, origin, bootstrap, "orchestration.dispatchCommand", {"type":"runtime-request.respond",
@@ -441,7 +453,7 @@ def _exercise(args, origin, bootstrap, session_id, mcp, specs, database, standar
     if fresh is not None:
         fresh["grant"]=grant
         fresh["surface"]=surface
-        fresh["profiles"],fresh["assets"]=start_and_import(args,origin,owner,http,database,fresh["providers"],files,signed_definition)
+        fresh["profiles"],fresh["assets"]=start_and_import(args,origin,bootstrap,owner,http,database,fresh["providers"],files,signed_definition)
         if not mcp.protocol:
             mcp.initialize()
         advisor=fresh["assets"]["advisorDefinition"]

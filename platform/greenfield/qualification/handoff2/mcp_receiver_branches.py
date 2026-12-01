@@ -2,6 +2,7 @@
 import hashlib
 import json
 import threading
+from urllib.error import HTTPError
 from uuid import uuid4
 
 from native_mcp import Mcp
@@ -9,7 +10,43 @@ from mcp_receiver_evidence import canonical, captured, db_rows, denied, native_c
 from office_mcp_scenario import change_grant, owner_command
 
 
-def qualify(evidence, owner, client, session_id, origin, token, source, book, db, witness, restart, fixtures, standard_turn):
+def refresh_witness_model(record, owner_rpc, owner, source, selection):
+    instance = "opencode"
+    model = "t3." + hashlib.sha256(canonical([instance, selection])).hexdigest()
+    request = {"tag": "server.refreshProviders", "payload": {"instanceId": instance, "refreshModels": True}}
+
+    def refresh():
+        reply = owner_rpc(request)
+        require(reply["_tag"] == "Success", "stock provider refresh failed")
+        providers = [p for p in reply["value"]["providers"] if p["instanceId"] == instance]
+        matches = sum(m["slug"] == selection for p in providers for m in p["models"])
+        return {"instances": len(providers), "matchingModels": matches, "expectedModelId": model}
+
+    observed = captured(record, "native.owner-refresh-provider", request, refresh)
+    require(observed["instances"] == observed["matchingModels"] == 1,
+            "stock provider refresh did not return the exact witness selection")
+    capabilities = owner(record, "capabilities.get", snapshot(source))["data"]
+    require(model in capabilities["allowedModelIds"],
+            "installation owner cannot select the refreshed witness model")
+    return model
+
+
+def grant_failure_code(exc):
+    # The org HTTP route returns a fixed error identifier. Its body can also be HTML or arbitrary text.
+    known = {"MODEL_NOT_ALLOWED", "POLICY_CHANGED", "INVALID_ARGUMENT", "IDEMPOTENCY_CONFLICT",
+             "BINDING_STALE", "UNAUTHENTICATED", "FORBIDDEN", "NOT_FOUND", "organization_command_rejected",
+             "owner_authorization_required"}
+    try:
+        body = exc.read(1025)
+        value = json.loads(body) if len(body) <= 1024 else None
+    except (OSError, ValueError):
+        return "unrecognized"
+    code = value.get("error") if isinstance(value, dict) else None
+    return code if isinstance(code, str) and code in known else "unrecognized"
+
+
+def qualify(evidence, owner, client, session_id, origin, token, source, book, db, witness, restart,
+            fixtures, standard_turn, *, owner_rpc):
     def name(op):
         return book[op]["mcpName"]
 
@@ -28,15 +65,23 @@ def qualify(evidence, owner, client, session_id, origin, token, source, book, db
     def grant(record, target, ops, extra=()):
         perms = sorted(set(extra) | {book[op]["neededPermission"] for op in ops})
         policy = chart(record, target)["policyRevision"]
-        return captured(record, "native.owner-http.grant", {"scope": target, "permissions": perms},
-                        lambda: change_grant(origin, token, client.http, session_id, target, policy, "control.grant", perms))
+        def send():
+            try:
+                return change_grant(origin, token, client.http, session_id, target, policy, "control.grant", perms)
+            except HTTPError as exc:
+                with exc:
+                    code = grant_failure_code(exc)
+                record("native.owner-http.grant-rejected", httpStatus=exc.code, code=code)
+                raise AssertionError(f"control.grant returned HTTP {exc.code} ({code})") from exc
+
+        return captured(record, "native.owner-http.grant", {"scope": target, "permissions": perms}, send)
 
     def amount(units):
         return {"money": {"currency": "XTS", "minorUnits": units}, "tokens": units, "wallTimeMs": None}
 
-    model = "t3." + hashlib.sha256(canonical(["opencode", witness.selection])).hexdigest()
     child = None
     with evidence.attempt("MC-10") as record:
+        model = refresh_witness_model(record, owner_rpc, owner, source, witness.selection)
         grant(record, source, ["organization.get", "branches.list", "checkpoint.create", "branch.fork", "branch.configure",
                               "scope.resume", "resources.get", "budget.allocate"], ["sobol:model:select:" + model])
         available = call(record, "capabilities.get", snapshot(source))["data"]

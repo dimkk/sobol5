@@ -115,6 +115,37 @@ test("frozen org cut, native pause guard, operation log and CAS share one writer
     assert.deepEqual(events.data.events.map((e:{commitSeq:number})=>e.commitSeq),[work.commitSeq,stale.commitSeq]);
   }finally{db.close();}
 });
+test("a scoped timeline includes branch-wide events only while the selected root exists",()=>{
+  const db=install();
+  try{
+    const creation=call(db,owner,"organization.create",create()),scope=creation.resultRef.scope;
+    function pause(){
+      const point=call(db,owner,"organization.get",live(scope)).readPoint;
+      return call(db,owner,"scope.pause",{scope,requestId:randomUUID(),
+        expected:{policyRevision:1,branchRevision:point.branchRevision,activationGeneration:0},args:{reason:"Retain branch-wide position"}});
+    }
+    const early=pause();
+    const work=call(db,owner,"workOrder.create",draft(scope,early.branchRevision));
+    const later=pause();
+    assert.equal(early.status,"succeeded");assert.equal(work.status,"succeeded");assert.equal(later.status,"succeeded");
+    const cut={mode:"at",branchId:scope.branchId,commitSeq:later.commitSeq};
+    function positions(target:typeof scope){
+      return call(db,owner,"events.read",{scope:target,readPoint:cut,args:{afterCommitSeq:creation.commitSeq}})
+        .data.events.map((event:{commitSeq:number})=>event.commitSeq);
+    }
+    assert.deepEqual(positions(scope),[early.commitSeq,work.commitSeq,later.commitSeq]);
+    for(const extent of ["self","subtree"]){
+      const target={...scope,rootId:work.resultRef.id,extent};
+      const seqs=positions(target);
+      assert.deepEqual(seqs,[work.commitSeq,later.commitSeq]);
+      for(const seq of seqs){
+        const snapshot=call(db,owner,"organization.get",{scope:target,readPoint:{...cut,commitSeq:seq},args:{}});
+        assert.equal(snapshot.readPoint.commitSeq,seq);
+        assert.ok(snapshot.data.entities.some((row:{id:string})=>row.id===target.rootId));
+      }
+    }
+  }finally{db.close();}
+});
 test("failure after entity writes cannot commit half a draft or acknowledgement",()=>{
   const db=install();
   try{
