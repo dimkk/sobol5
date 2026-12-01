@@ -19,7 +19,8 @@ export async function transferOfficeCommand({page, operation, payload, openBoard
     await form.getByRole("textbox", {name:"requestId", exact:true}).fill(args.requestId);
     const result = await observeQuery(() => button(form, "Прочитать").click());
     const receipt = result.data.receipt;
-    assert.equal(receipt.requestId, args.requestId);
+    // Keep the actual visible reply, including a different returned receipt.
+    // The receiving host compares it with the original after saving the wire result.
     const answer = page.locator("section").filter({has:page.getByRole("heading", {
       name:operation+" · "+payload.readPoint.commitSeq, exact:true})}).last();
     await answer.getByText(receipt.operationId, {exact:true}).first().waitFor();

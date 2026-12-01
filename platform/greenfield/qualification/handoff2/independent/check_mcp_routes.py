@@ -8,12 +8,21 @@ from pathlib import Path
 import zipfile
 
 from review_mcp import evaluate, require, sha
+from review_mcp_routes import conserved
 
 BASELINE = {
     "branches": "f3f067e534df882d1e3e5670fe779d83537a7e2b3d408dbd7d2227e960b455ad",
     "browser": "388a560cdefb3400dd7fd0a5134d07e51b92fb62ff7445c93b2d3c276db11aa0",
 }
 ZIP = "d3282458544fe864a86a734161df43c5dc241f4f2c64ccb40902ca5dd9277316"
+
+
+def evaluate_retained(case, rows):
+    if case == "MC-09":
+        require(rows and all(row.get("ordinal") == i for i, row in enumerate(rows, 1)),
+                "missing or reordered retained observations")
+        return conserved(rows, historical=True)
+    return evaluate(case, rows, Path(__file__).resolve().parents[1])
 
 
 def cross_check(read, group):
@@ -43,12 +52,19 @@ def cross_check(read, group):
         raw = read(case+".json.gz")
         require(sha(raw) == index["cases"][case]["sha256"], "damaged reference transcript")
         rows=json.loads(gzip.decompress(raw))
-        count=evaluate(case,rows,Path(__file__).resolve().parents[1])
+        count=evaluate_retained(case, rows)
+        if case == "MC-09":
+            try:
+                evaluate(case, rows, Path(__file__).resolve().parents[1])
+            except ValueError:
+                pass
+            else:
+                raise ValueError("the current physical reviewer accepted the retained legacy wallet")
         for choose,key,bad in changes[case]:
             modified=copy.deepcopy(rows)
             next(r for r in modified if choose(r))[key]=bad
             try:
-                evaluate(case,modified,Path(__file__).resolve().parents[1])
+                evaluate_retained(case, modified)
             except ValueError:
                 continue
             raise ValueError("reviewer accepted a changed "+case+" observation")

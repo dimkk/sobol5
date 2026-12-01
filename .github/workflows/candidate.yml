@@ -920,6 +920,9 @@ jobs:
   handoff2-release-assessment:
     needs: [handoff2-release-subject, independent-offline-install, handoff2-mutation-review, handoff2-graph-review, handoff2-delivery-review, handoff2-mcp-review, handoff2-mcp-browser-review, handoff2-mcp-branches-review, handoff2-mcp-scale-review, handoff2-concurrency-review, handoff2-sqlite-review, handoff2-physical-review, handoff2-lifecycle-review, handoff2-contract-review, handoff2-intent-review, installed-native-cutover, installed-transfer-variants, installed-repair-variants, installed-repair-parity, installed-experiment-parity, handoff2-office-primary-review, handoff2-office-time-review]
     if: ${{ !cancelled() && needs.handoff2-release-subject.result == 'success' }}
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -1052,6 +1055,17 @@ jobs:
         with:
           name: ${{ needs.handoff2-lifecycle-review.outputs.review_artifact }}
           path: ${{ runner.temp }}/lifecycle-receipts
+      - name: Read terminal Actions assignments for the installed transfer
+        if: ${{ needs.installed-transfer-variants.result == 'success' || needs.installed-transfer-variants.result == 'failure' }}
+        continue-on-error: true
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | {id,name,head_sha,run_id,run_attempt,runner_id,runner_name,status,conclusion}' \
+            | jq -s . > "$RUNNER_TEMP/transfer-terminal-jobs.tmp"
+          mv -- "$RUNNER_TEMP/transfer-terminal-jobs.tmp" "$RUNNER_TEMP/transfer-terminal-jobs.json"
       - name: Verify the frozen subject and assess the available signed observations
         env:
           SUBJECT: ${{ needs.handoff2-release-subject.outputs.subject }}
@@ -1206,6 +1220,17 @@ jobs:
             else
               echo 'E2E-02 independent review has no admissible verdict. See the verifier exception.' >> "$GITHUB_STEP_SUMMARY"
             fi
+          fi
+          transfer_review="$RUNNER_TEMP/transfer-failure-review"
+          if python3 -B platform/greenfield/qualification/handoff2/independent/review_transfer_s22.py \
+            "$RUNNER_TEMP/frozen" "$RUNNER_TEMP/cutover-observations" "$RUNNER_TEMP/transfer-signals" "$transfer_review" \
+            --subject "$SUBJECT" --manifest "$MANIFEST" --repository "$GITHUB_REPOSITORY" \
+            --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --jobs "$RUNNER_TEMP/transfer-terminal-jobs.json" > "$RUNNER_TEMP/transfer-failure-anchors.json"; then
+            if jq -e '.disposition == "fail"' "$RUNNER_TEMP/transfer-failure-anchors.json" >/dev/null; then
+              args+=(--review transfer-failure "$transfer_review" "$(jq -er .review "$RUNNER_TEMP/transfer-failure-anchors.json")" "$(jq -er .trust "$RUNNER_TEMP/transfer-failure-anchors.json")")
+            fi
+          else
+            echo '::error::E2E-03 counterexample reviewer rejected the input. No failure receipt was issued.'
           fi
           python3 -B platform/greenfield/ops/release/review_handoff2_install.py "$RUNNER_TEMP/frozen" \
             platform/greenfield/qualification/handoff2/contracts/mcp-tool-catalog.v1.json "$RUNNER_TEMP/reviewed" \

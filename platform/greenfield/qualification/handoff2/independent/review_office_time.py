@@ -127,7 +127,7 @@ def replay(args):
             and run["head_sha"] == job["head_sha"] == artifact["workflow_run"]["head_sha"] == source
             and run["path"] == ".github/workflows/candidate.yml" and run["event"] == "push"
             and run["head_branch"] == "qualification/offline-bundle"
-            and job["name"] == "installed-office-browser-profile / packaged-office (timestamp)"
+            and job["name"] == "installed-office-timestamp / packaged-office (timestamp)"
             and job["status"] == "completed" and job["conclusion"] == "success"
             and artifact["name"] == "installed-office-browser-timestamp"
             and type(run["run_attempt"]) is int and job["run_attempt"] == run["run_attempt"]

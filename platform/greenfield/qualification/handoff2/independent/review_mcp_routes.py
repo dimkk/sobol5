@@ -40,16 +40,20 @@ def amount(units):
     return {"money": {"currency": "XTS", "minorUnits": units}, "tokens": units, "wallTimeMs": None}
 
 
-def conserved(rows):
+def conserved(rows, *, historical=False):
     checks = Checks()
+    # The physical installation pins 256 input plus 64 output tokens at the test tariff.
+    # The retained pre-physical control used a 300-unit whole-wallet legacy hold.
+    reserved = 300 if historical else 256 + 64
     opening = single(selected(rows, "native.owner-http.fund"))
-    checks.check(opening["request"]["amount"] == amount(1000), "different opening balance")
+    checks.check(opening["request"]["amount"] == amount(1000) and opening["request"]["tariff"] ==
+                 {"inputTokenMinorUnits": 1, "outputTokenMinorUnits": 1}, "different opening balance")
     moved, repeat, stale, target_stale, source_stale = calls(rows, "budget_allocate")
     intent = payload(moved)
     split = intent["args"]
     source, child = split["sourceScope"], split["targetScope"]
     checks.check(source == opening["request"]["scope"] and child["organizationId"] == source["organizationId"]
-            and child["branchId"] != source["branchId"] and split["amount"] == amount(300)
+            and child["branchId"] != source["branchId"] and split["amount"] == amount(reserved)
             and split["sourceBudgetId"] == opening["response"]["budgetId"]
             and split["sourceBudgetRevision"] == opening["response"]["budgetRevision"], "different source or split")
     checks.check(payload(repeat) == intent and moved["response"]["status"] == "succeeded" and
@@ -74,22 +78,30 @@ def conserved(rows):
     checks.check(len(reads) == 8 and [payload(row)["scope"] for row in reads] == [source, child]*4, "incomplete wallet history")
     for i, row in enumerate(reads):
         group = single(row["response"]["data"]["groups"])
-        checks.check(group["limit"] == amount(300 if i%2 else 700), "wallet conservation failed")
+        checks.check(group["limit"] == amount(reserved if i%2 else 1000 - reserved), "wallet conservation failed")
         if i >= 4:
-            checks.check(group["metrics"]["reserved"]["minorUnits"] == (300 if i%2 else 0) and
+            checks.check(group["metrics"]["reserved"]["minorUnits"] == (reserved if i%2 else 0) and
                     group["metrics"]["spent"]["minorUnits"] == 0, "unsettled funds were released or spent")
     prior, after = selected(rows, "receiver.read-only-sqlite")
     for observation in (prior, after):
-        checks.check(observation["parameters"] == [child["branchId"]] and
-                observation["sql"] == "SELECT attempt,hold,settlement FROM sobol_control_charges WHERE branch=? ORDER BY attempt",
-                "charge was read from another wallet")
-        attempt, hold, settled = single(observation["rows"])
-        checks.check(attempt and json.loads(hold) == amount(300) and settled is None, "missing physical reservation")
+        if historical:
+            expected_sql = "SELECT attempt,hold,settlement FROM sobol_control_charges WHERE branch=? ORDER BY attempt"
+        else:
+            expected_sql = ("SELECT c.attempt,c.hold,c.settlement,p.work_order_id,p.max_input,p.max_output,r.input_rate,r.output_rate "
+                    "FROM sobol_control_charges c LEFT JOIN sobol_control_native_physical p ON p.attempt=c.attempt "
+                    "LEFT JOIN sobol_control_native_prices r ON r.attempt=c.attempt "
+                    "WHERE c.branch=? ORDER BY c.attempt")
+        checks.check(observation["parameters"] == [child["branchId"]] and observation["sql"] == expected_sql,
+                     "charge was read from another wallet or physical order")
+        attempt, hold, settled, *physical_dispatch = single(observation["rows"])
+        checks.check(physical_dispatch == ([] if historical else [order, 256, 64, 1, 1]),
+                     "charge differs from the issued physical ceiling or tariff")
+        checks.check(attempt and json.loads(hold) == amount(reserved) and settled is None, "missing physical reservation")
     checks.check(prior["rows"] == after["rows"], "recovery changed the original charge")
     before_adjust, after_adjust = calls(rows, "budget_adjust")
     for record in (before_adjust, after_adjust):
         args = payload(record)["args"]
-        checks.check(args["newLimit"] == amount(299) and args["targetScope"] == child and
+        checks.check(args["newLimit"] == amount(reserved - 1) and args["targetScope"] == child and
                 args["sourceScope"] == source and refused(record, "INSUFFICIENT_BUDGET"), "unknown reservation could be withdrawn")
     checks.check(wire["ordinal"] < prior["ordinal"] < before_adjust["ordinal"] < cut["ordinal"] <
             resumed["ordinal"] < after["ordinal"] < after_adjust["ordinal"] < late["ordinal"], "invalid ordering across process restart")

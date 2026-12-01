@@ -577,6 +577,9 @@ def receive_export(args, origin, secret, session_id, mcp, state, specs, lifetime
             query = {"scope":bootstrap_scope, "args":{"requestId":received["requestId"]},
                      "readPoint":{"mode":"at", "branchId":bootstrap_scope["branchId"], "commitSeq":point["commitSeq"]}}
             recovered = surface.invoke("S22","operation.get",query)
+            # invoke retained the actual response along with its originating surface and cut.
+            if recovered["data"]["receipt"]["requestId"] != query["args"]["requestId"]:
+                raise AssertionError("restore lookup returned a receipt for a different request")
             with contextlib.closing(sqlite3.connect(args.receiver_database.as_uri()+"?mode=ro",uri=True)) as db:
                 branch_ids = {row[0] for row in db.execute("SELECT branch FROM sobol_control_branches")}
             created = branch_ids - args.before_restore_branches

@@ -126,12 +126,20 @@ def qualify(evidence, owner, client, session_id, origin, token, source, book, db
     with evidence.attempt("MC-09") as record:
         grant(record, source, ["budget.adjust"])
         grant(record, child, ["resources.get", "budget.allocate", "budget.adjust", "scope.resume", "workOrder.create"])
+        provider, slug = witness.selection.split("/", 1)
+        limits = witness.config["providers"][provider]["models"][slug]["limit"]
+        max_input, max_output = limits["input"], limits["output"]
+        require(type(max_input) is int and max_input > 0 and type(max_output) is int and max_output > 0,
+                "the registered model has no bounded physical dispatch ceiling")
+        # This one-to-one tariff prices each reserved token at one XTS minor unit.
+        child_units = max_input + max_output
+        require(child_units < 1000, "the opening wallet cannot fund both sides of the transfer")
         opening = {"op": "control.fund", "requestId": str(uuid4()), "scope": source, "expected": chart(record, source),
                    "authorizationRef": {"id": "independent-mcp-" + str(uuid4()), "digest": "sha256:" + hashlib.sha256(b"MC-09").hexdigest()},
                    "amount": amount(1000), "tariff": {"inputTokenMinorUnits": 1, "outputTokenMinorUnits": 1}}
         fund = captured(record, "native.owner-http.fund", opening, lambda: owner_command(origin, token, client.http, opening))
         split = {"sourceScope": source, "targetScope": child, "sourceBudgetId": fund["budgetId"],
-                 "sourceBudgetRevision": fund["budgetRevision"], "targetExpected": chart(record, child), "amount": amount(300)}
+                 "sourceBudgetRevision": fund["budgetRevision"], "targetExpected": chart(record, child), "amount": amount(child_units)}
         first = command(record, source, split)
         moved = call(record, "budget.allocate", first)
         require(moved["status"] == "succeeded" and call(record, "budget.allocate", first) == moved,
@@ -141,7 +149,7 @@ def qualify(evidence, owner, client, session_id, origin, token, source, book, db
         def balances():
             groups = [call(record, "resources.get", snapshot(s))["data"]["groups"] for s in (source, child)]
             require(all(len(x) == 1 for x in groups), "allocation created duplicate accounts")
-            require([g[0]["limit"] for g in groups] == [amount(700), amount(300)], "source/target funds were not conserved")
+            require([g[0]["limit"] for g in groups] == [amount(1000 - child_units), amount(child_units)], "source/target funds were not conserved")
             return [g[0] for g in groups]
 
         balances()
@@ -172,17 +180,23 @@ def qualify(evidence, owner, client, session_id, origin, token, source, book, db
         def assert_held():
             groups = balances()
             require(groups[0]["metrics"]["reserved"]["minorUnits"] == 0 and
-                    groups[1]["metrics"]["reserved"]["minorUnits"] == 300 and
+                    groups[1]["metrics"]["reserved"]["minorUnits"] == child_units and
                     groups[1]["metrics"]["spent"]["minorUnits"] == 0,
                     "physical reservation was not held on its own account")
-            charges = db_rows(record, db, "SELECT attempt,hold,settlement FROM sobol_control_charges "
-                              "WHERE branch=? ORDER BY attempt", (child["branchId"],))
-            require(len(charges) == 1 and charges[0][2] is None and json.loads(charges[0][1]) == amount(300),
+            charges = db_rows(record, db,
+                    "SELECT c.attempt,c.hold,c.settlement,p.work_order_id,p.max_input,p.max_output,r.input_rate,r.output_rate "
+                    "FROM sobol_control_charges c LEFT JOIN sobol_control_native_physical p ON p.attempt=c.attempt "
+                    "LEFT JOIN sobol_control_native_prices r ON r.attempt=c.attempt "
+                    "WHERE c.branch=? ORDER BY c.attempt",
+                    (child["branchId"],))
+            require(len(charges) == 1 and charges[0][2] is None
+                    and tuple(charges[0][3:]) == (order, max_input, max_output, 1, 1)
+                    and json.loads(charges[0][1]) == amount(child_units),
                     "expected exactly one unsettled, fully reserved native charge")
             adjust = command(record, source, {
                 "sourceScope": source, "sourceBudgetId": fund["budgetId"], "sourceBudgetRevision": fund["budgetRevision"] + 1,
                 "targetScope": child, "targetBudgetId": moved["resultRef"]["id"], "targetBudgetRevision": 2,
-                "targetExpected": chart(record, child), "newLimit": amount(299)})
+                "targetExpected": chart(record, child), "newLimit": amount(child_units - 1)})
             denied(record, client, name("budget.adjust"), adjust, "INSUFFICIENT_BUDGET")
             return charges
 
@@ -190,8 +204,15 @@ def qualify(evidence, owner, client, session_id, origin, token, source, book, db
         try:
             activated = call(record, "scope.resume", command(record, child, {
                 "reason": "Measure a funded loopback model request while its response remains outstanding"}))
-            require(activated["status"] in ("accepted", "running", "succeeded") and arrived.wait(60),
-                    "funded child did not physically contact the loopback witness")
+            require(activated["status"] in ("accepted", "running", "succeeded"),
+                    "the funded child activation was rejected before physical dispatch")
+            if not arrived.wait(60):
+                db_rows(record, db,
+                        "SELECT a.status,j.prepared,j.submitted,j.attempt IS NOT NULL,j.native_session IS NOT NULL,"
+                        "(SELECT COUNT(*) FROM sobol_control_native_physical p WHERE p.work_order_id=j.order_id) "
+                        "FROM sobol_control_activations a LEFT JOIN sobol_control_native_orders j "
+                        "ON j.activation=a.id AND j.order_id=? WHERE a.id=?", (order, activated["operationId"]))
+                raise AssertionError("funded child did not physically contact the loopback witness")
             require(len(observed) == 1, "unexpected model requests before the process cut")
             record("loopback.model-request-pending", physicalRequestOrdinal=observed[0], sha256=witness.request_digests[observed[0]-1])
             held = assert_held()

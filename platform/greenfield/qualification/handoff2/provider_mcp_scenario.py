@@ -10,7 +10,7 @@ from handoff_host import branch_expected, canonical
 from native_mcp import NoRedirect
 from office_mcp_scenario import administrative_token, owner_command, request_id
 from rendezvous import owner_rpc, public_rpc
-from scoped_office_call import choose_scoped
+from scoped_office_call import bound_read_denial, choose_scoped
 
 
 def select_office_tool(request, name, arguments):
@@ -187,7 +187,7 @@ def exercise_bound_provider(args, origin, bootstrap, database, witness, previous
 
     def select_read(request):
         if getattr(witness, "managed_office_code_mode", False):
-            return choose_scoped(request, "entity.get", "sobol_entity_get", arguments, mutation=False)
+            return choose_scoped(request, "entity.get", "sobol_entity_get", arguments, mutation=False, bound_read=True)
         return select_office_tool(request, "sobol_entity_get", arguments)
 
     def model(request, ordinal):
@@ -215,7 +215,10 @@ def exercise_bound_provider(args, origin, bootstrap, database, witness, previous
             if len(requests) != 3 or call == proof["allowedCall"]:
                 raise AssertionError("unexpected native attempt or previously cached tool response")
             text = json.dumps(content, ensure_ascii=False)
-            code = next((value for value in ("FORBIDDEN", "BINDING_STALE") if value in text), None)
+            if getattr(witness, "managed_office_code_mode", False):
+                code = bound_read_denial(content)
+            else:
+                code = next((value for value in ("FORBIDDEN", "BINDING_STALE") if value in text), None)
             if not code or title in text or binding["originId"] in text or resource_value(content):
                 raise AssertionError("withdrawn binding retained data or returned an unclassified failure")
             proof["deniedCall"], proof["denial"] = call, code

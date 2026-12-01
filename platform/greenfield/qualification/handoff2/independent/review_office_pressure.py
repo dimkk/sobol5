@@ -2,6 +2,7 @@
 import argparse
 import io
 import json
+import math
 import re
 import subprocess
 import sys
@@ -24,6 +25,7 @@ AUDITED = {
     "OFFICE_ACCEPTANCE.md": "1d5a90ed63995f4ce10603c16c6f52abeb0283fe48148dc19d28714fa05bd290",
     "TEST_CASE_REGISTRY.json": "a41cd2314c94d8bde6792406a649898db99858f294f75170dd2ba200404dad21",
 }
+DISTINCT_HISTORY = "015ec85d8b61f95b57a7ac1c9eed0d23cf68e50c502181f403ce622d2e80e418"
 MEMBERS = {"office-installed-receipt.json", "office-pressure.json", "office-load-progress.json",
            "office-history-progress.json"}
 LIMITS = {"steady": 50, "burst": 500, "burstSeconds": 10, "clients": 5, "frameBytes": 65536,
@@ -64,6 +66,27 @@ def provenance(meta, source):
             job["started_at"] <= artifact["created_at"] <= job["completed_at"]
             and re.fullmatch("sha256:[0-9a-f]{64}", artifact["digest"]), "other receiver job, source, attempt or archive")
     return run, job, artifact
+
+
+def validate_distinct_history(report):
+    fixture_head, branch = report["fixture"]["commitSeq"], report["scope"]["branchId"]
+    for row in report["history"]:
+        count = row["successfullyCommittedNativeCommands"]
+        cuts = [fixture_head + count * n // 100 for n in (10, 40, 80, 95)]
+        require(row["cuts"] == cuts and row["beforeReads"] == row["afterReads"] and
+                row["beforeReads"]["commitSeq"] == fixture_head + count and row["beforeReads"]["branchId"] == branch,
+                "changed live journal or historical sampling points")
+        samples = row["distinctPairs"]
+        expected = [(cuts[a], cuts[b]) for a,b in ((0,1),(0,2),(0,3),(3,0),(1,3))]
+        require([(p["left"]["commitSeq"],p["right"]["commitSeq"]) for p in samples] == expected
+                and all(p["left"]["branchId"] == p["right"]["branchId"] == branch and
+                        type(p["responseBytes"]) is int and p["responseBytes"] > 0 and
+                        re.fullmatch(r"[a-f0-9]{64}",p["responseSha256"]) for p in samples)
+                and len({p["responseSha256"] for p in samples}) == 5, "distinct fixed-cut response identities")
+        elapsed = sorted(p["elapsedMs"] for p in samples)
+        require(all(type(n) in (float,int) and math.isfinite(n) and n > 0 for n in elapsed)
+                and row["distinctCompareMs"] == {"samples":5,"p50":elapsed[2],"p95":elapsed[-1],
+                                                  "p99":elapsed[-1],"max":elapsed[-1]}, "distinct compare latency")
 
 
 def inspect_profile(report, loaded, history):
@@ -131,8 +154,10 @@ def replay(a):
     migration = object_record(dossier/"objects"/inputs["migrationScope"], inputs["migrationScope"])
     source = migration["source"]
     require(source == a.source and re.fullmatch("[0-9a-f]{40}", source), "different subject source")
+    actual_inputs = {name:sha(git("show",source+":"+BASE+name)) for name in AUDITED}
     for name, anchor in AUDITED.items():
-        require(sha(git("show", source + ":" + BASE + name)) == anchor, "unaudited pressure observer or contract: " + name)
+        allowed = {anchor,DISTINCT_HISTORY} if name == "office_pressure.mjs" else {anchor}
+        require(actual_inputs[name] in allowed, "unaudited pressure observer or contract: " + name)
     runtime, worker = validate_h2_delivery(dossier, inputs)
     run, job, artifact = provenance(object_record(a.provenance, a.provenance_sha), source)
     archive_sha = artifact["digest"].removeprefix("sha256:")
@@ -151,6 +176,8 @@ def replay(a):
             and require_uint(receipt["modelAttemptDelta"]) == require_uint(receipt["physicalProviderRequests"]) == 0,
             "different installed kit, pressure report or job conclusion")
     report = json.loads(primary)
+    if actual_inputs["office_pressure.mjs"] == DISTINCT_HISTORY:
+        validate_distinct_history(report)
     outcome, failed, phases = inspect_profile(report, json.loads(members["office-load-progress.json"]),
                                              json.loads(members["office-history-progress.json"]))
     require(outcome != "fail" or receipt["qualified"] is False, "measured failure conflicts with completed receiver")
@@ -158,7 +185,7 @@ def replay(a):
     require(verifier == a.verifier and git("show",verifier+":"+BASE+"independent/"+Path(__file__).name) ==
             Path(__file__).read_bytes(), "uncommitted or different detached verifier")
     observed = {"format":"sobol.h2.pressure-review.v1", "source":source, "subject":a.subject, "verifier":verifier,
-                "observerInputs":AUDITED, "repo":run["repository"]["full_name"], "run":run["id"], "attempt":job["run_attempt"],
+                "observerInputs":actual_inputs, "repo":run["repository"]["full_name"], "run":run["id"], "attempt":job["run_attempt"],
                 "job":job["id"], "artifact":artifact["id"], "zipSha256":archive_sha, "archiveMembers":{k:sha(v) for k,v in members.items()},
                 "installedRuntime":runtime["tarSha256"], "generation":runtime["generation"], "worker":worker["archiveSha256"],
                 "durableReceipts":report["durableReceipts"], "receiptSequenceSha256":report["receiptSequenceSha256"],

@@ -165,6 +165,7 @@ def review(frozen, expected_subject, expected_manifest, catalog_path, receipt, d
         collect_review(mutations, mutation_review_sha, mutation_trust_sha, expected_subject, scope["source"],
                        {f"MUT-{number:02d}" for number in range(1, 12)}, trust, spec)
     mandates = {"office-time": {"OF-12"}, "repair": {"E2E-01"}, "experiment": {"E2E-02"}, "office-primary":{"OF-01", "OF-04", "OF-05", "OF-11"}, "concurrency":{"MODEL-02"}, "mcp-scale":{"MC-30"}, "intent":{"UT-05"}, "physical":{"INT-04"}, "graph": {"PROP-01", "PROP-02", "PROP-03", "PROP-04", "UT-03"}, "delivery": {"LIFE-06"},
+                "transfer-failure": {"E2E-03"},
                 "sqlite-writer": {"INT-01"}, "sqlite-stream": {"INT-02"},
                 "office-pressure": {"PERF-03"},
                 "contract": {"CON-01"}, "manifest": {"CON-05"},
@@ -176,7 +177,7 @@ def review(frozen, expected_subject, expected_manifest, catalog_path, receipt, d
     for family, directory, review_sha, trust_sha in packages:
         require(family in mandates, "unassigned reviewer scope")
         collect_review(Path(directory), review_sha, trust_sha, expected_subject, scope["source"],
-                       mandates[family], trust, spec)
+                       mandates[family], trust, spec, required_outcome="fail" if family == "transfer-failure" else None)
     trust_file.write_bytes(canonical(trust))
     spec_path = destination / "inputs.json"
     spec_path.write_bytes(canonical(spec))

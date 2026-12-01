@@ -4,7 +4,7 @@ from pathlib import Path
 from assess import H2_PROFILE, key_identity, object_record, read_pinned, require
 
 
-def collect_review(directory, review_sha, trust_sha, subject, source, mandate, trust, spec):
+def collect_review(directory, review_sha, trust_sha, subject, source, mandate, trust, spec, *, required_outcome=None):
     package = object_record(directory / "review.json", review_sha)
     require(package.get("format") == "sobol.h2-review-package.v1" and package.get("profile") == H2_PROFILE
             and package.get("subject") == subject and package.get("source") == source,
@@ -31,6 +31,7 @@ def collect_review(directory, review_sha, trust_sha, subject, source, mandate, t
                 criterion = receipt["criterion"]
                 require(receipt["signer"] == signer and receipt["subject"] == subject
                         and criterion in mandate and criterion not in observed, "unexpected reviewer receipt")
+                require(required_outcome is None or receipt["outcome"] == required_outcome, "unassigned review outcome")
                 observed.add(criterion)
             else:
                 read_pinned(file, digest, 32 << 20)
