@@ -1,7 +1,7 @@
 name: Reuse installed repair subject
 on:
   push:
-    branches: [qualification/h2-signed-repair-hosted-diagnose-20261130]
+    branches: [qualification/h2-262df27b-installed-reuse-20261201]
 permissions:
   contents: read
   actions: read
@@ -16,10 +16,10 @@ jobs:
     env:
       VERIFIER: platform/greenfield/qualification/handoff2
       SOBOL_SCENARIO_VARIANT: ${{ matrix.variant }}
-      RUNTIME_SHA: 0f97a869b2aa8efbcb3f89aebc1e2ecb9f177b845987c1f531d4464e1530730d
-      GENERATION: 1ae3ee77febc6b7e09cca716f3ffc9eb7ba4eafa921690dff3b3f91f48148944
+      RUNTIME_SHA: 0f0b20337e1a44ee4fb65a268212b79c5efc49de73c3082eb71d7e6275e27d9f
+      GENERATION: 9c386bab66de3201b0b3595ef27f2728bcde84eb4e55ad965ae5f7de3c77532a
       EXTRACTOR_SHA: db248f033888639db3ed77d95cf2a578b673747346ac20a2d2b3e6a7622738e6
-      SOBOL_WORKER_OCI_SHA: 596badec7b98e83ff47111313c6ea6980166ff7084cf38675b4784a2744a7bc3
+      SOBOL_WORKER_OCI_SHA: 8c07c5de7cd1cc047fbb542f61877f29eeb534614dc2cd495070ac0db8ac9c90
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -29,13 +29,13 @@ jobs:
           name: engineering-runtime-linux-x64
           path: ${{ runner.temp }}/incoming-runtime
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: 46509824186
+          run-id: 46540175910
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: engineering-worker-oci-linux-x64
           path: ${{ runner.temp }}/incoming-worker
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: 46509824186
+          run-id: 46540175910
       - name: Start a new offline installation and its independent reviewers
         run: |
           set -euo pipefail
@@ -79,8 +79,8 @@ jobs:
       actions: read
     uses: ./.github/workflows/h2-repair-parity.yml
     with:
-      source: bed368d3b0e9411063b9be852f4e477c88bb5327
-      verifier_source: f13f6ae7a3d4fec5f17bd0fabad721c604fa2456
-      generation: 1ae3ee77febc6b7e09cca716f3ffc9eb7ba4eafa921690dff3b3f91f48148944
-      runtime_sha256: 0f97a869b2aa8efbcb3f89aebc1e2ecb9f177b845987c1f531d4464e1530730d
-      worker_sha256: 596badec7b98e83ff47111313c6ea6980166ff7084cf38675b4784a2744a7bc3
+      source: 262df27b67628690ee068d5b9eb8c58d39e7f93d
+      verifier_source: ${{ github.sha }}
+      generation: 9c386bab66de3201b0b3595ef27f2728bcde84eb4e55ad965ae5f7de3c77532a
+      runtime_sha256: 0f0b20337e1a44ee4fb65a268212b79c5efc49de73c3082eb71d7e6275e27d9f
+      worker_sha256: 8c07c5de7cd1cc047fbb542f61877f29eeb534614dc2cd495070ac0db8ac9c90
