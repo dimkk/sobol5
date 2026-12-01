@@ -1,0 +1,145 @@
+{
+  "format": "sobol.h2.qualification-state.v1",
+  "observedAt": "2026-12-01T04:22:38.992Z",
+  "source": "9e4325f153dbe836726f3e70db8fcec630b348cf",
+  "run": 46573609935,
+  "subject": "23376154a54ad339fcfb05cf6bf4a9ef4157ad59d303beedac92a63fdb064338",
+  "freeze": {
+    "job": 142395048824,
+    "manifest": "27e174a306763bc07a5439821368a4077d6c37f6805661211dc7cc04687d3430",
+    "profile": "handoff2-linux-x64",
+    "receiptCount": 0
+  },
+  "delivered": {
+    "runtimeTarSha256": "a7466f311da952db0e16b74a9acf89111d159fdb5af27b87e5ae02bb8e701134",
+    "workerArchiveSha256": "106251f6823f811657da65178861effee20dea1ea830f33387f192a4fa2cc113",
+    "generation": "06719897487d75005f8b8a9f1dac4bc10e2f75230c810e025175341c9be3fadf",
+    "extractorSha256": "db248f033888639db3ed77d95cf2a578b673747346ac20a2d2b3e6a7622738e6"
+  },
+  "originalArtifacts": [
+    {
+      "name": "h2-release-subject",
+      "id": 15452121839,
+      "zipBytes": 114154890,
+      "zipSha256": "c3275edc3bffc75b3fb6fd4d1fca6eae0ded230389359f004e936b63f9a80c28"
+    },
+    {
+      "name": "engineering-runtime-linux-x64",
+      "id": 15451993027,
+      "zipBytes": 531064751,
+      "zipSha256": "e8c7656984b168a6a2969c19994c411c25f782440471fc988c0338bf98de9a73"
+    },
+    {
+      "name": "installed-office-browser-timestamp",
+      "id": 15451593541,
+      "zipBytes": 1097628,
+      "zipSha256": "4a6689cb00cde642ed268468789f2733a0356c9a6bb2cf81d70096b385c92197"
+    },
+    {
+      "name": "engineering-worker-oci-linux-x64",
+      "id": 15451009909,
+      "zipBytes": 462953153,
+      "zipSha256": "76771ee792d35fc61d9f0acd3f09d92342a6f10fd0ce07e14267178cb0ec23f9"
+    }
+  ],
+  "nativeOfflineInstall": {
+    "job": 142390496806,
+    "step": "Install the complete pinned engineering runtime and start both programs offline",
+    "conclusion": "success"
+  },
+  "jobs": [
+    {
+      "name": "native",
+      "id": 142390496806,
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "name": "independent-offline-install",
+      "id": 142395048635,
+      "status": "in_progress",
+      "conclusion": null
+    },
+    {
+      "name": "handoff2-release-subject / freeze",
+      "id": 142395048824,
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "name": "installed-office-timestamp / packaged-office (timestamp)",
+      "id": 142395048707,
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "name": "installed-office-browser-profile / packaged-office (visual)",
+      "id": 142395048843,
+      "status": "in_progress",
+      "conclusion": null
+    },
+    {
+      "name": "installed-office-pressure / packaged-office (pressure)",
+      "id": 142395048880,
+      "status": "in_progress",
+      "conclusion": null
+    },
+    {
+      "name": "handoff2-office-primary-review / observe",
+      "id": 142395349698,
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "name": "handoff2-office-primary-review / sign",
+      "id": 142396087798,
+      "status": "queued",
+      "conclusion": null
+    },
+    {
+      "name": "handoff2-sqlite-review / observe",
+      "id": 142395349741,
+      "status": "completed",
+      "conclusion": "success"
+    },
+    {
+      "name": "handoff2-release-assessment",
+      "status": "not_listed_at_checkpoint"
+    },
+    {
+      "name": "handoff2-pressure-supplement / supplement",
+      "status": "not_listed_at_checkpoint"
+    }
+  ],
+  "releaseAssessment": null,
+  "priorBuild": {
+    "source": "6f67d78f5c43beb9be7c1575932a190865d69a8c",
+    "run": 46570900471,
+    "nativeJob": 142381496993,
+    "outcome": "Stock OpenCode exited during fresh offline health probe (exit 1). The runtime export, H2 subject and release assessment were not produced.",
+    "retention": {
+      "job": 142387140456,
+      "conclusion": "success",
+      "verifiedInventoryAsset": 815692676,
+      "verifiedInventorySha256": "9b93332b57c938606b89975030a442957968f896198de7bbd95c50e71a78043e",
+      "rawReceiptAsset": 815692596,
+      "rawReceiptSha256": "3d0a4de3b4b0a3363f1584f379e5594f4135cb61bef089325c64b437bbe79e14"
+    }
+  },
+  "priorAssessment": {
+    "source": "1383f934fe7ab6df323de1b5ab0a1fa44c2dfd6f",
+    "subject": "15461d93cd807a1ed790c5649e6e00364b417753029a3b2b0473f062203bdcc3",
+    "manifest": "7cf9abde7224d08da0fa7b69ad2d9e1b82420032c071cb9aa7f0d864a1d489c7",
+    "assessmentSha256": "54eb4d36c4d76bee454fac9a961fe1e312894827f638e2b4e7a91a0bc8f3acd1",
+    "checkpoint": "c3789bae6661c32d5fab46b9f7bf0a924610c3e8",
+    "required": 146,
+    "pass": 34,
+    "fail": 4,
+    "notRun": 1,
+    "missing": 107,
+    "invariantCells": 24,
+    "invariantRequired": 77,
+    "decision": "hold",
+    "activated": false
+  }
+}
