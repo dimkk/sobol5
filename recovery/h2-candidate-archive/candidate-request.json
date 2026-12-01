@@ -1,16 +1,16 @@
 {
-  "source": "8420e47d099e406b1a23a3f54d1d559b60ec8a11",
-  "run": 46592227191,
-  "workflow": "Handoff 2 detached assessment",
-  "scope": "reviewed-dcdc-assessment",
+  "source": "95848bec8f3e38d76b20ff16d72361549fc725e3",
+  "run": 46578259232,
+  "workflow": "Linux candidate",
+  "scope": "visual-profile",
   "artifacts": [
     {
-      "id": 15459478253,
-      "name": "h2-dcdc-assessment-1",
-      "bytes": 24204,
-      "zip": "75ce3f85c2278a1b0327ffcf532b000734e4504f2411be6ec9459a685bed4ba8",
-      "sha": "8420e47d099e406b1a23a3f54d1d559b60ec8a11",
-      "run": 46592227191
+      "id": 15460587796,
+      "name": "installed-office-browser-visual",
+      "bytes": 2826302,
+      "zip": "9996b023621649bd041bb318051c6cd16ec23733bc5715822c0267e2ba169be1",
+      "sha": "95848bec8f3e38d76b20ff16d72361549fc725e3",
+      "run": 46578259232
     }
   ]
 }
