@@ -9,11 +9,25 @@ jobs:
   archive:
     if: github.repository == 'dimkk/sobol5' && github.ref == 'refs/heads/recovery/h2-candidate-byte-retention'
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 300
     permissions: {actions: read, contents: write}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with: {sparse-checkout: recovery/h2-candidate-archive, persist-credentials: false}
+      - name: Wait for the pinned producer to finish emitting receipts
+        env: {GH_TOKEN: '${{ github.token }}'}
+        shell: bash
+        run: |
+          set -euo pipefail
+          request=recovery/h2-candidate-archive/candidate-request.json
+          id=$(jq -er '.run | numbers' "$request")
+          source=$(jq -er '.source' "$request")
+          while true; do
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id")
+            jq -e --arg source "$source" '.head_sha == $source and .name == "Linux candidate"' <<< "$run" >/dev/null
+            if [[ $(jq -r '.status' <<< "$run") == completed ]]; then break; fi
+            sleep 45
+          done
       - name: Verify every source archive and re-download it from the evidence draft
         env: {GH_TOKEN: '${{ github.token }}'}
         run: python3 -B recovery/h2-candidate-archive/archive.py
