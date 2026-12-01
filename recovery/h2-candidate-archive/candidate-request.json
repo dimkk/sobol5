@@ -1,48 +1,16 @@
 {
-  "source": "dcdc5e6c4b0ccb02a91a1bd90f1eab5df9d62eeb",
-  "run": 46586012995,
+  "source": "95848bec8f3e38d76b20ff16d72361549fc725e3",
+  "run": 46578259232,
   "workflow": "Linux candidate",
-  "scope": "issued-assessment",
+  "scope": "pressure-profile",
   "artifacts": [
     {
-      "id": 15458796468,
-      "name": "h2-release-assessment",
-      "bytes": 126675780,
-      "zip": "336e409ce2dc273bf83d9144e95bd0fee8e640582b16a1c6d736b8dbc18d1c16",
-      "sha": "dcdc5e6c4b0ccb02a91a1bd90f1eab5df9d62eeb",
-      "run": 46586012995
-    },
-    {
-      "id": 15458066316,
-      "name": "h2-installed-repair-api-1",
-      "bytes": 417866,
-      "zip": "058eb2617108aa245fb2c150a49ee9af2b84707944ee7b8a0d2d5e58d1da2a37",
-      "sha": "dcdc5e6c4b0ccb02a91a1bd90f1eab5df9d62eeb",
-      "run": 46586012995
-    },
-    {
-      "id": 15458315934,
-      "name": "h2-installed-repair-mcp-1",
-      "bytes": 417592,
-      "zip": "cd0c0b17b9606ef3655d4974aad8da1d3034cf85004bd3d8e67bf4780facf1fb",
-      "sha": "dcdc5e6c4b0ccb02a91a1bd90f1eab5df9d62eeb",
-      "run": 46586012995
-    },
-    {
-      "id": 15458765462,
-      "name": "h2-installed-repair-office-1",
-      "bytes": 426557,
-      "zip": "efa485591e8255859d46da726d0872e2d44d22726635ad11f95f4c40c4f5a81d",
-      "sha": "dcdc5e6c4b0ccb02a91a1bd90f1eab5df9d62eeb",
-      "run": 46586012995
-    },
-    {
-      "id": 15458361595,
-      "name": "h2-installed-repair-parity-1",
-      "bytes": 1153377,
-      "zip": "08e1c4d8db9db9d431f5452d9e64cf24a597efe76527a3e325cbf221756088fd",
-      "sha": "dcdc5e6c4b0ccb02a91a1bd90f1eab5df9d62eeb",
-      "run": 46586012995
+      "id": 15459056253,
+      "name": "installed-office-browser-pressure",
+      "bytes": 14726,
+      "zip": "788156acf6480cdb97e3b8ea531b06e533084447a8b583a844038b208ea69b0b",
+      "sha": "95848bec8f3e38d76b20ff16d72361549fc725e3",
+      "run": 46578259232
     }
   ]
 }

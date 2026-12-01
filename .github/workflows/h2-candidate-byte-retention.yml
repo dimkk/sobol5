@@ -37,11 +37,12 @@ jobs:
           request=recovery/h2-candidate-archive/candidate-request.json
           id=$(jq -er '.run | numbers' "$request")
           source=$(jq -er '.source' "$request")
+          workflow=$(jq -er '.workflow // "Linux candidate"' "$request")
           while true; do
             run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id")
-            jq -e --arg source "$source" '.head_sha == $source and .name == "Linux candidate"' <<< "$run" >/dev/null
+            jq -e --arg source "$source" --arg workflow "$workflow" '.head_sha == $source and .name == $workflow' <<< "$run" >/dev/null
             case $(jq -r '.scope // "complete"' "$request") in
-              installation-bytes|issued-assessment) break ;; # Each named original is already published and explicitly pinned.
+              installation-bytes|issued-assessment|pressure-profile|signed-pressure) break ;; # Each named original is already published and explicitly pinned.
               complete) [[ $(jq -r '.status' <<< "$run") != completed ]] || break ;;
               *) exit 2 ;;
             esac

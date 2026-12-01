@@ -113,7 +113,18 @@ def capture_snapshot():
             inventory[item["id"]]=item
     require(set(checkpoints)<=set(inventory),"externally pinned artifact missing")
     scope = REQUEST.get("scope", "complete")
-    require(scope in {"complete", "installation-bytes", "issued-assessment"}, "unknown archival scope")
+    require(scope in {"complete", "installation-bytes", "issued-assessment", "pressure-profile", "signed-pressure"}, "unknown archival scope")
+    if scope in {"pressure-profile", "signed-pressure"}:
+        # Keep the original load measurement and the independently issued review on their separate producer refs.
+        pipeline, artifact_name, workflow_path = {
+            "pressure-profile": ("Linux candidate", "installed-office-browser-pressure", ".github/workflows/candidate.yml"),
+            "signed-pressure": ("Review original 95848 Office pressure measurement", "h2-pressure-95848-independent",
+                                ".github/workflows/h2-pressure-95848-replay.yml"),
+        }[scope]
+        require(run["path"] == workflow_path and expected_workflow == pipeline and run["event"] == "push"
+                and len(checkpoints) == 1 and next(iter(checkpoints.values()))["name"] == artifact_name
+                and all(i["bytes"] <= 4 << 20 for i in checkpoints.values()), "different pressure artifact or workflow")
+        return [inventory[k] for k in checkpoints]
     if scope == "issued-assessment":
         required = {"h2-release-assessment", "h2-installed-repair-api-1", "h2-installed-repair-mcp-1",
                     "h2-installed-repair-office-1", "h2-installed-repair-parity-1"}
