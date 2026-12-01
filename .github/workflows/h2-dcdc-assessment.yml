@@ -67,6 +67,8 @@ jobs:
           done < <(
             jq -r '.base,.reviews[] | [.artifact,.zipSha256] | @tsv' "$RUNNER_TEMP/plan.json"
             printf '%s\t%s\n' 15459478253 75ce3f85c2278a1b0327ffcf532b000734e4504f2411be6ec9459a685bed4ba8
+            printf '%s\t%s\n' 15461667128 7fc7d8b1a72a22f16d3511ee1f6a9548a3fb206d51ce9b2eb9c82ff26e55f41a
+            printf '%s\t%s\n' 15462590584 786ae540c60a17ca49f44d93a0fefc8f29e9cead789cf62cf15edb3a8ad07ccb
             printf '%s\t%s\n' 15461033820 506f4f1205f15951c1a230435be1179ccbee9f6277c8ade196392fad02550d1f
           )
           gh api --hostname github.com "repos/$GITHUB_REPOSITORY/git/blobs/39ca47909d93296955b60b5a4da6976759139514" --jq .content |
@@ -77,13 +79,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          python3 -B verifier/platform/greenfield/ops/release/append_reviewed_pressure.py \
+          python3 -B verifier/platform/greenfield/ops/release/append_hosted_component.py \
             --plan "$RUNNER_TEMP/plan.json" --downloads "$RUNNER_TEMP/archives" \
             --stock "$GITHUB_WORKSPACE/stock" --renderer "$RUNNER_TEMP/render_assessment.py" \
             --out "$RUNNER_TEMP/result"
       - name: Preserve the assessed manifest and complete release matrix
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: h2-dcdc-assessment-with-pressure-${{ github.run_attempt }}
+          name: h2-dcdc-assessment-hosted-component-${{ github.run_attempt }}
           path: ${{ runner.temp }}/result
           if-no-files-found: error
