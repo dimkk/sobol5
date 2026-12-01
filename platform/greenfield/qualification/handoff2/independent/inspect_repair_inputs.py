@@ -41,6 +41,47 @@ def inspect_repair(root, variant):
     return result
 
 
+def inspect_accounting(root, variant):
+    receipt = json.loads((root / "repair-input" / variant / "receipt.json").read_bytes())
+    original = receipt["terminal"]["comparison"]["observation"]
+    phases = {r.get("phase"):r for r in receipt["verified"]}
+    repair, allowance = phases["E2E-01.S16"], phases["E2E-01.S15"]
+    child = allowance["producerWorkOrderId"]
+    ids = repair["physicalRequestSha256"]
+    received = original["providerReceived"]
+    holds = [r for r in receipt["verified"] if r.get("phase") == "installed-wire-reservation"]
+    totals = {"inputTokens":0,"outputTokens":0,"moneyMinorXTS":0}
+    require(len(ids) == len(set(ids)) and len(ids) == len(repair["physicalPlan"]["requests"]), "ambiguous repair sequence")
+    for body, request in zip(ids,repair["physicalPlan"]["requests"],strict=True):
+        [remote] = [r for r in received if r["acceptedOrdinal"] == request["ordinal"]]
+        [hold] = [r for r in holds if r["ordinal"] == request["ordinal"]]
+        [ledger] = hold["committedReserves"]
+        [route] = [r for r in original["physicalRoutes"] if r["body_digest"] == body]
+        paid = route["settledAmount"]
+        [profile] = [p for p in original["providers"] if p["providerId"] == remote["providerId"] and p["port"] == remote["port"]]
+        actor = repair["repairAttempt"]
+        require(route["model_id"] == "t3."+digest([profile["instanceId"],profile["selection"]]) and
+                route["session_id"] == actor["nativeSessionId"] and route["generation"] == actor["generation"]
+                and ledger["run_id"] == actor["runId"] and route["reservedRev"] == ledger["rev"]
+                and route["settledRev"] == hold["settledRevision"] and paid["money"]["minorUnits"] ==
+                route["input_rate"]*route["settlement"][0]+route["output_rate"]*route["settlement"][1], "actor, rate or recipient differs")
+        require(remote["sha256"] == hold["bodySha256"] == ledger["body_digest"] == body and
+                route["attempt"] == ledger["attempt"] and ledger["settlement"] is None and
+                route["turn_attempt"] == repair["repairAttempt"]["attemptId"] and route["work_order_id"] == child
+                and route["reservedRev"] < route["settledRev"] and paid["money"]["currency"] == "XTS"
+                and route["hold"] == json.loads(ledger["amount"]) and paid["tokens"] == sum(route["settlement"])
+                and paid == hold["settledAmount"], "physical request, native reserve or terminal posting differs")
+        totals["inputTokens"] += route["settlement"][0]
+        totals["outputTokens"] += route["settlement"][1]
+        totals["moneyMinorXTS"] += paid["money"]["minorUnits"]
+    before, after = allowance["before"], allowance["after"]
+    require(before["units"] == after["units"] and after["spent"] - before["spent"] == len(ids)
+            and before["available"] - after["available"] == len(ids), "child allowance did not conserve units")
+    return {"actualRepairPOSTs":len(ids), "repairBodyListSha256":digest(ids), "posted":totals,
+            "allowance":before["units"], "spentBefore":before["spent"], "spentAfter":after["spent"],
+            "externalPaid":original["paidProviderCharge"]}
+
+
 def last_original(upstream, name):
     route = "repos/" + upstream["repository"]
     run = upstream["originRun"]
@@ -87,6 +128,8 @@ if __name__ == "__main__":
     upstream = json.loads((root / "frozen/origin.json").read_bytes())
     result = {"source": upstream["source"], "originRun": upstream["originRun"],
               "repairGrants": {v: inspect_repair(root, v) for v in ("api", "mcp", "office")}}
+    result["physicalAccounting"] = {v:inspect_accounting(root,v) for v in ("api","mcp","office")}
+    print(json.dumps({"physicalAccounting":result["physicalAccounting"]},separators=(",",":")))
     names = ["experiment", "experiment-mcp", "experiment-office"] + [f"{v}-{role}" for v in ("api", "mcp", "office") for role in ("donor","receiver")]
     result["firstStopped"] = {name: last_original(upstream, f"h2-installed-{name}-{upstream['originAttempt']}") for name in names}
     with (root / "original-observations.json").open("x") as out:
