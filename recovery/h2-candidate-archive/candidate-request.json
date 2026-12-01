@@ -1,103 +1,76 @@
 {
-  "source": "bed368d3b0e9411063b9be852f4e477c88bb5327",
-  "run": 46509824186,
-  "workflow": "Independent installed signed-repair chronology",
+  "source": "ae9c7db056aede872c6892390902a9ac1fe5cbb9",
+  "run": 46562579948,
+  "workflow": "Reuse installed repair subject",
+  "repairSubject": {
+    "source": "d6a9ff784cfbb49b322ad32e879512c188478cf8",
+    "exportRun": 46560643610,
+    "subject": "d1856292b7d10000c1d4a09280b32a989c29564bf7bc4ceca2f95c74f1bfbd80",
+    "manifest": "c9dfebbb0933e757976ba0c2879ae1d4db543833312bd4853ef73a7fd3688ff3",
+    "runtime": "dca51773fe86c5b30c08d4a28ffa41f076fefdfd6be2d354b96b62410b4b6cd9",
+    "generation": "7671113fcd1badca851a8e10d8719cc5986f7852f5f02ef272381a77e11e054a"
+  },
   "artifacts": [
     {
-      "id": 15424030269,
-      "name": "h2-installed-repair-mcp-1",
-      "sha": "bed368d3b0e9411063b9be852f4e477c88bb5327",
-      "run": 46509824186,
-      "bytes": 3688,
-      "zip": "f959c95d4859cbe772244d94ca9efd003646fd2a2418be6c6f69794192dd7800"
-    },
-    {
-      "id": 15423722032,
-      "name": "frozen-tally-trial",
-      "sha": "bed368d3b0e9411063b9be852f4e477c88bb5327",
-      "run": 46509824186,
-      "bytes": 7555,
-      "zip": "7c18a8e88031ac1031d7ae7e41df6f97e133d047349efd623564ca76ccd22fe6"
-    },
-    {
-      "id": 15423707027,
-      "name": "physical-delegated-siblings",
-      "sha": "bed368d3b0e9411063b9be852f4e477c88bb5327",
-      "run": 46509824186,
-      "bytes": 7547,
-      "zip": "3657a9669dbacaef2f2be0485341751b258fc405fd0c19b14d37be36961feaf3"
-    },
-    {
-      "id": 15423250979,
-      "name": "offline-worker-image",
-      "sha": "bed368d3b0e9411063b9be852f4e477c88bb5327",
-      "run": 46509824186,
-      "bytes": 443,
-      "zip": "3965bf431f6da70810de8a2d6c2a1899ec17936c0778018c16555b5d7d10b84a"
-    },
-    {
-      "id": 15423209026,
-      "name": "h2-installed-repair-office-1",
-      "sha": "bed368d3b0e9411063b9be852f4e477c88bb5327",
-      "run": 46509824186,
-      "bytes": 3691,
-      "zip": "0939f9ad697c45ff9379a16e09a0119ebaa519f98839edcf55db05495bcf58a3"
-    },
-    {
-      "id": 15423027850,
-      "name": "native-child-checkpoint",
-      "sha": "bed368d3b0e9411063b9be852f4e477c88bb5327",
-      "run": 46509824186,
-      "bytes": 5424,
-      "zip": "d30b68582c9bf536fe657733a44ad15560ec01172202a7f2cfecabe8334e72dc"
-    },
-    {
-      "id": 15423023275,
-      "name": "engineering-runtime-linux-x64",
-      "sha": "bed368d3b0e9411063b9be852f4e477c88bb5327",
-      "run": 46509824186,
-      "bytes": 531058692,
-      "zip": "38d271eaab0fbbbf1bbad68af65b117e31c60604a6450ee97b47acd364d4af94"
-    },
-    {
-      "id": 15422811244,
-      "name": "engineering-worker-oci-linux-x64",
-      "sha": "bed368d3b0e9411063b9be852f4e477c88bb5327",
-      "run": 46509824186,
-      "bytes": 462953153,
-      "zip": "367570f463357f7884e9062fb4d6967eafbc26886d47bd1a824c8c9266909c8d"
-    },
-    {
-      "id": 15422743705,
+      "id": 15447856006,
       "name": "h2-installed-repair-api-1",
-      "sha": "bed368d3b0e9411063b9be852f4e477c88bb5327",
-      "run": 46509824186,
-      "bytes": 3694,
-      "zip": "21d2a19103061c586ef4a95f2a7967b3f86e8ac18d40e76b9c89e8fc0b5f04ac"
+      "sha": "ae9c7db056aede872c6892390902a9ac1fe5cbb9",
+      "run": 46562579948,
+      "bytes": 2387,
+      "zip": "0604fe2043f246652a400bb6f82f395ee6349bd66d4dcdb372d3049ebfd93570"
     },
     {
-      "id": 15422524210,
-      "name": "h2-installed-repair-parity-1",
-      "sha": "bed368d3b0e9411063b9be852f4e477c88bb5327",
-      "run": 46509824186,
-      "bytes": 5779,
-      "zip": "81fa7b6f66abc86158852d5155bc58cdce7839529656579ff8ac4dd60d3a6ef3"
+      "id": 15447097969,
+      "name": "h2-installed-repair-office-1",
+      "sha": "ae9c7db056aede872c6892390902a9ac1fe5cbb9",
+      "run": 46562579948,
+      "bytes": 2390,
+      "zip": "51bf4f6539ccab0b0d00333bf86e6e8b02cec205312875d2e5f17dd75569f944"
     },
     {
-      "id": 15422098559,
-      "name": "candidate-receipts",
-      "sha": "bed368d3b0e9411063b9be852f4e477c88bb5327",
-      "run": 46509824186,
-      "bytes": 532787,
-      "zip": "2abfa50614f089de66927107966fc74f779f495ea4f28e4fc87b501198433662"
+      "id": 15446316677,
+      "name": "h2-installed-repair-mcp-1",
+      "sha": "ae9c7db056aede872c6892390902a9ac1fe5cbb9",
+      "run": 46562579948,
+      "bytes": 11193,
+      "zip": "c686e4f9e47a8d940b31ef184576f89ef5eb9e1cf6f50975aabf9e0e146a7a94"
+    }
+  ],
+  "jobOutcomes": [
+    {
+      "id": 142353512343,
+      "name": "repair (office)",
+      "conclusion": "failure",
+      "failedSteps": [
+        "Require a completed fresh repair world"
+      ]
     },
     {
-      "id": 15422078489,
-      "name": "native-audit-products",
-      "sha": "bed368d3b0e9411063b9be852f4e477c88bb5327",
-      "run": 46509824186,
-      "bytes": 7176,
-      "zip": "c8801d1d083ac45316022d53449d5ef75caeac8ca54d0a868d8a2732a96375c7"
+      "id": 142353512568,
+      "name": "repair (api)",
+      "conclusion": "failure",
+      "failedSteps": [
+        "Require a completed fresh repair world"
+      ]
+    },
+    {
+      "id": 142353512716,
+      "name": "repair (mcp)",
+      "conclusion": "failure",
+      "failedSteps": [
+        "Require a completed fresh repair world"
+      ]
+    },
+    {
+      "id": 142360691437,
+      "name": "parity / parity",
+      "conclusion": "failure",
+      "failedSteps": [
+        "Compile original receiving observations and retain content-addressed public bytes",
+        "Publish exact parity disposition",
+        "Run actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+        "Require cross-install parity of all three frozen worlds"
+      ]
     }
   ]
 }
