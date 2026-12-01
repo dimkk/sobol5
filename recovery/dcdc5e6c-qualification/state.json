@@ -84,13 +84,75 @@
     "officialE2E01": "missing",
     "officialE2E02": "not_run",
     "officialE2E03": "missing",
-    "invariantCellsMissing": 50,
-    "releaseCasesMissing": 96,
-    "s21": "HOLD: bounded keeper authority",
-    "e2e03": "three donors stop before export on native MCP refusal after S20",
+    "invariantCellsMissing": 47,
+    "releaseCasesMissing": 94,
+    "s21": "HOLD: API/MCP/Office keeper authority parity",
+    "perf03": "FAIL: installed Office pressure regression",
+    "e2e03": "transfer point missing after unconfirmed external call",
     "office": [
-      "visual and pressure jobs still in progress on exact normal run"
+      "visual job remains in progress on exact normal run"
     ]
   },
-  "sourcePublication": "https://github.com/dimkk/sobol5/issues/11#issuecomment-7303179120"
+  "sourcePublication": "https://github.com/dimkk/sobol5/issues/11#issuecomment-7303179120",
+  "latestAssessment": {
+    "run": 46597875403,
+    "job": 142471554007,
+    "artifact": 15461528287,
+    "zipSha256": "19d19cdd6b1a0a123856665c0596cc5f72e677305c9ff2049b042acd0e31fac0",
+    "assessmentSha256": "1db2ee228756faf3c3b8325df711e5d6e0a1656a720fde8814a271344bfff7af",
+    "gateSha256": "fe161ad794d9c2530e9751719a2bf3ab1f30d332280beffa11896ef501cb9412",
+    "manifestSha256": "265e89074b0d451fc81a495bcbbed696843784f08f682b09a1733b6b5f339468",
+    "trustSha256": "55a62de801302b151eed479e38f5d1816ba616ce4b60dc2acc5652b23b8af63d",
+    "decision": "hold",
+    "pass": 50,
+    "fail": 1,
+    "notRun": 1,
+    "missing": 94,
+    "blocked": [
+      "E2E-02",
+      "PERF-03"
+    ],
+    "invariants": {
+      "covered": 30,
+      "required": 77
+    }
+  },
+  "ut01": {
+    "run": 46596827425,
+    "job": 142467908058,
+    "artifact": 15462590584,
+    "zipSha256": "786ae540c60a17ca49f44d93a0fefc8f29e9cead789cf62cf15edb3a8ad07ccb",
+    "receiptSha256": "8770675d69af07ab0a135680df17820562d7949f4d84b2d3976a7eee8018bd52",
+    "transitionReviewSha256": "9b90a955b4f932d83ecc2e7044cc47a0ae189f5ca740e23f20c38668ed0345fa",
+    "transitionsSha256": "9e99bbc23781bcef5cf45547c6ba87e1f3dfd96b1136a6027b3b8e2b3b7d9501",
+    "outcome": "pass",
+    "invariantCellsAdded": 3
+  },
+  "perf03": {
+    "outcome": "fail",
+    "receiptSha256": "bb59962a49f79cba748e9f5d02cf46f38be143a9751e146da83b60455aab9755",
+    "constant": {
+      "accepted": 1496,
+      "attempted": 1500,
+      "durationSeconds": 30
+    },
+    "burst": {
+      "accepted": 1877,
+      "attempted": 5000,
+      "durationSeconds": 10,
+      "notSent": 3103
+    },
+    "activeMedianMs": 84.094,
+    "backgroundMedianMs": [
+      5.127,
+      4.329
+    ],
+    "increasePercent": 1666.64,
+    "thresholdPercent": 5,
+    "storedRecords": 1000000,
+    "modelUsage": 0,
+    "providerUsage": 0,
+    "originalInventoryAsset": 816221359,
+    "signedPackageInventoryAsset": 816228521
+  }
 }
