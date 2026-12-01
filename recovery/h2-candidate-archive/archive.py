@@ -113,7 +113,17 @@ def capture_snapshot():
             inventory[item["id"]]=item
     require(set(checkpoints)<=set(inventory),"externally pinned artifact missing")
     scope = REQUEST.get("scope", "complete")
-    require(scope in {"complete", "installation-bytes", "issued-assessment", "pressure-profile", "signed-pressure", "visual-profile"}, "unknown archival scope")
+    require(scope in {"complete", "installation-bytes", "issued-assessment", "pressure-profile", "signed-pressure", "visual-profile", "signed-cold-transfer"}, "unknown archival scope")
+    if scope == "signed-cold-transfer":
+        attempt = run["run_attempt"]
+        names = {name+"-"+str(attempt) for name in ("h2-cutover-target", "h2-cutover-portable", "h2-cutover-source",
+                  "h2-cutover-activated", "h2-installed-donor", "h2-installed-receiver", "installed-clean-life05-review")}
+        require(run["path"] == ".github/workflows/h2-frozen-lifecycle-transfer.yml" and run["event"] == "push"
+                and run["status"] == "completed" and run["conclusion"] == "success"
+                and expected_workflow == "Clean installed lifecycle transfer" and len(checkpoints) == len(names)
+                and {i["name"] for i in checkpoints.values()} == names and all(i["bytes"] <= 4 << 20 for i in checkpoints.values()),
+                "different cold-transfer host, evidence set or signer")
+        return [inventory[k] for k in sorted(checkpoints)]
     if scope in {"pressure-profile", "signed-pressure", "visual-profile"}:
         # Keep the original load measurement and the independently issued review on their separate producer refs.
         pipeline, artifact_name, workflow_path = {

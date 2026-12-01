@@ -42,7 +42,7 @@ jobs:
             run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id")
             jq -e --arg source "$source" --arg workflow "$workflow" '.head_sha == $source and .name == $workflow' <<< "$run" >/dev/null
             case $(jq -r '.scope // "complete"' "$request") in
-              installation-bytes|issued-assessment|pressure-profile|signed-pressure|visual-profile) break ;; # Each named original is already published and explicitly pinned.
+              installation-bytes|issued-assessment|pressure-profile|signed-pressure|visual-profile|signed-cold-transfer) break ;; # Each named original is already published and explicitly pinned.
               complete) [[ $(jq -r '.status' <<< "$run") != completed ]] || break ;;
               *) exit 2 ;;
             esac
