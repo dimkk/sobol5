@@ -1,0 +1,96 @@
+{
+  "format": "sobol.h2.active-qualification-brief/v1",
+  "observedAt": "2026-12-01T06:59:26Z",
+  "source": "dcdc5e6c4b0ccb02a91a1bd90f1eab5df9d62eeb",
+  "sourceMessage": "Complete scoped repair reads and validate two historical-replay assertions",
+  "normalRun": 46586012995,
+  "subject": "23769b84692de34ec5749617a25ef475cb8ce17e902efb39f7bc4d85a0039e22",
+  "originalAssessment": {
+    "run": 46586012995,
+    "artifact": 15458796468,
+    "zipSha256": "336e409ce2dc273bf83d9144e95bd0fee8e640582b16a1c6d736b8dbc18d1c16",
+    "decision": "hold",
+    "pass": 48,
+    "fail": 0,
+    "notRun": 1,
+    "missing": 97,
+    "invariants": {
+      "covered": 27,
+      "required": 77
+    },
+    "manifest": "40d81224a6fc53f48a357efa025e3f838be6736bf2f44e798e15e2439783c2e2"
+  },
+  "life05": {
+    "sourceRun": 46591491141,
+    "reviewJob": 142451737538,
+    "reviewArtifact": 15459109581,
+    "reviewZipSha256": "074837bac3018f5cdbbaa5e4d393f60754457dbf83e2db056f895671412415e2",
+    "observationSha256": "3a12353a46c46df5a4a00f504171a8c21acd7d07b06bad3449cffb45f44b0b96",
+    "receiptSha256": "c0fb9bed71de28c2c7cc1772054e2ef94a29015f462bf9de91efc64a3a73a185",
+    "outcome": "pass",
+    "scope": "two installed Linux nodes; donor retirement, receiver activation and restart"
+  },
+  "reassessment": {
+    "run": 46592227191,
+    "job": 142452764271,
+    "artifact": 15459478253,
+    "zipSha256": "75ce3f85c2278a1b0327ffcf532b000734e4504f2411be6ec9459a685bed4ba8",
+    "assessmentSha256": "110e81562d0ad4dcbc6ae8f2e15bccf2cfebe5156ad7cae3ae094342d73a4f46",
+    "gateSha256": "727d493b71df0eee65e7084083dc455478314630e331b2606a2b870ba9529a52",
+    "manifestSha256": "8ce75075560f8b3b20ad5b1de6722c12b526daeeaec8457554c88f34826f4a3d",
+    "trustSha256": "c558c6ce4c1a01f59add39a0a50184e7865fe471760fe0ae523a25d5a72259aa",
+    "decision": "hold",
+    "pass": 49,
+    "fail": 0,
+    "notRun": 1,
+    "missing": 96,
+    "invariants": {
+      "covered": 27,
+      "required": 77
+    },
+    "e2e": {
+      "E2E-01": "missing",
+      "E2E-02": "not_run",
+      "E2E-03": "missing"
+    }
+  },
+  "permanentAssets": {
+    "deliveryDraft": 464351485,
+    "sourceAssessment": 816070085,
+    "s21Originals": 816070582,
+    "deliveryInventory": {
+      "asset": 816070669,
+      "sha256": "86f2b85156d934c0faf246f183cba75e56c1acbb115441972c19fd007500317f"
+    },
+    "transferBundle": {
+      "asset": 816133439,
+      "sha256": "9b0732c25e319dfec9b4e9f89e6578ebe0b7ba53f327a9facf74b3231e911b93"
+    },
+    "transferInventory": {
+      "asset": 816133529,
+      "sha256": "2628f10d320599efe5949367d6430c4451570e4ae49f285b3b1244554db7b04a"
+    },
+    "reassessmentDraft": 464376259,
+    "reassessmentBundle": {
+      "asset": 816137405,
+      "sha256": "d4477a356710007ffa65c4f3b53866ec3d3fb999eb3ec6245001919404f45859"
+    },
+    "reassessmentInventory": {
+      "asset": 816137470,
+      "sha256": "764ac5177ec7674676463bef871175441c2ae611b3ab8b220f1ceedef589050a"
+    }
+  },
+  "open": {
+    "officialE2E01": "missing",
+    "officialE2E02": "not_run",
+    "officialE2E03": "missing",
+    "invariantCellsMissing": 50,
+    "releaseCasesMissing": 96,
+    "s21": "HOLD: bounded keeper authority",
+    "e2e03": "three donors stop before export on native MCP refusal after S20",
+    "office": [
+      "visual and pressure jobs still in progress on exact normal run"
+    ]
+  },
+  "sourcePublication": "https://github.com/dimkk/sobol5/issues/11#issuecomment-7303179120"
+}
