@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   source-controls:
@@ -18,3 +19,80 @@ jobs:
           persist-credentials: false
       - name: Verify the detached assessment controls
         run: python3 -B -m unittest discover -s platform/greenfield/ops/release -p test_append_handoff2_reviews.py -v
+
+  assess:
+    needs: source-controls
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      CANDIDATE_SOURCE: dcdc5e6c4b0ccb02a91a1bd90f1eab5df9d62eeb
+      CANDIDATE_RUN: '46586012995'
+      PLAN_SHA256: eed7cf09b891ebbcfe4ea00fd331d395c437376c27f143f8560594a359c68e12
+      ASSESSMENT_INPUTS: '{"format":"sobol.h2.review-addendum-inputs.v1","source":"dcdc5e6c4b0ccb02a91a1bd90f1eab5df9d62eeb","subject":"23769b84692de34ec5749617a25ef475cb8ce17e902efb39f7bc4d85a0039e22","originRun":46586012995,"base":{"run":46586012995,"attempt":1,"verifierSource":"dcdc5e6c4b0ccb02a91a1bd90f1eab5df9d62eeb","branch":"qualification/offline-bundle","workflow":".github/workflows/candidate.yml","workflowSha256":"42f2ae6fca2548b3829f2ccf27bb404775c04101dccf30759eff784e59e550f9","job":142441792431,"jobName":"handoff2-release-assessment","signStep":"Verify the frozen subject and assess the available signed observations","uploadStep":"Run actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02","artifact":15458796468,"artifactName":"h2-release-assessment","zipBytes":126675780,"zipSha256":"336e409ce2dc273bf83d9144e95bd0fee8e640582b16a1c6d736b8dbc18d1c16","manifest":"40d81224a6fc53f48a357efa025e3f838be6736bf2f44e798e15e2439783c2e2","assessment":"9581fa92c6e51003282f1f105cb9d4cf977d19fcf98398017e2058b01f0fc7fb","trust":"488438fed350ab3abb5326ce63ca2d060da4f2f200077571e5a24af9cda37f02"},"reviews":[{"run":46591491141,"attempt":1,"verifierSource":"7d2d094e7f49d50beb751952a5488740e666dc7a","branch":"qualification/h2-lifecycle-receiver","workflow":".github/workflows/h2-frozen-lifecycle-transfer.yml","workflowSha256":"1d76d45f48e0cb4413b3eb8846f65c531d3ab20a29c05b1ebcd1f1f758f55a00","job":142451737538,"jobName":"review","signStep":"Correlate distinct assigned hosts and check signed primary bytes","uploadStep":"Preserve the independent LIFE-05 review","artifact":15459109581,"artifactName":"installed-clean-life05-review-1","zipBytes":4198,"zipSha256":"074837bac3018f5cdbbaa5e4d393f60754457dbf83e2db056f895671412415e2","criterion":"LIFE-05","review":"4fe5e6c36d35a44bfa3fc218e9cb5342c879ac6bb27251aa169fd5e6b9e8f025","trust":"9ea3cbf0d53bf94b28dbe14f05957b73c18f013bd118de5f5d4fb067f6314bea","receipt":"c0fb9bed71de28c2c7cc1772054e2ef94a29015f462bf9de91efc64a3a73a185"}]}'
+    steps:
+      - name: Check out the independent assembler
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          path: verifier
+          sparse-checkout: platform/greenfield/ops/release
+          persist-credentials: false
+      - name: Check out the original candidate assessor
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: dcdc5e6c4b0ccb02a91a1bd90f1eab5df9d62eeb
+          path: stock
+          sparse-checkout: platform/greenfield
+          persist-credentials: false
+      - name: Read the approved original ZIPs and the matrix renderer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/archives"
+          printf '%s' "$ASSESSMENT_INPUTS" > "$RUNNER_TEMP/plan.json"
+          printf '%s  %s\n' "$PLAN_SHA256" "$RUNNER_TEMP/plan.json" | sha256sum --check
+          while read -r artifact digest; do
+            original="$RUNNER_TEMP/archives/$artifact.zip"
+            for attempt in 1 2 3 4 5; do
+              if gh api --hostname github.com --allow-escape-sequences \
+                  "repos/$GITHUB_REPOSITORY/actions/artifacts/$artifact/zip" > "$original.partial" &&
+                 printf '%s  %s\n' "$digest" "$original.partial" | sha256sum --check; then
+                mv "$original.partial" "$original"
+                break
+              fi
+              rm -f "$original.partial"
+              sleep "$((attempt * 3))"
+            done
+            test -s "$original"
+          done < <(jq -r '.base,.reviews[] | [.artifact,.zipSha256] | @tsv' "$RUNNER_TEMP/plan.json")
+          gh api --hostname github.com "repos/$GITHUB_REPOSITORY/git/blobs/39ca47909d93296955b60b5a4da6976759139514" --jq .content |
+            base64 --decode > "$RUNNER_TEMP/render_assessment.py"
+          printf '%s  %s\n' '9ce2db7c111873b6ced413915ee6247607420bd2ea990436fd5085cbd89a5f93' "$RUNNER_TEMP/render_assessment.py" | sha256sum --check
+      - name: Reproduce the original and assess the detached signed review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 -B verifier/platform/greenfield/ops/release/append_handoff2_reviews.py \
+            --plan "$RUNNER_TEMP/plan.json" --plan-sha256 "$PLAN_SHA256" \
+            --stock "$GITHUB_WORKSPACE/stock" --downloads "$RUNNER_TEMP/archives" \
+            --renderer "$RUNNER_TEMP/render_assessment.py" --out "$RUNNER_TEMP/result"
+          cd "$RUNNER_TEMP/result"
+          python3 -B - <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+          index=json.loads(Path("package-index.json").read_bytes())
+          result=json.loads(Path("assessment.json").read_bytes())
+          anchors={f:hashlib.sha256(Path(f).read_bytes()).hexdigest() for f in
+                   ("manifest.json","engineering-trust.json","assessment.json","release-gate.md","package-index.json")}
+          print(json.dumps({"format":"sobol.h2.review-addendum-result.v1","source":index["source"],
+                 "preservedOriginalReceipts":index["preservedOriginalReceipts"],"criteria":result["required"],
+                 "invariantCells":sum(map(len,result["invariantCoverage"]["cells"].values())),"files":anchors},sort_keys=True))
+          PY
+      - name: Preserve the assessed manifest and complete release matrix
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: h2-dcdc-assessment-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/result
+          if-no-files-found: error
