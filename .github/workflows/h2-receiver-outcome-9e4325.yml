@@ -1,4 +1,4 @@
-name: Inspect pinned installed observations from 9e4325
+name: Inspect pinned installed observations from 95848b
 on:
   push:
     branches: ['recovery/h2-installed-diagnostic-9e4325']
@@ -14,7 +14,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with: {path: observer, sparse-checkout: recovery, persist-credentials: false}
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with: {path: subject, ref: '9e4325f153dbe836726f3e70db8fcec630b348cf', sparse-checkout: platform/greenfield/qualification/handoff2, persist-credentials: false}
+        with: {path: subject, ref: '95848bec8f3e38d76b20ff16d72361549fc725e3', sparse-checkout: platform/greenfield/qualification/handoff2, persist-credentials: false}
       - name: Verify the original archives and print the fixed diagnostic fields
         env: {GH_TOKEN: '${{ github.token }}'}
         run: python3 -B observer/recovery/installed-observer-9e4325.py

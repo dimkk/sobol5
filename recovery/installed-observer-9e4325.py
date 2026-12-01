@@ -10,11 +10,11 @@ import zipfile
 
 ROOT = Path("subject/platform/greenfield/qualification/handoff2")
 API = "repos/dimkk/sobol5/"
-HEAD = "9e4325f153dbe836726f3e70db8fcec630b348cf"
-RUN = 46573609935
-RUNTIME = "a7466f311da952db0e16b74a9acf89111d159fdb5af27b87e5ae02bb8e701134"
-GEN = "06719897487d75005f8b8a9f1dac4bc10e2f75230c810e025175341c9be3fadf"
-PINS = [["h2-installed-repair-api-1",15452033125,65868,"ad30304f735e3c5b0f4fa803faccca1a36b6375e7ee55f02d08dab87e9a6b559"],["h2-installed-repair-mcp-1",15451722466,66611,"08459138c2663868bbc8de6d0f97f225dcb43b99305f22e03a12f7824a8ecd4d"],["h2-installed-repair-office-1",15452532146,68836,"ef3bc4189c42436c9f4a17d232f2012af7e79339232f90299ab66f08c5ff70a5"],["h2-installed-experiment-1",15452795212,8222087,"084cfcaf802135a2af587cbd6952b1b100e788f6044df725c0d21489558087f1"],["h2-installed-experiment-mcp-1",15451973401,8264830,"34b51940b5c3fa45299089b4b0845822ed0bc176ce8bab5460e21ca720915d5b"],["h2-installed-experiment-office-1",15452332029,7785124,"92ce9a0d5a0798384688bcbbad3833765e724b970a9516e5fbc8a8ee10d4088b"],["h2-installed-api-donor-1",15451484305,357075,"24976dc0317fb6f10fff85ba639e3afcb237b3ed508ab35dd8b85c2be1a44d03"],["h2-installed-api-receiver-1",15452760565,823,"e1ac1f37e278c6681df5c991d24a0b637ab0fbd36bcf0ad2c24e83e0aaa55696"],["h2-installed-mcp-donor-1",15452053120,358524,"c0bc5770edc6f5f09cc1cb7d9b9f13d1a76000aa8228f96ae0cc65cb776630ee"],["h2-installed-mcp-receiver-1",15452447634,824,"436d60fbd3367d4f00fd164c1469c879b8442ba1b5195090f384076e2b70f38d"],["h2-installed-office-donor-1",15451333065,357615,"fcf33c29823ee1894ff1e1a83eba217d8f5eecf79c43113961c4afd8a4a3e171"],["h2-installed-office-receiver-1",15452173181,826,"168eb1e63d6ac842ded03a9f76e60e285a2d613ce4a4facaa31b4ff153fc5aa7"],["installed-office-mcp-verdict",15451634292,39809,"a4ee9ff5bf3593efb02620546bbb65958775da2119e67ec4937211358c5a5960"],["installed-mcp-branches-raw",15451907580,82777,"fe80982e64ec5775b2b9ccb701055fee7d00c94c4752f2d906733371de98942d"]]
+HEAD = "95848bec8f3e38d76b20ff16d72361549fc725e3"
+RUN = 46578259232
+PINS = [["h2-installed-office-donor-1",15454745851,358674,"cbd7822fd5ac9327fa95a87e4020900ac93b9df61848d2302045931c719bf6da"],["h2-installed-repair-api-1",15454735821,67497,"bdcd43c25fe708b8b6741617093f6c46670d0afdf77b63e295319b8aca1c1096"],["h2-installed-mcp-donor-1",15454416591,357989,"3f24113506d9f692f2590f3c0c10a731a1aca59bfd2ebb37e27758f8c402b660"],["h2-installed-repair-mcp-1",15454287050,67245,"7c27a98f8410517dd6382a503d126f8edc8a1041d0d1a217aa7f4faf4eee51e4"],["h2-installed-experiment-office-1",15454197628,7712112,"b1a51bf64ef09a02a321ea0f1b56501103fb741e41d88e8dff16353630f79632"],["h2-installed-experiment-1",15454113952,8238461,"28913b39ef691d255bf2df2f970fb8e3add504b914d5af5440eac27b609c5f4e"],["h2-installed-api-donor-1",15454089117,357473,"2397a3d821314d68fb82d7d5535663af753e3d7bc025cc47c85b10b0507f32c9"],["h2-installed-donor-1",15454082752,357880,"8ccb7fc70ff9808fe9dc69d12b58b0f19c17f937cf21d54048989c3117ea0c68"],["h2-installed-experiment-mcp-1",15453857944,8201463,"9a4f150341c7de400e626a274a879b31093497c018e691f69a162619d4c520c8"],["h2-installed-repair-office-1",15453704760,70028,"81bf8a2f95449df0e68062f4fd3561c554cbde0cf225811b3a04a76c002445a1"]]
+RUNTIME = "a12998dc158caccf9359c658df367a92c7c2cb753b4c991831c840a493e35dcc"
+GEN = "e7fb4adc616fbd418cd82eb0adc334da99182598bf167e1ab971ab8cbf158d7d"
 STATUS = set("accepted ready running succeeded failed cancelled denied prohibited preparing queued submitted completed pending aborted partial hold rejected unknown passed pass fail done retry stalled active inactive PASS FAIL PARTIAL NOT_RUN".split())
 TYPES = set("RuntimeError AssertionError TimeoutError CalledProcessError FileNotFoundError KeyError TypeError ValueError IndexError HTTPError ProtocolFailure ConnectionError OperationalError URLError PermissionError JSONDecodeError SystemExit BrokenPipeError".split())
 FILES = {p.name for p in ROOT.rglob("*") if p.is_file()} | {"subprocess.py","contextlib.py","request.py","json.py","client.py","socket.py","selectors.py"}
@@ -131,62 +131,97 @@ def repair_sample(s):
     d["presence"]={k:bool(s.get(k)) for k in ("store","storePresent","storeResult","providerStore","resultStore","jobs","producerPhysical","keeperContinuation") if k in s}
     return d
 
-def mc09(z):
-    import gzip
-    idx=js(z,"observed/index.json")["cases"]["MC-09"]; name="observed/MC-09.json.gz"
-    if z.namelist().count(name)!=1 or z.getinfo(name).file_size>2<<20:raise ValueError("compressed member")
-    raw=z.read(name)
-    if sha(raw)!=idx["sha256"]:raise ValueError("case hash")
-    with gzip.GzipFile(fileobj=io.BytesIO(raw)) as stream: b=stream.read((8<<20)+1)
-    if len(b)>8<<20:raise ValueError("case bounds")
-    actions=[]; names={x for x in LITERALS if isinstance(x,str) and re.fullmatch(r"sobol_[a-z0-9_]{2,44}",x)}
-    for row in json.loads(b):
-        action=enum(row.get("action"),{"mcp.tools/call","native.t3-registered-project-control"}|LITERALS)
-        req=row.get("request") or {}; resp=row.get("response") or {}
-        if not isinstance(req,dict):req={}
-        if not isinstance(resp,dict):resp={}
-        metadata={"i":number(row.get("ordinal")),"action":action,"name":enum(req.get("name"),names)}
-        if req.get("name")=="sobol_scope_resume":
-            expected=(req.get("arguments") or {}).get("expected") or {}
-            metadata.update(status=enum(resp.get("status"),STATUS),phase=label(resp.get("phase")),code=codefield((resp.get("error") or {}).get("code")),
-                            exceptionCodes=codes(str((row.get("error") or {}).get("message",""))),resultRefPresent=bool(resp.get("resultRef")),
-                            expected={k:number(expected.get(k)) for k in ("branchRevision","policyRevision","activationGeneration")})
-        if req.get("name")=="sobol_resources_get":
-            gr=(resp.get("data") or {}).get("groups") or []
-            metadata["groups"]=[]
-            for g in gr[:30] if isinstance(gr,list) else []:
-                vals={}; metrics=g.get("metrics") or {}
-                for k in ("reserved","spent","available"):
-                    item=metrics.get(k) or {}
-                    if isinstance(item,dict):vals[k]=numeric_cut(item.get("minorUnits"))
-                lim=g.get("limit") or {}; money=lim.get("money") or {} if isinstance(lim,dict) else {}
-                vals["limit"]=numeric_cut(money.get("minorUnits")) if isinstance(money,dict) else None
-                metadata["groups"].append(vals)
-        if action=="native.t3-registered-project-control":
-            metadata.update(physicalRequests=number(resp.get("physicalRequests")),nativeProject=bool(resp.get("nativeProject")))
-        actions.append(metadata)
-    return {"caseHash":idx["sha256"],"status":enum(idx.get("status"),STATUS),"actions":actions[:120]}
+
+def matched_modes(rows):
+    return [{"phase":label(r.get("phase")), "coverage":enum(r.get("coverage"),{"partial","full","complete","harness","observed"}),"status":enum(r.get("disposition"), STATUS|{"REQUIRED_FAULT_MISSING"}),
+             "step":r["stepId"],"transportResponseLost":r.get("transportResponseLost") if type(r.get("transportResponseLost")) is bool else None,
+             "boundary":enum(r.get("actualBoundary"),{"model","transport","client","proxy"}),"recoveredBranches":number(r.get("recoveredBranches")),
+             "durableOperation":bool((r.get("queried") or {}).get("operationId"))} for r in rows if isinstance(r,dict) and r.get("scenarioId")=="E2E-02" and isinstance(r.get("stepId"),str) and re.fullmatch("S[0-9]{2}",r["stepId"])]
+
+def logs(z):
+    out=bounded_logs(z)
+    for n,item in out.items():
+        lines=z.read(n).decode(errors="replace").splitlines()
+        frames=[[f,int(k)] for f,k in re.findall(r'File "(?:[^"\n]*/)?([A-Za-z0-9_.-]+[.]py)", line ([0-9]{1,6})',"\n".join(lines)) if f in FILES]
+        item["frames"]=frames[-20:]
+        failures=[]
+        for line in lines:
+            m=re.fullmatch(r'(?:[a-zA-Z0-9_.]+[.])?([A-Za-z_]+):\s*(.{0,14000})',line)
+            if not m or m[1] not in TYPES:continue
+            val=m[2]; failures.append({"kind":m[1],"reasonSha256":sha(val.encode()),"codes":codes(val),
+                 "sites":[site for prefix,sites in ASSERTS.items() if val.startswith(prefix) for site in sites][:8]})
+        item["failures"]=failures[-10:]
+    return out
+
+def raw_physical(sample):
+    if not isinstance(sample, dict): return None
+    d=repair_sample(sample); jobs=sample.get('jobs') or []
+    d['childCharges']=[]
+    for row in (sample.get('producerPhysical') or [])[:12]:
+        job=jobs[0] if len(jobs)==1 else {}
+        candidate=row.get('settlement')
+        try:usage=json.loads(candidate) if isinstance(candidate,str) else candidate
+        except ValueError:usage=None
+        d['childCharges'].append({"turnMatch":bool(job) and (row.get("thread"),row.get("run"),row.get("turn_attempt"),row.get("session_id"),row.get("work_order_id"))==(job.get("thread"),job.get("run"),job.get("attempt"),job.get("native_session"),job.get("order_id")),
+                          "primary":row.get("kind")=="primary","body":digest_field(row.get("body_digest")),
+                          "usage":[number(x) for x in usage[:2]] if isinstance(usage,list) else None})
+    return d
+
+def world(z,rows):
+    phases={x.get("phase"):x for x in rows if isinstance(x,dict)}
+    steps=[i for i in range(1,22) if "E2E-01.S%02d"%i in phases]
+    progress=phases.get("installed-signed-repair-resume") or {}; wires=progress.get("providerReservations") or []
+    p16=phases.get("E2E-01.S16") or {}; work=p16.get("worker") or {}
+    s13=phases.get("E2E-01.S13") or {}; s15=phases.get("E2E-01.S15") or {}
+    d={"steps":steps,"firstMissing":next((i for i in range(1,22) if i not in steps),None),
+      "actualWireCount":len(wires),"whileKeeperLive":raw_physical(progress.get("whileKeeperLive")),
+      "lastOwnerObservation":raw_physical(progress.get("lastOwnerObservation")),"signedA":bool(s13.get("signedEvidenceRef")),
+      "signedB":"E2E-01.S18" in phases,"keeperAdmitted":bool(progress.get("acceptedOperationId")),"earlyPlan":bool((phases.get("E2E-01.S11") or {}).get("actualPhysicalRequests")),
+      "firstPNG":False,"originalSignedReport":False,"wire":[]}
+    for wire in wires[:12]:
+        ws=wire.get("committedReserves") or []; w=ws[0] if len(ws)==1 else {}; dest=wire.get("wireEndpoint") or {}
+        amount=wire.get("settledAmount") or {}; d["wire"].append({"ordinal":number(wire.get("ordinal")),"uniqueReserve":len(ws)==1,
+           "digestMatchesProvider":bool(digest_field(w.get("body_digest"))) and w["body_digest"]==wire.get("bodySha256")==dest.get("sha256"),
+           "openAtPost":len(ws)==1 and w.get("settlement") is None,"amount":number((amount.get("money") or {}).get("minorUnits")),
+           "tokens":number(amount.get("tokens")),"laterSettlement":number(wire.get("settledRevision")) is not None and number(w.get("rev")) is not None and wire["settledRevision"]>w["rev"]})
+    if s15:
+        d["budget"]={k:{key:number((s15.get(k) or {}).get(key)) for key in ("units","spent","available")} for k in ("before","after")}
+    if p16:
+        for name,rec,key,ext in (("firstPNG",work.get("capture") or {},"retainedPng","png"),("originalSignedReport",work.get("report") or {},"retainedReport","json")):
+            b=rec.get(key) or {}; path=b.get("path"); digest=digest_field(b.get("sha256"))
+            if not digest or path!="repair-artifacts/"+digest+"."+ext:continue
+            obj="public/"+path
+            if z.namelist().count(obj)!=1 or z.getinfo(obj).file_size>8<<20:continue
+            raw=z.read(obj)
+            d[name]=sha(raw)==digest and len(raw)==b.get("size") and ((raw.startswith(b"\x89PNG\r\n\x1a\n") and work.get("physicalPngSha256")==[digest]) if ext=="png" else
+                              ("public/grading-a/verdict.json" in z.namelist() and raw==z.read("public/grading-a/verdict.json")))
+    return d
+
+def donor(rows):
+    names={"fundedNativeWorkOrder","agentNativeMcp","independentResourceFamilies","installed-stock-provider-native-mcp","installed-standard-provider","fresh-external-resource-scenarios","instantiated-before-inference","funded-native-order-submitted","native-funded-work-order","installed-standard-provider-native","installed-signed-repair-resume","actual-external-effect-with-lost-reply"}
+    result={"rows":[],"phaseCounts":{}}
+    for r in rows:
+        phase=r.get("phase"); tag=label(phase)
+        if tag:result["phaseCounts"][tag]=result["phaseCounts"].get(tag,0)+1
+        if phase not in names and not (r.get("disposition")=="hold"):continue
+        model=r.get("modelRequestSha256") or []
+        result["rows"].append({"phase":tag,"status":enum(r.get("disposition"),STATUS),"failure":failure(r),"denial":enum(r.get("denial"),CODES|{"-32602","bare","unclassified","ToolFailure"}),"modelRequests":len(model) if isinstance(model,list) else None,
+             "hashesValid":bool(model) and all(bool(digest_field(d)) for d in model),"binding":all(r.get(k) for k in ("runId","attemptId","nativeSessionId","providerSessionId")),
+             "distinctCalls":bool(r.get("allowedToolCallId")) and r.get("allowedToolCallId")!=r.get("deniedToolCallId")})
+    return result
 
 def summarize(z,name):
-    if name=="installed-mcp-branches-raw": return mc09(z)
+    receipt=js(z,"receipt.json"); rows=receipt.get("completed") if isinstance(receipt.get("completed"),list) else receipt.get("verified",[])
+    s01=next((x for x in rows if x.get("phase")=="E2E-01.S01"),{})
+    if receipt.get("runtimeSha256",s01.get("runtimeSha256"))!=RUNTIME or receipt.get("generation",s01.get("generationSha256"))!=GEN:raise ValueError("unexpected installed generation")
+    common={"failure":failure(receipt),"logs":logs(z)}
     if "experiment" in name:
-        r=js(z,"public/historical-replay/office-historical-replay.json")
-        f=r.get("playbackFailure") or {}; b=f.get("browser") or {}; s=r.get("playbackSample") or {}
-        receipt=js(z,"receipt.json"); rows=receipt.get("completed") or receipt.get("verified") or []
-        return {"activeCheck":enum(r.get("activeCheck"),PHASES),"failurePhase":enum(f.get("phase"),PHASES),"errorType":enum(f.get("errorType"),TYPES),
-                "complete":r.get("completed") is True,"pngs":secure_pngs(z,r),"sample":[number(v) for v in s.get("positions",[])[:200]],
-                "browser":{"urlCut":numeric_cut(b.get("urlCut")),"renderedCut":number(b.get("renderedCut")),"speed":number(b.get("speed")),"options":[number(n) for n in (b.get("options") or [])[:12]],"eventCount":number(b.get("eventCount")),"rendered":clock_rows(b.get("rendered")),**bools(b,("historyOpen","playEnabled","playing")),"alerts":[enum(t,CODES|{"unclassified"}) for t in (b.get("alerts") or [])[:8]]},
-                "speeds":[[number(v.get("speed")),[[number(w.get("seq")),number(w.get("displayMs"))] for w in (v.get("facts") or [])[:40]]] for v in (r.get("speeds") or [])[:12]],
-                "logs":bounded_logs(z),"barrier":[{"orders":len(row.get("workOrders") or []),"instances":len(row.get("instances") or []),"distinctInstances":len(set(row.get("instances") or [])),"armedNs":row.get("armedNs") if type(row.get("armedNs")) is int else None} for row in rows if row.get("phase")=="branch-overlap-fault-armed"]}
-    if "repair" in name:
-        receipt=js(z,"receipt.json");rows=receipt.get("completed") or receipt.get("verified") or []
-        return {"logs":bounded_logs(z),"signed":[{"whileKeeperLive":repair_sample(x.get("whileKeeperLive")),"lastOwnerObservation":repair_sample(x.get("lastOwnerObservation"))} for x in rows if x.get("phase")=="installed-signed-repair-resume"]}
-    if "donor" in name or name=="installed-office-mcp-verdict":
-        r=js(z,"receipt.json" if "donor" in name else "installed-office-mcp.json"); rows=r.get("completed") or r.get("verified") or []
-        kinds={"-32602","FORBIDDEN","BINDING_STALE","bare","ToolFailure","unclassified"}
-        return {"agentNativeMcp":[{"disposition":enum(x.get("disposition"),STATUS),"retainedReplyClassification":enum(x.get("classification"),kinds),
-                **bools(x,("containsProtectedTitle","containsOriginId","containsResourceEnvelope"))} for x in rows if x.get("phase")=="agentNativeMcp"]}
-    return {}
+        hist=js(z,"public/historical-replay/office-historical-replay.json"); f=hist.get("playbackFailure") or {}
+        return {**common,"steps":matched_modes(rows),"activeCheck":enum(hist.get("activeCheck"),PHASES),"failurePhase":enum(f.get("phase"),PHASES),
+           "historicalCompleted":hist.get("completed") is True,"speeds":[[number(v.get("speed")),[number(x.get("seq")) for x in (v.get("facts") or [])[:40]]] for v in (hist.get("speeds") or [])[:8]]}
+    if "repair" in name:return {**common,**world(z,rows)}
+    if "donor" in name:return {**common,**donor(rows)}
+    raise ValueError("unapproved artifact")
 
 errors=0
 for name,ident,size,digest in PINS:
