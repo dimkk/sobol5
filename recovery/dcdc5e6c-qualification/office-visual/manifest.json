@@ -1,0 +1,65 @@
+{
+  "format": "sobol.h2.office-visual-original/v1",
+  "observedAt": "2026-12-01T08:06:20Z",
+  "source": "dcdc5e6c4b0ccb02a91a1bd90f1eab5df9d62eeb",
+  "run": 46586012995,
+  "job": 142437583614,
+  "conclusion": "success",
+  "artifact": {
+    "id": 15464837704,
+    "name": "installed-office-browser-visual",
+    "zipBytes": 2830133,
+    "zipSha256": "5e3a4710cf30e56aeab3e3d5b3bac489d604cf9826a5b052e35a79a2956381b0",
+    "expiresAt": "2026-12-15T08:06:20Z"
+  },
+  "installed": {
+    "runtimeSha256": "74c1d4a70632ea62933eb1dd4516442b953665180a563c19617a6c4aa471ffdf",
+    "generation": "5d0dd830f663b6c0fe655983da7c4711401954a1cbbc8ff941dd89161f6abff5",
+    "qualified": true,
+    "nodes": 500,
+    "soakMinutes": 120,
+    "elapsedSeconds": 7244.314095045999,
+    "modelAttemptDelta": 0,
+    "physicalProviderRequests": 0
+  },
+  "review": {
+    "visualStatus": "awaiting-independent-visual-review",
+    "usabilityStatus": "awaiting-independent-operators",
+    "participants": 0,
+    "observations": 0,
+    "missingVisuals": [
+      "staged-transfer",
+      "compare-provenance",
+      "compare-cost-split",
+      "independent-review"
+    ]
+  },
+  "files": {
+    "L1-desktop.png": "c5f72d5396440d6057907e8f42ba7203210231f46b4f9d0a86214b20f35872e9",
+    "L1-graph.png": "60605101ac71176ef21436846bdd8f8af77b456526c1633fa48846309a942ff0",
+    "L1-table.png": "c3fe101d74eca70c752d463681af135727abe09f26a661795dfcd1a3605c7ec2",
+    "L2-module.png": "60cfe447be15913448fb1b118be3a2c29bf0afe6019f6ae4aeb1f303fd50260a",
+    "L3-desktop.png": "ceb47765766f35680c0598c2c5a7507434b28c8564c5e6c2df9204fafc14b3ac",
+    "L3-inactive.png": "c419732894deac9e0d65c13a3b81d13ae6d47eba1f6a1e1a196958370b8d2cb3",
+    "historical-checkpoint.png": "4612b7579fd02215fcaae3aca52a282e6c394d70d0f8811fb6c01f2ce08b9c41",
+    "historical-time.png": "0a558ff447d7f6de47c51953b14f93f357e0491f38c71359d1d65d5afe99f67f",
+    "mobile-reduced-2D.png": "debd2c6a7cad2f5e64304966237256f269ee3ce79b013698a9c0b77064f1914a",
+    "office-heap-progress.json": "cf5df0d6a9a1b9015f05ce4f1aed39ce7df08c2875cad63eac4b0c9b127304a6",
+    "office-installed-receipt.json": "d920dfcb0f4a2393f445b5cda18b2b293bcfd386f72d974e7223680a81ca517e",
+    "office-profile.json": "27ef12e9dee841c3c675d866f5697b851a3e1cab05ee172f6eadae1cec57fa14",
+    "office-seed.json": "ff827bac881e32881f8866aa82d56e6030c8c23048d9dc848eea950297b4a638",
+    "office-visual-dossier.json": "231d11c7dd8d74e1115eeaeeac89d5aed2a006364ba795c0bfae6d885bf24838"
+  },
+  "retention": {
+    "publicOriginals": [
+      "office-installed-receipt.json",
+      "office-profile.json",
+      "office-visual-dossier.json",
+      "office-heap-progress.json"
+    ],
+    "privateOriginals": [
+      "complete ZIP including screenshots and office-seed.json"
+    ],
+    "reason": "office-seed.json contains organization-scoped token-like identifiers"
+  }
+}
