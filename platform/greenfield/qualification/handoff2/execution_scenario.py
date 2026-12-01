@@ -31,7 +31,29 @@ def approve_bounded_command(args, origin, bootstrap, row, command, approved):
     command_item = next((x for x in items if x["type"]=="command_execution" and x["input"]==command and (
         x.get("parentItemId")==event["id"] or event.get("parentItemId")==x["id"])), None)
     if not command_item and not any(event.get(k)==command for k in ("prompt","reason","title")):
-        raise AssertionError("native approval does not identify the exact bounded fixture command")
+        def text_witness(value):
+            if not isinstance(value, str):
+                return {"present":False}
+            return {"present":True,"bytes":len(value.encode()),"sha256":hashlib.sha256(value.encode()).hexdigest()}
+        diagnostic = {
+            "expectedCommand":text_witness(command),
+            "requestKeys":sorted(request),
+            "eventKeys":sorted(event),
+            "turnKeys":sorted(turn),
+            "candidates":[{
+                "type":candidate.get("type"),
+                "keys":sorted(candidate),
+                "sameProviderTurn":candidate.get("providerTurnId")==event.get("providerTurnId"),
+                "isApprovalParent":candidate.get("parentItemId")==event.get("id"),
+                "isApprovalChild":event.get("parentItemId")==candidate.get("id"),
+                "input":text_witness(candidate.get("input")),
+                "prompt":text_witness(candidate.get("prompt")),
+                "reason":text_witness(candidate.get("reason")),
+                "title":text_witness(candidate.get("title")),
+            } for candidate in items if candidate.get("type") in {"approval_request","command_execution"}],
+        }
+        raise AssertionError("native approval does not identify the exact bounded fixture command; diagnostic="
+                             + json.dumps(diagnostic, sort_keys=True, separators=(",",":")))
     public_rpc(args, origin, bootstrap, "orchestration.dispatchCommand", {"type":"runtime-request.respond",
            "commandId":request_id(),"threadId":row["thread"],"requestId":rid,"decision":"accept"})
     approved.append(rid)
