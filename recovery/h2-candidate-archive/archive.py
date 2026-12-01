@@ -113,10 +113,11 @@ def capture_snapshot():
             inventory[item["id"]]=item
     require(set(checkpoints)<=set(inventory),"externally pinned artifact missing")
     scope = REQUEST.get("scope", "complete")
-    require(scope in {"complete", "installation-bytes", "issued-assessment", "pressure-profile", "signed-pressure"}, "unknown archival scope")
-    if scope in {"pressure-profile", "signed-pressure"}:
+    require(scope in {"complete", "installation-bytes", "issued-assessment", "pressure-profile", "signed-pressure", "visual-profile"}, "unknown archival scope")
+    if scope in {"pressure-profile", "signed-pressure", "visual-profile"}:
         # Keep the original load measurement and the independently issued review on their separate producer refs.
         pipeline, artifact_name, workflow_path = {
+            "visual-profile": ("Linux candidate", "installed-office-browser-visual", ".github/workflows/candidate.yml"),
             "pressure-profile": ("Linux candidate", "installed-office-browser-pressure", ".github/workflows/candidate.yml"),
             "signed-pressure": ("Review original 95848 Office pressure measurement", "h2-pressure-95848-independent",
                                 ".github/workflows/h2-pressure-95848-replay.yml"),
