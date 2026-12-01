@@ -1,0 +1,179 @@
+name: H2 provider and SQLite fault receiver
+on:
+  push:
+    branches: [qualification/h2-fault-receiver]
+  workflow_call:
+    inputs:
+      reviewer_source: {type: string, required: true}
+      request_json: {type: string, required: true}
+    outputs:
+      sqlite_review: {value: '${{ jobs.review.outputs.sqlite_review }}'}
+      sqlite_trust: {value: '${{ jobs.review.outputs.sqlite_trust }}'}
+      provider_review: {value: '${{ jobs.review.outputs.provider_review }}'}
+      provider_trust: {value: '${{ jobs.review.outputs.provider_trust }}'}
+      artifact: {value: '${{ jobs.review.outputs.artifact }}'}
+permissions:
+  actions: read
+  contents: read
+env:
+  RECEIVER: platform/greenfield/qualification/handoff2/independent/fault_receiver
+jobs:
+  observe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      hang: ${{ steps.measure.outputs.hang }}
+      retry: ${{ steps.measure.outputs.retry }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.reviewer_source || github.sha }}
+          path: reviewer
+          persist-credentials: false
+          sparse-checkout: platform/greenfield/qualification/handoff2/independent/fault_receiver
+      - id: plan
+        env:
+          CALL_REQUEST: ${{ inputs.request_json }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$CALL_REQUEST" ]]; then
+            printf '%s' "$CALL_REQUEST" > "$RUNNER_TEMP/fault-request.json"
+          else
+            cp "reviewer/$RECEIVER/request.json" "$RUNNER_TEMP/fault-request.json"
+          fi
+          source=$(jq -er '.source | select(type=="string" and test("^[0-9a-f]{40}$"))' "$RUNNER_TEMP/fault-request.json")
+          echo "source=$source" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ steps.plan.outputs.source }}
+          path: candidate
+          persist-credentials: false
+          sparse-checkout: platform/greenfield
+      - name: Verify the existing delivery and extract it once
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base="$GITHUB_WORKSPACE/reviewer/$RECEIVER"
+          python3 -B "$base/prepare.py" --repo-name "$GITHUB_REPOSITORY" --candidate "$GITHUB_WORKSPACE/candidate" \
+            --request "$RUNNER_TEMP/fault-request.json" --runtime "$RUNNER_TEMP/authorized"
+      - name: Observe two isolated installed schedules
+        id: measure
+        run: |
+          set -euo pipefail
+          kit="$RUNNER_TEMP/authorized"
+          base="$GITHUB_WORKSPACE/reviewer/$RECEIVER"
+          config="$RUNNER_TEMP/fault-request.json"
+          source=$(jq -er .source "$config")
+          subject=$(jq -er .subject "$config")
+          manifest=$(jq -er .manifest "$config")
+          mkdir -m 700 "$RUNNER_TEMP/fault-observations"
+          for mode in hang retry; do
+            home=$(mktemp -d "$RUNNER_TEMP/receiver-$mode.XXXXXXXX")
+            mkdir -m 700 "$home/runtime" "$home/observed" "$home/tmp"
+            sudo -n unshare --net -- sh -euc '
+              ip link set lo up
+              exec setpriv --reuid="$1" --regid="$2" --clear-groups --no-new-privs \
+                env -i HOME="$3" XDG_RUNTIME_DIR="$3/runtime" TMPDIR="$3/tmp" PATH=/usr/bin:/bin \
+                /usr/bin/python3 -B "$4/observe_provider_fault.py" --repo "$5" --source "$6" \
+                  --subject "$7" --manifest "$8" --freeze "$9/frozen" --kit "$9/kit" \
+                  --archive "$9/sobol-engineering-linux-x64.tar.gz" "${10}" "$3/observed/${10}.json"
+            ' _ "$(id -u)" "$(id -g)" "$home" "$base" "$GITHUB_WORKSPACE/candidate" "$source" "$subject" "$manifest" "$kit" "$mode"
+            cp "$home/observed/$mode.json" "$RUNNER_TEMP/fault-observations/$mode.json"
+            echo "$mode=$(sha256sum "$RUNNER_TEMP/fault-observations/$mode.json" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: h2-fault-observations-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/fault-observations/*.json
+          if-no-files-found: error
+          retention-days: 30
+  review:
+    if: ${{ !cancelled() }}
+    needs: observe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    outputs:
+      sqlite_review: ${{ steps.sqlite.outputs.review }}
+      sqlite_trust: ${{ steps.sqlite.outputs.trust }}
+      provider_review: ${{ steps.provider.outputs.review }}
+      provider_trust: ${{ steps.provider.outputs.trust }}
+      artifact: h2-fault-receipts-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.reviewer_source || github.sha }}
+          path: reviewer
+          persist-credentials: false
+          sparse-checkout: platform/greenfield/qualification/handoff2/independent/fault_receiver
+      - id: plan
+        env:
+          CALL_REQUEST: ${{ inputs.request_json }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$CALL_REQUEST" ]]; then
+            printf '%s' "$CALL_REQUEST" > "$RUNNER_TEMP/fault-request.json"
+          else
+            cp "reviewer/$RECEIVER/request.json" "$RUNNER_TEMP/fault-request.json"
+          fi
+          source=$(jq -er '.source | select(type=="string" and test("^[0-9a-f]{40}$"))' "$RUNNER_TEMP/fault-request.json")
+          echo "source=$source" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ steps.plan.outputs.source }}
+          path: candidate
+          persist-credentials: false
+          sparse-checkout: platform/greenfield
+      - name: Bind three pre-existing observations to the original producer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base="$GITHUB_WORKSPACE/reviewer/$RECEIVER"
+          req="$RUNNER_TEMP/fault-request.json"
+          python3 -B "$base/prepare.py" --repo-name "$GITHUB_REPOSITORY" --candidate "$GITHUB_WORKSPACE/candidate" \
+            --request "$req" "$RUNNER_TEMP/authorized"
+          python3 -B "$base/read_originals.py" --repo "$GITHUB_REPOSITORY" --source "$(jq -er .source "$req")" \
+            --run "$(jq -er .producerRun "$req")" --sqlite "$(jq -er .sqlite.id "$req")" --physical "$(jq -er .physical.id "$req")" \
+            --sqlite-sha "$(jq -er .sqlite.sha256 "$req")" --physical-sha "$(jq -er .physical.sha256 "$req")" \
+            --http-job "$(jq -er .httpJob "$req")" "$RUNNER_TEMP/originals" > "$RUNNER_TEMP/origins-pin"
+          mkdir "$RUNNER_TEMP/issued"
+      - name: Check both process cuts, substitutions and sign the SQLite mandate
+        id: sqlite
+        run: |
+          set -euo pipefail
+          base="$GITHUB_WORKSPACE/reviewer/$RECEIVER";req="$RUNNER_TEMP/fault-request.json"
+          python3 -B "$base/sign_faults.py" sqlite --repo "$GITHUB_WORKSPACE/candidate" --source "$(jq -er .source "$req")" \
+            --run "$(jq -er .producerRun "$req")" --subject "$(jq -er .subject "$req")" --manifest "$(jq -er .manifest "$req")" \
+            --freeze "$RUNNER_TEMP/authorized/frozen" --originals "$RUNNER_TEMP/originals" --origins-sha "$(cat "$RUNNER_TEMP/origins-pin")" \
+            --output "$RUNNER_TEMP/issued/sqlite" > "$RUNNER_TEMP/sqlite-anchors.json"
+          jq -er '"review=" + .review, "trust=" + .trust' "$RUNNER_TEMP/sqlite-anchors.json" >> "$GITHUB_OUTPUT"
+          cat "$RUNNER_TEMP/sqlite-anchors.json"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: ${{ !cancelled() && needs.observe.result == 'success' }}
+        with:
+          name: h2-fault-observations-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/observations
+      - name: Check the real provider faults and sign the separate provider mandate
+        id: provider
+        if: ${{ !cancelled() && needs.observe.result == 'success' }}
+        env:
+          HANG_SHA: ${{ needs.observe.outputs.hang }}
+          RETRY_SHA: ${{ needs.observe.outputs.retry }}
+        run: |
+          set -euo pipefail
+          base="$GITHUB_WORKSPACE/reviewer/$RECEIVER";req="$RUNNER_TEMP/fault-request.json"
+          python3 -B "$base/sign_faults.py" provider --repo "$GITHUB_WORKSPACE/candidate" --source "$(jq -er .source "$req")" \
+            --run "$(jq -er .producerRun "$req")" --subject "$(jq -er .subject "$req")" --manifest "$(jq -er .manifest "$req")" \
+            --freeze "$RUNNER_TEMP/authorized/frozen" --originals "$RUNNER_TEMP/originals" --origins-sha "$(cat "$RUNNER_TEMP/origins-pin")" \
+            --raw "$RUNNER_TEMP/observations" --hang-sha "$HANG_SHA" --retry-sha "$RETRY_SHA" \
+            --output "$RUNNER_TEMP/issued/provider" > "$RUNNER_TEMP/provider-anchors.json"
+          jq -er '"review=" + .review, "trust=" + .trust' "$RUNNER_TEMP/provider-anchors.json" >> "$GITHUB_OUTPUT"
+          cat "$RUNNER_TEMP/provider-anchors.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() && (steps.sqlite.outputs.review != '' || steps.provider.outputs.review != '') }}
+        with:
+          name: h2-fault-receipts-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/issued
+          if-no-files-found: error
+          retention-days: 30
