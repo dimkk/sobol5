@@ -1,6 +1,6 @@
 {
   "format": "sobol.h2.active-qualification-brief/v1",
-  "observedAt": "2026-12-01T06:59:26Z",
+  "observedAt": "2026-12-01T09:06:16Z",
   "source": "dcdc5e6c4b0ccb02a91a1bd90f1eab5df9d62eeb",
   "sourceMessage": "Complete scoped repair reads and validate two historical-replay assertions",
   "normalRun": 46586012995,
@@ -90,7 +90,10 @@
     "perf03": "FAIL: installed Office pressure regression",
     "e2e03": "transfer point missing after unconfirmed external call",
     "office": [
-      "visual job remains in progress on exact normal run"
+      "installed visual capture completed on exact source; independent visual review remains",
+      "independent usability operators not run: 0 participants, 0 observations",
+      "VIS-03 staged-transfer and VIS-04 comparison/independent-review visuals remain missing",
+      "installed Office pressure remains FAIL under PERF-03"
     ]
   },
   "sourcePublication": "https://github.com/dimkk/sobol5/issues/11#issuecomment-7303179120",
@@ -154,5 +157,35 @@
     "providerUsage": 0,
     "originalInventoryAsset": 816221359,
     "signedPackageInventoryAsset": 816228521
+  },
+  "officeVisual": {
+    "run": 46586012995,
+    "job": 142437583614,
+    "artifact": 15464837704,
+    "zipBytes": 2830133,
+    "zipSha256": "5e3a4710cf30e56aeab3e3d5b3bac489d604cf9826a5b052e35a79a2956381b0",
+    "conclusion": "success",
+    "source": "dcdc5e6c4b0ccb02a91a1bd90f1eab5df9d62eeb",
+    "runtimeSha256": "74c1d4a70632ea62933eb1dd4516442b953665180a563c19617a6c4aa471ffdf",
+    "generation": "5d0dd830f663b6c0fe655983da7c4711401954a1cbbc8ff941dd89161f6abff5",
+    "installedReceiptQualified": true,
+    "nodes": 500,
+    "soakMinutes": 120,
+    "elapsedSeconds": 7244.314095045999,
+    "modelAttemptDelta": 0,
+    "physicalProviderRequests": 0,
+    "profileSha256": "27ef12e9dee841c3c675d866f5697b851a3e1cab05ee172f6eadae1cec57fa14",
+    "installedReceiptSha256": "d920dfcb0f4a2393f445b5cda18b2b293bcfd386f72d974e7223680a81ca517e",
+    "dossierSha256": "231d11c7dd8d74e1115eeaeeac89d5aed2a006364ba795c0bfae6d885bf24838",
+    "visualStatus": "awaiting-independent-visual-review",
+    "usabilityStatus": "awaiting-independent-operators",
+    "missingVisuals": [
+      "staged-transfer",
+      "compare-provenance",
+      "compare-cost-split",
+      "independent-review"
+    ],
+    "publicOriginals": "recovery/dcdc5e6c-qualification/office-visual",
+    "fullOriginalPreservedPrivately": true
   }
 }
