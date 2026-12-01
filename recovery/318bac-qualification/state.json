@@ -1,0 +1,73 @@
+{
+  "format": "sobol.h2.active-qualification-brief/v1",
+  "observedAt": "2026-12-01T05:45:44Z",
+  "source": "318bac9818d418d3a937b5c64c8dce00ac80da7a",
+  "sourceMessage": "Isolate the signed worker preview in native OpenCode and qualify observed E2E replay failures",
+  "run": 46582522479,
+  "subject": "fbf9f91aef1294ed48ab9c1473374d6034fc1524265f670cfa63f284b0cac9e5",
+  "frozenManifest": "260e8c8f1346d904b519de143f5b95ba2dc9a2c37c37782b50dba76db3e0a0dc",
+  "assessedManifest": "3d7433a505d3fc73df20faefa4d46306afd708c1fc3e0bfa16b44ce8f9d4a911",
+  "assessment": {
+    "artifact": 15456253752,
+    "zipBytes": 124036085,
+    "zipSha256": "3c0fe244b2a8d6d4f2feb97a4a3b258f3f04a8ff7dc843ba87ebd8e39b0474aa",
+    "assessmentSha256": "03a8f47de5f06365b930959963e44ee9230c6af8963c23769ce621b97d07d0ae",
+    "gateSha256": "14e5d5b1e9e6b881ab2c094b06c535a1ba529cabbc60ec59d24dedb95f63d61c",
+    "trustSha256": "7bfe6983734c9eca8d657b51774fb9be0634148d6d986a12de4b1531ddf018a2",
+    "decision": "hold",
+    "pass": 48,
+    "fail": 0,
+    "notRun": 1,
+    "missing": 97,
+    "invariants": {
+      "covered": 27,
+      "required": 77
+    },
+    "e2e": {
+      "E2E-01": "missing",
+      "E2E-02": "not_run",
+      "E2E-03": "missing"
+    }
+  },
+  "deliveryDraft": {
+    "tag": "evidence-only-h2-318bac98-46582522479",
+    "inventoryAsset": 815967912,
+    "inventorySha256": "87bd73888a3ae07ad2a17b4ef99d3062d99ac1a2e1cd0f5758bb079a54795b9a",
+    "assets": [
+      {
+        "kind": "worker-oci",
+        "actionArtifact": 15455348406,
+        "releaseAsset": 815964018,
+        "zipSha256": "da0f7f1c8273c0b152bb3787ed18343e2237734e2b5b2ccef636251f018f80cd"
+      },
+      {
+        "kind": "runtime",
+        "actionArtifact": 15456580412,
+        "releaseAsset": 815966006,
+        "zipSha256": "b270d8204b681c72d6f5c1b6a783f3d111348a28a7357038295f681cf4e02c1e"
+      },
+      {
+        "kind": "frozen-subject",
+        "actionArtifact": 15457015511,
+        "releaseAsset": 815967358,
+        "zipSha256": "fbcf9cb2cab5c9a8833db4aefe2ecb8a9268698927d932e076c505b50d415727"
+      },
+      {
+        "kind": "worker-receipt",
+        "releaseAsset": 815967847,
+        "zipSha256": "c9e392189843c8cc4de1e6e03661aa33de0b14f55a5bb44f1639f7885daee6e6"
+      }
+    ],
+    "readback": {
+      "run": 46584240305,
+      "job": 142426085904,
+      "conclusion": "success"
+    }
+  },
+  "targetedVerification": {
+    "run": 46584801139,
+    "conclusion": "success",
+    "scope": "MCP fixed-slice visibility and page boundary"
+  },
+  "sourcePublication": "https://github.com/dimkk/sobol5/issues/11#issuecomment-7302089043"
+}
