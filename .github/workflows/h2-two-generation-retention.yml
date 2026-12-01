@@ -1,0 +1,50 @@
+name: Preserve the original Handoff 2 upgrade rehearsal
+on:
+  push:
+    branches: [qualification/h2-measured-upgrade-9e4325]
+    paths: [.github/workflows/h2-two-generation-retention.yml]
+permissions:
+  contents: read
+jobs:
+  retain:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {actions: read, contents: write}
+    steps:
+      - name: Read and verify the original five technical result files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = dimkk/sobol5
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15451699843" > original.json
+          jq -e '.name=="h2-two-generation-rehearsal" and .workflow_run.id==46575683730 and .workflow_run.head_sha=="5c0785b32b469948153057611f0557c528ad05bf" and .size_in_bytes==3275 and .digest=="sha256:e94941cf1f6360311572368823eaba09d5e5114d6d893c2f10b85bf334e5cf4f"' original.json >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15451699843/zip" > original.zip
+          echo 'e94941cf1f6360311572368823eaba09d5e5114d6d893c2f10b85bf334e5cf4f  original.zip' | sha256sum --strict -c -
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          import json
+          with ZipFile("original.zip") as z:
+              assert sorted(z.namelist()) == ["application-upgrade.json","candidate-delivery.json","candidate-origin.json","prior-delivery.json","prior-origin.json"]
+              r=json.loads(z.read("application-upgrade.json"))
+              assert r["verdict"]=="insufficient-application-change" and r["productionActivated"] is False
+              assert [s["outcome"] for s in r["steps"]] == ["pass"]*3
+              assert [s["revisionAfter"] for s in r["steps"]] == [1,2,3]
+              assert all(s["nativeModelAttempts"]==s["nativeBindings"]==s["nativeToolReservations"]==0 for s in r["steps"])
+          PY
+      - name: Retain and redownload this exact ZIP on its engineering evidence branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          branch=qualification/h2-measured-upgrade-9e4325
+          path=recovery/h2-consolidation/20261201-31fa/9e4325-qualification/upgrade-46575683730.zip
+          endpoint="repos/dimkk/sobol5/contents/$path"
+          b64=$(base64 -w0 original.zip)
+          if ! gh api --method GET "$endpoint" -f ref="$branch" >/dev/null 2>&1; then
+            jq -n --arg content "$b64" --arg branch "$branch" '{message:"Retain original two-generation upgrade and rollback observations",branch:$branch,content:$content}' > write.json
+            gh api -X PUT "$endpoint" --input write.json | jq -r '.commit.sha'
+          fi
+          gh api -H 'Accept: application/vnd.github.raw+json' --method GET "$endpoint" -f ref="$branch" > returned.zip
+          cmp original.zip returned.zip
+          sha256sum returned.zip
