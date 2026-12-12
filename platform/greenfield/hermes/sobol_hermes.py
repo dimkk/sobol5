@@ -96,10 +96,31 @@ def post(url, wire, headers, timeout, turn=None):
         conn.close()
 
 
+def verified_tool_receipt(response, expected):
+    # Only the writer's exact negative receipt permits another attempt. Generic
+    # refusals, ambiguous responses and lost acknowledgements terminate the turn.
+    def unique(pairs):
+        obj = dict(pairs)
+        require(len(obj) == len(pairs))
+        return obj
+
+    require(response.status in (200, 403) and response.headers.get_content_type() == "application/json")
+    raw = response.read(65537)
+    require(len(raw) <= 65536 and response.length in (None, 0))
+    receipt = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
+    require(isinstance(receipt, dict) and type(receipt.get("allowed")) is bool and
+            type(receipt.get("generation")) is int)
+    match = (dict(expected, allowed=False, error="tool_forbidden") if response.status == 403
+             else dict(expected, allowed=True, phase="reserved"))
+    require(receipt == match)
+    return receipt
+
+
 class Turn:
     def __init__(self, grant, session):
         require(isinstance(grant, dict) and grant.get("nativeSession") == session and
-                grant["model"] == MODEL and grant["profileDigest"] == hashlib.sha256(PROFILE_BYTES).hexdigest())
+                grant["model"] == MODEL and grant["effort"] == PROFILE["effort"] and
+                grant["profileDigest"] == hashlib.sha256(PROFILE_BYTES).hexdigest())
         require(re.fullmatch(r"http://(?:127\.0\.0\.1|\[::1\]):[1-9][0-9]{0,4}/api/sobol/v1/admit", grant["endpoint"]))
         require(re.fullmatch(r"[a-f0-9]{64}", grant["bearer"]) and
                 re.fullmatch(r"Bearer [a-zA-Z0-9_-]{32,128}", grant["mcpAuthorization"]))
@@ -124,11 +145,14 @@ class Turn:
             with contextlib.suppress(OSError):
                 sock.shutdown(socket.SHUT_RDWR)
 
-    def admit(self, kind, **data):
+    def admit(self, kind, *, expected_tool=None, **data):
         if kind != "office.model.settle":
             self.live()
         with post(self.grant["endpoint"], encode(dict(self.native, kind=kind, **data)),
                   {"Authorization": "Bearer " + self.grant["bearer"]}, 5) as response:
+            if expected_tool is not None:
+                require(kind == "office.tool.reserve")
+                return verified_tool_receipt(response, expected_tool)
             require(response.status == 200)
             result = json.loads(response.read(65536))
             require(result.get("allowed") is True)
@@ -209,15 +233,16 @@ class Turn:
             data = args["content"].encode()
             require(0 < len(data) <= 65536)
         invocation = str(uuid4())
-        receipt = self.admit("office.tool.reserve", context=self.plan["context"],
+        expected = dict(thread=thread, sessionID=self.native["sessionID"],
+                        workOrderId=self.grant["workOrderId"], generation=self.grant["generation"],
+                        turnAttempt=self.native["turnAttempt"], context=self.plan["context"],
+                        invocation=invocation, actionDigest=hashlib.sha256(encode([name, filename])).hexdigest(),
+                        eventId="managed-tool." + hashlib.sha256(
+                            encode([thread, self.native["turnAttempt"], invocation])).hexdigest())
+        receipt = self.admit("office.tool.reserve", expected_tool=expected, context=self.plan["context"],
                              invocation=invocation, tool=name, input={"filename": filename})
-        require(receipt["phase"] == "reserved" and receipt["invocation"] == invocation and
-                receipt["context"] == self.plan["context"] and receipt["thread"] == thread and
-                receipt["sessionID"] == self.native["sessionID"] and
-                receipt["turnAttempt"] == self.native["turnAttempt"] and
-                receipt["workOrderId"] == self.grant["workOrderId"] and
-                receipt["generation"] == self.grant["generation"] and
-                receipt["actionDigest"] == hashlib.sha256(encode([name, filename])).hexdigest())
+        if receipt["allowed"] is False:
+            return {"ok": False, "error": "tool_forbidden", "eventId": receipt["eventId"]}
         self.live()
         directory = os.O_DIRECTORY | os.O_NOFOLLOW
         with contextlib.ExitStack() as stack:
@@ -276,7 +301,8 @@ class Turn:
                     return encode(reply).decode()
                 except Exception:
                     self.failed = True
-                    return '{"error":"Office did not confirm the action"}'
+                    self.agent.hard_interrupt()
+                    return '{"ok":false,"error":"Office did not confirm the action"}'
         return invoke
 
     def ack(self, kind, attempt, **usage):

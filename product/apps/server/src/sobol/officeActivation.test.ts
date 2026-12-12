@@ -5,8 +5,15 @@ import { provisionProgram } from "./officeProvision.ts";
 import { sobolOperation } from "@t3tools/contracts/sobol-office";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import * as NodeSqlite from "@t3tools/shared/nodeSqliteClient";
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
+import { layer as outboxLayer } from "../orchestration-v2/EffectOutbox.ts";
 import { orgSchema } from "./orgSchema.ts";
 import { officeSchema } from "./officeSchema.ts";
 import { nativeHistorySchema,publishNative } from "./officeNativeHistory.ts";
@@ -20,7 +27,7 @@ import { commitStageInput, parseStageInput } from "./officeInputProgram.ts";
 import { officePhysicalPriceSchema } from "./officePhysicalPriceSchema.ts";
 import { officePhysicalSchema } from "./officePhysicalSchema.ts";
 import { delegationSchema } from "./delegation.ts";
-import { issuePhysicalGrant, physicalAdmission } from "./officePhysicalAdmission.ts";
+import { admitNativePhysical, issuePhysicalGrant, physicalAdmission } from "./officePhysicalAdmission.ts";
 import { chargeOfficeAttempt, openOfficeBudget } from "./officeBudget.ts";
 import { officeProgram } from "./officeProgram.ts";
 import { historicalOrgGraph, instanceId, parseInstanceId, orgProgram, orgAdmissionProgram, runOrg } from "./orgTime.ts";
@@ -32,8 +39,8 @@ import type { SobolTurn } from "./intent.ts";
 
 const selection={instanceId:"test-instance",model:"local-catalog/lab-model-v42"};
 const catalog=new Map([[nativeSelectionId(selection),selection]]);
-function fixture(assignCanonicalAdvisor=false){
-  const db=new DatabaseSync(":memory:");
+function fixture(assignCanonicalAdvisor=false,filename=":memory:"){
+  const db=new DatabaseSync(filename);
   for(const statement of [...orgSchema,...officeSchema,...nativeHistorySchema,...officeActivationSchema,...officeBudgetSchema,...officeUsageSchema,...officeRestoreSchema,...officeHostSchema])db.exec(statement);
   db.exec(`CREATE TABLE auth_sessions(session_id TEXT,subject TEXT,scopes TEXT,expires_at TEXT,revoked_at TEXT);
     INSERT INTO auth_sessions VALUES ('owner','desktop-bootstrap','["access:write"]','2100-01-01',NULL);
@@ -238,7 +245,8 @@ test("native identity, grant, physical reservation, receipt and terminal usage s
     const next={scope:f.scope,requestId:randomUUID(),expected:current(),args:{reason:"Apply signed independent feedback."}};
     assert.equal(f.request("scope.resume",next).status,"rejected");
     const qualified={marker:"verified-test-marker",report:"canonical signed feedback",assets:[{name:"review.png",oid:"f".repeat(40),mediaType:"image/png"}]};
-    const resumed=f.request("scope.resume",{...next,requestId:randomUUID()},{
+    const originalRepair={...next,requestId:randomUUID()};
+    const resumed=f.request("scope.resume",originalRepair,{
       repair:function*(_g,_order,prior){return prior===turn.threadId?qualified:null;},
       plan:()=>({planVersion:2,planRef:{id:"plan",digest:"sha256:"+"0".repeat(64)},steps:[{id:"implement",status:"pending"}]}),
     });
@@ -249,7 +257,107 @@ test("native identity, grant, physical reservation, receipt and terminal usage s
     assert.equal(JSON.parse(String(retry.prompt)).repair.report,qualified.report);
     assert.equal(JSON.parse(String(retry.prompt)).plan.steps[0].id,"implement");
     assert.equal(f.db.prepare("SELECT COUNT(*) n FROM sobol_control_opening").get()?.n,1);
+    // Cancel preparation before it can dispatch. Only a fresh intent with
+    // the same retained rejection can take over the unique queue claim.
+    const fresh=()=>({...next,requestId:randomUUID(),expected:current()});
+    const retryWith=(input:typeof next,data=qualified)=>f.request("scope.resume",input,{
+      repair:function*(_g,_order,prior){return prior===turn.threadId?data:null;},
+    });
+    assert.equal(f.request("scope.pause",fresh()).status,"succeeded");
+    const cancelled=retryWith(originalRepair);
+    assert.equal(cancelled.status,"failed");
+    assert.equal(retryWith(fresh(),{...qualified,report:"changed"}).status,"rejected");
+    const replacement=fresh(),issuedAgain=retryWith(replacement);
+    assert.equal(issuedAgain.status,"accepted");
+    assert.deepEqual(retryWith(replacement),issuedAgain);
+    assert.deepEqual(retryWith(originalRepair),cancelled);
+    const old=f.db.prepare("SELECT * FROM sobol_control_native_orders WHERE thread=?").get(String(retry.thread))!;
+    assert.equal(old.repair_marker,null);
+    assert.equal(old.repair_evidence,retry.repair_evidence);
+    assert.equal(old.prompt,retry.prompt);
+    const live=f.db.prepare("SELECT * FROM sobol_control_native_orders WHERE repair_marker=?").all(qualified.marker);
+    assert.equal(live.length,1);
+    assert.equal(live[0]!.activation,issuedAgain.operationId);
+    // After preparation there can be an ambiguous send. Fail closed even
+    // when the submission acknowledgement and attempt are still absent.
+    f.db.prepare("UPDATE sobol_control_native_orders SET prepared=1 WHERE activation=?").run(issuedAgain.operationId);
+    assert.equal(f.request("scope.pause",fresh()).status,"succeeded");
+    assert.equal(retryWith(fresh()).status,"rejected");
+    assert.equal(f.db.prepare("SELECT COUNT(*) n FROM sobol_control_native_orders WHERE repair_marker=?").get(qualified.marker)?.n,1);
+    assert.equal(f.db.prepare("SELECT COUNT(*) n FROM sobol_control_charges").get()?.n,2);
   }finally{f.db.close();}
+});
+
+for(const arrival of ["before","after","paused","aggregate","conflict"])
+test("one next-order wake only when terminal usage reconciles, provider settlement "+arrival,async()=>{
+  const dir=mkdtempSync(join(tmpdir(),"sobol-wake-")),filename=join(dir,"test.sqlite");
+  const f=fixture(false,filename);
+  try{
+    const sibling=f.request("workOrder.create",{...f.resume(f.fund()),args:{
+      title:"Second",description:"Independent next item",priority:"normal",assigneeId:null,parentWorkOrderId:null,
+      criteria:{kind:"draft",draft:{items:[{id:"check",description:"Report",verification:{kind:"test",instruction:"Read."},required:true}]}}}});
+    const receipt=f.request("scope.resume",f.resume(sibling.branchRevision));
+    const pending=f.db.prepare("SELECT thread,order_id FROM sobol_control_native_orders ORDER BY thread").all();
+    assert.equal(pending.length,2);
+    const {turn}=f.job(String(pending[0]!.order_id));
+    f.db.exec("UPDATE sobol_control_native_orders SET prepared=1");
+    f.tx(releasePreparedActivation(receipt.operationId,catalog));
+    f.tx(admitOfficeNativeTurn(turn));
+    f.db.prepare("INSERT INTO orchestration_v2_projection_threads VALUES (?,?,NULL,NULL)").run(turn.threadId,turn.providerThreadId);
+    f.db.prepare("INSERT INTO orchestration_v2_projection_runs VALUES (?,?,'running',?)").run(turn.threadId,turn.runId,JSON.stringify({activeAttemptId:turn.attemptId}));
+    f.db.prepare("INSERT INTO orchestration_v2_projection_run_attempts VALUES (?,?,?,?,'running')").run(turn.threadId,turn.runId,turn.attemptId,turn.providerThreadId);
+    f.db.prepare("INSERT INTO orchestration_v2_projection_provider_threads VALUES (?,?,'active',NULL,?,?)").run(turn.threadId,turn.providerThreadId,turn.t3ProviderSessionId!,
+      JSON.stringify({providerInstanceId:turn.providerInstanceId,nativeThreadRef:{strength:"strong",nativeId:turn.sessionID}}));
+    const issued=f.tx(issuePhysicalGrant(turn.threadId,turn.attemptId));
+    const packet={kind:"office.model.reserve",rootSession:turn.sessionID,sessionID:turn.sessionID,model:turn.model,
+      logicalID:randomUUID(),attemptID:randomUUID(),requestKind:"primary",maxInputTokens:16,maxOutputTokens:8,
+      maxWallMs:10_000,bodyDigest:"c".repeat(64),turnAttempt:turn.attemptId,endpoint:"http://127.0.0.1:4387/v1/chat/completions"};
+    assert.equal(f.tx(physicalAdmission(issued.bearer,packet)).allowed,true);
+    const close={...packet,kind:"office.model.settle",inputTokens:4,outputTokens:1};
+    if(arrival==="before")assert.equal(f.tx(physicalAdmission(issued.bearer,close)).allowed,true);
+    if(arrival==="paused"){
+      const expected={policyRevision:1,activationGeneration:1,branchRevision:f.tx(historicalOrgGraph(f.scope.branchId)).at};
+      assert.equal(f.request("scope.pause",{...f.resume(0),expected}).status,"succeeded");
+    }
+    const aggregate=arrival==="aggregate" || arrival==="conflict";
+    const status=aggregate?"completed":"interrupted";
+    f.db.prepare("UPDATE orchestration_v2_projection_runs SET status=?").run(status);
+    f.db.prepare("UPDATE orchestration_v2_projection_run_attempts SET status=?").run(status);
+    f.db.exec(`CREATE TABLE orchestration_v2_effect_outbox(effect_id PRIMARY KEY,command_id,thread_id,effect_type,
+        payload_json,status,attempt_count,available_at,created_at,updated_at)`);
+    const usage=aggregate?{turnTokenUsage:{usageScope:"main_agent",usageStatus:"complete",hasSubagents:false,
+      inputTokens:arrival==="conflict"?5:4,outputTokens:1}}:{};
+    f.db.prepare("INSERT INTO orchestration_v2_projection_provider_turns VALUES (?,?,?,?)")
+      .run(turn.threadId,turn.attemptId,status,JSON.stringify(usage));
+    assert.deepEqual(f.tx(settleOfficeNativeUsage(turn.threadId)),arrival==="before"
+      ? {thread:pending[1]!.thread,operation:receipt.operationId}:undefined);
+    const closeAgain=Effect.gen(function*(){
+      const sql=yield* SqlClient.SqlClient;
+      return yield* admitNativePhysical(sql,"Bearer "+issued.bearer,close);
+    });
+    const sqlite=NodeSqlite.layer({filename});
+    const lateWake=arrival==="after" || arrival==="aggregate";
+    if(aggregate)assert.equal(f.db.prepare("SELECT usage_problem FROM sobol_control_native_orders WHERE thread=?")
+      .get(turn.threadId)?.usage_problem,"OUTCOME_UNKNOWN");
+    if(lateWake){
+      // Losing the queue must not silently commit a settlement without its wake.
+      assert.equal((await Effect.runPromise(closeAgain.pipe(Effect.provide(sqlite)))).allowed,false);
+      assert.equal(f.db.prepare("SELECT settlement FROM sobol_control_charges").get()?.settlement,null);
+    }
+    for(let i=0;i<2;i++){
+      const reply=await Effect.runPromise(closeAgain.pipe(Effect.provide(outboxLayer),Effect.provide(sqlite)));
+      assert.equal(reply.allowed,true);
+      assert.ok(!("thread" in reply));
+    }
+    assert.equal(f.tx(settleOfficeNativeUsage(turn.threadId)),undefined);
+    const wakes=f.db.prepare("SELECT effect_id,thread_id,command_id,effect_type FROM orchestration_v2_effect_outbox").all();
+    assert.deepEqual(wakes.map(w=>({...w})),lateWake?[{effect_id:"sobol.activate.after."+turn.threadId,
+      thread_id:pending[1]!.thread,command_id:receipt.operationId,effect_type:"sobol.scope.activate"}]:[]);
+    assert.equal(f.db.prepare("SELECT COUNT(*) n FROM sobol_control_native_orders WHERE settled=1").get()?.n,arrival==="conflict"?0:1);
+    assert.equal(f.db.prepare("SELECT usage_problem FROM sobol_control_native_orders WHERE thread=?")
+      .get(turn.threadId)?.usage_problem,arrival==="conflict"?"OUTCOME_UNKNOWN":null);
+    assert.equal(f.db.prepare("SELECT COUNT(*) n FROM sobol_control_charge_evidence WHERE action='settle'").get()?.n,1);
+  }finally{f.db.close();rmSync(dir,{recursive:true,force:true});}
 });
 
 test("incomplete and over-budget historical turn telemetry preserves the outstanding pre-migration reservation",()=>{

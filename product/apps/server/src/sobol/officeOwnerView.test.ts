@@ -14,9 +14,9 @@ import { officeActivationSchema } from "./officeActivationSchema.ts";
 import { officeBudgetSchema } from "./officeBudgetSchema.ts";
 import { nativeHistorySchema } from "./officeNativeHistory.ts";
 import { officeUsageSchema } from "./officeUsageSchema.ts";
-import { instanceId, runOrg, historicalOrgGraph, officeEntityModel, type OrgQuery, type OrgRow } from "./orgTime.ts";
+import { instanceId, runOrg, historicalOrgGraph, officeEntityModel, orgProgram, type OrgQuery, type OrgRow } from "./orgTime.ts";
 import { officeProgram } from "./officeProgram.ts";
-import { profileIntent } from "./officeProfile.ts";
+import { configureOfficeProfile, profileIntent } from "./officeProfile.ts";
 import { nativeSelectionId } from "./nativeModelSelection.ts";
 import { firstFunding, ownerList, ownerOverview } from "./officeOwnerView.ts";
 import { correctionAdvice, diagnose, feedbackRules } from "./officeFeedback.ts";
@@ -72,6 +72,35 @@ test("owner discovery, non-monetary opening balance and retries share the native
     assert.ok(next.commitSeq>read.commitSeq);
     assert.deepEqual(next.accounts,read.accounts);
     assert.equal(db.prepare("SELECT count(*) n FROM sobol_control_charges").get()?.n,0);
+  }finally{db.close();}
+});
+
+test("a paused house covers its own members, but self and sibling fences do not",()=>{
+  const {db,run,scope}=world();
+  try{
+    const graph=()=>run(historicalOrgGraph(scope.branchId));
+    const root=[...graph().nodes.values()].find(e=>e.kind==="organization")!.key;
+    const command=(op:string,fields:object)=>run(orgProgram({op,branch:scope.branchId,expected:graph().at,request:randomUUID(),...fields}));
+    command("resume",{root:null,scope:"subtree"});
+    command("put",{entity:{key:"house",parent:root,kind:"organization"}});
+    command("put",{entity:{key:"worker",parent:"house",kind:"matryoshka"}});
+    command("put",{entity:{key:"sibling",parent:root,kind:"matryoshka"}});
+    const selection={instanceId:"sobol-hermes",model:"local"};
+    const modelId=nativeSelectionId(selection),catalog=new Map([[modelId,selection]]);
+    const apply=(member:string)=>{
+      const g=graph();
+      return run(configureOfficeProfile({owner:true,write:true,epoch:0,principal:"installation-owner"},
+        {creator:"installation-owner"},{...scope,rootId:instanceId(g.namespace,member)},g,
+        {targetBranchId:scope.branchId,modelId},catalog));
+    };
+    command("pause",{root:"worker",scope:"self"});
+    assert.throws(()=>apply("worker"),/Pause the member/);
+    command("resume",{root:"worker",scope:"self"});
+    command("pause",{root:"house",scope:"subtree"});
+    assert.throws(()=>apply("sibling"),/Pause the member/);
+    assert.equal(apply("worker").phase,"paused");
+    assert.equal(officeEntityModel(graph(),"worker"),modelId);
+    assert.equal(officeEntityModel(graph(),"sibling"),undefined);
   }finally{db.close();}
 });
 

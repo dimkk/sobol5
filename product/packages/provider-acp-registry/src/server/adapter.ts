@@ -19,7 +19,7 @@ import {
   isCopilotLostSessionError,
   makeCopilotSubagentRouting,
 } from "./copilotAcp.ts";
-import { hermesBinding, managedHermes } from "./sobolHermes.ts";
+import { hermesBinding, hermesSelectionOptions, managedHermes } from "./sobolHermes.ts";
 import { prefersHttpMcpTransport } from "./mcpTransport.ts";
 import { defaultInstanceIdForDriver, ProviderDriverKind } from "@t3tools/contracts";
 import { readCustomModelEntries } from "@t3tools/shared/model";
@@ -272,7 +272,10 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
     copilotRouting !== undefined || prefersHttpMcpTransport(options.settings);
   const managed = !options.makeRuntime && managedHermes(options.instanceId, options.settings);
   const flavor: AcpAdapterV2Flavor = {
-    ...(managed ? { sobolPromptMeta: hermesBinding(managed) } : {}),
+    ...(managed ? {
+      sobolPromptMeta: hermesBinding(managed),
+      ownedModelOptionIds: hermesSelectionOptions(managed).map(({ id }) => id),
+    } : {}),
     driver: ACP_REGISTRY_PROVIDER,
     // Cancelling a Copilot prompt also kills the background agents it started.
     capabilities: isCopilot

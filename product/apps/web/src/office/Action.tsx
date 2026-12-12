@@ -4,10 +4,12 @@ import {
   parseSobolInput,
   type SobolOperation,
   type SobolInput,
+  type OwnerDirectory,
 } from "@t3tools/contracts/sobol-office";
 import { Button } from "../components/ui/button";
 import { operationLabels, label, consequences } from "./OwnerLabels";
 import { Fields, argsSchema, initial, pretty, type Value } from "./fields";
+import { OrganizationFields, type OrganizationDraft, usesPreset } from "./OrganizationFields";
 import { HouseFields } from "./HouseFields";
 import { checked, type Entity, type Call, type Scope, type Expected, type Receipt } from "./model";
 export function ReceiptView({ receipt: r }: { receipt: Receipt }) {
@@ -20,7 +22,7 @@ export function ReceiptView({ receipt: r }: { receipt: Receipt }) {
       <h3 className="so-operation-code" aria-label={"Квитанция · " + r.status}>
         Квитанция
       </h3>
-      <details>
+      <details open>
         <summary>Реквизиты операции · срез {r.commitSeq}</summary>
         <dl>
           <dt>Статус</dt>
@@ -66,6 +68,8 @@ export function Action({
   defaults,
   locked,
   houseMembers,
+  setup,
+  receiptInParent = false,
   preparedArgsOnly = false,
   onReceipt,
 }: {
@@ -76,14 +80,20 @@ export function Action({
   defaults?: Record<string, Value> | undefined;
   locked?: Record<string, Value> | undefined;
   houseMembers?: readonly Entity[] | undefined;
+  setup?: OwnerDirectory;
   preparedArgsOnly?: boolean;
+  receiptInParent?: boolean;
   onReceipt: (r: Receipt) => void;
 }) {
   const { schema, defs } = useMemo(() => argsSchema(op), [op]);
   const [value, setValue] = useState<Value>(() => ({
     ...(houseMembers ? {} : (initial(schema, defs) as Record<string, Value>)),
+    ...(setup?.advisorDefinitionRef
+      ? { advisorDefinitionRef: { ...setup.advisorDefinitionRef } }
+      : {}),
     ...defaults,
   }));
+  const [policy, setPolicy] = useState(String(expected.policyRevision));
   const [pending, setPending] = useState<Extract<
     SobolInput<SobolOperation>,
     { requestId: string }
@@ -120,10 +130,13 @@ export function Action({
         )
           throw Error("Укажите название дома, родителя и хранителя в текущей области.");
       }
+      if (setup && op === "organization.create" && !(value as OrganizationDraft).name.trim())
+        throw Error("Укажите название организации.");
       const parsed = parseSobolInput(op, {
         ...(scope && { scope }),
         args: { ...(value as Record<string, Value>), ...locked },
-        expected,
+        expected:
+          setup && op === "organization.create" ? { policyRevision: Number(policy) } : expected,
         requestId: uuidV4Unsafe(),
       });
       if (!("requestId" in parsed)) throw Error("Требуется операция записи");
@@ -198,7 +211,15 @@ export function Action({
                 </dl>
               </details>
             )}
-            {houseMembers ? (
+            {setup && op === "organization.create" ? (
+              <OrganizationFields
+                setup={setup}
+                draft={value as OrganizationDraft}
+                change={setValue}
+                policy={policy}
+                setPolicy={setPolicy}
+              />
+            ) : houseMembers ? (
               <HouseFields entities={houseMembers} value={value} change={setValue} />
             ) : (
               !preparedArgsOnly && (
@@ -217,12 +238,21 @@ export function Action({
       )}
       {pending && (
         <section className="so-confirm">
-          <p className="font-medium">
+          <h3 aria-label={op}>
             {operationLabels[op]}
             {submittedTitle && " · «" + submittedTitle + "»"}
-          </p>
+          </h3>
           {consequences[op] && <p>{consequences[op]}</p>}
-          <h3 className="so-operation-code">{op}</h3>
+          {setup && "advisorDefinitionRef" in pending.args && (
+            <p>
+              {usesPreset(pending.args.advisorDefinitionRef, setup)
+                ? "Советник из этой установки."
+                : "Советник из указанного вами определения."}{" "}
+              {pending.expected.policyRevision === setup.policyRevision
+                ? "Текущая политика."
+                : "Указанная вами ревизия политики — " + pending.expected.policyRevision + "."}
+            </p>
+          )}
           <p>
             {scope
               ? [
@@ -233,9 +263,10 @@ export function Action({
                 ].join(" / ")
               : "Новая организация"}
           </p>
+          <p className="text-xs wrap-anywhere text-muted-foreground">Ожидаемое состояние · {JSON.stringify(pending.expected)}</p>
           <details>
             <summary>Параметры</summary>
-            <p>Ожидаемое состояние · {JSON.stringify(pending.expected)}</p>
+            <small>Код операции · {op}</small>
             <code>{pending.requestId}</code>
             <pre>{JSON.stringify(pending.args, null, 2)}</pre>
           </details>
@@ -260,7 +291,7 @@ export function Action({
       {receipt && op === "organization.create" && receipt.status === "succeeded" && (
         <p className="my-3 font-medium">Организация «{submittedTitle}» создана на паузе.</p>
       )}
-      {receipt && <ReceiptView receipt={receipt} />}
+      {receipt && !receiptInParent && <ReceiptView receipt={receipt} />}
     </section>
   );
 }

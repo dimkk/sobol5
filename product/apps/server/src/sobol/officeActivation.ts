@@ -20,6 +20,29 @@ export const activationScope = (a: OrgRow, g: Graph): Scope => ({
   extent: a.extent === "self" ? "self" : "subtree",
 });
 
+// A rejected or cancelled preparation can hold the unique repair key even
+// though its thread never reached dispatch. Retire only that queue claim,
+// inside the replacement intent's savepoint. Keep the original operation,
+// receipts, prompt and signed repair_evidence intact for audit and retries.
+function* claimableRepair(branch:string,order:string,previous:OrgRow,repair:RepairEvidence):Program<boolean>{
+  const [claim]=yield* rows(`SELECT j.thread,j.repair_evidence,j.activation,a.status
+    FROM sobol_control_native_orders j JOIN sobol_control_activations a ON a.id=j.activation
+    WHERE j.order_id=? AND j.repair_marker=?`,order,repair.marker);
+  if(!claim)return true;
+  if(!["failed","cancelled"].includes(String(claim.status)) || !claim.repair_evidence ||
+     hash(JSON.parse(String(claim.repair_evidence)))!==hash(repair))return false;
+  const retired=yield* rows(`UPDATE sobol_control_native_orders SET repair_marker=NULL
+    WHERE thread=? AND order_id=? AND previous_thread=? AND tree_oid=? AND repair_marker=?
+      AND prepared=0 AND submitted=0 AND settled=0 AND attempt IS NULL AND run IS NULL
+      AND native_session IS NULL AND sealed_tree IS NULL
+      AND activation IN (SELECT id FROM sobol_control_activations WHERE branch=? AND status IN ('failed','cancelled'))
+      AND NOT EXISTS(SELECT 1 FROM sobol_control_activation_receipts WHERE operation=?
+        AND json_extract(receipt,'$.phase') IN ('ready','running','reconciling'))
+    RETURNING thread`,String(claim.thread),order,String(previous.thread),String(previous.sealed_tree),
+    repair.marker,branch,String(claim.activation));
+  return retired.length===1;
+}
+
 export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{requestId:string}, actor:Actor,
     operationId:string, policy:number, context:ActivationContext) {
   yield* assertOfficeHostCanRun(g.branch);
@@ -60,7 +83,7 @@ export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{request
     if(prior?.settled && prior?.sealed_tree){
       repair=context.repair?yield* context.repair(g,e.key,String(prior.thread)):null;
       if(!repair)continue;
-      if((yield* rows("SELECT 1 FROM sobol_control_native_orders WHERE order_id=? AND repair_marker=?",physical,repair.marker)).length)continue;
+      if(!(yield* claimableRepair(g.branch,physical,prior,repair)))continue;
     } else if (prior) fail("EXTERNAL_EFFECT_UNRESOLVED","This work order already has native execution evidence.");
     const pinned=officeEntityModel(g,e.key);
     const recommendation=routes.get(physical);

@@ -1,0 +1,153 @@
+import base64
+import fcntl
+import json
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import engineering_update as update
+from recovery import canonical, digest
+from runtime_generation import fingerprints
+
+
+class Update(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.kit, self.app = root / "kit", root / "app"
+        self.state = self.app / "state"
+        self.hermes = self.state / "hermes"
+        for path in (self.kit, self.app, self.state, self.hermes):
+            path.mkdir(mode=0o700)
+        self.runtime = self.app / "runtime"
+        self.shim = self.hermes / "sobol_hermes.py"
+        self.py = self.hermes / ".venv/bin/python"
+        self.py.parent.mkdir(parents=True)
+        self.py.symlink_to(sys.executable)
+        self.put(self.shim, b"prior")
+        self.put(self.hermes / "profile.json", canonical({"model": None}))
+        self.put(self.hermes / "t3-provider.json", canonical({"providerInstances": {"sobol-hermes": {
+            "driver": "acpRegistry", "displayName": "Hermes Agent", "enabled": False, "usageAccess": "denied",
+            "config": {"source": "local", "commandPath": str(self.py), "commandArgs": ["-I", "-B", str(self.shim)]}}}}))
+        self.release = {"shim": digest(self.shim), "profile": digest(self.hermes / "profile.json")}
+        self.put(self.hermes / "release.json", canonical(self.release))
+        old = self.build(self.app, self.shim)
+        prior = digest(self.app / "distribution.json")
+        self.enterContext(mock.patch.object(update, "PREVIOUS", prior))
+        self.put(self.runtime / "runtime.json", canonical({**old, "hermes": self.release}))
+        self.put(self.app / "sobol", update.launcher(digest(self.runtime / "runtime.json")))
+        adapter = self.kit / "hermes/sobol_hermes.py"
+        adapter.parent.mkdir()
+        self.put(adapter, b"next")
+        self.build(self.kit, adapter)
+
+    @staticmethod
+    def put(path, data):
+        path.write_bytes(data)
+        path.chmod(0o600)
+
+    def build(self, root, adapter):
+        runtime = root / "runtime"
+        runtime.mkdir(mode=0o700)
+        self.put(runtime / "version", adapter.read_bytes())
+        record = {"schema": "sobol.engineering-install/v1", "releaseQualified": False,
+                  "closure": fingerprints(runtime), "sources": {"sources": {"opencode": "same"}},
+                  "hermesFiles": {"install.py": "same", "sobol_hermes.py": digest(adapter)}}
+        self.put(root / "distribution.json", canonical(record))
+        return record
+
+    def change(self, **kw):
+        def unpack(target):
+            shutil.copytree(self.kit / "runtime", target)
+            return json.loads((self.kit / "distribution.json").read_bytes())
+        return update.change(self.app, self.kit, unpack, **kw)
+
+    def test_roundtrip_preserves_state_and_retry_is_safe(self):
+        self.put(self.state / "preserved", b"fact")
+        for rollback, expected in ((False, b"next"), (False, b"next"), (True, b"prior"), (False, b"next")):
+            self.change(rollback=rollback)
+            self.assertEqual(self.shim.read_bytes(), expected)
+            self.assertEqual((self.runtime / "version").read_bytes(), expected)
+            self.assertEqual((self.state / "preserved").read_bytes(), b"fact")
+
+    def test_interruption_requires_same_direction(self):
+        for rollback, stage in ((False, "after_exchange"), (True, "before_launcher")):
+            def fault(point):
+                if point == stage:
+                    raise RuntimeError("interrupted")
+            with self.assertRaises(RuntimeError):
+                self.change(rollback=rollback, fault=fault)
+            with self.assertRaisesRegex(ValueError, "retry the original"):
+                self.change(rollback=not rollback)
+            self.change(rollback=rollback)
+
+    def test_live_or_active_refused(self):
+        fd = os.open(self.state, os.O_DIRECTORY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            with self.assertRaises(BlockingIOError):
+                self.change()
+        finally:
+            os.close(fd)
+        db = self.state / "t3/userdata/statev2.sqlite"
+        db.parent.mkdir(parents=True)
+        conn = sqlite3.connect(db)
+        conn.executescript("""CREATE TABLE orchestration_events(x); CREATE TABLE sobol_bindings(x);
+          CREATE TABLE orchestration_v2_projection_runs(status);
+          INSERT INTO orchestration_v2_projection_runs VALUES ('running');""")
+        conn.close()
+        with self.assertRaisesRegex(ValueError, "active runs"):
+            self.change()
+        self.assertFalse((self.app / "retained").exists())
+
+    def test_reject_modified_retained_application(self):
+        self.change()
+        (self.app / "retained/runtime/version").write_bytes(b"changed")
+        with self.assertRaisesRegex(ValueError, "application changed"):
+            self.change(rollback=True)
+        self.assertEqual(self.shim.read_bytes(), b"next")
+
+    def test_reserved_work_or_pending_charge_blocks_switch(self):
+        db = self.state / "t3/userdata/statev2.sqlite"
+        db.parent.mkdir(parents=True)
+        conn = sqlite3.connect(db)
+        try:
+            conn.executescript("""CREATE TABLE orchestration_events(x); CREATE TABLE sobol_bindings(x);
+              CREATE TABLE sobol_control_activations(status); INSERT INTO sobol_control_activations VALUES ('ready');
+              CREATE TABLE sobol_control_charges(settlement); INSERT INTO sobol_control_charges VALUES (NULL);""")
+            with self.assertRaisesRegex(ValueError, "pause active"):
+                self.change()
+            conn.executescript("UPDATE sobol_control_activations SET status='cancelled';")
+            with self.assertRaisesRegex(ValueError, "outstanding usage"):
+                self.change()
+        finally:
+            conn.close()
+        self.assertFalse((self.app / "retained").exists())
+
+    def test_profile_change_is_not_an_upgrade(self):
+        (self.hermes / "profile.json").write_text("{}")
+        with self.assertRaisesRegex(ValueError, "digest mismatch"):
+            self.change()
+        self.assertEqual(self.shim.read_bytes(), b"prior")
+
+    def test_owner_verifier_set_stays_identical_across_switches(self):
+        verifier = self.runtime / "verifier.pem"
+        keys = b"".join(b"-----BEGIN PUBLIC KEY-----\n" +
+                        base64.b64encode(bytes.fromhex("302a300506032b6570032100") + bytes([i]) * 32) +
+                        b"\n-----END PUBLIC KEY-----\n" for i in (3, 5))
+        self.put(verifier, keys)
+        manifest = self.runtime / "runtime.json"
+        record = json.loads(manifest.read_bytes())
+        record["verifierSha256"] = digest(verifier)
+        record["closure"] = fingerprints(self.runtime)
+        self.put(manifest, canonical(record))
+        self.put(self.app / "sobol", update.launcher(digest(manifest)))
+        for rollback in (False, True):
+            self.change(rollback=rollback)
+            self.assertEqual(verifier.read_bytes(), keys)
+            self.assertEqual(json.loads(manifest.read_bytes())["verifierSha256"], record["verifierSha256"])

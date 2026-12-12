@@ -8,7 +8,7 @@ import { type Graph } from "./orgTime.ts";
 
 export function localHarness() {
   const installed=installedHermesProfile();
-  return installed?{...installed,tools:hermesToolNames(false)}:undefined;
+  return installed?{...installed,tools:hermesToolNames(true)}:undefined;
 }
 
 // Resolve recommendations in the writer transaction. The caller still enforces

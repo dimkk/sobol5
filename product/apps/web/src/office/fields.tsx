@@ -56,6 +56,7 @@ const labels: Record<string, string> = {
   args: "Параметры",
   name: "Название",
   title: "Заголовок",
+  label: "Метка контрольной точки",
   description: "Описание",
   reason: "Причина",
   initialState: "Начальное состояние",
@@ -93,8 +94,8 @@ const labels: Record<string, string> = {
   organizationId: "Организация",
   commitSeq: "Номер фиксации",
   mode: "Режим",
-  rationale:"Обоснование",
-  evidenceRefs:"Подтверждения",
+  rationale: "Обоснование",
+  evidenceRefs: "Подтверждения",
   strategyRef: "Версия инструкции или навыка",
   sourceBudgetId: "Бюджет источника",
   sourceBudgetRevision: "Ревизия бюджета",
@@ -240,7 +241,17 @@ export function Fields({
         <button
           type="button"
           disabled={items.length >= (s.maxItems ?? 100)}
-          onClick={() => change([...items, initial(s.items!, defs)])}
+          onClick={() => {
+            if (name !== "steps") return change([...items, initial(s.items!, defs)]);
+            const used = new Set(
+              items.map((item) =>
+                item && typeof item === "object" && !Array.isArray(item) ? item.id : null,
+              ),
+            );
+            let next = items.length + 1;
+            while (used.has("step-" + next)) next++;
+            change([...items, { id: "step-" + next, text: "", verify: "" }]);
+          }}
         >
           Добавить строку
         </button>
@@ -296,6 +307,8 @@ export function Fields({
     <label>
       {pretty(name)}
       <input
+        aria-label={name === "label" ? name : undefined}
+        aria-description={name === "label" ? pretty(name) : undefined}
         placeholder={
           name === "label"
             ? "Название контрольной точки"

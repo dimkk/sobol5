@@ -1,15 +1,19 @@
 import { createHash, randomBytes } from "node:crypto";
+import { CommandId, ThreadId } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
+import { EffectOutboxV2 } from "../orchestration-v2/EffectOutbox.ts";
 import { provisionedPreview } from "./officeWorkerCapture.ts";
 import { managedPlanInput, recordManagedPlanPost } from "./officeNativePlan.ts";
 import { checkDelegatedOrder } from "./delegation.ts";
 import { validAttemptId, validDigest, validRequestKind, validUsage } from "./fixturePolicyV1.ts";
-import { rows, type Program } from "./officeAuthority.ts";
+import { fail, rows, type Program } from "./officeAuthority.ts";
 import { historicalOrgGraph } from "./orgTime.ts";
 import { chargeOfficeAttempt, dispatchAccount } from "./officeBudget.ts";
 import { finishMeasuredInterruption } from "./officeInterruptedUsage.ts";
-import { nativeOfficePhysicalActor } from "./officeNativeAdmission.ts";
+import { nativeOfficePhysicalActor, nextNativeOrder, settleOfficeNativeUsage, type NativeWake } from "./officeNativeAdmission.ts";
+import { notifyOfficeCommit } from "./officeSignal.ts";
 import { execute } from "./orgRuntime.ts";
 
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -34,7 +38,8 @@ function safeEndpoint(endpoint: unknown): endpoint is string {
   } catch { return false; }
 }
 
-export function* physicalAdmission(bearer: string, body: Record<string, unknown>): Program<
+export function* physicalAdmission(bearer: string, body: Record<string, unknown>,
+    onWake?:(previous:string,next:NativeWake)=>void): Program<
   typeof denied | { allowed: true; attemptID: string; logicalID: string; bodyDigest: string; turnAttempt: string; workOrderId: string; generation: number }
 > {
   const { attemptID, logicalID, bodyDigest, rootSession, sessionID, model, endpoint, requestKind,
@@ -89,12 +94,35 @@ export function* physicalAdmission(bearer: string, body: Record<string, unknown>
     Number(job.generation),logicalID,sessionID,model,endpoint,requestKind,bodyDigest,maxInputTokens,maxOutputTokens,maxWallMs);
   if (!prior) return denied;
   yield* chargeOfficeAttempt(String(job.order_id),attemptID,"settle",body.inputTokens,body.outputTokens);
-  // The provider can deliver its measured usage after T3 has published the interruption.
-  yield* finishMeasuredInterruption(String(job.thread));
+  // A complete terminal aggregate may have reached T3 before the final
+  // physical receipt. Recheck that exact aggregate, including every hold.
+  // An interruption without an aggregate has a separate, stricter proof.
+  const thread=String(job.thread);
+  let next:NativeWake|undefined;
+  if(job.usage_problem==="OUTCOME_UNKNOWN")next=yield* settleOfficeNativeUsage(thread);
+  else if(yield* finishMeasuredInterruption(thread))next=yield* nextNativeOrder(String(job.activation));
+  if(next){
+    if(!onWake)fail("TEMPORARILY_UNAVAILABLE","The next order requires a durable activation queue.");
+    onWake(thread,next);
+  }
   return receipt;
 }
 
 export const admitNativePhysical = (sql: SqlClient.SqlClient, authorization: string, body: Record<string, unknown>) =>
-  sql.withTransaction(execute(sql, physicalAdmission(authorization.slice(7),body))).pipe(
+  sql.withTransaction(Effect.gen(function*(){
+    const wakes:Array<NativeWake & {previous:string}>=[];
+    const reply=yield* execute(sql,physicalAdmission(authorization.slice(7),body,
+      (previous,next)=>wakes.push({...next,previous})));
+    if(!wakes.length)return {reply,notify:Effect.void};
+    // Same durable identity as EventSink. Either delivery order must settle
+    // and enqueue in one transaction. Never expose the next thread on HTTP.
+    const outbox=yield* Effect.withFiber(f=>Effect.succeed(Context.getOrUndefined(f.context,EffectOutboxV2)));
+    if(!outbox)return yield* Effect.fail("TEMPORARILY_UNAVAILABLE");
+    yield* outbox.enqueue(wakes.map(next=>({id:"sobol.activate.after."+next.previous,
+      threadId:ThreadId.make(next.thread),commandId:CommandId.make(next.operation),
+      request:{type:"sobol.scope.activate" as const,operationId:next.operation}})));
+    return {reply,notify:outbox.notifyAvailable().pipe(Effect.andThen(Effect.sync(notifyOfficeCommit)))};
+  })).pipe(
+    Effect.flatMap(({reply,notify})=>Effect.as(notify,reply)),
     Effect.catchCause(() => Effect.succeed(denied)),
   );

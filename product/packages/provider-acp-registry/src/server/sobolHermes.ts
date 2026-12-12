@@ -55,13 +55,27 @@ export function hermesToolNames(managedWorkPlan = false): string[] {
   ];
 }
 
+// Pin the installation at T3 thread creation. These options are owned by the
+// managed adapter, never forwarded to an arbitrary ACP config endpoint.
+export function hermesSelectionOptions(profile: NonNullable<ReturnType<typeof installedHermesProfile>>) {
+  return [
+    { id: "effort", value: profile.effort },
+    { id: "sobolProfileDigest", value: profile.profileDigest },
+  ];
+}
+
 export function hermesBinding(
   provider: NonNullable<ReturnType<typeof managedHermes>>,
 ): NonNullable<AcpAdapterV2Flavor["sobolPromptMeta"]> {
   return (turn, nativeSession, session) => {
     const grant = turn.sobolPhysicalGrant;
+    const pinned = hermesSelectionOptions(provider);
+    const supplied = turn.modelSelection.options ?? [];
     if (!grant || grant.workerCapture || !session?.nativeAdmissionEndpoint || session.threadId !== turn.threadId ||
         session.providerInstanceId !== "sobol-hermes" ||
+        turn.modelSelection.instanceId !== session.providerInstanceId ||
+        pinned.length !== supplied.length ||
+        !pinned.every(pin => supplied.some(option => option.id === pin.id && option.value === pin.value)) ||
         turn.modelSelection.model !== provider.model ||
         turn.providerThread.nativeThreadRef?.strength !== "strong" ||
         turn.providerThread.nativeThreadRef.nativeId !== nativeSession ||

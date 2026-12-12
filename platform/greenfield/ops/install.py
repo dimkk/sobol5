@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,7 @@ if not COMPILED:
     import offline_bundle
     import thin_source
 import component_stage as components
+import engineering_update
 from recovery import canonical, digest, require
 import runtime_generation as generation
 import runtime_health
@@ -64,7 +66,8 @@ def stage(demo, target):
         (dist / "client" / name).unlink(missing_ok=True)
     names = generation.runtime_dependencies(node, t3, lock["sources"]["t3"]["patchedTree"])
     count = generation.stage_modules(t3, target, names)
-    for name in ("runtime_health.py", "runtime_generation.py", "component_stage.py", "recovery.py", "launch.py"):
+    for name in ("runtime_health.py", "runtime_generation.py", "component_stage.py", "recovery.py", "launch.py",
+                 "engineering_update.py"):
         shutil.copyfile(HERE / "recovery" / name, target / "tools" / name)
     shutil.copyfile(HERE / "organization/portable.py", target / "tools/portable.py")
     for name in ("worker.py", "worker_capture.py", "image.lock.json"):
@@ -170,8 +173,7 @@ def install(args, demo=None):
         manifest.write_bytes(canonical(record))
         anchor = digest(manifest)
         launcher = private / "sobol"
-        launcher.write_text('#!/bin/sh\nset -eu\ncd -- "$(dirname -- "$0")"\n'
-                            f'exec python3 -B runtime/tools/launch.py {anchor} "$@"\n')
+        launcher.write_bytes(engineering_update.launcher(anchor))
         launcher.chmod(0o500)
         return {"launcher": str(launcher), "runtimeSha256": anchor, "bytes": record["closure"]["bytes"],
                 "hermes": record["hermes"], "releaseQualified": False, "activated": False}
@@ -183,7 +185,11 @@ def install(args, demo=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("directory", type=Path, help="new, private installation path outside the source checkout")
+    parser.add_argument("directory", type=Path, help="private installation path outside the source checkout")
+    if COMPILED:
+        action = parser.add_mutually_exclusive_group()
+        action.add_argument("--upgrade", action="store_true", help="switch a stopped, supported predecessor to this kit")
+        action.add_argument("--rollback", action="store_true", help="return to the retained predecessor")
     if not COMPILED:
         parser.add_argument("--from-build", type=Path, help="reuse a trusted local --build-product output")
         parser.add_argument("--package", action="store_true", help="freeze a new binary kit from the trusted build")
@@ -197,6 +203,19 @@ def main():
     args = parser.parse_args()
     if platform.system() != "Linux" or platform.machine() != "x86_64" or os.geteuid() == 0:
         parser.error("requires a non-root Linux x86-64 account")
+    if COMPILED and (args.upgrade or args.rollback):
+        if (len(sys.argv) != 3 or args.directory.resolve().is_relative_to(HERE)
+                or HERE.is_relative_to(args.directory.resolve())):
+            parser.error("use only --upgrade or --rollback and a separate installation directory")
+        os.umask(0o077)
+        try:
+            result = engineering_update.change(args.directory, HERE, unpack, rollback=args.rollback)
+        except BlockingIOError:
+            parser.error("Сначала остановите Соболь 5.")
+        except (ValueError, KeyError, TypeError, OSError, sqlite3.Error) as exc:
+            parser.error(f"Обновление не завершено. {exc}")
+        print(json.dumps(result, indent=2))
+        return
     if os.path.lexists(args.directory) or args.directory.resolve().is_relative_to(HERE if COMPILED else PACKAGE.parents[1]):
         parser.error("choose a new path outside the checkout")
     if bool(args.endpoint) != bool(args.model):

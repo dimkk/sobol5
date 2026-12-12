@@ -20,6 +20,10 @@ it("confirms a scoped intent and retries exactly the same native payload after a
   await view.getByRole("textbox", { name: "Причина" }).fill("Сверить исполнения");
   await view.getByRole("button", { name: "Проверить команду" }).click();
   expect(transport).not.toHaveBeenCalled();
+  const staged=document.querySelector<HTMLElement>("section.so-confirm")!;
+  const expected=staged.innerText.split("\n").find(t=>t.startsWith("Ожидаемое состояние · "));
+  expect(JSON.parse(expected!.replace(/^Ожидаемое состояние · /,""))).toEqual({branchRevision:4,policyRevision:1,activationGeneration:0});
+  expect(staged.querySelector("details")?.open).toBe(false);
   await view.getByRole("button", { name: "Подтвердить" }).click();
   await expect.element(view.getByRole("alert")).toHaveTextContent("Соединение прервано");
   await view.getByRole("button", { name: "Повторить этот запрос" }).click();

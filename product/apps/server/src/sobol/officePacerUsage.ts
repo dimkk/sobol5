@@ -4,7 +4,7 @@ import { nativeSelectionCatalog, nativeSelectionId } from "./nativeModelSelectio
 import { officeReviewState } from "./officeAcceptance.ts";
 import { constrainProvider, readResourcePolicy, type ResourcePolicy } from "./officePacerPolicy.ts";
 import { reviewWorker } from "./officeReviewerIdentity.ts";
-import { rows, OfficeFault, type Program } from "./officeAuthority.ts";
+import { rows, hash, OfficeFault, type Program } from "./officeAuthority.ts";
 import { dispatchAccount, officeAccounts, validAmount } from "./officeBudget.ts";
 import { instanceId, officeEntityModel, type Graph } from "./orgTime.ts";
 import { forecastPortfolio, quotaPool, type PacerUsage, type PacerWork, type PacerPool, type PacerRoute } from "./officePacer.ts";
@@ -34,8 +34,23 @@ export function measuredEffort(selection:unknown) {
   }
   visit(selection,0);
   if(!values.size && record(selection)&&typeof selection.model==="string"&&typeof selection.instanceId==="string" &&
+    selection.instanceId!=="sobol-hermes" &&
     (selection.options===undefined || Array.isArray(selection.options)&&selection.options.length===0))return "default";
   return values.size===1?[...values][0]??null:null;
+}
+
+// Never reconstruct yesterday's profile from today's launcher configuration.
+// The provider accepts these two pins together before any managed POST.
+export function measuredHermesContext(selection:unknown,modelId:string) {
+  if(!record(selection)||selection.instanceId!=="sobol-hermes"||typeof selection.model!=="string"||
+    nativeSelectionId({instanceId:selection.instanceId,model:selection.model})!==modelId||
+    !Array.isArray(selection.options)||selection.options.length!==2)return null;
+  const effort=measuredEffort(selection);
+  const source=selection.options.find(o=>record(o)&&o.id==="sobolProfileDigest")?.value;
+  if(!effort||!["none","low","medium","high"].includes(effort)||
+     !selection.options.some(o=>record(o)&&o.id==="effort"&&o.value===effort)||
+     typeof source!=="string"||!/^[a-f0-9]{64}$/.test(source))return null;
+  return hash({harness:"hermes",modelId,effort,version:1,source});
 }
 
 const count=(n:unknown):n is number=>typeof n==="number"&&Number.isSafeInteger(n)&&n>=0;
@@ -107,6 +122,7 @@ export function* readPacerUsage(branch:string,revision:number):Program<PacerUsag
       attempt:String(f.attempt),logicalId:String(f.logical_id),turnAttempt:String(f.turn_attempt),
       runId:String(f.run),sessionId:String(f.session_id),instanceId:String(f.instance),modelId:String(f.model_id),
       effort,generation:f.generation,pending,inputTokens,outputTokens,
+      ...(f.instance==="sobol-hermes"?{managedContextDigest:measuredHermesContext(selection,String(f.model_id))}:{}),
       cachedInputTokens:cached(f.turn_usage,inputTokens,outputTokens),amount});
   }
   return usage;
@@ -167,7 +183,8 @@ function estimateEpisode(byGoal:ReadonlyMap<string,PacerUsage[]>,exam:Exam,profi
     if(!charges?.length)return null;
     for(const c of charges){
       if(c.pending || c.inputTokens===null||c.outputTokens===null||c.amount.wallTimeMs===null)return null;
-      if(id===producer&&(profile.modelId!==c.modelId||profile.effort!==c.effort||profile.instanceId!==c.instanceId))return null;
+      if(id===producer&&(profile.modelId!==c.modelId||profile.effort!==c.effort||profile.instanceId!==c.instanceId||
+        (profile.harness==="hermes"&&(!c.managedContextDigest||c.managedContextDigest!==profile.qualification?.contextDigest))))return null;
       if(!c.amount.money)priced=false;
       else{
         currency??=c.amount.money.currency;

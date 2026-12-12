@@ -19,7 +19,8 @@ records requested effort and measured token counts. The endpoint must support
 the requested reasoning level. A usage receipt alone cannot establish that a
 particular reasoning algorithm ran.
 
-T3 pins the provider instance, launch command, release and profile. Each issued
+T3 pins the provider instance, launch command, release, profile digest and
+reasoning effort. Stale or missing settings block a new prompt. Each issued
 turn receives the current thread's MCP and physical admission capabilities via
 ACP metadata. A missing grant, unrecognized tool, altered model, or missing
 terminal usage fails the turn. Uncertain cost remains reserved. The managed
@@ -34,6 +35,10 @@ The read and produce action identifiers are SHA-256 of compact UTF-8 JSON
 arrays such as `["read_workspace","input.txt"]` and
 `["write_result","report.txt"]`. The two tools support single, explicitly
 named UTF-8 files up to 64 KiB. Writes create a new file under `results/`.
+An exact `tool_forbidden` receipt from the writer records a failed tool call
+without touching the workspace. The agent can try a permitted action, subject
+to fresh model and tool admission. An incomplete receipt, stale identity or
+transport error stops the turn.
 The existing T3 sealer records the final tree and Git object IDs. Browser
 capture and binary prompt parts require a capable route. The runtime network
 guard assumes the verified Python distribution. It is no OS sandbox.
@@ -45,7 +50,7 @@ loopback test port. Use a disposable private directory and a synthetic model
 name. The test owns its port and never calls an existing model service.
 
 ```sh
-ROOT=$(mktemp -d)
+ROOT=$(mktemp -d)/hermes
 python3 platform/greenfield/hermes/install.py --root "$ROOT" \
   --model sobol-fixture --endpoint http://127.0.0.1:43344/v1/chat/completions
 python3 platform/greenfield/hermes/qualify_runtime.py "$ROOT"
@@ -53,10 +58,12 @@ python3 platform/greenfield/hermes/qualify_runtime.py "$ROOT" --t3
 (cd product/apps/server && node --test src/sobol/officeProgram.test.ts)
 ```
 
-The first probe exercises the real ACP process including restart, cancellation
-and negative receipts. The second runs the native T3 ACP registry adapter.
-Both use deterministic model, Office and meter receivers. The writer tests
-exercise native delegation and immutable tool receipts against SQLite.
+The direct ACP probe checks restart, cancellation, 24 receipt cases and a
+mismatched turn in the native loop. The T3 registry adapter probe records
+a plan, reads an input, receives a denied write, corrects it, then calls
+Office. It verifies the failed and completed tool statuses separately.
+Both probes use deterministic model, Office and meter receivers. The writer
+tests exercise native delegation and immutable tool receipts against SQLite.
 
 ## Mixed organization on an extracted Linux kit
 

@@ -13,6 +13,7 @@ import { prepareOfficeWorktree, sealOfficeWorktree, prepareReviewerTree } from "
 import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
+import { installedHermesProfile, hermesSelectionOptions } from "@t3tools/provider-acp-registry/server";
 import { execute } from "./orgRuntime.ts";
 import { retireCapturedWorker } from "./officeWorkerCapture.ts";
 import { OfficeFault, rows, type Program } from "./officeAuthority.ts";
@@ -47,10 +48,16 @@ export const activationWorkerLayer=Layer.effect(OfficeActivationWorker,Effect.ge
           yield* sql`UPDATE sobol_control_native_orders SET tree_oid=${tree},prompt=json_set(prompt,'$.workspaceTree',${tree})
             WHERE thread=${String(j.thread)} AND prepared=0`;
         }
+        const managed=j.instance==="sobol-hermes";
+        const profile=managed ? installedHermesProfile() : undefined;
+        if(managed && (!profile || profile.model!==j.model))
+          return yield* Effect.fail(new OfficeFault("MODEL_NOT_ALLOWED","No matching installed Hermes profile."));
         const worktreePath=yield* officeHostIO("prepare work-order workspace",()=>prepareOfficeWorktree(String(j.thread),tree));
         yield* launch.launch({commandId:CommandId.make(String(j.create_id)),threadId:ThreadId.make(String(j.thread)),
           projectId:ProjectId.make(String(j.project)),title:String(j.title),generateTitle:false,titleRenamed:true,
-          workspaceStrategy:{type:"existing_worktree",worktreePath,branch:"main"},modelSelection:{instanceId:ProviderInstanceId.make(String(j.instance)),model:String(j.model)},
+          workspaceStrategy:{type:"existing_worktree",worktreePath,branch:"main"},
+          modelSelection:{instanceId:ProviderInstanceId.make(String(j.instance)),model:String(j.model),
+            ...(profile ? {options:hermesSelectionOptions(profile)} : {})},
           runtimeMode:"approval-required",interactionMode:"default",createdBy:"user",creationSource:"server"});
         yield* sql`UPDATE sobol_control_native_orders SET prepared=1 WHERE thread=${String(j.thread)}`;
       }

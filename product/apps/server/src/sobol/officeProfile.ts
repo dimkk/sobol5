@@ -1,5 +1,5 @@
 import { parseSobolInput, type OwnerProfileIntent, type SobolInput } from "@t3tools/contracts/sobol-office";
-import { fail, keyOf, rows, type Actor, type Scope } from "./officeAuthority.ts";
+import { contains, fail, keyOf, rows, type Actor, type Scope } from "./officeAuthority.ts";
 import { type ModelCatalog, permittedModelIds } from "./officeModels.ts";
 import { assertOfficeHostCanRun } from "./officeHostAuthority.ts";
 import { saveOfficeProfile, type Graph, type OrgRow } from "./orgTime.ts";
@@ -31,7 +31,7 @@ export function* configureOfficeProfile(actor:Actor, branch:OrgRow, scope:Scope,
   if(member?.kind!=="matryoshka" || member.state==="inactive" ||
       (member.text?.startsWith('{"officeV1":') && JSON.parse(member.text).officeV1?.inactive===true))
     fail("INVALID_ARGUMENT","Choose an active member.");
-  if(![...g.fences.values()].some(f=>f.scope==="subtree" && (f.root===null||f.root===target)))
+  if(![...g.fences.values()].some(f=>f.scope==="subtree" && contains(g,f.root,target)))
     fail("BRANCH_NOT_PAUSED","Pause the member and its work first.");
   if(!(yield* permittedModelIds(actor,branch,scope,g,catalog)).includes(args.modelId))
     fail("MODEL_NOT_ALLOWED","Unavailable or unapproved profile.");

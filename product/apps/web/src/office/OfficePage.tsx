@@ -24,6 +24,7 @@ import { Fork } from "./Fork";
 import { Compare } from "./Compare";
 import { BranchControls } from "./BranchControls";
 import { HistoryTime } from "./HistoryTime";
+import { EntityTable } from "./EntityTable";
 import { WorkOrders } from "./WorkOrders";
 import { LiveAttention } from "./LiveAttention";
 import { indexOffice, organizationLevel, visibleMembers } from "./organization";
@@ -490,7 +491,11 @@ function Board({
             {activeTab === "Обзор" && (
               <>
                 <h2>
-                  {level === 1 ? "Организация" : level === 2 ? "L2 · Модуль" : "L3 · Рабочее место"}
+                  {level === 1
+                    ? "L1 · Организация"
+                    : level === 2
+                      ? "L2 · Модуль"
+                      : "L3 · Рабочее место"}
                 </h2>
                 <div
                   className="flex flex-wrap gap-3 text-sm text-muted-foreground"
@@ -693,47 +698,12 @@ function Board({
                         ))}
                       </ul>
                     ) : (
-                      <div className="overflow-x-auto">
-                        <table>
-                          <thead>
-                            <tr>
-                              <th>Сущность</th>
-                              <th>Роль</th>
-                              <th>Состояние</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {tableRows.map((e) => (
-                              <tr key={e.id} aria-selected={location.selected === e.id}>
-                                <td>
-                                  <button onClick={() => setSelected(e.id)}>{e.title}</button>
-                                  <small className="so-identifier" title={e.id}>
-                                    {e.id}
-                                  </small>
-                                </td>
-                                <td aria-label={label(e.role ?? e.kind)}>
-                                  <details>
-                                    <summary
-                                      className="so-state"
-                                      aria-label={label(e.role ?? e.kind)}
-                                    ></summary>
-                                    <code>{e.role ?? e.kind}</code>
-                                  </details>
-                                </td>
-                                <td aria-label={label(e.executionState)}>
-                                  <details>
-                                    <summary
-                                      className="so-state"
-                                      aria-label={label(e.executionState)}
-                                    ></summary>
-                                    <code>{e.executionState}</code>
-                                  </details>
-                                </td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
+                      <EntityTable
+                        tableRows={tableRows}
+                        level={level}
+                        selected={location.selected}
+                        setSelected={setSelected}
+                      />
                     )}
                     {(view === "table" ? tableRows : list).length === 0 && (
                       <p>В этой выборке нет сущностей.</p>

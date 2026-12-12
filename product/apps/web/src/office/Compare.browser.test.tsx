@@ -204,3 +204,37 @@ for(const valid of [true,false]) it("resolves the frozen receipt without retypin
   }});
   await expect.poll(()=>receipt.mock.calls.length).toBe(1);
 });
+
+it("reads the entire pinned source and excludes earlier rejected versions from the transfer picker",async()=>{
+  const {acceptedOrders,acceptedFiles}=await import("./transferRead");
+  const original={id:"old-result",digest:"sha256:"+"b".repeat(64)};
+  const work={...input.order,resultRefs:[original,version]};
+  const cursors:unknown[]=[];
+  const call=async<Op extends SobolOperation>(op:Op,request:SobolInput<Op>)=>{
+    const base={coverage:input.coverage,readPoint:input.readPoint};
+    expect("readPoint" in request && request.readPoint).toEqual(source.readPoint);
+    if(op==="workOrders.list"){
+      const page=(request as SobolInput<"workOrders.list">).page;
+      expect(page?.limit).toBe(200);
+      cursors.push(page?.cursor);
+      const next=!page?.cursor;
+      return parseSobolOutput(op,{...base,data:{items:next?[{...work,acceptanceState:"rejected"}]:[work]},
+        page:{returned:1,hasMore:next,nextCursor:next?"sealed":null}});
+    }
+    if(op==="artifact.get"){
+      const ref=(request as SobolInput<"artifact.get">).args.artifactRef;
+      return parseSobolOutput(op,{...base,data:{artifact:{...input.artifact,...ref,
+        acceptanceIds:[ref.id===original.id?"old-decision":input.decision.id]}}});
+    }
+    if(op==="acceptance.get"){
+      const id=(request as SobolInput<"acceptance.get">).args.acceptanceId;
+      return parseSobolOutput(op,{...base,data:{decision:id==="old-decision"?
+        {...input.decision,id,decision:"rejected",artifactRef:original}:input.decision}});
+    }
+    throw Error("Unexpected operation "+op);
+  };
+  const orders=await acceptedOrders(call,source);
+  expect(cursors).toEqual([null,"sealed"]);
+  expect(orders).toEqual([work]);
+  expect(await acceptedFiles(call,source,orders[0]!,()=>true)).toEqual([{ref:version,name:input.artifact.name}]);
+});

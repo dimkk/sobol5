@@ -1,3 +1,4 @@
+import { accepts, acceptedFiles, acceptedOrders } from "./transferRead";
 import { useEffect,useRef,useState } from "react";
 import type { SobolOperation, SobolOutput } from "@t3tools/contracts/sobol-office";
 import { Action } from "./Action";
@@ -46,7 +47,20 @@ export function Compare({
   const [orderId, selectOrder] = useState(""),
     [artifactId, selectArtifact] = useState("");
   const order = result?.orders.find((o) => o.id === orderId),
-    artifact = order?.resultRefs.find((r) => r.id === artifactId);
+    source = result?.source;
+  const [picked,setPicked]=useState<{order:Work;files:Awaited<ReturnType<typeof acceptedFiles>>;error?:string}|null>(null);
+  const files=picked?.order===order ? picked?.files : undefined;
+  const artifact=files?.find(f=>f.ref.id===artifactId)?.ref;
+  useEffect(()=>{
+    let active=true;
+    setPicked(null);
+    if(source && order)void acceptedFiles(call,source,order,()=>active).then(files=>{
+      if(!active)return;
+      setPicked({order,files});
+      if(files.length===1)selectArtifact(files[0]!.ref.id);
+    }).catch((e:unknown)=>{if(active)setPicked({order,files:[],error:e instanceof Error?e.message:String(e)});});
+    return ()=>{active=false;};
+  },[call,order,source]);
   async function compare() {
     if (!other || busy) return;
     setBusy(true);
@@ -98,23 +112,8 @@ export function Compare({
           page: { limit: 50 },
         }),
       );
-      const work = available.includes("workOrders.list")
-        ? checked(
-            await call("workOrders.list", {
-              scope: otherScope,
-              readPoint: right.readPoint,
-              args: {},
-              page: { limit: 200 },
-            }),
-          ).data.items
-        : [];
-      show({
-        out: comparison,
-        source: right,
-        orders: work.filter(
-          (o) => o.acceptanceState === "independently_accepted" && o.resultRefs.length > 0,
-        ),
-      });
+      const orders=available.includes("workOrders.list") ? await acceptedOrders(call,right) : [];
+      show({out:comparison, source:right, orders});
     } catch (e) {
       fail(e instanceof Error?e.message:String(e));
     } finally {
@@ -201,7 +200,7 @@ export function Compare({
           {result.out.page.hasMore && (
             <p>Показана первая страница. Остальные страницы доступны в разделе запросов.</p>
           )}
-          {available.includes("result.transfer") && expected && (
+          {available.includes("result.transfer") && expected && available.includes("artifact.get") && available.includes("acceptance.get") && (
             <section>
               <h3>Перенос принятого результата</h3>
               <label>
@@ -222,14 +221,16 @@ export function Compare({
                   ))}
                 </select>
               </label>
-              {order && (
+              {order && !files && <p role="status">Проверяем версии и решения…</p>}
+              {order && files?.length===0 && <p role="status">{picked?.error ?? "В этом срезе нет доступных принятых версий."}</p>}
+              {order && files && files.length>0 && (
                 <label>
                   Артефакт
                   <select aria-label="Артефакт" value={artifactId} onChange={(e) => selectArtifact(e.target.value)}>
                     <option value="">Выберите артефакт</option>
-                    {order.resultRefs.map((r) => (
+                    {files.map(({ref:r,name}) => (
                       <option key={r.id} value={r.id}>
-                        {r.id} · {r.digest}
+                        {name} · {r.digest.slice(7,19)}
                       </option>
                     ))}
                   </select>
@@ -328,16 +329,9 @@ export function AcceptedTransfer({
       if (
         !d ||
         d.id !== id ||
-        d.producerWorkOrderId !== order.id ||
-        d.decision !== "accepted" ||
-        d.mode !== "independent" ||
-        d.independence !== "verified" ||
-        !d.validForReadPoint ||
-        d.artifactRef.id !== artifact.id ||
-        d.artifactRef.digest !== artifact.digest ||
-        d.criteriaRef.id !== criteria.id ||
-        d.criteriaRef.digest !== criteria.digest ||
-        d.criteriaRef.revision !== criteria.revision
+        read.readPoint.commitSeq!==source.readPoint.commitSeq ||
+        read.readPoint.branchId!==source.scope.branchId ||
+        !accepts(d,order,artifact)
       ) {
         throw Error(
           "Решение не подтверждает независимую приёмку выбранной версии результата и критериев.",

@@ -48,6 +48,14 @@ export function WorkOrders({
   const [nextCursor, setNextCursor] = useState<Cursor | null>(null),
     [cursor, page] = useState<Cursor | null>(null);
   const listCut = cursor?.cut ?? head;
+  const livePage = listCut === head;
+  function showPage(next: Cursor | null) {
+    setMode(null);
+    setOrders([]);
+    setPlan(null);
+    setNextCursor(null);
+    page(next);
+  }
   const canList = available.includes("workOrders.list");
   useEffect(() => {
     if (!canList) return;
@@ -60,6 +68,8 @@ export function WorkOrders({
     })
       .then((v) => {
         const data = checked(v);
+        if (data.readPoint.branchId !== branch || data.readPoint.commitSeq !== listCut)
+          throw Error("Список относится к другому срезу. Обновите поручения.");
         if (active) {
           setOrders(data.data.items);
           setNextCursor(
@@ -98,6 +108,12 @@ export function WorkOrders({
     })
       .then((v) => {
         const data = checked(v);
+        if (
+          data.readPoint.branchId !== branch ||
+          data.readPoint.commitSeq !== listCut ||
+          data.data.workOrderId !== orderId
+        )
+          throw Error("Не удалось сверить план с поручением на выбранном срезе.");
         if (active) {
           setPlan(data.data);
           setPlanError("");
@@ -166,8 +182,20 @@ export function WorkOrders({
             </table>
           </div>
           <div className="so-toolbar">
-            {cursor && <button onClick={() => page(null)}>Сначала</button>}
-            {nextCursor && <button onClick={() => page(nextCursor)}>Следующие поручения</button>}
+            {cursor && (
+              <button onClick={() => showPage(null)}>
+                {livePage ? "Сначала" : "К текущему списку"}
+              </button>
+            )}
+            {nextCursor && (
+              <button onClick={() => showPage(nextCursor)}>Следующие поручения</button>
+            )}
+            {!livePage && (
+              <p role="status">
+                Список открыт на срезе {listCut}. Текущий срез — {head}. Чтобы изменить поручение,
+                откройте текущий список.
+              </p>
+            )}
           </div>
         </>
       )}
@@ -176,7 +204,7 @@ export function WorkOrders({
           <h3>{current.title}</h3>
           {ownerEnvironment &&
             expected &&
-            !cursor &&
+            livePage &&
             !scope.rootId &&
             scope.extent === "subtree" && (
               <LiveGoalBrief
@@ -222,7 +250,7 @@ export function WorkOrders({
           {planError && <p role="alert">{planError}</p>}
         </section>
       )}
-      {expected && (
+      {expected && livePage && (
         <div className="so-toolbar">
           {choices
             .filter(
@@ -247,7 +275,7 @@ export function WorkOrders({
             ))}
         </div>
       )}
-      {expected && mode && available.includes(mode) && (
+      {expected && livePage && mode && available.includes(mode) && (
         <Action
           key={[mode, orderId].join("/")}
           op={mode}
@@ -272,7 +300,13 @@ export function WorkOrders({
                     },
                   },
                 }
-              : undefined
+              : mode === "plan.set" && currentPlan
+                ? {
+                    steps: currentPlan.steps.length
+                      ? currentPlan.steps.map((step) => ({ ...step }))
+                      : [{ id: "step-1", text: "", verify: "" }],
+                  }
+                : undefined
           }
           locked={
             orderId && mode === "workOrder.delegate" && current?.criteriaRef
@@ -291,7 +325,11 @@ export function WorkOrders({
                       }
                     : undefined
           }
-          onReceipt={onReceipt}
+          receiptInParent
+          onReceipt={(receipt) => {
+            if (receipt.status === "succeeded") setMode(null);
+            onReceipt(receipt);
+          }}
         />
       )}
     </section>

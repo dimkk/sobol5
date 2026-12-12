@@ -302,7 +302,8 @@ export function* qualifiedOfficeProfiles(g: Graph, profiles: readonly OwnerProfi
     const physical=usage.filter(u=>u.turnAttempt===p.attemptId);
     if (!physical.length || physical.some(u=>u.pending || u.goalId!==p.workOrderId || u.generation!==p.generation ||
         u.runId!==p.runId || u.instanceId!==profile.providerInstanceId || u.modelId!==modelId ||
-        u.effort!==profile.effort) || !physical.some(u=>u.sessionId===p.nativeSessionId)) continue;
+        u.effort!==profile.effort || (profile.harness==="hermes" && u.managedContextDigest!==profile.contextDigest)) ||
+        !physical.some(u=>u.sessionId===p.nativeSessionId)) continue;
     const observations=yield* observedActions(exam,String(job.provider_thread));
     const grade=evaluateQualification(profile,exam,reviews,trusted,nowMs,observations,keys);
     if (grade.status!=="INVALID") {

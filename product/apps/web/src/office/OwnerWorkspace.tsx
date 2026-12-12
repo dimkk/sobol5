@@ -24,7 +24,7 @@ import {
 import { ProjectSetup } from "./ProjectSetup";
 import { GoalBrief, type Brief } from "./GoalBrief";
 import { OfficeChoice } from "./OfficeChoice";
-import { label } from "./OwnerLabels";
+import { label, trialNotice } from "./OwnerLabels";
 import { checked, type Call, type Expected, type Receipt, type Scope } from "./model";
 import {
   fundOrganization,
@@ -48,7 +48,6 @@ import {
   type StageIntent,
   type Account,
 } from "./ownerActions";
-import { trialNotice } from "./OwnerLabels";
 import type { Page } from "./read";
 
 type Props = {
@@ -225,6 +224,52 @@ export function OwnerWorkspace({
       current = false;
     };
   }, [scope, environmentId, seq, page.capabilities]);
+
+  // One bounded, cut-matched summary read for the whole workspace. Orders outside that
+  // page or lacking history have unknown plan state, never an inferred missing plan.
+  const [planSummary, setPlanSummary] = useState<{
+    scope: Scope;
+    seq: number;
+    available: Set<string>;
+  } | null>(null);
+  const canListPlans =
+    !!active?.inputs?.some((file) => !file.managed) && operations.includes("workOrders.list");
+  useEffect(() => {
+    if (!canListPlans) return;
+    let current = true;
+    void call("workOrders.list", {
+      scope,
+      readPoint: { mode: "at", branchId: scope.branchId, commitSeq: seq },
+      args: {},
+      page: { limit: 200 },
+    })
+      .then((reply) => {
+        const result = checked(reply);
+        if (
+          !current ||
+          result.readPoint.branchId !== scope.branchId ||
+          result.readPoint.commitSeq !== seq
+        )
+          return;
+        setPlanSummary({
+          scope,
+          seq,
+          available: new Set(
+            result.data.items.filter((order) => order.planRef).map((order) => order.id),
+          ),
+        });
+      })
+      .catch(() => {
+        if (current) setPlanSummary(null);
+      });
+    return () => {
+      current = false;
+    };
+  }, [scope, seq, canListPlans, call]);
+  const planned =
+    canListPlans && planSummary?.scope === scope && planSummary.seq === seq
+      ? planSummary.available
+      : undefined;
 
   function prepare() {
     if (!active || !expected || pending) return;
@@ -876,7 +921,7 @@ export function OwnerWorkspace({
             {!active.accounts.length ? (
               <p>В этой ветви ещё нет выделенного бюджета.</p>
             ) : (
-              <Table>
+              <Table className="so-budget">
                 <TableHeader>
                   <TableRow>
                     {["Кому выделено", "Лимит", "Потрачено", "В резерве", "Доступно"].map((v) => (
@@ -947,8 +992,9 @@ export function OwnerWorkspace({
                       <p className="font-medium">Задание подготовлено</p>
                       {inputs.some((item) => !item.managed) && !runs.length && (
                         <p>
-                          Пробный запуск возможен без плана. Для независимой приёмки сохраните план
-                          с проверкой каждого шага в разделе «Поручения».
+                          {planned?.has(goal.id)
+                            ? "План сохранён. Шаги и проверки доступны в разделе «Поручения»."
+                            : "Пробный запуск возможен без плана. Для независимой приёмки нужен план с проверкой каждого шага. Сверьте его в разделе «Поручения»."}
                         </p>
                       )}
                       {inputs.map((item) => (

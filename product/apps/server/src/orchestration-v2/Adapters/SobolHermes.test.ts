@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -38,10 +39,11 @@ it.live.skipIf(!root || !authority)(
   () => Effect.gen(function* () {
     if (!authority || !root) return;
     const installed = JSON.parse(readFileSync(join(root, "t3-provider.json"), "utf8"));
-    const profile = JSON.parse(readFileSync(join(root, "profile.json"), "utf8"));
+    const bytes = readFileSync(join(root, "profile.json"));
+    const profile = JSON.parse(bytes.toString("utf8"));
     const settings = yield* Schema.decodeUnknownEffect(AcpRegistrySettings)(installed.providerInstances["sobol-hermes"].config);
     const instanceId = ProviderInstanceId.make("sobol-hermes");
-    const threadId = ThreadId.make("managed-hermes");
+    const threadId = ThreadId.make(process.env.SOBOL_TEST_THREAD ?? "managed-hermes");
     const sessions = yield* Mcp.McpProviderSessions;
     const token = "Bearer " + "X".repeat(43);
     yield* sessions.set({environmentId: EnvironmentId.make("isolated"), threadId,
@@ -50,7 +52,11 @@ it.live.skipIf(!root || !authority)(
     const adapter = yield* makeAcpRegistryAdapterV2({
       instanceId, selfInvocation: yield* resolveSelfInvocation(), settings, environment: {},
     });
-    const modelSelection = {instanceId, model: String(profile.model)};
+    const options = [
+      { id: "effort", value: String(profile.effort) },
+      { id: "sobolProfileDigest", value: createHash("sha256").update(bytes).digest("hex") },
+    ];
+    const modelSelection = { instanceId, model: String(profile.model), options };
     const runtimePolicy = Provider.ProviderAdapterV2RuntimePolicy.make({
       runtimeMode: "approval-required", interactionMode: "default", cwd: process.cwd(),
     });
@@ -63,7 +69,18 @@ it.live.skipIf(!root || !authority)(
     const turn = makeTurnInput({threadId, instanceId, providerThread, runtimePolicy, modelSelection, now: yield* DateTime.now});
     assert.isTrue(yield* Effect.isFailure(runtime.startTurn(turn)));
     const bearer = "a".repeat(64);
-    yield* runtime.startTurn({...turn,sobolPhysicalGrant:{bearer,workOrderId:"order",generation:2}});
+    const sobolPhysicalGrant = { bearer, workOrderId: "order", generation: 2, managedWorkPlan: true } as const;
+    for (const invalid of [
+      [],
+      options.map(o => o.id === "effort" ? { ...o, value: profile.effort === "high" ? "low" : "high" } : o),
+      options.map(o => o.id === "sobolProfileDigest" ? { ...o, value: "0".repeat(64) } : o),
+      [...options, ...options],
+    ]) {
+      assert.isTrue(yield* Effect.isFailure(runtime.startTurn({
+        ...turn, sobolPhysicalGrant, modelSelection: { ...modelSelection, options: invalid },
+      })));
+    }
+    yield* runtime.startTurn({ ...turn, sobolPhysicalGrant });
     const seen: Provider.ProviderAdapterV2Event[] = [];
     while (true) {
       const event = yield* Queue.take(events);
@@ -73,6 +90,19 @@ it.live.skipIf(!root || !authority)(
         break;
       }
     }
+    const finishedTools = seen.flatMap(event => {
+      if (event.type !== "turn_item.updated" || event.turnItem.type !== "dynamic_tool") return [];
+      const item = event.turnItem;
+      if (item.status === "pending") return [];
+      if (item.status === "failed") assert.include(JSON.stringify(item), "tool_forbidden");
+      return [[item.toolName, item.status]];
+    });
+    assert.deepEqual(finishedTools.slice(0, 4), [
+      ["record_work_plan", "completed"],
+      ["read_workspace", "completed"],
+      ["write_result", "failed"],
+      ["write_result", "completed"],
+    ]);
     const emitted = JSON.stringify(seen);
     assert.include(emitted, "verified response");
     assert.notInclude(emitted, token);

@@ -4,4 +4,4 @@ export {
   type AcpRegistryAdapterV2DriverEnv,
 } from "./server/adapter.ts";
 export { acpRegistryManagedBinaryDirectories } from "./server/AcpRegistrySupport.ts";
-export { installedHermesProfile, hermesToolNames } from "./server/sobolHermes.ts";
+export { installedHermesProfile, hermesToolNames, hermesSelectionOptions } from "./server/sobolHermes.ts";

@@ -42,6 +42,7 @@ export type PacerUsage = {
   branch:string; accountId:string; goalId:string; started:number;
   attempt:string; logicalId:string; turnAttempt:string; runId:string; sessionId:string;
   instanceId:string; modelId:string; effort:string|null; generation:number;
+  managedContextDigest?:string|null;
   inputTokens:number|null; outputTokens:number|null; cachedInputTokens:number|null;
   amount:Amount; pending:boolean;
 };

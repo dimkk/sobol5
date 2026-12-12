@@ -284,3 +284,38 @@
     padding-inline-start: 1.5rem;
   }
 }
+
+.sobol-office .so-organization-fields {
+  display: grid;
+  gap: 0.6rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+.sobol-office .so-organization-fields fieldset {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 0.5rem;
+  margin-top: 0;
+}
+.sobol-office .so-organization-fields fieldset > div {
+  min-width: 0;
+}
+.sobol-office .so-organization-fields button {
+  justify-self: start;
+}
+.sobol-office .so-organization-fields fieldset input {
+  text-overflow: ellipsis;
+}
+.sobol-office .so-budget :is(th, td):first-child {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 1;
+  background: var(--background);
+  box-shadow: 1px 0 var(--so-edge);
+  max-width: min(32cqi, 16rem);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.sobol-office .so-organization-fields label {
+  display: grid;
+  gap: 0.3rem;
+}

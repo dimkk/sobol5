@@ -175,7 +175,20 @@ export function* refreshNativeMcpPolicy(thread:string,instance:string,providerSe
   yield* rows("UPDATE sobol_control_native_orders SET mcp_policy=? WHERE thread=? AND instance=? AND provider_session=?",newPolicy,thread,instance,providerSession);
 }
 
-export function* settleOfficeNativeUsage(thread:string):Program<{operation:string;thread:string}|undefined>{
+// Select only an unissued sibling of the just-settled turn. A paused or
+// cancelled activation must never be revived by a late provider receipt.
+export type NativeWake={operation:string;thread:string};
+export function* nextNativeOrder(activation:string):Program<NativeWake|undefined>{
+  const [next]=yield* rows(`SELECT j.thread FROM sobol_control_native_orders j
+    JOIN sobol_control_activations a ON a.id=j.activation AND a.status='ready'
+    WHERE j.activation=? AND j.settled=0 AND j.attempt IS NULL AND j.submitted=0
+      AND NOT EXISTS(SELECT 1 FROM sobol_control_native_orders pending WHERE pending.activation=a.id
+        AND pending.settled=0 AND (pending.attempt IS NOT NULL OR pending.submitted=1))
+    ORDER BY j.thread LIMIT 1`,activation);
+  return next ? {operation:activation,thread:String(next.thread)} : undefined;
+}
+
+export function* settleOfficeNativeUsage(thread:string):Program<NativeWake|undefined>{
   if(!(yield* tableInstalled()))return;
   const [owned]=yield* rows("SELECT activation,message,attempt FROM sobol_control_native_orders WHERE thread=? AND settled=0",thread);
   if(!owned)return;
@@ -190,7 +203,8 @@ export function* settleOfficeNativeUsage(thread:string):Program<{operation:strin
     JOIN orchestration_v2_projection_runs r ON r.run_id=j.run AND r.thread_id=j.thread AND r.status IN ('completed','failed','interrupted','cancelled')
     WHERE j.thread=? AND j.attempt IS NOT NULL AND j.settled=0`,thread);
   if(!job)return;
-  if ((job.status==="interrupted" || job.status==="cancelled") && (yield* finishMeasuredInterruption(thread))) return;
+  if ((job.status==="interrupted" || job.status==="cancelled") && (yield* finishMeasuredInterruption(thread)))
+    return yield* nextNativeOrder(String(owned.activation));
   const turns=yield* rows(`SELECT status,json_extract(payload_json,'$.turnTokenUsage') AS usage
     FROM orchestration_v2_projection_provider_turns WHERE run_attempt_id=? AND thread_id=?`,String(job.attempt),thread);
   // tokenUsage describes only the last context window/step. Billing must use
@@ -244,8 +258,7 @@ export function* settleOfficeNativeUsage(thread:string):Program<{operation:strin
   yield* rows("RELEASE sobol_native_usage");
   yield* observeNativeOrder(thread,state,input+output);
   yield* rows("UPDATE sobol_control_native_orders SET settled=1,usage_problem=NULL WHERE thread=? AND settled=0",thread);
-  const [next]=yield* rows(`SELECT j.thread FROM sobol_control_native_orders j JOIN sobol_control_activations a ON a.id=j.activation AND a.status=\'ready\' WHERE j.activation=? AND j.settled=0 AND j.attempt IS NULL ORDER BY j.thread LIMIT 1`,String(owned.activation));
-  return next ? {operation:String(owned.activation),thread:String(next.thread)} : undefined;
+  return yield* nextNativeOrder(String(owned.activation));
 }
 
 export function* terminalWorkspace(thread:string):Program<{branch:string;order:string;workspace:string;tree:string|null}|undefined>{

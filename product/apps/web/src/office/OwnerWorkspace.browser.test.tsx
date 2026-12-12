@@ -6,6 +6,10 @@ import { render } from "../../test/render";
 import { Action } from "./Action";
 import { Entrance } from "./Directory";
 import { OwnerWorkspace } from "./OwnerWorkspace";
+import { WorkOrders } from "./WorkOrders";
+import { EntityTable } from "./EntityTable";
+import { organizationLevel } from "./organization";
+import "./office.css";
 import {
   ownerDirectory,
   ownerOverview,
@@ -174,6 +178,7 @@ it("creates the paused organization using installation defaults after explicit r
         audit: { operation, channel: "office" },
         status: "succeeded",
         commitSeq: 14,
+        operationId:"op-create",intentDigest:"sha256:"+"b".repeat(64),
         resultRef: { scope: props.scope, id: "office" },
       }) as never,
   );
@@ -191,6 +196,9 @@ it("creates the paused organization using installation defaults after explicit r
   expect(props.call).not.toHaveBeenCalled();
   await view.getByRole("button", { name: "Подтвердить" }).click();
   await expect.element(view.getByRole("button", { name: "Открыть Поддержка" })).toBeVisible();
+  const receipt=view.container.querySelector<HTMLElement>('[role="status"][aria-label="Квитанция"] dl')!;
+  expect(receipt.innerText).toContain("op-create");
+  expect(receipt.innerText).toContain("sha256:"+"b".repeat(64));
   await expect.element(view.getByText(/Организаций пока нет/)).not.toBeInTheDocument();
   expect(props.call).toHaveBeenCalledWith(
     "organization.create",
@@ -470,4 +478,244 @@ it("limits delegation to a funded prepared goal and retries with the same review
     units: 5,
     childUnits: 2,
   });
+});
+
+it("reviews a preset by name, restores both installation values and keeps technical controls editable", async () => {
+  const { props } = setup();
+  const original = { width: window.innerWidth, height: window.innerHeight };
+  await using _size = {
+    [Symbol.asyncDispose]: () => browser.viewport(original.width, original.height),
+  };
+  await browser.viewport(390, 844);
+  const advisorDefinitionRef = { id: "advisor.v2", digest: "sha256:" + "b".repeat(64) };
+  vi.mocked(ownerDirectory).mockResolvedValue({
+    policyRevision: 9,
+    advisorDefinitionRef,
+    branches: [],
+  });
+  await using view = await render(
+    <Entrance
+      environmentId={props.environmentId}
+      organization={undefined}
+      open={vi.fn()}
+      canOperate
+      call={props.call}
+    />,
+  );
+  await view.getByRole("textbox", { name: "Название", exact: true }).fill("Библиотека");
+  await expect.element(view.getByRole("textbox", { name: "SHA-256" })).not.toBeInTheDocument();
+  expect(view.container.querySelector("main")!.scrollWidth).toBeLessThanOrEqual(390);
+  await browser.viewport(1440, 900);
+  const group = view.getByRole("group", { name: "Определение советника", exact: true });
+  await group.getByLabelText("Идентификатор", { exact: true }).fill("alternate");
+  await group.getByLabelText("SHA-256", { exact: true }).fill("sha256:" + "e".repeat(64));
+  await view.getByRole("spinbutton", { name: "Ревизия политики" }).fill("10");
+  expect(
+    view.container.querySelectorAll(
+      "form > fieldset > fieldset > div > fieldset > div > label > input",
+    ),
+  ).toHaveLength(2);
+  await view.getByRole("button", { name: "Вернуть настройки установки" }).click();
+  await view.getByRole("button", { name: "Советник и политика" }).click();
+  await view.getByRole("button", { name: "Проверить команду" }).click();
+  await expect.element(view.getByRole("heading", { name: "organization.create" })).toBeVisible();
+  await expect
+    .element(view.getByRole("spinbutton", { name: "Ревизия политики" }))
+    .not.toBeInTheDocument();
+  expect(props.call).not.toHaveBeenCalled();
+  await view.getByRole("button", { name: "Подтвердить" }).click();
+  expect(props.call).toHaveBeenCalledWith(
+    "organization.create",
+    expect.objectContaining({
+      args: { name: "Библиотека", advisorDefinitionRef, initialState: "paused" },
+      expected: { policyRevision: 9 },
+    }),
+  );
+});
+
+it("requires a real definition when the installation has no advisor preset", async () => {
+  const { props } = setup();
+  vi.mocked(ownerDirectory).mockResolvedValue({
+    policyRevision: 9,
+    advisorDefinitionRef: null,
+    branches: [],
+  });
+  await using view = await render(
+    <Entrance
+      environmentId={props.environmentId}
+      organization={undefined}
+      open={vi.fn()}
+      canOperate
+      call={props.call}
+    />,
+  );
+  await view.getByRole("textbox", { name: "Название", exact: true }).fill("Справка");
+  await expect.element(view.getByText(/нет стандартного советника/)).toBeVisible();
+  const id = view.getByRole("textbox", { name: "Идентификатор" });
+  await expect.element(id).toHaveValue("");
+  await view.getByRole("button", { name: "Проверить команду" }).click();
+  await expect.element(view.getByRole("button", { name: "Подтвердить" })).not.toBeInTheDocument();
+  await id.fill("imported");
+  await view.getByRole("textbox", { name: "SHA-256" }).fill("sha256:" + "f".repeat(64));
+  await view.getByRole("button", { name: "Проверить команду" }).click();
+  await expect.element(view.getByText(/из указанного вами определения/)).toBeVisible();
+  expect(props.call).not.toHaveBeenCalled();
+});
+
+it("shows a verified plan on its original cut and pins the recipient while scrolling narrow budgets", async () => {
+  const { props, overview } = setup();
+  const original = { width: window.innerWidth, height: window.innerHeight };
+  await using _size = {
+    [Symbol.asyncDispose]: () => browser.viewport(original.width, original.height),
+  };
+  await browser.viewport(390, 844);
+  const workOrderId = "task";
+  const limit = { money: null, tokens: 300, wallTimeMs: 6000 };
+  props.page.capabilities.availableOperations.push("workOrders.list");
+  vi.mocked(ownerOverview).mockResolvedValue({
+    ...overview,
+    inputs: [{ workOrderId, path: "goal.md", digest: "sha256:" + "d".repeat(64), managed: false }],
+    accounts: [
+      { id: "child", subjectId: "advisor", revision: 1, limit, spent: limit, reserved: limit },
+    ],
+    goals: [
+      {
+        id: workOrderId,
+        decision: "unknown",
+        routeId: null,
+        remaining: 1,
+        deadlineMs: null,
+        alternatives: [],
+      },
+    ],
+  });
+  props.call.mockImplementation(
+    async () =>
+      ({
+        readPoint: props.page.snapshot.readPoint,
+        data: {
+          items: [{ id: workOrderId, planRef: { id: "plan", digest: "sha256:" + "d".repeat(64) } }],
+        },
+      }) as never,
+  );
+  await using view = await render(
+    <main className="sobol-office">
+      <OwnerWorkspace {...props} />
+    </main>,
+  );
+  await expect.element(view.getByText(/План сохранён/)).toBeVisible();
+  expect(props.call).toHaveBeenCalledWith(
+    "workOrders.list",
+    expect.objectContaining({ readPoint: { mode: "at", branchId: "main", commitSeq: 13 } }),
+  );
+  const first = view.container.querySelector<HTMLElement>(".so-budget tbody td")!;
+  const parent = first.closest<HTMLElement>('[data-slot="table-container"]')!;
+  expect(getComputedStyle(first).position).toBe("sticky");
+  const x = first.getBoundingClientRect().x;
+  parent.scrollLeft = parent.scrollWidth;
+  expect(Math.abs(first.getBoundingClientRect().x - x)).toBeLessThan(2);
+});
+
+it("keeps plan steps and same-cut briefs on the second page and avoids showing newer terms on old cursors", async () => {
+  const { props, overview } = setup();
+  const { snapshot } = props.page;
+  const workOrderId = "order-2";
+  vi.mocked(ownerOverview).mockResolvedValue({
+    ...overview,
+    briefs: [
+      { workOrderId, title: "Вторая цель", description: "Условия второй цели", criteria: [] },
+    ],
+  });
+  props.call.mockImplementation(async (op, input) => {
+    const request = input as { page?: { cursor: string | null }; args: { workOrderId: string } };
+    const next = !!request.page?.cursor;
+    if (op === "workOrders.list")
+      return {
+        readPoint: snapshot.readPoint,
+        page: { nextCursor: next ? null : "second" },
+        data: {
+          items: [
+            {
+              id: next ? workOrderId : "order-1",
+              title: next ? "Вторая цель" : "Первая цель",
+              status: "paused",
+              acceptanceState: "none",
+              resultRefs: [],
+            },
+          ],
+        },
+      } as never;
+    if (op === "plan.get")
+      return {
+        readPoint: snapshot.readPoint,
+        data: {
+          workOrderId: request.args.workOrderId,
+          planVersion: 1,
+          steps: [{ id: "step-2", text: "Сверить", verify: "Сравнить" }],
+        },
+      } as never;
+    throw Error(op);
+  });
+  const orders = (commitSeq: number) => (
+    <WorkOrders
+      call={props.call}
+      ownerEnvironment={props.environmentId}
+      scope={props.scope}
+      snapshot={{ ...snapshot, readPoint: { ...snapshot.readPoint, commitSeq } }}
+      expected={props.expected}
+      selected={undefined}
+      available={["workOrders.list", "plan.get", "plan.set"]}
+      onReceipt={props.onReceipt}
+    />
+  );
+  await using view = await render(orders(13));
+  await view.getByRole("button", { name: "Следующие поручения" }).click();
+  await expect.element(view.getByText("Условия второй цели")).toBeVisible();
+  await view.getByRole("button", { name: "Изменить план" }).click();
+  await expect.element(view.getByRole("textbox", { name: "Действие" })).toHaveValue("Сверить");
+  await view.getByRole("button", { name: "Добавить строку" }).click();
+  await expect
+    .element(view.getByRole("textbox", { name: "Идентификатор" }).nth(1))
+    .toHaveValue("step-3");
+  await view.rerender(orders(14));
+  await expect.element(view.getByText("Условия второй цели")).not.toBeInTheDocument();
+  await expect.element(view.getByRole("button", { name: "К текущему списку" })).toBeVisible();
+  await expect
+    .element(view.getByRole("button", { name: "Проверить команду" }))
+    .not.toBeInTheDocument();
+});
+
+it("shows native execution state alongside its local label at a worker's desk, including inactive workers", async () => {
+  const { props } = setup();
+  const worker = {
+    ...props.page.snapshot.data.entities[0]!,
+    id: "worker",
+    title: "Вычитка",
+    parentId: "guardian",
+    role: "worker" as const,
+    executionState: "idle" as const,
+  };
+  const rows = [worker];
+  const selected = vi.fn();
+  const level = organizationLevel(rows, worker.id);
+  expect(level).toBe(3);
+  await using view = await render(
+    <EntityTable tableRows={rows} level={level} selected={worker.id} setSelected={selected} />,
+  );
+  const table = view.container.querySelector("table")!;
+  expect(table.innerText).toContain(worker.id);
+  expect(table.innerText).toContain("idle");
+  await expect.element(view.getByRole("cell", { name: "Свободен" })).toBeVisible();
+  await view.getByRole("button", { name: worker.title }).click();
+  expect(selected).toHaveBeenCalledWith(worker.id);
+  await view.rerender(
+    <EntityTable
+      tableRows={[{ ...worker, executionState: "running" }]}
+      level={level}
+      selected={worker.id}
+      setSelected={selected}
+    />,
+  );
+  expect(table.innerText).toContain("running");
+  expect(table.innerText).not.toContain("idle");
 });

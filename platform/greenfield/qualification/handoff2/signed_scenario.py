@@ -400,7 +400,14 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
     def stimulus():
         return owner_write("scope.pause",{**scope,"rootId":ids["research"],"extent":"subtree"},
                     {"reason":"Hold the distinct research module while the independent observer records a live state change"})
-    resources=exercise_resources(origin,mcp,scope,{"entityId":order,"operationId":final["receipt"]["operationId"],
+    # operation.get is principal-scoped even for an observer allowed to read
+    # the public verdict. The checkpoint was issued and replayed by this MCP
+    # client. The acceptance command belongs to the separate native finalizer.
+    if (frozen["audit"]["channel"]!="mcp" or frozen["audit"]["actorRef"]==final["receipt"]["audit"]["actorRef"]
+            or frozen["operationId"]==final["receipt"]["operationId"]):
+        raise AssertionError("independent operation subjects were not distinct")
+    resources=exercise_resources(origin,mcp,scope,{"entityId":order,"operationId":frozen["operationId"],
+              "privateOperationId":final["receipt"]["operationId"],"expectedOperation":frozen,
               "checkpointId":checkpoint["id"],"artifactRef":final["artifactRef"],"acceptanceId":acceptance["id"]},
               lambda:provision("control.grant",observer),lambda:provision("control.revoke",observer),stimulus,foreign_scope=target,primary=args.verified)
     return {"phase":"signed-native-repair-and-acceptance","initial":first,"final":final,

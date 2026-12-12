@@ -260,8 +260,18 @@ def exercise_resources(origin, native_mcp, scope, ids, issue_grant, revoke_grant
                 "foreignScope":foreign_scope,"foreignReadDenials":[],"revokedReadDenials":[]}
     if primary is not None:
         primary.append(evidence)
+    if "privateOperationId" in ids:
+        # A signed decision is readable via acceptance.get. It does not
+        # delegate the reviewer's private operation receipt to the observer.
+        private = descriptor(scope, "operation", ids["privateOperationId"])
+        denied = assert_hidden(native_mcp, private)
+        if denied["response"]["error"]["message"] != "RESOURCE_UNAVAILABLE":
+            raise AssertionError("foreign operation exposed its existence or an unexpected refusal")
+        evidence["foreignPrincipalReadDenial"] = denied
     for kind, desc in descs.items():
         first[kind] = read(native_mcp, desc)
+    if "expectedOperation" in ids and first["operation"]["data"]["receipt"] != ids["expectedOperation"]:
+        raise AssertionError("operation resource did not reproduce the observer's original receipt")
     for kind, desc in descs.items():
         fixed[kind] = fixed_query(native_mcp, desc, ids, first[kind], initial_pages, evidence)
     uris = [address(d) for d in descs.values()]

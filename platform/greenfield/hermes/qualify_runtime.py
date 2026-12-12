@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import select
+import shutil
 import subprocess
 import sys
 import threading
@@ -22,15 +23,66 @@ auth = "Bearer " + "X" * 43
 meter = "a" * 64
 events, reserve, observed = [], [], []
 mode = "success"
+thread = str(uuid4())
+work = ROOT.parent / "work-orders" / thread
+plan = {"revision": 0, "steps": [], "digest": None}
+# One native turn, with a refusal and a correction under fresh admission.
+managed_calls = [
+    ("record_work_plan", {"steps": [{"text": "Prepare report", "verify": "Review output"}]}),
+    ("read_workspace", {"filename": "input.txt"}),
+    ("write_result", {"filename": "denied.txt", "content": "must-not-write"}),
+    ("write_result", {"filename": "report.txt", "content": "held-output"}),
+    (tools[0], {}),
+]
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, separators=(",", ":")).encode()).hexdigest()
+
+
+def managed_probe():
+    global mode
+    work.parent.mkdir(mode=0o700, exist_ok=True)
+    assert not work.parent.is_symlink() and work.parent.stat().st_mode & 0o077 == 0
+    work.mkdir(mode=0o700)
+    try:
+        (work / "input.txt").write_text("held-input")
+        mode = "managed" if "--t3" in sys.argv else "mismatched"
+        events.clear()
+        observed.clear()
+        if mode == "managed":
+            subprocess.run(["pnpm", "exec", "vp", "test", "run",
+                            "src/orchestration-v2/Adapters/SobolHermes.test.ts"],
+                           cwd=project / "apps/server", check=True, env={
+                **os.environ, "SOBOL_HERMES_ROOT": str(ROOT), "SOBOL_TEST_THREAD": thread,
+                "SOBOL_TEST_HERMES_AUTHORITY": authority})
+            assert (work / "results/report.txt").read_text() == "held-output"
+        else:
+            reply, _ = prompt(new_session(), thread=thread, managedWorkPlan=True)
+            assert "error" in reply and not (work / "results").exists()
+        assert not (work / "results/denied.txt").exists()
+        print(mode, events, flush=True)
+        actions = ["record", "read_workspace", "refusal"]
+        if mode == "managed":
+            actions += ["write_result", "mcp", None]
+        expected = []
+        for action in actions:
+            expected.extend(["capture", "reserve", "model", "settle"])
+            if action:
+                expected.append(action)
+        assert events == expected
+    finally:
+        shutil.rmtree(work)
+
 
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def send(self, body, mime="application/json"):
+    def send(self, body, mime="application/json", status=200):
         wire = body if isinstance(body, bytes) else json.dumps(body).encode()
-        self.send_response(200)
+        self.send_response(status)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(wire)))
         if self.path == "/mcp":
@@ -59,6 +111,32 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/api/sobol/v1/admit":
             assert self.headers["Authorization"] == "Bearer " + meter
             events.append(body["kind"].split(".")[-1])
+            if body["kind"] == "office.plan.capture":
+                self.send(dict(allowed=True, enabled=True, requiresPlan=not plan["steps"],
+                               context=body["context"], **plan))
+                return
+            if body["kind"] == "office.plan.record":
+                assert body["expectedRevision"] == 0 and body["expectedDigest"] is None
+                plan.update(revision=1, steps=body["plan"]["steps"], digest=digest(body["plan"]))
+                self.send(dict(allowed=True, enabled=True, context=body["context"], revision=1,
+                               digest=plan["digest"], callID=body["callID"]))
+                return
+            if body["kind"] == "office.tool.reserve":
+                events[-1] = body["tool"]
+                assert plan["revision"] == 1 and body["context"] == reserve[-1]["planContext"]["context"]
+                filename = body["input"]["filename"]
+                receipt = dict(thread=thread, workOrderId="order", generation=2, turnAttempt=body["turnAttempt"],
+                               sessionID=body["sessionID"], context=body["context"], invocation=body["invocation"],
+                               actionDigest=digest([body["tool"], filename]),
+                               eventId="managed-tool." + digest([thread, body["turnAttempt"], body["invocation"]]))
+                if filename == "denied.txt":
+                    events[-1] = "refusal"
+                    if mode == "mismatched":
+                        receipt["turnAttempt"] = "another"
+                    self.send(dict(receipt, allowed=False, error="tool_forbidden"), status=403)
+                else:
+                    self.send(dict(receipt, allowed=True, phase="reserved"))
+                return
             if mode == "denied":
                 self.send({"allowed": False})
                 return
@@ -77,18 +155,33 @@ class Handler(BaseHTTPRequestHandler):
             assert reserve[-1]["bodyDigest"] == hashlib.sha256(raw).hexdigest()
             assert meter.encode() not in raw and auth.encode() not in raw and self.headers.get("Authorization") is None
             assert body["model"] == model and body["stream"] is True
-            assert sorted(t["function"]["name"] for t in body["tools"]) == sorted(tools)
-            call = mode == "success" and "mcp" not in events
-            if mode == "pause":
+            assert body.get("reasoning_effort", "none") == settings["effort"]
+            managed = mode in ("managed", "mismatched")
+            expected = set(tools)
+            if managed:
+                expected.update(name for name, _ in managed_calls)
+            assert sorted(t["function"]["name"] for t in body["tools"]) == sorted(expected)
+            call = None
+            if managed and len(observed) <= len(managed_calls):
+                call = managed_calls[len(observed) - 1]
+            elif mode == "success" and "mcp" not in events:
+                call = (tools[0], {})
+            elif mode == "unapproved":
+                call = ("terminal", {})
+            elif mode == "pause":
                 time.sleep(2)
                 return
-            if call or mode == "unapproved":
-                delta = {"tool_calls": [{"index": 0, "type": "function", "id": "test-call",
-                         "function": {"name": tools[0] if call else "terminal", "arguments": "{}"}}]}
+            if call:
+                delta = {"tool_calls": [{"index": 0, "type": "function", "id": "test-call-" + str(len(observed)),
+                         "function": {"name": call[0], "arguments": json.dumps(call[1])}}]}
             else:
                 delta = {"content": "verified response"}
-            if mode == "success" and not call:
+            if mode in ("success", "managed") and not call:
                 assert b"approved tool read" in raw
+            if managed and len(observed) == 3:
+                assert b"held-input" in raw
+            if managed and len(observed) == 4:
+                assert b"tool_forbidden" in raw and not (work / "results").exists()
             def chunk(choices, **extra):
                 return b"data: " + json.dumps({"id": "loop", "created": 1234, "object": "chat.completion.chunk",
                     "model": model if mode != "wrong_model" else "unexpected",
@@ -153,7 +246,7 @@ def new_session():
 def prompt(session, **changes):
     grant = {"workOrderId": "order", "nativeSession": session, "turnAttempt": str(uuid4()), "generation": 2,
              "bearer": meter, "mcpAuthorization": auth, "profileDigest": hashlib.sha256(profile).hexdigest(),
-             "thread": "test-thread", "model": model, "tools": tools, "endpoint": authority, **changes}
+             "thread": "test-thread", "model": model, "effort": settings["effort"], "tools": tools, "endpoint": authority, **changes}
     return rpc("session/prompt", {"sessionId": session, "_meta": {"sobol": grant},
         "prompt": [{"type": "text", "text": "Test message to Hermes"}]})
 
@@ -163,13 +256,10 @@ if __name__ == "__main__":
         authority = f"http://127.0.0.1:{server.server_port}/api/sobol/v1/admit"
         threading.Thread(target=server.serve_forever, daemon=True).start()
         if "--t3" in sys.argv:
-            subprocess.run(["pnpm", "exec", "vp", "test", "run",
-                            "src/orchestration-v2/Adapters/SobolHermes.test.ts"],
-                           cwd=project / "apps/server", check=True, env={**os.environ, "SOBOL_HERMES_ROOT": str(ROOT),
-                                                         "SOBOL_TEST_HERMES_AUTHORITY": authority})
-            print("T3", events)
-            assert events == ["reserve", "model", "settle", "mcp", "reserve", "model", "settle"]
+            managed_probe()
             sys.exit(0)
+        subprocess.run([ROOT / ".venv/bin/python", "-I", "-B", Path(__file__).with_name("qualify_receipts.py"),
+                        ROOT], check=True)
         start()
         try:
             session = new_session()
@@ -184,7 +274,8 @@ if __name__ == "__main__":
             result, updates = rpc("session/load", {"sessionId": session, "cwd": str(ROOT), "mcpServers": []})
             assert "result" in result and "verified response" in json.dumps(updates)
             events.clear()
-            assert "error" in prompt(session, thread="different")[0] and not events
+            for change in ({"thread": "different"}, {"effort": "invalid"}, {"profileDigest": "0" * 64}):
+                assert "error" in prompt(session, **change)[0] and not events
             assert "result" in prompt(session)[0]
             print("restart", events, flush=True)
             for mode in ["denied", "wrong_model", "unknown", "unapproved", "pause"]:
@@ -198,6 +289,7 @@ if __name__ == "__main__":
                 assert events == (["reserve"] if mode == "denied" else
                                    ["reserve", "model", "cancel"] if mode == "pause" else
                                    ["reserve", "model", "settle"] if mode == "unapproved" else ["reserve", "model"])
+            managed_probe()
         finally:
             stop()
             server.shutdown()

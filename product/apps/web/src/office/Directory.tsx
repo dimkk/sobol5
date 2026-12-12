@@ -24,7 +24,6 @@ export function Entrance({
 }) {
   const [org, setOrg] = useState(organization ?? "");
   const [branch, setBranch] = useState("");
-  const [policy, setPolicy] = useState<number | null>(null);
   const [created, setCreated] = useState<Receipt | null>(null);
   const [directory, show] = useState<OwnerDirectory | null>(null);
   const [failed, setFailed] = useState(false);
@@ -48,7 +47,6 @@ export function Entrance({
       active = false;
     };
   }, [environmentId, canOperate, completed]);
-  const advisor = directory?.advisorDefinitionRef;
   return (
     <main className="sobol-office">
       <WorkspacePageContainer width="wide">
@@ -140,35 +138,15 @@ export function Entrance({
                   Новая организация появится на паузе, без бюджета и разрешений на внешние действия.
                 </p>
               )}
-              {advisor && created?.status !== "succeeded" && (
-                <p className="mt-2">
-                  Укажите название. Определение советника и текущая политика уже выбраны.
-                </p>
-              )}
               <Action
                 key={formKey}
                 op="organization.create"
                 scope={null}
-                expected={{ policyRevision: policy ?? directory.policyRevision }}
+                expected={{ policyRevision: directory.policyRevision }}
                 call={call}
-                defaults={
-                  advisor
-                    ? { advisorDefinitionRef: { id: advisor.id, digest: advisor.digest } }
-                    : undefined
-                }
+                setup={directory}
                 onReceipt={setCreated}
               />
-              {created?.status !== "succeeded" && (
-                <label>
-                  Ревизия политики
-                  <Input
-                    type="number"
-                    min="0"
-                    value={policy ?? directory.policyRevision}
-                    onChange={(e) => setPolicy(Number(e.target.value))}
-                  />
-                </label>
-              )}
               {created?.status === "succeeded" && created.resultRef && (
                 <Button
                   onClick={() => {
@@ -184,7 +162,6 @@ export function Entrance({
                   variant="ghost"
                   onClick={() => {
                     setCreated(null);
-                    setPolicy(null);
                     nextForm((v) => v + 1);
                   }}
                 >

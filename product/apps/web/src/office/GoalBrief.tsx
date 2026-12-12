@@ -29,7 +29,7 @@ export function GoalBrief({ brief }: { brief: Brief }) {
   );
 }
 
-// Work order lists may have a pinned cursor. Never mix live texts into such a list.
+// A paged list can stay on an earlier cut. Only attach text read from the same branch and cut.
 export function LiveGoalBrief({
   environmentId,
   scope,
