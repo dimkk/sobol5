@@ -113,10 +113,10 @@ export function* advisorGrant(actor: Actor, target: Graph, root: string | null, 
   if(!valid)return false;
   if (target.branch === source.branch) return activeModule(graph,root) && sourceRights.has(permission);
   if (root !== null || (!experimentRights.has(permission) && !/^sobol:model:select:t3\.[a-f0-9]{64}$/.test(permission))) return false;
-  const [lineage] = yield* rows(experimentLineage+" AND l.branch=? AND l.parent_branch=?",actor.principal,target.branch,source.branch);
+  const [lineage] = yield* rows(experimentLineage+" AND l.branch=? AND l.parent_branch=?",actor.principal,target.branch,graph.branch);
   if (!lineage || typeof lineage.root !== "string" || !activeModule(graph,lineage.root)) return false;
   const [right] = yield* rows(`SELECT 1 FROM sobol_control_grants WHERE principal=? AND epoch=?
-    AND branch=? AND root=? AND permission='sobol:branch:fork'`,actor.principal,actor.epoch,source.branch,lineage.root);
+    AND branch=? AND root=? AND permission='sobol:branch:fork'`,actor.principal,actor.epoch,graph.branch,lineage.root);
   return !!right;
 }
 
@@ -124,7 +124,7 @@ export function* revokeAdvisorForks(actor: Actor, source: Graph, root: string | 
   if (root === null || !actor.principal.startsWith("native:")) return;
   const children = yield* rows(experimentLineage+" AND l.parent_branch=? AND pt.root=?",actor.principal,source.branch,root);
   for (const child of children) yield* rows("DELETE FROM sobol_control_grants WHERE principal=? AND epoch=? AND branch=?",
-    actor.principal,actor.epoch,child.branch);
+    actor.principal,actor.epoch,String(child.branch));
 }
 
 // Some Office operations share a permission string. Funding from a named

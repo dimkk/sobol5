@@ -54,6 +54,8 @@ def source_files(source):
     fixture = pinned(HERE.parent/"fixtures/organization.fixture.v1.json")
     scenario = pinned(HERE.parent/"fixtures/scenarios/E2E-01-clean-install-repair.json")
     clean = pinned(REPO/"platform/greenfield/worker/fixtures/shared-canvas.mjs")
+    for name in ("execution_scenario.py", "advisor_scenario.py", "scoped_office_call.py", "repair_resume_witness.py"):
+        pinned(HERE.parent/name)
     signed_scenario = pinned(HERE.parent/"signed_scenario.py")
     requires_sealed = b"actor.call_sealed_review(" in signed_scenario
     if requires_sealed:
@@ -116,7 +118,8 @@ def per_world(store, runtime, generation, worker, fixture, scenario, clean, requ
     native = routes(o, o["providers"], fixture)
     review_commands(o, phases, requires_sealed)
     first_plan(o, phases["S11"], before["producer"])
-    repair_allowance(o, phases["S15"], phases["S16"], before, after)
+    repair_allowance(o, phases["S15"], phases["S16"], before, after,
+                     single(rows, "phase", "installed-signed-repair-resume"))
     effect = worker_capture(store, rows, o, before, after)
     normalized, bijection = semantic(o, point, phases, ops, graph, grades, native)
     normalized["advisorDefinition"] = advisor

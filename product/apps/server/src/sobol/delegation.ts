@@ -129,7 +129,7 @@ function keeperLineage(v: View, parent: Member, child: Member, moduleId: string)
       assignment.length !== 1 || assignment[0]?.to !== keeper.key) return null;
   let branch: Member | undefined = worker;
   while (branch && branch.key !== module.key) {
-    const parentKey = branch.parent;
+    const parentKey: string | null = branch.parent;
     branch = v.entities.find((entity) => entity.key === parentKey);
   }
   return branch ? {owners: lineage(v, child), module: module.id, keeper: keeper.id} : null;

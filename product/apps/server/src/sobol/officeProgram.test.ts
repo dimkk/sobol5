@@ -775,9 +775,10 @@ test("a bound module keeper delegates from its own order with a narrowed escrow 
     tx(openOfficeBudget("owner",{op:"control.fund",scope:parentScope,requestId:randomUUID(),expected:cas(),
       authorizationRef:{id:"owner-budget",digest:"sha256:"+"e".repeat(64)},amount:amount(100),tariff:{inputTokenMinorUnits:1,outputTokenMinorUnits:1}}));
     const action=createHash("sha256").update(JSON.stringify(["shell","cat app.mjs"])).digest("hex");
-    tx(delegationProgram({op:"delegation.fund",branch:scope.branchId,request:"owner-native-root",expected:cas().branchRevision,order:key(parent),units:16,actions:[action]}));
+    const deliver=createHash("sha256").update(JSON.stringify(["write_result","report.txt"])).digest("hex");
+    tx(delegationProgram({op:"delegation.fund",branch:scope.branchId,request:"owner-native-root",expected:cas().branchRevision,order:key(parent),units:16,actions:[action,deliver]}));
     tx(provisionDelegation("owner",{op:"control.delegationProfile",branchId:scope.branchId,requestId:randomUUID(),
-      expectedPolicyRevision:cas().policyRevision,parentWorkOrderId:parent,attemptUnits:12,actionClasses:{produce:[action]}}));
+      expectedPolicyRevision:cas().policyRevision,parentWorkOrderId:parent,attemptUnits:12,actionClasses:{produce:[action,deliver]}}));
     assert.equal(runOrg(db,null,orgAdmissionProgram(parent)).allowed,false);
     orgTransaction(db,{op:"resume",branch:scope.branchId,scope:"subtree",root:null,request:"owner-live",expected:cas().branchRevision});
     db.prepare("INSERT INTO sobol_bindings VALUES ('binding',1,?,'native','thread','pt','run','attempt','engine')").run(parent);
@@ -940,6 +941,11 @@ test("a bound module keeper delegates from its own order with a narrowed escrow 
     assert.equal(tool("cat app.mjs","new-call","office.tool.reserve").phase,"reserved");
     assert.equal(tool("echo forbidden","new-refusal").error,"tool_forbidden");
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM orchestration_events WHERE aggregate_kind='sobol-managed-tool'").get()?.n,4);
+    const result=(filename:string)=>tool("","deliver","office.tool.reserve",{tool:"write_result",input:{filename}});
+    assert.deepEqual(result("../report.txt"),{allowed:false});
+    assert.equal(result("report.txt").phase,"reserved");
+    assert.deepEqual(result("report.txt"),{allowed:false});
+    assert.equal(tool("","input","office.tool.check",{tool:"read_workspace",input:{filename:"report.txt"}}).error,"tool_forbidden");
     assert.equal(tool("cat app.mjs","later-revoked").phase,"checked");
     guardian(org.advisorId);
     assert.throws(()=>tool("cat app.mjs","later-revoked","office.tool.reserve"),/Stale managed producer/);

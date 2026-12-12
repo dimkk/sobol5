@@ -9,7 +9,7 @@ type Amount=SobolInput<"budget.allocate">["args"]["amount"];
 type TokenRates = { inputTokenMinorUnits: number; outputTokenMinorUnits: number };
 type Tariff = TokenRates & { maxWallMs?: number; modelRates?: Record<string,TokenRates> };
 export type DispatchCeiling = { inputTokens: number; outputTokens: number; wallTimeMs: number };
-type Account={key:string;subject:string;source:string|null;revision:number;currency:string|null;
+type Account={loopbackOnly?:true;key:string;subject:string;source:string|null;revision:number;currency:string|null;
   limit:Amount;spent:Amount;reserved:Amount;inputRate:number;outputRate:number;branch:string;maxWallMs?:number;modelRates?:Record<string,TokenRates>};
 type Dimensions={money:number|null;tokens:number|null;wallTimeMs:number|null};
 const dimensions=["money","tokens","wallTimeMs"] as const;
@@ -216,6 +216,7 @@ export function* openOfficeBudget(sessionId:string,cmd:unknown):Program<unknown>
   if(!subject)fail("NOT_FOUND","Missing canonical scope root.");
   if(officeAccounts(g).some(a=>a.subject===subject))fail("INVALID_ARGUMENT","An opening account already exists for this subject.");
   const a:Account={key:randomUUID(),subject,source:null,revision:1,currency:cmd.amount.money?.currency??null,
+    ...(cmd.authorizationRef.id==="office."+cmd.requestId ? {loopbackOnly:true as const} : {}),
     limit:cmd.amount,reserved:none(cmd.amount),spent:none(cmd.amount),inputRate:cmd.tariff.inputTokenMinorUnits,
     outputRate:cmd.tariff.outputTokenMinorUnits,branch:g.branch,
     ...(unit(cmd.tariff.maxWallMs) ? {maxWallMs:cmd.tariff.maxWallMs} : {}),

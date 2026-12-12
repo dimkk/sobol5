@@ -1,0 +1,781 @@
+import { useEffect, useRef, useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
+import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts";
+import type {
+  OwnerOverview,
+  OwnerProfileIntent,
+  SobolInput,
+} from "@t3tools/contracts/sobol-office";
+import { Alert, AlertDescription, AlertTitle } from "../components/ui/alert";
+import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
+import { Input } from "../components/ui/input";
+import { Textarea } from "../components/ui/textarea";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../components/ui/table";
+import { OfficeChoice } from "./OfficeChoice";
+import { label } from "./OwnerLabels";
+import { checked, type Call, type Expected, type Receipt, type Scope } from "./model";
+import { fundOrganization, ownerOverview, setOwnerProfile, type FirstFunding } from "./native";
+import { indexOffice } from "./organization";
+import { allocate, goalRequest, limits, remaining, type Account } from "./ownerActions";
+import type { Page } from "./read";
+
+type Props = {
+  environmentId: EnvironmentId;
+  scope: Scope;
+  call: Call;
+  page: Page;
+  selected: string | undefined;
+  expected: Expected | null;
+  onReceipt: (receipt: Receipt) => void;
+  inspect: (id: string) => void;
+  reload: () => void;
+  loadMore: () => void;
+  reviewOperation: (operation: "structure.change" | "scope.resume" | "scope.pause") => void;
+};
+type Pending = { summary: string } & (
+  | { action: "workOrder.create"; input: SobolInput<"workOrder.create"> }
+  | { action: "owner.fund"; input: FirstFunding }
+  | { action: "budget.allocate"; input: SobolInput<"budget.allocate"> }
+  | { action: "owner.profile"; input: OwnerProfileIntent }
+);
+const forecast = {
+  continue: "Можно продолжать",
+  switch: "Рекомендуется смена профиля",
+  wait: "Отложить до пополнения",
+  escalate: "Нужно решение владельца",
+  unknown: "Прогноз недоступен",
+  complete: "Завершено",
+};
+const routeReason: Record<string, string> = {
+  forbidden: "Нет разрешения",
+  unqualified: "Нет действующего допуска",
+  offline: "Среда недоступна",
+  unfunded: "Нет бюджета",
+  reconcile: "Нужна сверка расходов",
+  "unknown-history": "Недостаточно истории",
+  "unknown-estimate": "Нет оценки работы",
+  "unknown-telemetry": "Нет данных о потреблении",
+  "unknown-price": "Неизвестен тариф",
+  busy: "Среда занята",
+  deadline: "Не укладывается в срок",
+  budget: "Не хватает бюджета",
+  limit: "Превышен лимит",
+  pace: "Нужно снизить темп",
+};
+const value = (n: number | null) => (n === null ? "Нет данных" : n.toLocaleString("ru-RU"));
+function amount(a: Account["limit"]) {
+  const parts = [
+    a.tokens !== null && value(a.tokens) + " ток.",
+    a.wallTimeMs !== null && value(a.wallTimeMs / 1000) + " с",
+    a.money && value(a.money.minorUnits) + " мин. ед. " + a.money.currency,
+  ].filter(Boolean);
+  return parts.length ? parts.join(" · ") : "Нет данных";
+}
+const runtime = (harness: string) =>
+  harness === "hermes" ? "Hermes Agent" : harness === "opencode" ? "OpenCode" : harness;
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+export function OwnerWorkspace({
+  environmentId,
+  scope,
+  call,
+  page,
+  selected,
+  expected,
+  onReceipt,
+  inspect,
+  reload,
+  loadMore,
+  reviewOperation,
+}: Props) {
+  const [overview, show] = useState<OwnerOverview | null>(null);
+  const [failure, fail] = useState("");
+  const [notice, notify] = useState("");
+  const [formError, warn] = useState("");
+  const [pending, review] = useState<Pending | null>(null);
+  const [inFlight, busy] = useState(false);
+  const sending = useRef(false);
+  const [uncertain, reconcile] = useState(false);
+  const [action, choose] = useState<Pending["action"] | null>(null);
+  const [memberId, setMember] = useState(() =>
+    page.snapshot.data.entities.some((e) => e.id === selected && e.kind === "matryoshka")
+      ? selected
+      : page.snapshot.data.advisorId,
+  );
+  const [profileId, setProfile] = useState("");
+  const [sourceId, setSource] = useState("");
+  const [targetId, setTarget] = useState("");
+  const [tokens, setTokens] = useState("");
+  const [minutes, setMinutes] = useState("");
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [criterion, setCriterion] = useState("");
+  const [verification, setVerification] = useState("");
+  const seq = page.snapshot.readPoint.commitSeq;
+  const { entities } = page.snapshot.data;
+  const { byId, path } = indexOffice(entities);
+  const members = entities.filter((e) => e.kind === "matryoshka");
+  const member = members.find((e) => e.id === memberId);
+  const operations = page.capabilities.availableOperations;
+  const active =
+    overview?.commitSeq === seq && overview.branchId === scope.branchId ? overview : null;
+  const profiles =
+    active?.profiles.filter((p) => page.capabilities.allowedModelIds.includes(p.modelId)) ?? [];
+  const profile = profiles.find((p) => p.modelId === profileId);
+  const exams =
+    active && member && profile
+      ? active.exams.filter((e) => e.memberId === member.id && e.modelId === profile.modelId)
+      : [];
+  const sources =
+    active?.accounts.filter(
+      (a) => !a.limit.money && a.limit.tokens !== null && a.limit.wallTimeMs !== null,
+    ) ?? [];
+  const source = sourceId
+    ? sources.find((a) => a.id === sourceId)
+    : sources.length === 1
+      ? sources[0]
+      : undefined;
+  const targets = entities.filter(
+    (e) =>
+      (e.kind === "order" || e.kind === "organization" || e.kind === "matryoshka") &&
+      source &&
+      path(e).some((part) => part.id === source.subjectId) &&
+      !active?.accounts.some((a) => a.subjectId === e.id),
+  );
+  const target = targets.find((e) => e.id === targetId);
+  const accountName = (id: string) => byId.get(id)?.title ?? id;
+  const name = (id: string) => active?.profiles.find((p) => p.modelId === id)?.model ?? id;
+  const profileName = (id: string) => {
+    const current = active?.profiles.find((p) => p.modelId === id);
+    return current ? [runtime(current.harness), current.model, current.effort].join(" · ") : id;
+  };
+  const destination = (e: (typeof entities)[number]) =>
+    path(e)
+      .map((part) => part.title)
+      .join(" / ");
+  useEffect(() => {
+    let current = true;
+    void ownerOverview(environmentId, scope).then(
+      (response) => {
+        if (!current) return;
+        if (response.commitSeq !== seq) {
+          fail("Состояние изменилось. Обновите сводку, чтобы сверить лимиты и действия.");
+          show(null);
+          return;
+        }
+        fail("");
+        show(response);
+      },
+      (error) => {
+        if (current) {
+          show(null);
+          fail(errorText(error));
+        }
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [scope, environmentId, seq, page.capabilities]);
+
+  function prepare() {
+    if (!active || !expected || pending) return;
+    warn("");
+    const context = { scope, expected, requestId: uuidV4Unsafe() };
+    try {
+      if (action === "workOrder.create" && member && operations.includes(action)) {
+        const input = goalRequest(
+          context,
+          { title, description, criterion, verification, assigneeId: member.id },
+          members,
+        );
+        review({
+          action,
+          input,
+          summary:
+            "Поставить цель «" +
+            title +
+            "». Ответственный — " +
+            destination(member) +
+            ". Бюджет можно выделить отдельно.",
+        });
+      } else if (action === "owner.fund" && active.canFund) {
+        const amount = limits(tokens, minutes);
+        review({
+          action,
+          input: {
+            ...context,
+            amount,
+            tariff: { inputTokenMinorUnits: 0, outputTokenMinorUnits: 0 },
+          },
+          summary:
+            "Первый локальный лимит организации — " +
+            value(amount.tokens) +
+            " токенов на " +
+            minutes +
+            " мин. Денежный бюджет не выделяется.",
+        });
+      } else if (action === "budget.allocate" && source && target && operations.includes(action)) {
+        const input = allocate(context, source, target.id, tokens, minutes);
+        review({
+          action,
+          input,
+          summary:
+            "Перенести " +
+            amount(input.args.amount) +
+            " со счёта «" +
+            accountName(source.subjectId) +
+            "» получателю «" +
+            destination(target) +
+            "». Доступный остаток источника уменьшится.",
+        });
+      } else if (
+        action === "owner.profile" &&
+        member &&
+        profile &&
+        member.executionState === "paused"
+      ) {
+        review({
+          action,
+          input: { ...context, args: { entityId: member.id, modelId: profile.modelId } },
+          summary:
+            destination(member) +
+            " получит профиль " +
+            runtime(profile.harness) +
+            " · " +
+            profile.model +
+            " · " +
+            profile.effort +
+            ". Скрытый контекст другой среды не переносится. Запуск оформляется отдельно.",
+        });
+      } else warn("Проверьте доступность выбранного действия, исполнителя и ресурсов.");
+    } catch (error) {
+      warn(errorText(error));
+    }
+  }
+
+  async function send(intent: Pending) {
+    if (intent.action === "owner.fund") return fundOrganization(environmentId, intent.input);
+    if (intent.action === "owner.profile") return setOwnerProfile(environmentId, intent.input);
+    if (intent.action === "budget.allocate") return call(intent.action, intent.input);
+    return call(intent.action, intent.input);
+  }
+
+  async function submit(lookup = false) {
+    if (sending.current || !pending) return;
+    sending.current = true;
+    busy(true);
+    warn("");
+    const { requestId } = pending.input;
+    const outcome = await settlePromise(async () => {
+      if (!lookup) return send(pending);
+      const response = checked(
+        await call("operation.get", {
+          scope,
+          readPoint: { mode: "live" },
+          args: { requestId },
+        }),
+      );
+      return response.data.receipt;
+    });
+    busy(false);
+    sending.current = false;
+    if (outcome._tag !== "Success") {
+      reconcile(true);
+      warn("Сверьте результат до нового действия. " + errorText(squashAtomCommandFailure(outcome)));
+      return;
+    }
+    const result = outcome.value;
+    if (
+      "status" in result &&
+      (result.requestId !== requestId ||
+        result.audit.operation !==
+          (pending.action === "owner.profile" ? "branch.configure" : pending.action))
+    ) {
+      reconcile(true);
+      warn("Квитанция относится к другому действию.");
+      return;
+    }
+    review(null);
+    reconcile(false);
+    if ("status" in result) {
+      onReceipt(result);
+      if (result.status !== "succeeded") {
+        warn(
+          result.error?.detail ??
+            result.nextAction?.detail ??
+            label(result.status) ??
+            result.status,
+        );
+        return;
+      }
+      if (pending.action === "workOrder.create") {
+        setTitle("");
+        setDescription("");
+        setCriterion("");
+        setVerification("");
+        setTarget(result.resultRef?.id ?? "");
+      }
+    } else reload();
+    choose(null);
+    setTokens("");
+    setMinutes("");
+    notify("Подтверждено на срезе " + result.commitSeq + ". " + pending.summary);
+  }
+
+  function begin(next: Pending["action"] | null) {
+    choose(next);
+    warn("");
+    notify("");
+    setTokens("");
+    setMinutes("");
+  }
+  const editing = action !== null && !pending;
+  const branchState = page.currentBranch?.executionState;
+  const control =
+    branchState === "paused" ? "scope.resume" : branchState === "running" ? "scope.pause" : null;
+  const ownerActions = (
+    <div className="so-toolbar">
+      {operations.includes("workOrder.create") && (
+        <Button onClick={() => begin("workOrder.create")}>Задать цель</Button>
+      )}
+      {active?.canFund && (
+        <Button variant="outline" onClick={() => begin("owner.fund")}>
+          Задать первый бюджет
+        </Button>
+      )}
+      {sources.length > 0 && operations.includes("budget.allocate") && (
+        <Button variant="outline" onClick={() => begin("budget.allocate")}>
+          Распределить бюджет
+        </Button>
+      )}
+      <Button variant="outline" onClick={() => begin("owner.profile")}>
+        Профиль исполнения
+      </Button>
+      {operations.includes("structure.change") && (
+        <Button variant="outline" onClick={() => reviewOperation("structure.change")}>
+          Создать дом
+        </Button>
+      )}
+      {control && operations.includes(control) && (
+        <Button variant="outline" onClick={() => reviewOperation(control)}>
+          {control === "scope.resume" ? "Возобновить работу" : "Приостановить работу"}
+        </Button>
+      )}
+    </div>
+  );
+  return (
+    <section className="grid min-w-0 gap-4">
+      <div>
+        <h2>Цели и ресурсы</h2>
+        <p className="text-muted-foreground">
+          Ветвь {page.currentBranch?.name ?? scope.branchId} · срез {seq}
+          {branchState && " · " + label(branchState)}
+        </p>
+      </div>
+      {failure ? (
+        <Alert variant="error">
+          <AlertDescription>{failure}</AlertDescription>
+        </Alert>
+      ) : (
+        !active && <p role="status">Сверяем обязательства и доступные средства…</p>
+      )}
+      {notice && <p role="status">{notice}</p>}
+      {active && expected && !action && ownerActions}
+      {active && !action && branchState === "paused" && (
+        <p>
+          Для запуска нужны цель, бюджет и допущенная модель. Возобновление затронет всю ветвь. Для
+          отдельного дома выберите его в «Обзоре».
+        </p>
+      )}
+      {active && !expected && (
+        <p>Пока нет подтверждённой версии ветви. Доступен только просмотр.</p>
+      )}
+      {active && page.more && (
+        <div>
+          <p>Исполнители и получатели бюджета показаны по первым {entities.length} записям.</p>
+          <Button size="sm" variant="outline" onClick={loadMore}>
+            Загрузить ещё
+          </Button>
+        </div>
+      )}
+      {pending && (
+        <section className="so-confirm">
+          <h3>Проверьте изменение</h3>
+          <p>{pending.summary}</p>
+          {pending.action === "workOrder.create" && (
+            <dl>
+              <dt>Результат</dt>
+              <dd>{pending.input.args.description}</dd>
+              <dt>Критерий приёмки</dt>
+              <dd>{criterion}</dd>
+              <dt>Как проверить</dt>
+              <dd>{verification}</dd>
+            </dl>
+          )}
+          <details>
+            <summary>Область и параметры</summary>
+            <pre>{JSON.stringify(pending.input, null, 2)}</pre>
+          </details>
+          <small>
+            Ревизия {pending.input.expected.branchRevision} · запрос {pending.input.requestId}
+          </small>
+          <div className="so-toolbar">
+            <Button disabled={inFlight || !active || !expected} onClick={() => void submit()}>
+              {inFlight ? "Передаём…" : uncertain ? "Повторить этот запрос" : "Подтвердить"}
+            </Button>
+            {uncertain && pending.action === "owner.fund" && (
+              <Button variant="outline" disabled={inFlight} onClick={reload}>
+                Сверить счета
+              </Button>
+            )}
+            {uncertain && pending.action !== "owner.fund" && (
+              <Button variant="outline" disabled={inFlight} onClick={() => void submit(true)}>
+                Проверить квитанцию
+              </Button>
+            )}
+            <Button
+              variant="ghost"
+              disabled={inFlight || (uncertain && pending.action !== "owner.fund")}
+              onClick={() => {
+                review(null);
+                reconcile(false);
+                warn("");
+              }}
+            >
+              Назад
+            </Button>
+          </div>
+        </section>
+      )}
+      {active && editing && (
+        <form
+          className="grid max-w-2xl gap-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+            prepare();
+          }}
+        >
+          {action === "workOrder.create" && (
+            <>
+              <label>
+                Цель
+                <Input
+                  required
+                  value={title}
+                  maxLength={160}
+                  onChange={(e) => setTitle(e.target.value)}
+                />
+              </label>
+              <label>
+                Какой результат нужен
+                <Textarea
+                  required
+                  rows={2}
+                  maxLength={4096}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                />
+              </label>
+              <label>
+                Критерий приёмки
+                <Input
+                  required
+                  maxLength={1024}
+                  value={criterion}
+                  onChange={(e) => setCriterion(e.target.value)}
+                />
+              </label>
+              <label>
+                Как проверить результат
+                <Input
+                  required
+                  maxLength={1024}
+                  value={verification}
+                  onChange={(e) => setVerification(e.target.value)}
+                />
+              </label>
+            </>
+          )}
+          {(action === "owner.profile" || action === "workOrder.create") && (
+            <OfficeChoice
+              name="Ответственная матрёшка"
+              value={member?.id ?? ""}
+              onChange={setMember}
+              options={[
+                { value: "", label: "Выберите исполнителя" },
+                ...members.map((e) => ({ value: e.id, label: destination(e) })),
+              ]}
+            />
+          )}
+          {action === "owner.profile" && (
+            <>
+              {member && (
+                <p>
+                  Текущая модель · {member.modelId ? profileName(member.modelId) : "Нет данных"}
+                </p>
+              )}
+              {member?.executionState !== "paused" && (
+                <p>
+                  Смена возможна только на паузе. Приостановите нужную область через «Управление».
+                </p>
+              )}
+              {!profiles.length ? (
+                <p>Нет доступных профилей. Проверьте конфигурацию среды и разрешённые модели T3.</p>
+              ) : (
+                <OfficeChoice
+                  name="Среда, модель и уровень рассуждения"
+                  value={profileId}
+                  onChange={setProfile}
+                  options={[
+                    { value: "", label: "Выберите профиль" },
+                    ...profiles.map((p) => ({
+                      value: p.modelId,
+                      label: [runtime(p.harness), p.model, p.effort, p.instanceId].join(" · "),
+                    })),
+                  ]}
+                />
+              )}
+              {profile && member && (
+                <div>
+                  <h3>Практические экзамены профиля</h3>
+                  {exams.map((e, i) => (
+                    <p key={i}>
+                      {e.role} · {e.status}
+                    </p>
+                  ))}
+                  {!exams.length && <p>Нет подтверждённых результатов.</p>}
+                </div>
+              )}
+            </>
+          )}
+          {action === "budget.allocate" && (
+            <>
+              <OfficeChoice
+                name="Источник"
+                value={source?.id ?? ""}
+                onChange={setSource}
+                options={[
+                  { value: "", label: "Выберите счёт" },
+                  ...sources.map((a) => ({
+                    value: a.id,
+                    label: accountName(a.subjectId) + " · " + amount(remaining(a)),
+                  })),
+                ]}
+              />
+              <OfficeChoice
+                name="Получатель"
+                value={target?.id ?? ""}
+                onChange={setTarget}
+                options={[
+                  { value: "", label: "Выберите дом, матрёшку или цель" },
+                  ...targets.map((e) => ({ value: e.id, label: destination(e) })),
+                ]}
+              />
+            </>
+          )}
+          {(action === "owner.fund" || action === "budget.allocate") && (
+            <>
+              <p>Локальное исполнение без оплаты. Лимиты учитывают время и токены.</p>
+              <label>
+                Токены
+                <Input
+                  required
+                  min={1}
+                  type="number"
+                  value={tokens}
+                  onChange={(e) => setTokens(e.target.value)}
+                />
+              </label>
+              <label>
+                Время в минутах
+                <Input
+                  required
+                  min={1}
+                  type="number"
+                  value={minutes}
+                  onChange={(e) => setMinutes(e.target.value)}
+                />
+              </label>
+            </>
+          )}
+          <div className="so-toolbar">
+            <Button
+              type="submit"
+              disabled={
+                !expected ||
+                (action === "owner.profile" && (!profile || member?.executionState !== "paused"))
+              }
+            >
+              Проверить изменение
+            </Button>
+            <Button variant="ghost" onClick={() => begin(null)}>
+              Отмена
+            </Button>
+          </div>
+        </form>
+      )}
+      {formError && (
+        <Alert variant="warning">
+          <AlertTitle>Изменение не подтверждено</AlertTitle>
+          <AlertDescription>{formError}</AlertDescription>
+        </Alert>
+      )}
+      {active && (
+        <>
+          <div>
+            <h3>Бюджет и обязательства</h3>
+            {!active.accounts.length ? (
+              <p>В этой ветви ещё нет выделенного бюджета.</p>
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    {["Кому выделено", "Лимит", "Потрачено", "В резерве", "Доступно"].map((v) => (
+                      <TableHead key={v}>{v}</TableHead>
+                    ))}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {active.accounts.map((a) => (
+                    <TableRow key={a.id}>
+                      <TableCell>{accountName(a.subjectId)}</TableCell>
+                      <TableCell>{amount(a.limit)}</TableCell>
+                      <TableCell>{amount(a.spent)}</TableCell>
+                      <TableCell>{amount(a.reserved)}</TableCell>
+                      <TableCell>{amount(remaining(a))}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </div>
+          <div>
+            <h3>Прогноз достижения целей</h3>
+            {!active.goals.length && <p>Пока нет целей для прогноза.</p>}
+            {active.goals.map((goal) => {
+              const runs = active.trace.filter((r) => r.workOrderId === goal.id);
+              const signals = active.signals.filter((s) => s.workOrderId === goal.id);
+              return (
+                <article
+                  key={goal.id}
+                  className="grid min-w-0 gap-2 border-t border-border py-3 wrap-anywhere"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <Button variant="link" size="multiline" onClick={() => inspect(goal.id)}>
+                      {accountName(goal.id)}
+                    </Button>
+                    <Badge
+                      variant={
+                        goal.decision === "escalate" || goal.decision === "unknown"
+                          ? "warning"
+                          : "secondary"
+                      }
+                    >
+                      {forecast[goal.decision]}
+                    </Badge>
+                  </div>
+                  <p>
+                    Осталось шагов · {value(goal.remaining)} · Срок ·{" "}
+                    {goal.deadlineMs === null
+                      ? "Нет данных"
+                      : new Date(goal.deadlineMs).toLocaleString("ru-RU")}
+                  </p>
+
+                  {goal.alternatives.map((route) => (
+                    <p key={route.routeId}>
+                      {goal.routeId === route.routeId && <strong>Рекомендация · </strong>}
+                      {runtime(route.harness)} · {name(route.modelId)} · {route.effort} ·{" "}
+                      {route.reason
+                        ? (routeReason[route.reason] ?? route.reason)
+                        : route.low && route.high
+                          ? value(route.low.tokens) +
+                            "–" +
+                            value(route.high.tokens) +
+                            " ток. · " +
+                            value(route.low.wallTimeMs / 1000) +
+                            "–" +
+                            value(route.high.wallTimeMs / 1000) +
+                            " с"
+                          : "Нет данных для прогноза"}
+                    </p>
+                  ))}
+                  <details>
+                    <summary>Trace · исполнение и коррекции</summary>
+                    {!runs.length && <p>Нет подтверждённых запусков.</p>}
+                    {runs.map((run, i) => (
+                      <div key={i} className="border-l border-border py-2 pl-3">
+                        <p>
+                          {label(run.status)} · {profileName(run.modelId)}
+                        </p>
+                        <Link
+                          to="/$environmentId/$threadId"
+                          params={{ environmentId, threadId: run.threadId }}
+                          className="underline"
+                        >
+                          Открыть сессию T3
+                        </Link>
+                        <small>
+                          Запуск {run.runId ?? "неизвестен"} · попытка{" "}
+                          {run.attemptId ?? "неизвестна"}
+                        </small>
+                        <small>
+                          Подтверждение {run.evidence.id} · {run.evidence.digest}
+                        </small>
+                      </div>
+                    ))}
+                    {signals.map((signal, i) => (
+                      <p key={i}>
+                        {signal.kind} · {signal.status} · {signal.detail}
+                      </p>
+                    ))}
+                    {!signals.length && <p>Нет зарегистрированных сигналов коррекции.</p>}
+                  </details>
+                </article>
+              );
+            })}
+          </div>
+          <details>
+            <summary>Shadow Pacer · потребление за последние часы</summary>
+            {!active.windows.length ? (
+              <p>Данные недоступны.</p>
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    {["Период", "Запросы", "Ожидают сверки", "Вход, ток.", "Выход, ток."].map(
+                      (v) => (
+                        <TableHead key={v}>{v}</TableHead>
+                      ),
+                    )}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {active.windows.map((w) => (
+                    <TableRow key={w.hours}>
+                      <TableCell>{w.hours} ч</TableCell>
+                      <TableCell>{value(w.requests)}</TableCell>
+                      <TableCell>{value(w.pending)}</TableCell>
+                      <TableCell>{value(w.inputTokens)}</TableCell>
+                      <TableCell>{value(w.outputTokens)}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </details>
+        </>
+      )}
+    </section>
+  );
+}

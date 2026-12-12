@@ -1,3 +1,5 @@
+import { preferredRoutes, localHarness } from "./officeRouting.ts";
+import { ownerProfiles } from "./officeOwnerView.ts";
 import {transferClosurePlan} from "./officeTransfer.ts";
 import {planTransfer,type TransferProof} from "./officePortable.ts";
 import {verifyTransfer} from "./officePortableHost.ts";
@@ -22,7 +24,7 @@ import { officeProgram } from "./officeProgram.ts";
 import type { OfficeCaller } from "./officeAuthority.ts";
 
 export type { OfficeCaller };
-export function officeRequest(sql:SqlClient.SqlClient, caller:OfficeCaller, operation:SobolOperation, input:unknown) {
+export function officeRequest(sql:SqlClient.SqlClient, caller:OfficeCaller, operation:SobolOperation, input:unknown, ownerProfile=false) {
   const response = Effect.gen(function* () {
     const providers = operation === "capabilities.get" || operation === "branch.configure" || operation === "scope.resume"
       ? yield* Effect.withFiber(fiber => Context.getOrUndefined(fiber.context, ProviderRegistry)?.getProviders ?? Effect.succeed([]))
@@ -45,7 +47,15 @@ export function officeRequest(sql:SqlClient.SqlClient, caller:OfficeCaller, oper
     const cwd = yield* Effect.withFiber(f => Effect.succeed(Context.getOrUndefined(f.context,ServerConfig)?.cwd));
     const outbox = yield* Effect.withFiber(f => Effect.succeed(Context.getOrUndefined(f.context,EffectOutboxV2)));
     return yield* sql.withTransaction(Effect.gen(function*(){
-      const result = yield* execute(sql, officeProgram(caller,operation,input,nativeSelectionCatalog(providers),verified,proof,cwd,{repair:officeRepairEvidence,plan:officePlanAt,review:officeReviewerContext}));
+      const catalog=nativeSelectionCatalog(providers);
+      if(ownerProfile){
+        const eligible=new Set(ownerProfiles(providers,localHarness()).map(p=>p.modelId));
+        for(const key of catalog.keys())if(!eligible.has(key))catalog.delete(key);
+      }
+      const result = yield* execute(sql, officeProgram(caller,operation,input,catalog,verified,proof,cwd,{
+        ownerProfile,repair:officeRepairEvidence,plan:officePlanAt,review:officeReviewerContext,
+        preferred:g=>preferredRoutes(g,providers,Date.now()),
+      }));
       if(operation==="scope.resume" && result && typeof result==="object" && "status" in result && result.status==="accepted"
           && "operationId" in result && typeof result.operationId==="string"){
         if(!outbox)return yield* Effect.fail("TEMPORARILY_UNAVAILABLE");

@@ -45,6 +45,29 @@ def port():
         return s.getsockname()[1]
 
 
+def managed_hermes(directory):
+    """Provision the pinned local ACP launcher. Never import arbitrary provider settings."""
+    for path in (directory, directory / "t3-provider.json", directory / "sobol_hermes.py",
+                 directory / "release.json", directory / "profile.json"):
+        info = path.lstat()
+        kind = stat.S_ISDIR if path == directory else stat.S_ISREG
+        require(kind(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077,
+                "expected private, owned Hermes installation")
+    release = json.loads((directory / "release.json").read_bytes())
+    for key, name in (("shim", "sobol_hermes.py"), ("profile", "profile.json")):
+        require(hashlib.sha256((directory / name).read_bytes()).hexdigest() == release[key],
+                "managed Hermes install digest mismatch")
+    python = directory / ".venv/bin/python"
+    require(python.is_file() and os.access(python, os.X_OK), "missing managed Hermes Python")
+    provider = {"driver": "acpRegistry", "displayName": "Hermes Agent",
+                "enabled": bool(json.loads((directory / "profile.json").read_bytes())["model"]),
+                "usageAccess": "denied", "config": {"source": "local", "commandPath": str(python),
+                "commandArgs": ["-I", "-B", str(directory / "sobol_hermes.py")]}}
+    data = json.loads((directory / "t3-provider.json").read_bytes())
+    require(data == {"providerInstances": {"sobol-hermes": provider}}, "unexpected Hermes provider settings")
+    return provider
+
+
 def config(root, state, opencode=None, *, engineering=True):
     state.mkdir(mode=0o700, exist_ok=True)
     require(not state.is_symlink() and state.stat().st_uid == os.getuid() and state.stat().st_mode & 0o077 == 0,
@@ -69,8 +92,11 @@ def config(root, state, opencode=None, *, engineering=True):
     bundled = root / "bin/opencode"
     if engineering and (root / "bin/opencode-fixture").is_file():
         bundled = root / "bin/opencode-fixture"
-    body = canonical({"providerInstances": {"opencode": {"driver":"opencode", "enabled":True,
-                      "config":{"binaryPath":str(opencode or bundled)}}}})
+    providers = {"opencode": {"driver":"opencode", "enabled":True, "config":{"binaryPath":str(opencode or bundled)}}}
+    hermes = state.resolve() / "hermes"
+    if not engineering and os.path.lexists(hermes):
+        providers["sobol-hermes"] = managed_hermes(hermes)
+    body = canonical({"providerInstances": providers})
     try:
         fd = os.open(settings, os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_WRONLY, 0o600)
     except FileExistsError:
@@ -90,6 +116,8 @@ def config(root, state, opencode=None, *, engineering=True):
         "SOBOL_OFFICE_PORTABLE": str(root / "tools/portable.py"), "SOBOL_OFFICE_MANIFEST_DIR": str(manifests),
         "SOBOL_ORG_GIT_DIR":str(artifacts), "LANG":"C.UTF-8", "CI":"1", "T3CODE_HOME":str(home), "NO_PROXY":"127.0.0.1,localhost",
     }
+    if "sobol-hermes" in providers:
+        env["SOBOL_HERMES_ROOT"] = str(hermes)
     worker_cli = root / "worker/worker.py"
     if worker_cli.is_file():
         env["SOBOL_WORKER_CLI"] = str(worker_cli.resolve(strict=True))
@@ -114,9 +142,20 @@ def t3_args(root, home, project, listen):
             "--port", str(listen), "--base-dir", str(home), "--no-browser", "--log-level", "warn", str(project)]
 
 
-def serve(root, state, listen, opencode=None, bootstrap_fd=None):
+def serve(root, state, listen, opencode=None, bootstrap_fd=None, *, open_browser=False):
     home, project, env = config(root, state, opencode, engineering=False)
     argv = t3_args(root, home, project, listen)
+    if open_browser and bootstrap_fd is None:
+        # T3's native browser startup owns device pairing. Do not copy its one-use
+        # pairing URL to a redirected output stream or a service log.
+        argv[2] = "start"
+        argv.remove("--no-browser")
+        for name in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS"):
+            if name in os.environ:
+                env[name] = os.environ[name]
+    if open_browser and not sys.stdout.isatty():
+        with open(os.devnull, "wb") as sink:
+            os.dup2(sink.fileno(), sys.stdout.fileno())
     if bootstrap_fd is not None:
         require(bootstrap_fd > 2, "invalid bootstrap descriptor")
         os.set_inheritable(bootstrap_fd, True)

@@ -1,0 +1,66 @@
+import hashlib
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import runtime_health as health
+
+
+class InstalledProviders(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.state, self.gen = root / "state", root / "generation"
+        self.state.mkdir(mode=0o700)
+        self.hermes = self.state / "hermes"
+        self.hermes.mkdir(mode=0o700)
+        self.python = self.hermes / ".venv/bin/python"
+        self.python.parent.mkdir(parents=True)
+        self.python.symlink_to(sys.executable)
+        self.shim = self.hermes / "sobol_hermes.py"
+        self.profile = self.hermes / "profile.json"
+        self.spec = self.hermes / "t3-provider.json"
+        self.shim.write_text("# synthetic")
+        self.profile.write_text(json.dumps({"model": "offline"}))
+        self.config = {"driver": "acpRegistry", "displayName": "Hermes Agent", "enabled": True,
+                       "usageAccess": "denied", "config": {"source": "local", "commandPath": str(self.python),
+                       "commandArgs": ["-I", "-B", str(self.shim)]}}
+        self.write_spec()
+        release = self.hermes / "release.json"
+        release.write_text(json.dumps({"shim": hashlib.sha256(self.shim.read_bytes()).hexdigest(),
+                                      "profile": hashlib.sha256(self.profile.read_bytes()).hexdigest()}))
+        for path in (self.shim, self.profile, self.spec, release):
+            path.chmod(0o600)
+
+    def write_spec(self):
+        self.spec.write_text(json.dumps({"providerInstances": {"sobol-hermes": self.config}}))
+
+    def test_initial_provision_and_user_settings_persist(self):
+        home, _, env = health.config(self.gen, self.state, engineering=False)
+        settings = home / "userdata/settings.json"
+        providers = json.loads(settings.read_bytes())["providerInstances"]
+        self.assertEqual(set(providers), {"opencode", "sobol-hermes"})
+        self.assertEqual(self.config, providers["sobol-hermes"])
+        self.assertEqual(env["SOBOL_HERMES_ROOT"], str(self.hermes))
+        providers["sobol-hermes"]["enabled"] = False
+        edited = json.dumps({"providerInstances": providers})
+        settings.write_text(edited)
+        health.config(self.gen, self.state, engineering=False)
+        self.assertEqual(settings.read_text(), edited)
+
+    def test_standalone_engineering_fixture_never_loads_hermes(self):
+        home, _, env = health.config(self.gen, self.state)
+        self.assertNotIn("SOBOL_HERMES_ROOT", env)
+        self.assertNotIn("sobol-hermes", (home / "userdata/settings.json").read_text())
+
+    def test_reject_different_launcher_and_profile(self):
+        self.config["config"]["commandPath"] = "/another/interpreter"
+        self.write_spec()
+        with self.assertRaisesRegex(ValueError, "unexpected Hermes provider"):
+            health.config(self.gen, self.state, engineering=False)
+        self.profile.write_text("{}")
+        with self.assertRaisesRegex(ValueError, "digest mismatch"):
+            health.config(self.gen, self.state, engineering=False)
+        self.assertFalse((self.state / "t3/userdata/settings.json").exists())

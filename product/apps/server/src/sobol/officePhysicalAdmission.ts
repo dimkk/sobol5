@@ -53,6 +53,12 @@ export function* physicalAdmission(bearer: string, body: Record<string, unknown>
   if (!job || (job.wall_ceiling!==null && maxWallMs>Number(job.wall_ceiling))) return denied;
   const receipt = { allowed: true as const, attemptID, logicalID, bodyDigest, turnAttempt, workOrderId:String(job.order_id), generation: Number(job.generation) };
   if (body.kind === "office.model.reserve") {
+    // The local first-run envelope never authorizes a remote model, including
+    // after a child allocation or a switch to another provider instance.
+    if(!["127.0.0.1","[::1]"].includes(new URL(endpoint).hostname)){
+      const payer=dispatchAccount(yield* historicalOrgGraph(String(job.branch)),String(job.order_key));
+      if(payer.loopbackOnly)return denied;
+    }
     const actor = yield* nativeOfficePhysicalActor(String(job.thread),String(job.instance),String(job.credential_id));
     if (!actor || actor.workOrder !== job.order_id ||
         !(yield* checkDelegatedOrder(String(job.branch), String(job.order_key), String(job.order_id)))) return denied;

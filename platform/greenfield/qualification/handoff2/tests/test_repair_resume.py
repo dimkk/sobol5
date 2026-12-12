@@ -10,6 +10,8 @@ from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import repair_resume_witness as witness
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "independent"))
+from repair_parity_world import live_repair_admission
 
 
 class ResumeAdmissionTests(unittest.TestCase):
@@ -70,6 +72,31 @@ class ResumeAdmissionTests(unittest.TestCase):
         turn.assert_called_once()
         self.assertEqual((child["thread"],child["run"],child["attempt"],child["native_session"]),("repair","r","attempt","s"))
         self.assertEqual(child["settled"],0)
+
+    def test_comparison_requires_the_original_live_claim_and_later_settlement(self):
+        self.admit()
+        self.wait()
+        issue = {"operationId": "op", "resultRef": {"scope": {"branchId": "branch", "organizationId": "org"}}}
+        phase = {"keeperWorkOrderId": "keeper-order", "producerWorkOrderId": "order",
+                 "priorProducer": self.prior, "signedReturnId": "signed-rejection",
+                 "settlement": {"runId": "g-run"}, "before": {"order": "root"}}
+        self.progress.update(phase, keeperSettlement=phase["settlement"], acceptedOperationId="op", keeperBinding=self.keeper)
+        with self.db:
+            self.db.execute("UPDATE sobol_control_charges SET settlement='[7,1]' WHERE attempt='physical'")
+        final = witness.resume_snapshot(self.database, "order", "op")
+        job = dict(final["jobs"][0], original_tree="sealed")
+        continuation = final["keeperContinuation"][0]
+        args = (phase, issue, self.keeper, job, continuation)
+        live_repair_admission(self.progress, *args)
+        for edit in (lambda w: w["activation"].update(branch="other"),
+                     lambda w: w["activation"].update(status="cancelled"),
+                     lambda w: w["keeperContinuation"][0].update(settlement="[7,1]"),
+                     lambda w: w["keeperContinuation"][0].update(attempt="another"),
+                     lambda w: w["jobs"][0].update(run="another")):
+            progress = json.loads(json.dumps(self.progress))
+            edit(progress["whileKeeperLive"])
+            with self.assertRaises(ValueError):
+                live_repair_admission(progress, *args)
 
     def test_attempt_projection_from_another_thread_cannot_release_keeper(self):
         self.admit()

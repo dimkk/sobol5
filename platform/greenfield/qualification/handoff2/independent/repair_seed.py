@@ -153,11 +153,34 @@ def delegation(receipt, scope, aliases, criteria, routes):
     command, result = delegation_commit(receipt, scope, aliases, criteria, "native:"+binding["threadId"])
     parent_id, parent_scope = aliases["keeperOrder"], command["scope"]
     managed_calls("workOrder.delegate", command, result, binding, receipt["settlement"], receipt["calls"], routes, parent_id, 2)
-    grants = receipt["grants"]
-    require([g["operation"] for g in grants] == ["control.grant","control.revoke"]
-            and grants[0]["commitSeq"] < result["commitSeq"] < grants[1]["commitSeq"]
-            and all(g["permissions"] == ["sobol:work:delegate"] and g["scope"] == parent_scope for g in grants),
-            "keeper used a different grant or an unbounded authority")
+    temporary_authority(command, result, receipt["calls"], receipt["grants"], "sobol:work:delegate")
+
+
+def check_guard(call, scope, command, result):
+    expected = command["expected"]
+    require(set(expected) == {"branchRevision", "policyRevision", "activationGeneration"}
+            and all(type(value) is int and value >= 0 for value in expected.values())
+            and all(scope[k] == command["scope"][k] for k in ("organizationId", "branchId"))
+            and call.get("guardScope") == scope and call.get("expected") == expected == result["audit"]["expected"],
+            "the conditional Office command lacks its scoped live revision")
+
+
+def temporary_authority(command, result, calls, grants, permission):
+    """The keeper reads one live cut. The sealed finalizer stays write-only. Neither replay refreshes it."""
+    first, replay = calls
+    scope = command["scope"]
+    rights = [permission]
+    if permission != "sobol:acceptance:record":
+        check_guard(first, scope, command, result)
+        rights.append("sobol:read")
+    else:
+        require("guardScope" not in first and "expected" not in first, "unexpected finalizer read")
+    require("guardScope" not in replay and "expected" not in replay, "replay requested a fresh read")
+    require([g["operation"] for g in grants] == ["control.grant", "control.revoke"]
+            and all(type(row["commitSeq"]) is int for row in [*grants, result])
+            and 0 < grants[0]["commitSeq"] < result["commitSeq"] < grants[1]["commitSeq"]
+            and all(g["permissions"] == sorted(rights) and g["scope"] == scope for g in grants),
+            "the native operation used a different or persistent grant")
 
 
 def managed_calls(name, command, result, binding, settlement, calls, routes, order, count):

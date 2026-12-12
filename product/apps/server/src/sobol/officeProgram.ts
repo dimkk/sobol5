@@ -1,3 +1,4 @@
+import {configureOfficeProfile} from "./officeProfile.ts";
 import {retainedAdvisorDefinition} from "./officeAdvisorDefinition.ts";
 import {bootstrapPermit} from "./officeBootstrapPermit.ts";
 import {requestAcceptance,recordAcceptance} from "./officeAcceptance.ts";
@@ -62,6 +63,8 @@ function* bootstrap(creator:string,intent:Intent):Program<Change>{
 function* mutate(op:SobolOperation,intent:Intent,g:Graph,scope:Scope,actor:Actor,branch:OrgRow,catalog:ModelCatalog,evidence:ActivationEvidence):Program<Change>{
   if(op==="acceptance.request")return yield* requestAcceptance(g,scope,intent.args as SobolInput<"acceptance.request">["args"],actor);
   if(op==="acceptance.record")return yield* recordAcceptance(actor,g,scope,intent.args as SobolInput<"acceptance.record">["args"]);
+  if(op==="branch.configure" && scope.rootId && actor.owner && evidence.ownerProfile)
+    return yield* configureOfficeProfile(actor,branch,scope,g,intent.args as SobolInput<"branch.configure">["args"],catalog);
   if(op==="branch.configure")return yield* configureOfficeBranch(actor,branch,scope,g,intent.args as SobolInput<"branch.configure">["args"],catalog);
   if(op==="decision.record")return yield* recordOfficeDecision(g,scope,intent.args as SobolInput<"decision.record">["args"]);
   if(editOperations.has(op))return yield* editOffice(op,intent.args,g,scope,evidence);
@@ -138,6 +141,7 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
     else yield* authorize(actor,branch,scope,spec.neededPermission,g);
   }
   else if(op!=="organization.create"||(!permit&&!actor.owner))fail("FORBIDDEN","Installation owner is required.");
+  if(evidence.ownerProfile && (!actor.owner || caller.channel!=="office" || op!=="branch.configure" || !scope?.rootId))fail("FORBIDDEN","Installation owner required.");
   if(actor.workOrder && scope && g)yield* checkAdvisorOperation(actor,g,scope,op,parsed);
   if(spec.kind==="query"){
     let out;
@@ -145,7 +149,7 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
     catch(e){if(!(e instanceof OfficeFault))throw e;out={schemaVersion,error:errorDetail(e),nextAction:null};}
     return validated(op,out);
   }
-  const digest="sha256:"+createHash("sha256").update(canonicalSobolIntent(op,parsed)).digest("hex");
+  const digest="sha256:"+createHash("sha256").update(evidence.ownerProfile?"owner.profile:":"").update(canonicalSobolIntent(op,parsed)).digest("hex");
   const [prior]=permit?.operation
     ? yield* rows("SELECT receipt,digest FROM sobol_control_commits WHERE operation_id=?",String(permit.operation))
     : yield* rows("SELECT receipt,digest FROM sobol_control_commits WHERE principal=? AND request=?",actor.principal,intent.requestId);

@@ -1,3 +1,4 @@
+import { ownerRpc } from "./officeOwnerRpc.ts";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { sobolOperations, SobolContractError } from "@t3tools/contracts/sobol-office";
@@ -10,6 +11,7 @@ export function dispatchOfficeRpc(
   kind: "query" | "mutation",
   payload: { readonly operation: string; readonly input: unknown },
 ) {
+  if (payload.operation.startsWith("owner.")) return ownerRpc(sql, sessionId, kind, payload).pipe(Effect.mapError(officeTransportFailure));
   const row = sobolOperations.find((row) => row.operation === payload.operation && row.kind === kind);
   if (!row) return Effect.fail("INVALID_ARGUMENT");
   return officeRequest(sql, { channel: "office", sessionId }, row.operation, payload.input).pipe(

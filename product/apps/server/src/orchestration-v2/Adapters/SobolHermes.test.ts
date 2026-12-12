@@ -1,0 +1,80 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import { EnvironmentId, ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
+import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
+import { makeAcpRegistryAdapterV2 } from "@t3tools/provider-acp-registry/testing";
+import { AcpRegistrySettings } from "@t3tools/provider-acp-registry/settings";
+import * as Catalog from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as Mcp from "@t3tools/provider-core/server/McpProviderSessions";
+import * as Provider from "@t3tools/provider-core/server/ProviderAdapter";
+import * as TestHost from "@t3tools/provider-testing/TestProviderHost";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import * as HttpClient from "effect/http/HttpClient";
+import * as Settings from "../../serverSettings.ts";
+import { makeTurnInput } from "./AcpAdapterV2.testkit.ts";
+
+const dependencies = Layer.mergeAll(
+  NodeServices.layer, NodeCrypto.layer, IdAllocator.layer, Mcp.layer, Settings.layerTest(),
+  TestHost.layer().pipe(Layer.provide(NodeServices.layer)),
+  Layer.succeed(HttpClient.HttpClient, HttpClient.make(() => Effect.die("No external catalog"))),
+);
+const layers = Catalog.layerFromHost.pipe(Layer.provideMerge(dependencies));
+
+// Opt in via platform/greenfield/hermes/qualify_runtime.py --t3. No host model is used.
+const root = process.env.SOBOL_HERMES_ROOT;
+const authority = process.env.SOBOL_TEST_HERMES_AUTHORITY;
+it.live.skipIf(!root || !authority)(
+  "spawns pinned Hermes via T3 ACP, receives Office results and accounts for physical requests",
+  () => Effect.gen(function* () {
+    if (!authority || !root) return;
+    const installed = JSON.parse(readFileSync(join(root, "t3-provider.json"), "utf8"));
+    const profile = JSON.parse(readFileSync(join(root, "profile.json"), "utf8"));
+    const settings = yield* Schema.decodeUnknownEffect(AcpRegistrySettings)(installed.providerInstances["sobol-hermes"].config);
+    const instanceId = ProviderInstanceId.make("sobol-hermes");
+    const threadId = ThreadId.make("managed-hermes");
+    const sessions = yield* Mcp.McpProviderSessions;
+    const token = "Bearer " + "X".repeat(43);
+    yield* sessions.set({environmentId: EnvironmentId.make("isolated"), threadId,
+      providerSessionId: "credential", providerInstanceId: instanceId, authorizationHeader: token,
+      nativeAdmissionEndpoint: authority, endpoint: new URL("/mcp", authority).href, browserToolsAvailable: false});
+    const adapter = yield* makeAcpRegistryAdapterV2({
+      instanceId, selfInvocation: yield* resolveSelfInvocation(), settings, environment: {},
+    });
+    const modelSelection = {instanceId, model: String(profile.model)};
+    const runtimePolicy = Provider.ProviderAdapterV2RuntimePolicy.make({
+      runtimeMode: "approval-required", interactionMode: "default", cwd: process.cwd(),
+    });
+    const runtime = yield* adapter.openSession({ threadId, providerSessionId: ProviderSessionId.make("hermes"),
+      modelSelection, runtimePolicy });
+    assert.isTrue(runtime.supportsSobolPhysicalAdmission);
+    const events = yield* Queue.unbounded<Provider.ProviderAdapterV2Event>();
+    yield* runtime.events.pipe(Stream.runForEach(event => Queue.offer(events, event)), Effect.forkScoped);
+    const providerThread = yield* runtime.ensureThread({threadId, modelSelection, runtimePolicy});
+    const turn = makeTurnInput({threadId, instanceId, providerThread, runtimePolicy, modelSelection, now: yield* DateTime.now});
+    assert.isTrue(yield* Effect.isFailure(runtime.startTurn(turn)));
+    const bearer = "a".repeat(64);
+    yield* runtime.startTurn({...turn,sobolPhysicalGrant:{bearer,workOrderId:"order",generation:2}});
+    const seen: Provider.ProviderAdapterV2Event[] = [];
+    while (true) {
+      const event = yield* Queue.take(events);
+      seen.push(event);
+      if (event.type === "turn.terminal") {
+        assert.equal(event.status, "completed", JSON.stringify(event.failure));
+        break;
+      }
+    }
+    const emitted = JSON.stringify(seen);
+    assert.include(emitted, "verified response");
+    assert.notInclude(emitted, token);
+    assert.notInclude(emitted, bearer);
+  }).pipe(Effect.provide(layers)), 90_000);

@@ -10,14 +10,16 @@ import { opaqueAttempt, planIdentifier } from "./planFormat.ts";
 const sha = (text:string) => createHash("sha256").update(text).digest("hex");
 const refused = { allowed:false } as const;
 
-// The OpenCode primary turn holds this bearer. Never accept an actor or an order ID from a tool.
+// The managed primary turn holds this bearer. Never accept an actor or an order ID from a tool.
 export function* nativeToolAdmission(bearer:string,b:Record<string,unknown>) {
   if (!/^[0-9a-f]{64}$/.test(bearer) || !planIdentifier(b.context) || !planIdentifier(b.invocation) ||
       !planIdentifier(b.rootSession) || b.sessionID!==b.rootSession || !opaqueAttempt(b.turnAttempt) ||
       typeof b.model!=="string" || !["office.tool.check","office.tool.reserve"].includes(String(b.kind)) ||
-      b.tool!=="shell" || !isRecord(b.input) || Object.keys(b.input).length!==1 ||
-      typeof b.input.command!=="string" || !b.input.command.length || b.input.command.length>32768 || b.input.command.includes("\0"))
-    return refused;
+      !isRecord(b.input) || Object.keys(b.input).length!==1) return refused;
+  const target=b.tool==="shell"?b.input.command:b.input.filename;
+  if (typeof target!=="string" || !target.length || target.length>32768 || target.includes("\0"))return refused;
+  if (b.tool!=="shell" && ((b.tool!=="read_workspace" && b.tool!=="write_result") ||
+      !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(target)))return refused;
   yield* rows("UPDATE sobol_control_authority SET policy=policy WHERE singleton=1");
   const [job]=yield* rows(`SELECT j.*,a.branch,a.org,a.generation+1 AS generation FROM sobol_control_native_grants n
     JOIN sobol_control_native_orders j ON j.thread=n.thread AND j.attempt=n.turn_attempt
@@ -36,10 +38,10 @@ export function* nativeToolAdmission(bearer:string,b:Record<string,unknown>) {
     JOIN sobol_delegation_grants g ON g.work_order=d.work AND g.parent_order=d.parent AND g.state='active'
     WHERE d.work=?`,workOrderId);
   if (!grant) return refused;
-  const actionDigest=sha(JSON.stringify(["shell",b.input.command]));
+  const actionDigest=sha(JSON.stringify([b.tool,target]));
   const profile=JSON.parse(String(grant.profile)) as Record<string,string[]>;
   const allowed = (JSON.parse(String(grant.actions)) as string[]).includes(actionDigest) &&
-    (JSON.parse(String(grant.classes)) as string[]).some(c=>(c==="produce" || c==="read") && profile[c]?.includes(actionDigest));
+    (JSON.parse(String(grant.classes)) as string[]).some(c=>(b.tool==="shell" ? c==="produce" || c==="read" : c===(b.tool==="read_workspace"?"read":"produce")) && profile[c]?.includes(actionDigest));
   const eventId="managed-tool."+sha(JSON.stringify([thread,b.turnAttempt,b.invocation]));
   const [prior]=yield* rows("SELECT payload_json FROM orchestration_events WHERE event_id=?",eventId);
   const receipt={thread,workOrderId,generation:Number(job.generation),turnAttempt:b.turnAttempt,sessionID:b.rootSession,

@@ -177,19 +177,10 @@ def copy_attestation(demo, root, package, lock):
         shutil.copyfile(package / "ops/demo-tools" / name, source / ("demo-tools-" + name))
 
 
-def assemble(demo, destination, package=components.PACKAGE):
-    require(not destination.resolve().is_relative_to(demo.resolve()), "choose an external runtime generation")
-    demo = demo.resolve(strict=True)
-    source = demo / SOURCE / "t3"
-    node = (demo / "tools/node_modules/node-linux-x64/bin/node").resolve(strict=True)
-    require(node.is_relative_to(demo / "tools"), "unexpected Node tool path")
-    lock = json.loads((package / "candidate.lock.json").read_bytes())
-    expected_node = lock["toolchain"]["node"]
-    require(subprocess.check_output([node, "--version"], text=True).strip() == "v" + expected_node, "build Node version mismatch")
+def runtime_dependencies(node, source, pinned_tree):
     # Consume the pinned upstream selector used by T3's own CLI archive. Its
     # source is contained in the verified T3 input tree of this demo.
     selector = source / "scripts/lib/cli-external-packages.ts"
-    pinned_tree = json.loads((demo / "build-inventory/source-receipt.json").read_bytes())["sources"]["t3"]["patchedTree"]
     require(re.fullmatch(r"[a-f0-9]{40,64}", pinned_tree), "invalid patched T3 tree")
     git_env = {"PATH":os.defpath,"GIT_CONFIG_GLOBAL":os.devnull,"GIT_CONFIG_NOSYSTEM":"1",
                "GIT_NO_LAZY_FETCH":"1","GIT_ALLOW_PROTOCOL":""}
@@ -200,8 +191,21 @@ def assemble(demo, destination, package=components.PACKAGE):
     script = """import fs from 'node:fs';import {pathToFileURL} from 'node:url';
 const {selectCliRuntimeExternalDependencies:select}=await import(pathToFileURL(process.argv[1]));
 const app=JSON.parse(fs.readFileSync(process.argv[2]));console.log(JSON.stringify(Object.keys(select(app.dependencies))));"""
-    names = json.loads(subprocess.check_output([node, "--input-type=module", "-e", script, selector,
-                                                source / "apps/server/package.json"], text=True))
+    return json.loads(subprocess.check_output([node, "--input-type=module", "-e", script, selector,
+                                               source / "apps/server/package.json"], text=True))
+
+
+def assemble(demo, destination, package=components.PACKAGE):
+    require(not destination.resolve().is_relative_to(demo.resolve()), "choose an external runtime generation")
+    demo = demo.resolve(strict=True)
+    source = demo / SOURCE / "t3"
+    node = (demo / "tools/node_modules/node-linux-x64/bin/node").resolve(strict=True)
+    require(node.is_relative_to(demo / "tools"), "unexpected Node tool path")
+    lock = json.loads((package / "candidate.lock.json").read_bytes())
+    expected_node = lock["toolchain"]["node"]
+    require(subprocess.check_output([node, "--version"], text=True).strip() == "v" + expected_node, "build Node version mismatch")
+    pinned_tree = json.loads((demo / "build-inventory/source-receipt.json").read_bytes())["sources"]["t3"]["patchedTree"]
+    names = runtime_dependencies(node, source, pinned_tree)
     with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".assembling-") as tmp:
         gen = Path(tmp) / "generation"
         gen.mkdir(mode=0o700)

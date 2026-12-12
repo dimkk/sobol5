@@ -1,15 +1,22 @@
-import {uuidV4Unsafe} from "effect/crypto/SecureRandom";
+import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
 import { useMemo, useRef, useState } from "react";
 import {
   parseSobolInput,
   type SobolOperation,
   type SobolInput,
 } from "@t3tools/contracts/sobol-office";
+import { Button } from "../components/ui/button";
+import { operationLabels, label, consequences } from "./OwnerLabels";
 import { Fields, argsSchema, initial, type Value } from "./fields";
-import { checked, type Call, type Scope, type Expected, type Receipt } from "./model";
+import { HouseFields } from "./HouseFields";
+import { checked, type Entity, type Call, type Scope, type Expected, type Receipt } from "./model";
 export function ReceiptView({ receipt: r }: { receipt: Receipt }) {
   return (
     <section role="status" aria-label="Квитанция" className="so-receipt">
+      <p className="font-medium">
+        {label(r.status)}
+        {r.audit.operation && " · " + operationLabels[r.audit.operation]}
+      </p>
       <h3>Квитанция · {r.status}</h3>
       <dl>
         <dt>Операция</dt>
@@ -51,6 +58,7 @@ export function Action({
   call,
   defaults,
   locked,
+  houseMembers,
   preparedArgsOnly = false,
   onReceipt,
 }: {
@@ -60,12 +68,13 @@ export function Action({
   call: Call;
   defaults?: Record<string, Value> | undefined;
   locked?: Record<string, Value> | undefined;
+  houseMembers?: readonly Entity[] | undefined;
   preparedArgsOnly?: boolean;
   onReceipt: (r: Receipt) => void;
 }) {
   const { schema, defs } = useMemo(() => argsSchema(op), [op]);
   const [value, setValue] = useState<Value>(() => ({
-    ...(initial(schema, defs) as Record<string, Value>),
+    ...(houseMembers ? {} : (initial(schema, defs) as Record<string, Value>)),
     ...defaults,
   }));
   const [pending, setPending] = useState<Extract<
@@ -90,6 +99,19 @@ export function Action({
     setError("");
     setReceipt(null);
     try {
+      if (houseMembers) {
+        const { name, parentId, guardianId } = value as Record<string, Value>;
+        if (
+          op !== "structure.change" ||
+          typeof name !== "string" ||
+          !name.trim() ||
+          !houseMembers.some(
+            (e) => e.id === parentId && (e.kind === "organization" || e.kind === "matryoshka"),
+          ) ||
+          !houseMembers.some((e) => e.id === guardianId && e.kind === "matryoshka")
+        )
+          throw Error("Укажите название дома, родителя и хранителя в текущей области.");
+      }
       const parsed = parseSobolInput(op, {
         ...(scope && { scope }),
         args: { ...(value as Record<string, Value>), ...locked },
@@ -161,14 +183,20 @@ export function Action({
               ))}
             </dl>
           )}
-          {!preparedArgsOnly && (
-            <Fields name="args" schema={editSchema} defs={defs} value={value} change={setValue} />
+          {houseMembers ? (
+            <HouseFields entities={houseMembers} value={value} change={setValue} />
+          ) : (
+            !preparedArgsOnly && (
+              <Fields name="args" schema={editSchema} defs={defs} value={value} change={setValue} />
+            )
           )}
-          <button type="submit">Проверить команду</button>
+          <Button type="submit">Проверить команду</Button>
         </fieldset>
       </form>
       {pending && (
         <section className="so-confirm">
+          <p className="font-medium">{operationLabels[op]}</p>
+          {consequences[op] && <p>{consequences[op]}</p>}
           <h3>{op}</h3>
           <p>
             {scope
@@ -186,12 +214,12 @@ export function Action({
             <summary>Параметры</summary>
             <pre>{JSON.stringify(pending.args, null, 2)}</pre>
           </details>
-          <button disabled={working} onClick={submit}>
+          <Button disabled={working} onClick={submit}>
             {working ? "Передача…" : error ? "Повторить этот запрос" : "Подтвердить"}
-          </button>
-          <button disabled={working || !!error} onClick={() => setPending(null)}>
+          </Button>
+          <Button variant="ghost" disabled={working || !!error} onClick={() => setPending(null)}>
             Назад
-          </button>
+          </Button>
         </section>
       )}
       {scope &&
@@ -199,9 +227,9 @@ export function Action({
           receipt?.status === "accepted" ||
           receipt?.status === "running" ||
           receipt?.status === "unknown") && (
-          <button disabled={working} onClick={reconcile}>
+          <Button variant="outline" disabled={working} onClick={reconcile}>
             Проверить квитанцию
-          </button>
+          </Button>
         )}
       {error && <p role="alert">{error}</p>}
       {receipt && <ReceiptView receipt={receipt} />}

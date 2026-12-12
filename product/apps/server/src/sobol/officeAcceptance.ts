@@ -190,6 +190,37 @@ export function* readDecision(g:Graph,s:Scope,marker:Entity,cut=0) {
   const active={item,decision,criteria};
   return {data,active};
 }
+type AcceptedResult={artifactKey:string;oid:string;eventId:string};
+export type OfficeReviewState={accepted:Map<string,AcceptedResult>;stale:Set<string>};
+
+// Full owner read only. The latest verifiable review of this precise producer
+// controls completion. A tie, stale evidence or an unrelated exam cannot close it.
+export function* officeReviewState(g:Graph,cut:number):Program<OfficeReviewState>{
+  const accepted=new Map<string,AcceptedResult>(),stale=new Set<string>(),latest=new Map<string,number>();
+  const markers=[...g.nodes.values()].filter(n=>n.kind==="decision"&&n.parent&&
+    n.links.some(l=>l.rel==="native-review"&&!l.external));
+  if(!markers.length)return {accepted,stale};
+  const [branch]=yield* rows("SELECT org FROM sobol_control_branches WHERE branch=?",g.branch);
+  const scope:Scope={organizationId:String(branch?.org),branchId:g.branch,rootId:null,extent:"subtree"};
+  for(const marker of markers){
+    const key=marker.parent!;
+    try{
+      const {data,active}=yield* readDecision(g,scope,marker,cut);
+      const time=Date.parse(data.recordedAt??"");
+      if(!Number.isFinite(time)||data.producerWorkOrderId!==instanceId(g.namespace,key)||
+          data.independence!=="verified"||!data.validForReadPoint){stale.add(key);continue;}
+      const prior=latest.get(key);
+      if(prior!==undefined&&prior>time)continue;
+      latest.set(key,time);
+      accepted.delete(key);
+      if(prior===time){stale.add(key);continue;}
+      if(data.decision==="accepted")accepted.set(key,{artifactKey:active.item.key,
+        oid:oid(active.item,"artifact"),eventId:data.evidenceRef.id});
+    }catch(error){if(!(error instanceof OfficeFault))throw error;stale.add(key);}
+  }
+  for(const key of stale)accepted.delete(key);
+  return {accepted,stale};
+}
 export function* acceptanceView(g:Graph,s:Scope,args:Args<"acceptance.get">,cut=0) {
   const marker=selected(g,s,args.acceptanceId,"decision");
   return {decision:(yield* readDecision(g,s,marker,cut)).data};

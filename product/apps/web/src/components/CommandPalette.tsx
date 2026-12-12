@@ -64,6 +64,7 @@ import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
   BugIcon,
+  Building2Icon,
   ChartNoAxesColumnIcon,
   CheckIcon,
   ChevronRightIcon,
@@ -1858,6 +1859,17 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
+
+  actionItems.push({
+    kind: "action",
+    value: "action:sobol-office",
+    searchTerms: ["office", "sobol", "organization", "goals", "соболь", "офис", "цели"],
+    title: gt("Sobol Office"),
+    icon: <Building2Icon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/office/{-$organizationId}", params: {}, search: {} });
+    },
+  });
 
   actionItems.push({
     kind: "action",

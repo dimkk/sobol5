@@ -997,7 +997,31 @@ export function* saveOfficeConfiguration(g: Graph, modelId?: string, strategy?: 
     text: canonical({ format: "sobol.office.branch-config.v1", strategy: strategy ?? prior?.strategy ?? null }),
   }, false, true);
 }
+// A preference belongs to one instance in one execution lineage. Never carry an
+// executable override into a fork. Old bindings and their model evidence stay intact.
+const profileKey = (g: Graph, key: string) =>
+  "n." + digest(["sobol.office.profile.v1", g.namespace, key]).slice(0, 38);
+
+export function* saveOfficeProfile(g: Graph, key: string, model: string) {
+  if (g.nodes.get(key)?.kind !== "matryoshka" || !fenced(g, key) || !/^t3\.[a-f0-9]{64}$/.test(model))
+    fail("invalid member profile");
+  return yield* save(g, {
+    key: profileKey(g,key), kind: "decision", parent: key, links: [], refs: [],
+    text: canonical({ format: "sobol.office.profile.v1", model }),
+  }, false, true);
+}
+
 export function officeEntityModel(g: Graph, key: string) {
+  let member = g.nodes.get(key);
+  while (member && member.kind !== "matryoshka" && member.parent !== null)
+    member = g.nodes.get(member.parent);
+  if (member?.kind === "matryoshka") {
+    const decision = g.nodes.get(profileKey(g, member.key));
+    if (decision?.kind === "decision" && decision.parent === member.key && decision.text) {
+      const body = obj(JSON.parse(decision.text));
+      if (body.format === "sobol.office.profile.v1") return word(body.model,256);
+    }
+  }
   return officeConfiguration(g)?.modelId ?? effectiveModel(g.nodes, key);
 }
 

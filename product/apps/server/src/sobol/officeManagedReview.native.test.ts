@@ -22,6 +22,8 @@ import { officePhysicalSchema } from "./officePhysicalSchema.ts";
 import migration150 from "../persistence/Migrations/150_SobolManagedReview.ts";
 import {managedReviewSchema,officeAcceptanceSchema} from "./officeAcceptanceSchema.ts";
 import {artifactView,readDecision,resolveArtifactResource,resolveAcceptedResult} from "./officeAcceptance.ts";
+import {officeSignals} from "./officeFeedback.ts";
+import {officeReviewState} from "./officeAcceptance.ts";
 import {officeReviewerContext} from "./officeManagedReview.ts";
 import {officeProgram} from "./officeProgram.ts";
 import {officeBudgetSchema} from "./officeBudgetSchema.ts";
@@ -229,6 +231,9 @@ test(`native managed submission requires terminal producer + reviewer T3 project
       assert.deepEqual(entity.data.entity.stateEvidenceRef,{id:claimed.resultRef.id,digest:claimed.resultRef.digest});
       const read=yield* call("acceptance.get",{acceptanceId:claimed.resultRef.id});
       assert.equal(read.data.decision.validForReadPoint,true);assert.equal(read.data.decision.reviewerIdentityRef,String(reviewerWorker.id));
+      const checked=yield* execute(sql,officeReviewState(yield* execute(sql,historicalOrgGraph(branch)),0));
+      assert.equal(checked.accepted.has("produce"),verdict==="accepted");
+      if(verdict==="accepted")assert.equal(checked.accepted.get("produce")!.oid,resultOid);
       const next={workOrderId:order.id,basedOnPlanVersion:1,steps:[{id:"fix",text:"Fix the tally",verify:"Observe the repaired output"}]};
       const amended=yield* call("plan.set",next,true);
       if(verdict==="repair"){
@@ -303,6 +308,10 @@ test(`native managed submission requires terminal producer + reviewer T3 project
         assert.equal(resumed.status,"accepted",JSON.stringify(resumed));
         const [j]=yield* sql<{thread:string;message:string;repair_marker:string}>`SELECT thread,message,repair_marker FROM sobol_control_native_orders WHERE activation=${resumed.operationId}`;
         assert.equal(j!.repair_marker,claimed.resultRef.id);
+        const queuedGraph=yield* execute(sql,historicalOrgGraph(branch));
+        const signals=yield* execute(sql,officeSignals(queuedGraph,0,[],[],"ACTIVE"));
+        const correction=signals.find(item=>item.kind==="repair"&&item.workOrderId===order.id);
+        assert.ok(correction&&["queued","held"].includes(correction.status));
         yield* sql.unsafe("UPDATE sobol_control_native_orders SET prepared=1 WHERE thread=?",[j!.thread]);
         const packet={kind:"office.model.reserve",rootSession:"keep-native",sessionID:"keep-native",model:"inert",
           logicalID:randomUUID(), attemptID:randomUUID(),requestKind:"primary",maxInputTokens:20,maxOutputTokens:8,

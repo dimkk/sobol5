@@ -1,0 +1,59 @@
+# Managed Hermes Agent
+
+The Linux kit installs the [upstream MIT-licensed Hermes Agent v1.0.3](https://github.com/NousResearch/hermes-agent/tree/0d1146454c1f98757ec420f14ab480c29dc8367e) into private service state.
+The installer checks the detached commit and uv lock, then installs the ACP extra
+with Python 3.14. Git, uv and the frozen dependencies must be available. A local
+checkout containing the release can supply Git objects. The pinned release runs
+the native ACP session and agent loop. No copy of an existing Hermes account,
+OAuth profile, plugin directory, memory or scheduler is used.
+
+Supply `--endpoint http://127.0.0.1:8000/v1/chat/completions --model MODEL_ID`
+to the kit installer to enable the managed provider beside OpenCode. Leave both
+unset to install it disabled. Only an approved numeric loopback route may be
+selected. The service on that port receives work content and is a trust boundary.
+It must implement OpenAI-compatible chat completions, tools and final usage,
+report the selected model exactly, and enforce the configured input ceiling.
+A local proxy may itself incur charges. It is the operator's responsibility to
+declare rates, capacity and any remote data use accurately. The physical meter
+records requested effort and measured token counts. The endpoint must support
+the requested reasoning level. A usage receipt alone cannot establish that a
+particular reasoning algorithm ran.
+
+T3 pins the provider instance, launch command, release and profile. Each issued
+turn receives the current thread's MCP and physical admission capabilities via
+ACP metadata. A missing grant, unrecognized tool, altered model, or missing
+terminal usage fails the turn. Uncertain cost remains reserved. The managed
+provider accepts text work and the canonical Office tool definitions. It has
+no general shell or direct host network tool. Native resume retains visible
+text inside private state, bound to the same T3 thread and profile. Independent
+branches and restored organizations start with fresh authority.
+
+Managed delegated producers can record a plan. The native writer must authorize
+each workspace operation against a post carrying an accepted plan revision.
+The read and produce action identifiers are SHA-256 of compact UTF-8 JSON
+arrays such as `["read_workspace","input.txt"]` and
+`["write_result","report.txt"]`. The two tools support single, explicitly
+named UTF-8 files up to 64 KiB. Writes create a new file under `results/`.
+The existing T3 sealer records the final tree and Git object IDs. Browser
+capture and binary prompt parts require a capable route. The runtime network
+guard assumes the verified Python distribution. It is no OS sandbox.
+
+## Offline qualification
+
+Run from the repo root with the product dependencies installed and a free
+loopback test port. Use a disposable private directory and a synthetic model
+name. The test owns its port and never calls an existing model service.
+
+```sh
+ROOT=$(mktemp -d)
+python3 platform/greenfield/hermes/install.py --root "$ROOT" \
+  --model sobol-fixture --endpoint http://127.0.0.1:43344/v1/chat/completions
+python3 platform/greenfield/hermes/qualify_runtime.py "$ROOT"
+python3 platform/greenfield/hermes/qualify_runtime.py "$ROOT" --t3
+(cd product/apps/server && node --test src/sobol/officeProgram.test.ts)
+```
+
+The first probe exercises the real ACP process including restart, cancellation
+and negative receipts. The second runs the native T3 ACP registry adapter.
+Both use deterministic model, Office and meter receivers. The writer tests
+exercise native delegation and immutable tool receipts against SQLite.

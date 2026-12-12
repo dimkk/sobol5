@@ -1,3 +1,5 @@
+import { forecastForOffice, readPacerUsage } from "./officePacerUsage.ts";
+import { officeUsageSchema } from "./officeUsageSchema.ts";
 import { normalizeClaudeTurnTokenUsage } from "../provider/ClaudeTurnTokenUsage.ts";
 import { provisionProgram } from "./officeProvision.ts";
 import { sobolOperation } from "@t3tools/contracts/sobol-office";
@@ -32,7 +34,7 @@ const selection={instanceId:"test-instance",model:"local-catalog/lab-model-v42"}
 const catalog=new Map([[nativeSelectionId(selection),selection]]);
 function fixture(assignCanonicalAdvisor=false){
   const db=new DatabaseSync(":memory:");
-  for(const statement of [...orgSchema,...officeSchema,...nativeHistorySchema,...officeActivationSchema,...officeBudgetSchema,...officeRestoreSchema,...officeHostSchema])db.exec(statement);
+  for(const statement of [...orgSchema,...officeSchema,...nativeHistorySchema,...officeActivationSchema,...officeBudgetSchema,...officeUsageSchema,...officeRestoreSchema,...officeHostSchema])db.exec(statement);
   db.exec(`CREATE TABLE auth_sessions(session_id TEXT,subject TEXT,scopes TEXT,expires_at TEXT,revoked_at TEXT);
     INSERT INTO auth_sessions VALUES ('owner','desktop-bootstrap','["access:write"]','2100-01-01',NULL);
     CREATE TABLE projection_projects(project_id TEXT,workspace_root TEXT,default_model_selection_json TEXT,archived_at TEXT,deleted_at TEXT);
@@ -156,6 +158,12 @@ test("native identity, grant, physical reservation, receipt and terminal usage s
       bodyDigest:call.bodyDigest,turnAttempt:turn.attemptId,workOrderId:row.order_id,generation:issued.generation});
     assert.equal(f.tx(physicalAdmission(issued.bearer,call)).allowed,false);
     assert.equal(f.tx(physicalAdmission(issued.bearer,secondCall)).allowed,true);
+    const holdCut=f.tx(historicalOrgGraph(f.scope.branchId)).at;
+    const projectedUsage=(at:number)=>f.tx(readPacerUsage(f.scope.branchId,at));
+    const unpaid=projectedUsage(holdCut)!;
+    assert.deepEqual(unpaid.map(u=>[u.attempt,u.pending,u.inputTokens,u.amount.money?.minorUnits]),
+      [[call.attemptID,true,null,32],[secondCall.attemptID,true,null,32]]);
+    assert.deepEqual(f.tx(readPacerUsage("other",holdCut)),[]);
     const quote=f.db.prepare("SELECT model_id,input_rate,output_rate FROM sobol_control_native_prices WHERE attempt=?").get(call.attemptID)!;
     assert.deepEqual({...quote},{model_id:selected,input_rate:1,output_rate:2});
     assert.equal(JSON.parse(String(f.db.prepare("SELECT hold FROM sobol_control_charges WHERE attempt=?").get(call.attemptID)!.hold)).money.minorUnits,32);
@@ -195,6 +203,16 @@ test("native identity, grant, physical reservation, receipt and terminal usage s
     assert.equal(f.db.prepare("SELECT settled FROM sobol_control_native_orders").get()?.settled,1);
     assert.equal(f.db.prepare("SELECT COUNT(*) n FROM sobol_control_charges WHERE settlement IS NOT NULL").get()?.n,2);
     assert.equal(f.tx(nativeOfficeActor(turn.threadId,turn.providerInstanceId,turn.mcpCredentialId!)),undefined);
+    const settledGraph=f.tx(historicalOrgGraph(f.scope.branchId));
+    assert.deepEqual(projectedUsage(holdCut),unpaid,"future settlement cannot change a historical cut");
+    const charged=projectedUsage(settledGraph.at)!;
+    assert.deepEqual(charged.map(u=>[u.inputTokens,u.outputTokens,u.amount.money?.minorUnits]),[[4,1,6],[3,2,7]]);
+    assert.ok(charged.every(u=>u.modelId===selected&&u.runId===turn.runId&&u.turnAttempt===turn.attemptId&&
+      u.sessionId===turn.sessionID&&u.goalId===row.order_id&&u.cachedInputTokens===null));
+    const forecast=f.tx(forecastForOffice(settledGraph,receipt.commitSeq,{nowMs:charged[1]!.started}));
+    assert.equal(forecast.goals[0]!.decision,"unknown");
+    assert.equal(forecast.accounts[0]!.available.money!.minorUnits,487);
+    assert.deepEqual(forecast.windows.map(w=>[w.requests,w.inputTokens,w.outputTokens]),Array(4).fill([2,7,3]));
     const detail=(readPoint:object)=>f.request("entity.get",{scope:f.scope,readPoint,args:{entityId:row.order_id}});
     const done=detail({mode:"live"}).data;
     assert.equal(done.entity.executionState,"completed");assert.equal(done.metrics.tokens,10);

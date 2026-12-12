@@ -446,6 +446,12 @@ interface AcpPromptOutcomeFailure {
 }
 
 export interface AcpAdapterV2Flavor {
+  /** Transport metadata for a host-owned, physically metered profile. Never prompt content. */
+  readonly sobolPromptMeta?: (
+    turn: ProviderAdapter.ProviderAdapterV2TurnInput,
+    nativeSession: string,
+    session: McpProviderSession.McpProviderSessionConfig | undefined,
+  ) => NonNullable<EffectAcpSchema.PromptRequest["_meta"]>;
   readonly buildAttachmentPrompt?: (input: {
     readonly text: string;
     readonly attachments: ReadonlyArray<ChatAttachment>;
@@ -2585,7 +2591,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         }),
     ).pipe(Effect.map((pairs) => new Map(pairs)));
   const readMcpContext = (threadId: ThreadId | null) =>
-    threadId === null
+    // The managed flavor receives only this turn's Office credential, never user MCP servers.
+    threadId === null || flavor.sobolPromptMeta !== undefined
       ? Effect.succeed(
           acpMcpContext(undefined, self, flavor.mcpOverHttp, flavor.deferMcpTools, callLauncher),
         )
@@ -10855,6 +10862,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 yield* Ref.set(activeInteractionMode, turnInput.runtimePolicy.interactionMode);
               }
             }
+            let managedMeta: EffectAcpSchema.PromptRequest["_meta"];
+            if (flavor.sobolPromptMeta || turnInput.sobolPhysicalGrant) {
+              const session = yield* mcpSessions.read(turnInput.threadId);
+              managedMeta = yield* Effect.try({
+                try: () => {
+                  if (!flavor.sobolPromptMeta) throw new Error("Unsupported managed ACP profile");
+                  return flavor.sobolPromptMeta(turnInput, requestedSessionId, session);
+                },
+                catch: () => new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver,
+                  detail: "The managed ACP session has no matching issued work order",
+                }),
+              });
+            }
             // Checked after activation: a loaded session advertises its own commands.
             const compactionSetup = yield* Ref.get(activeSessionSetup);
             const sessionCommandNames =
@@ -11200,7 +11221,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 compactSession === undefined
                   ? sendPromptWhenIdle(
                       context,
-                      () => runtime.prompt({ prompt: promptParts!.prompt }, promptOptions),
+                      () => runtime.prompt({
+                        prompt: promptParts!.prompt,
+                        ...(managedMeta === undefined ? {} : { _meta: managedMeta }),
+                      }, promptOptions),
                       superseded,
                     )
                   : Deferred.succeed(context.promptDispatched, undefined).pipe(
@@ -11488,6 +11512,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             return providerSession;
           },
           canResumeAfterRestart: canLoadSession || canResumeSession,
+          ...(flavor.sobolPromptMeta ? { supportsSobolPhysicalAdmission: true } : {}),
           events: Stream.fromEffectRepeat(Queue.take(events)),
           ...(flavor.getModelContextWindow === undefined
             ? {}

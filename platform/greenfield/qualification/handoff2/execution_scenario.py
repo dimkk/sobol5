@@ -320,6 +320,26 @@ def stage_fixture_assets(origin, owner, http, scope, order, files, read, *, purp
     return receipt
 
 
+def freeze_transfer_base(mcp, name, scope, stage):
+    """Observe the sealed input workspace while the producer is still paused."""
+    if stage["scope"] != {**scope, "rootId": stage["workOrderId"]}:
+        raise AssertionError("producer input belongs to a different transfer branch or order")
+    request = {
+        "scope": scope, "requestId": request_id(),
+        "expected": {key: stage[key] for key in ("branchRevision", "policyRevision", "activationGeneration")},
+        "args": {"fromReadPoint": {"mode": "at", "branchId": scope["branchId"], "commitSeq": stage["commitSeq"]},
+                 "continuation": "portable", "closureRequired": True, "label": "Before independent tally execution"},
+    }
+    receipt = mcp.call(name("checkpoint.create"), request)
+    ref = receipt.get("resultRef") or {}
+    if (receipt["status"] != "succeeded" or receipt["requestId"] != request["requestId"]
+            or receipt["commitSeq"] <= stage["commitSeq"] or receipt["branchRevision"] != stage["branchRevision"]
+            or ref.get("scope") != scope or ref.get("kind") != "checkpoint" or not ref.get("digest")
+            or mcp.call(name("checkpoint.create"), request) != receipt):
+        raise AssertionError("the sealed producer input did not yield a stable portable checkpoint")
+    return {"phase": "staged-input-transfer-base", "request": request, "receipt": receipt}
+
+
 def delegate_fixture_work(args, origin, bootstrap, database, witness, scope, ids, draft, opening, read, owner_op, owner, http, files, *, surface, actor):
     from advisor_scenario import native_office_actor
     from signed_scenario import instance_key
@@ -584,6 +604,12 @@ def _exercise(args, origin, bootstrap, session_id, mcp, specs, database, standar
         raise AssertionError("builder received a different frozen input tree than its issuing keeper")
     args.verified.append({"phase":"immutable-native-work-input","tree":staged["tree"],
                           "blobDigests":{x["path"]:x["digest"] for x in staged["inputs"]}})
+    transfer_base = None
+    if args.rendezvous and fresh is None:
+        # A later historical read cannot witness a quiet native workspace at this cut.
+        # Keep the original receipt until both independent reviews have finished.
+        transfer_base = freeze_transfer_base(mcp, here, scope, staged)
+        args.verified.append(transfer_base)
     build_script, script = producer_script(None)
     handler, plan_wire = record_first(order, steps, 1, build_script)
     from physical_request_witness import PhysicalRequestWitness
@@ -683,7 +709,8 @@ def _exercise(args, origin, bootstrap, session_id, mcp, specs, database, standar
     if args.rendezvous:
         from signed_scenario import repair_and_review
         reviewed = repair_and_review(args,origin,bootstrap,database,mcp,here,read,witness,scope,order,ids,files,
-                                     staged,settled,product,plan,draft,session_id,[*allowed,"sobol:model:select:"+model_id],surface=surface,fresh=fresh)
+                                     staged,settled,product,plan,draft,session_id,[*allowed,"sobol:model:select:"+model_id],
+                                     surface=surface,fresh=fresh,transfer_base=transfer_base)
         args.verified.append(reviewed)
     return {"phase": "funded-organizational-native-work-order", "organizationScope":scope, "seed": 4387, "keeperDelegation":delegation, "signedRepair":reviewed,
             "workOrderId": order, "runtimeId": settled["thread"], "runId": settled["run"],

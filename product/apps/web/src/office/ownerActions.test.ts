@@ -1,0 +1,74 @@
+import { describe, expect, it } from "vite-plus/test";
+import { allocate, goalRequest, limits, remaining, type Account } from "./ownerActions";
+import type { Entity } from "./model";
+
+const context = {
+  scope: { organizationId: "org", branchId: "main", rootId: null, extent: "subtree" as const },
+  requestId: "234ec0f9-28e1-4122-aac4-1e95c130d3ed",
+  expected: { branchRevision: 7, policyRevision: 1, activationGeneration: 3 },
+};
+const member: Entity = {
+  id: "a",
+  originId: "source",
+  kind: "matryoshka",
+  role: "advisor",
+  executionState: "paused",
+  title: "Advisor",
+  parentId: "org",
+  modelId: null,
+  runtimeId: null,
+  nativeSessionId: null,
+  stateEvidenceRef: null,
+  activeWorkOrderId: null,
+};
+const draft = {
+  title: "Portal",
+  description: "Ship",
+  assigneeId: "a",
+  criterion: "Available",
+  verification: "Open it",
+};
+const source: Account = {
+  id: "account",
+  revision: 5,
+  subjectId: "org",
+  limit: limits("500", "50"),
+  spent: limits("100", "15"),
+  reserved: limits("100", "5"),
+};
+describe("owner commands", () => {
+  it("binds a measurable goal to the scoped instance, never its shared origin", () => {
+    const result = goalRequest(context, draft, [member]);
+    expect(result.args).toMatchObject({
+      assigneeId: "a",
+      criteria: {
+        draft: { items: [{ required: true, verification: { instruction: "Open it" } }] },
+      },
+    });
+    expect(() => goalRequest(context, { ...draft, assigneeId: "source" }, [member])).toThrow();
+    expect(() => goalRequest(context, { ...draft, criterion: "   " }, [member])).toThrow();
+  });
+  it("does not commit spent, held, unknown or mixed-currency amounts twice", () => {
+    expect(remaining(source)).toEqual(limits("300", "30"));
+    const request = allocate(context, source, "task", "300", "30");
+    expect(request.args.sourceBudgetRevision).toBe(5);
+    expect(request.args.targetScope).toEqual({ ...context.scope, rootId: "task" });
+    expect(request.args.targetExpected).toEqual(context.expected);
+    expect(() => allocate(context, source, "task", "301", "30")).toThrow();
+    expect(() => allocate(context, source, "task", "300", "31")).toThrow();
+    const incomplete = { ...source, spent: { ...source.spent, tokens: null } };
+    expect(remaining(incomplete).tokens).toBeNull();
+    expect(() => allocate(context, incomplete, "task", "10", "1")).toThrow();
+    const money = { currency: "USD", minorUnits: 100 };
+    expect(
+      remaining({
+        ...source,
+        limit: { ...source.limit, money },
+        spent: { ...source.spent, money },
+        reserved: { ...source.reserved, money: { ...money, currency: "EUR" } },
+      }).money,
+    ).toBeNull();
+    for (const n of ["", "-1", "0", "1.5", "Infinity", "999999999999999999999"])
+      expect(() => limits("10", n)).toThrow();
+  });
+});

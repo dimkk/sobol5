@@ -125,3 +125,4 @@ export function parseSobolWire(name: SobolWireName, value: unknown): unknown {
 
 export type SobolStreamMessage = StreamMessage;
 export const parseSobolStreamMessage = parseSobolStream;
+export type { OwnerDirectory, OwnerOverview, OwnerProfile, OwnerProfileIntent } from "./owner.ts";

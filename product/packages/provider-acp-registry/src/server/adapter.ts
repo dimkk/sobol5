@@ -19,6 +19,7 @@ import {
   isCopilotLostSessionError,
   makeCopilotSubagentRouting,
 } from "./copilotAcp.ts";
+import { hermesBinding, managedHermes } from "./sobolHermes.ts";
 import { prefersHttpMcpTransport } from "./mcpTransport.ts";
 import { defaultInstanceIdForDriver, ProviderDriverKind } from "@t3tools/contracts";
 import { readCustomModelEntries } from "@t3tools/shared/model";
@@ -140,6 +141,7 @@ export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
 function makeAcpRegistryRuntime(
   options: AcpRegistryAdapterV2Options,
   catalog: AcpRegistrySupport.AcpRegistryCatalog["Service"],
+  managed: boolean,
 ) {
   return (
     input: AcpAdapterV2RuntimeInput,
@@ -151,7 +153,7 @@ function makeAcpRegistryRuntime(
     Effect.gen(function* () {
       const { processEnvironment, ...runtimeInput } = input;
       const resolved = yield* catalog
-        .resolve(options.settings, input.cwd, options.environment)
+        .resolve(options.settings, input.cwd, managed ? {} : options.environment)
         .pipe(
           Effect.mapError(
             (cause) =>
@@ -164,8 +166,11 @@ function makeAcpRegistryRuntime(
       const context = yield* Layer.build(
         AcpSessionRuntime.layer({
           ...runtimeInput,
-          spawn:
-            processEnvironment === undefined
+          // Only the pinned executable receives turn credentials. Ignore provider
+          // environment entries and any thread-specific process overrides.
+          spawn: managed
+            ? { ...resolved.spawn, env: {}, extendEnv: false }
+            : processEnvironment === undefined
               ? resolved.spawn
               : {
                   ...resolved.spawn,
@@ -265,7 +270,9 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
   // the unquoted "T3 Code (Beta).exe" path). Both take T3's MCP endpoint over ACP HTTP.
   const useHttpMcpServers =
     copilotRouting !== undefined || prefersHttpMcpTransport(options.settings);
+  const managed = !options.makeRuntime && managedHermes(options.instanceId, options.settings);
   const flavor: AcpAdapterV2Flavor = {
+    ...(managed ? { sobolPromptMeta: hermesBinding(managed) } : {}),
     driver: ACP_REGISTRY_PROVIDER,
     // Cancelling a Copilot prompt also kills the background agents it started.
     capabilities: isCopilot
@@ -288,8 +295,8 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
         : isOpenCode
           ? { extractElicitationForm: extractOpenCodeElicitationForm }
           : {}),
-    // glm-acp-agent is the one agent whose per-turn usage a live probe has verified.
-    ...(isGlm ? { reportsPerTurnPromptUsage: true } : {}),
+    // glm-acp-agent and the managed Hermes release report per-turn usage.
+    ...(isGlm || managed ? { reportsPerTurnPromptUsage: true } : {}),
     ...(watchKimiPromptOutcome === undefined
       ? {}
       : {
@@ -318,9 +325,9 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
     // Hermes is not in the public registry and may run through a wrapper, so only its
     // initialize reply identifies it. agy does the same and is known by its command.
     enablePostSettleContinuation: (initializeResult) =>
-      isAntigravityCli || isHermes(initializeResult),
+      isAntigravityCli || (!managed && isHermes(initializeResult)),
     deferFinalizeForBackgroundWork: (initializeResult) =>
-      isAntigravityCli || isHermes(initializeResult),
+      isAntigravityCli || (!managed && isHermes(initializeResult)),
     ...(isDevin
       ? {
           clientCapabilitiesMeta: {
@@ -348,7 +355,7 @@ export const makeAcpRegistryAdapterV2 = Effect.fn("makeAcpRegistryAdapterV2")(fu
           alwaysSetModel: true,
         }),
     mcpOverHttp: useHttpMcpServers,
-    makeRuntime: options.makeRuntime ?? makeAcpRegistryRuntime(runtimeOptions, catalog),
+    makeRuntime: options.makeRuntime ?? makeAcpRegistryRuntime(runtimeOptions, catalog, Boolean(managed)),
     ...(runtimeCoordinator === undefined
       ? {}
       : {

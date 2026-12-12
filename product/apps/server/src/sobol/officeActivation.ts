@@ -1,3 +1,4 @@
+import {correctionAdvice,feedbackMode} from "./officeFeedback.ts";
 import {authorizeResume,type ResumeAuthority} from "./officeKeeperRepair.ts";
 import { observeNativeOrder } from "./officeOrderHistory.ts";
 import { assertOfficeHostCanRun } from "./officeHostAuthority.ts";
@@ -12,7 +13,7 @@ type Entity=NonNullable<ReturnType<Graph["nodes"]["get"]>>;
 export type RepairEvidence={marker:string;report:string;assets:{name:string;oid:string;mediaType:string}[]};
 export type ReviewerContext={producerWorkOrderId:string;artifact:{id:string;digest:string;oid:string;name:string};
   criteria:{id:string;revision:number;digest:string;body:string};input:{path:string;oid:string;digest:string};plan:{revision:number;steps:unknown[];digest:string}};
-export type ActivationEvidence={review?:(g:Graph,order:string)=>Program<ReviewerContext|null>;repair?:(g:Graph,order:string,previousThread:string)=>Program<RepairEvidence|null>;plan?:(g:Graph,order:Entity)=>{planVersion:number|null;planRef:unknown;steps:readonly unknown[]}};
+export type ActivationEvidence={ownerProfile?:boolean;preferred?:(g:Graph)=>Program<Map<string,string|null>>;review?:(g:Graph,order:string)=>Program<ReviewerContext|null>;repair?:(g:Graph,order:string,previousThread:string)=>Program<RepairEvidence|null>;plan?:(g:Graph,order:Entity)=>{planVersion:number|null;planRef:unknown;steps:readonly unknown[]}};
 export type ActivationContext = ActivationEvidence & { catalog: ModelCatalog; workspaceRoot?: string | undefined; resume?:ResumeAuthority|undefined; caller: OfficeCaller };
 export const activationScope = (a: OrgRow, g: Graph): Scope => ({
   organizationId: String(a.org), branchId: g.branch, rootId: a.root === null ? null : instanceId(g.namespace,String(a.root)),
@@ -45,6 +46,8 @@ export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{request
     VALUES(?,?,?,?,?,?,?,?,?,?,?,'preparing')`, operationId,g.branch,scope.organizationId,root,scope.extent,intent.requestId,
     JSON.stringify(context.caller),actor.principal,policy,Number(branch.generation),g.at);
   const strategy = officeConfiguration(g)?.strategy;
+  const routes=actor.owner && !context.resume?.marker && context.preferred ?
+    yield* context.preferred(g) : new Map<string,string|null>();
   let queued=0;
   for (const e of orders) {
     if(stillPaused.has(e.key))continue;
@@ -59,7 +62,11 @@ export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{request
       if(!repair)continue;
       if((yield* rows("SELECT 1 FROM sobol_control_native_orders WHERE order_id=? AND repair_marker=?",physical,repair.marker)).length)continue;
     } else if (prior) fail("EXTERNAL_EFFECT_UNRESOLVED","This work order already has native execution evidence.");
-    const modelId = officeEntityModel(g,e.key) ?? defaultId;
+    const pinned=officeEntityModel(g,e.key);
+    const recommendation=routes.get(physical);
+    if (!pinned && recommendation===null)
+      fail("MODEL_NOT_ALLOWED","No qualified profile fits the remaining resource envelope.");
+    const modelId = pinned ?? recommendation ?? defaultId;
     const selection = modelId ? context.catalog.get(modelId) : undefined;
     if(context.resume?.marker && (context.resume.marker!==repair?.marker || context.resume.priorModel!==modelId))
       fail("EVIDENCE_INVALID","The returned work lost its signed marker or original registered model.");
@@ -88,7 +95,9 @@ export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{request
       .flatMap(n=>{const f=JSON.parse(n.text!).officeV1,ref=n.refs.find(r=>r.kind==="artifact");
         return f.reviewInput===true && ref && /^sha256:[a-f0-9]{64}$/.test(f.digest)?[{path:String(f.path),oid:ref.oid,digest:String(f.digest)}]:[];});
     if(reviewInputs.length>1)fail("EVIDENCE_INVALID","The native order has conflicting designated review inputs.");
-    const prompt = JSON.stringify({plan,workspaceTree,reviewInput:reviewInputs[0]??null,...(review?{reviewBaseTree:workspaceTree,review:{...review,
+    const previousRepairs=repair ? yield* rows("SELECT 1 FROM sobol_control_native_orders WHERE order_id=? AND repair_marker IS NOT NULL LIMIT 1",physical) : [];
+    const correction=repair ? correctionAdvice(feedbackMode(),previousRepairs.length) : undefined;
+    const prompt = JSON.stringify({...(correction?{correction}:{}),plan,workspaceTree,reviewInput:reviewInputs[0]??null,...(review?{reviewBaseTree:workspaceTree,review:{...review,
       paths:{input:"review/input/"+review.input.path,artifact:"review/artifact/"+review.artifact.name}}}:{}),...(repair?{repair:{decision:repair.marker,report:repair.report,assets:repair.assets.map(({name,mediaType})=>({name,mediaType}))}}:{}),workOrderId:physical,title:fields.title,description:fields.description,
       resultDelivery:"Write deliverable files beneath results/ in this private workspace. Each regular file there can be independently reviewed.",
       criteria:{...fields.criteriaRef,id:instanceId(g.namespace,criterion.key),draft:JSON.parse(criterion.text!).officeV1.draft},

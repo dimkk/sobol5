@@ -5,10 +5,10 @@
   min-width: 0;
   flex: 1;
   overflow: auto;
-  padding: clamp(1rem, 3vw, 2.5rem);
+  container-type: inline-size;
   background: var(--background);
   color: var(--foreground);
-  font-size: 0.93rem;
+  font-size: 0.875rem;
   line-height: 1.5;
 }
 .sobol-office h1,
@@ -18,14 +18,14 @@
   letter-spacing: -0.025em;
 }
 .sobol-office h1 {
-  font-size: clamp(1.65rem, 3vw, 2.45rem);
+  font-size: 1rem;
 }
 .sobol-office h2 {
-  font-size: 1.28rem;
+  font-size: 1.13rem;
   margin-block: 0.65rem;
 }
 .sobol-office h3 {
-  font-size: 1.04rem;
+  font-size: 1rem;
   margin-block: 0.55rem;
 }
 .sobol-office header,
@@ -38,41 +38,41 @@
 }
 .sobol-office header {
   justify-content: space-between;
-  margin-bottom: 1.25rem;
+  gap: 0.75rem;
 }
 .so-toolbar,
 .so-status {
   margin-block: 0.6rem;
 }
 .so-status {
-  font-family: ui-monospace, monospace;
   font-size: 0.82rem;
+  margin-block: 0;
   color: var(--so-muted);
   padding-block: 0.5rem;
-  border-block: 1px solid var(--so-edge);
+  border-bottom: 1px solid var(--so-edge);
 }
-.sobol-office button,
-.sobol-office select,
-.sobol-office input:not([type="checkbox"]) {
+.sobol-office button:where(:not([data-slot])),
+.sobol-office select:where(:not([data-slot])),
+.sobol-office input:where(:not([type="checkbox"], [data-slot])) {
   border: 1px solid var(--so-edge);
   border-radius: 0.38rem;
   padding: 0.38rem 0.7rem;
   color: inherit;
   background: var(--background);
 }
-.sobol-office button:not(:disabled) {
+.sobol-office button:where(:not([data-slot])):not(:disabled) {
   cursor: pointer;
 }
-.sobol-office button:disabled {
+.sobol-office button:where(:not([data-slot])):disabled {
   opacity: 0.5;
 }
-.sobol-office button[aria-pressed="true"],
+.sobol-office button:where(:not([data-slot]))[aria-pressed="true"],
 .sobol-office tr[aria-selected="true"] {
   background: var(--accent, #daece5);
   color: var(--accent-foreground);
 }
 .sobol-office :focus-visible {
-  outline: 2px solid #408c78;
+  outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
 .sobol-office label {
@@ -93,13 +93,13 @@
   padding-inline: 0.35rem;
   color: var(--so-muted);
 }
-.sobol-office table {
+.sobol-office table:where(:not([data-slot], header *)) {
   border-collapse: collapse;
   width: 100%;
   text-align: left;
 }
-.sobol-office td,
-.sobol-office th {
+.sobol-office td:where(:not([data-slot], header *)),
+.sobol-office th:where(:not([data-slot], header *)) {
   border-bottom: 1px solid var(--so-edge);
   padding: 0.5rem;
   vertical-align: top;
@@ -114,13 +114,18 @@
   grid-template-columns: minmax(0, 1fr) minmax(17rem, 0.48fr);
   gap: 1.35rem;
 }
+.so-work > *,
+.so-columns > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .so-work:has(> :only-child) {
   grid-template-columns: minmax(0, 1fr);
 }
 .sobol-office aside,
 .so-receipt,
 .so-confirm {
-  border-inline-start: 3px solid #538c79;
+  border-inline-start: 2px solid var(--so-edge);
   padding: 0.65rem 1rem;
   overflow-wrap: anywhere;
 }
@@ -135,8 +140,8 @@
   margin: 0 0 0.4rem;
   overflow-wrap: anywhere;
 }
-.sobol-office ol,
-.sobol-office ul {
+.sobol-office ol:where(:not([data-slot], header *)),
+.sobol-office ul:where(:not([data-slot], header *)) {
   display: grid;
   gap: 0.3rem;
   margin: 0.55rem 0;
@@ -147,8 +152,8 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
-.sobol-office [role="alert"] {
-  border-inline-start: 3px solid #bf6047;
+.sobol-office [role="alert"]:where(:not([data-slot])) {
+  border-inline-start: 2px solid var(--error);
   padding: 0.6rem 0.8rem;
 }
 .so-scene {
@@ -160,8 +165,8 @@
   border-radius: 0.5rem;
 }
 .so-scene canvas {
-  touch-action:none;
-  cursor:grab;
+  touch-action: none;
+  cursor: grab;
   width: 100%;
   height: 100%;
   display: block;
@@ -190,15 +195,32 @@
   cursor: pointer;
   margin: 0.4rem 0;
 }
-@media (max-width: 780px) {
+@container (max-width: 54rem) {
   .so-work,
   .so-columns {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
-  .sobol-office {
-    padding: 1rem;
-  }
-  .sobol-office input {
+  .sobol-office input,
+  .sobol-office select,
+  .sobol-office :where([data-slot="select-trigger"]) {
     max-width: 100%;
   }
+}
+.sobol-office label:has([data-slot="input"], [data-slot="textarea"]) {
+  display: grid;
+  align-content: start;
+  gap: 0.3rem;
+  margin-block: 0;
+  min-width: 0;
+}
+.sobol-office small,
+.sobol-office [role="alert"] {
+  overflow-wrap: anywhere;
+}
+.sobol-office :where(form, section) {
+  min-width: 0;
+}
+.sobol-office fieldset :where(input, select) {
+  min-width: 0;
+  max-width: 100%;
 }

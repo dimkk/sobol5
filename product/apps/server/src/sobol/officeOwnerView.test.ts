@@ -1,0 +1,115 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { randomUUID } from "node:crypto";
+import { orgSchema } from "./orgSchema.ts";
+import { officeSchema } from "./officeSchema.ts";
+import { officeBranchSchema } from "./officeBranchSchema.ts";
+import { officeActivationSchema } from "./officeActivationSchema.ts";
+import { officeBudgetSchema } from "./officeBudgetSchema.ts";
+import { nativeHistorySchema } from "./officeNativeHistory.ts";
+import { officeUsageSchema } from "./officeUsageSchema.ts";
+import { instanceId, runOrg, historicalOrgGraph, officeEntityModel, type OrgQuery, type OrgRow } from "./orgTime.ts";
+import { officeProgram } from "./officeProgram.ts";
+import { profileIntent } from "./officeProfile.ts";
+import { nativeSelectionId } from "./nativeModelSelection.ts";
+import { firstFunding, ownerList, ownerOverview } from "./officeOwnerView.ts";
+import { correctionAdvice, diagnose, feedbackRules } from "./officeFeedback.ts";
+import type { Scope, Receipt } from "@t3tools/contracts/sobol-office";
+
+const owner={channel:"office" as const,sessionId:"owner"};
+const expected=(branchRevision:number)=>({policyRevision:1,branchRevision,activationGeneration:0});
+function world(){
+  const db=new DatabaseSync(":memory:");
+  for(const sql of [...orgSchema,...officeSchema,...officeBranchSchema,...nativeHistorySchema,
+    ...officeBudgetSchema,...officeActivationSchema,...officeUsageSchema])db.exec(sql);
+  db.exec(`CREATE TABLE auth_sessions(session_id TEXT PRIMARY KEY,subject TEXT,scopes TEXT,expires_at TEXT,revoked_at TEXT);
+    INSERT INTO auth_sessions VALUES('owner','desktop-bootstrap','["access:write"]','2100-01-01',NULL),
+      ('paired','paired-client','["access:write","orchestration:operate"]','2100-01-01',NULL)`);
+  function run<T>(p:Generator<OrgQuery,T,OrgRow[]>) {
+    db.exec("BEGIN");
+    try{const out=runOrg(db,null,p);db.exec("COMMIT");return out;}
+    catch(e){db.exec("ROLLBACK");throw e;}
+  }
+  const directory=run(ownerList("owner",{}));
+  const created=run(officeProgram(owner,"organization.create",{requestId:randomUUID(),expected:{policyRevision:1},
+    args:{name:"Research",initialState:"paused",advisorDefinitionRef:directory.advisorDefinitionRef}})) as Receipt;
+  const scope=created.resultRef!.scope;
+  const overview=(target:Scope=scope)=>run(ownerOverview("owner",{scope:target},[],Date.now()));
+  return {db,run,scope,overview};
+}
+
+test("owner discovery, non-monetary opening balance and retries share the native wallet",()=>{
+  const {db,run,scope,overview}=world();
+  try{
+    assert.equal(run(ownerList("owner",{})).branches[0]?.branchId,scope.branchId);
+    assert.throws(()=>run(ownerList("paired",{})),/owner/);
+    assert.throws(()=>run(ownerOverview("paired",{scope},[],0)),/owner/);
+    assert.throws(()=>overview({...scope,branchId:randomUUID()}),/unavailable/);
+    assert.throws(()=>overview({...scope,rootId:"outside",extent:"self"}),/entire/);
+    assert.equal(overview().canFund,true);
+    const command={scope,expected:expected(3),requestId:randomUUID(),amount:{tokens:2000,wallTimeMs:6000,money:null},
+      tariff:{inputTokenMinorUnits:0,outputTokenMinorUnits:0}};
+    assert.throws(()=>run(firstFunding("paired",command)),/owner/);
+    assert.throws(()=>run(firstFunding("owner",{...command,amount:{...command.amount,money:{currency:"USD",minorUnits:1}}})),/non-monetary/);
+    const result=run(firstFunding("owner",command));
+    assert.deepEqual(run(firstFunding("owner",command)),result);
+    assert.throws(()=>run(firstFunding("owner",{...command,amount:{...command.amount,tokens:3000}})),/already used/);
+    const read=overview();
+    assert.equal(read.canFund,false);
+    assert.equal(read.accounts.length,1);
+    assert.equal(read.accounts[0]?.revision,1);
+    assert.deepEqual(read.accounts[0]?.limit,command.amount);
+    assert.equal(read.windows[0]?.requests,null);
+    run(officeProgram(owner,"organization.create",{requestId:randomUUID(),expected:{policyRevision:1},
+      args:{name:"Other",initialState:"paused",advisorDefinitionRef:run(ownerList("owner",{})).advisorDefinitionRef}}));
+    const next=overview();
+    assert.ok(next.commitSeq>read.commitSeq);
+    assert.deepEqual(next.accounts,read.accounts);
+    assert.equal(db.prepare("SELECT count(*) n FROM sobol_control_charges").get()?.n,0);
+  }finally{db.close();}
+});
+
+test("profile change binds one paused member, retains earlier reads and rejects unsettled reservations",()=>{
+  const {db,run,scope,overview}=world();
+  try{
+    const graph=()=>run(historicalOrgGraph(scope.branchId));
+    const first=graph();
+    const key=[...first.nodes.values()].find(e=>e.kind==="matryoshka")!.key;
+    const entityId=instanceId(first.namespace,key);
+    const a={instanceId:"sobol-hermes",model:"local"};
+    const b={instanceId:"opencode",model:"local"};
+    const catalog=new Map([[nativeSelectionId(a),a],[nativeSelectionId(b),b]]);
+    const request=(rev:number,modelId:string)=>profileIntent({scope,expected:expected(rev),requestId:randomUUID(),args:{entityId,modelId}});
+    const submit=(input:ReturnType<typeof request>,sessionId="owner")=>run(officeProgram(
+      {...owner,sessionId},"branch.configure",input,catalog,new Set(),undefined,{ownerProfile:true})) as Receipt;
+    const input=request(3,nativeSelectionId(a));
+    assert.throws(()=>submit(input,"paired"),/Permission|owner/);
+    const receipt=submit(input);
+    assert.equal(receipt.status,"succeeded");
+    assert.deepEqual(submit(input),receipt);
+    assert.equal(officeEntityModel(first,key),undefined);
+    assert.equal(officeEntityModel(graph(),key),nativeSelectionId(a));
+    assert.equal(submit(request(3,nativeSelectionId(b))).error?.code,"STALE_REVISION");
+    db.prepare("INSERT INTO sobol_control_charges VALUES('unknown',?,'a','{}',0,NULL)").run(scope.branchId);
+    assert.equal(submit(request(4,nativeSelectionId(b))).error?.code,"EXTERNAL_EFFECT_UNRESOLVED");
+    db.exec("UPDATE sobol_control_charges SET settlement='[0,0]' WHERE attempt='unknown'");
+    assert.equal(submit(request(4,nativeSelectionId(b))).status,"succeeded");
+    assert.equal(officeEntityModel(graph(),key),nativeSelectionId(b));
+    assert.equal(officeEntityModel(run(historicalOrgGraph(scope.branchId,4)),key),nativeSelectionId(a));
+    assert.equal(overview().trace.length,0);
+    assert.equal(graph().namespace,first.namespace);
+    assert.equal(graph().fences.size,1);
+  }finally{db.close();}
+});
+
+test("feedback separates observation from one bounded signed correction",()=>{
+  assert.equal(Object.keys(feedbackRules).length,17);
+  assert.deepEqual(diagnose("order",{ended:true,accepted:true},"ACTIVE",false),[]);
+  assert.deepEqual(diagnose("order",{repeated:true},"OFF",false),[]);
+  assert.equal(diagnose("order",{repeated:true},"ACTIVE",true)[0]?.status,"held");
+  assert.equal(diagnose("order",{denied:true},"FLAG_ONLY",false)[0]?.status,"flagged");
+  assert.equal(correctionAdvice("FLAG_ONLY",0),undefined);
+  assert.equal(correctionAdvice("ACTIVE",1),undefined);
+  assert.match(correctionAdvice("ACTIVE",0)!,/signed review/);
+});

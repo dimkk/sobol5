@@ -186,7 +186,7 @@ def review_frozen_result(args, origin, bootstrap, owner, http, database, witness
             "nativeCommand":command,"binding":disclosed["binding"]}
 
 
-def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,order,ids,inputs,stage,prior,product,plan,draft,session_id,all_permissions,*,surface,fresh=None):
+def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,order,ids,inputs,stage,prior,product,plan,draft,session_id,all_permissions,*,surface,fresh=None,transfer_base=None):
     http=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
     owner=administrative_token(origin,secret,http)
     def send(op,scope,input_args):
@@ -367,8 +367,9 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
         return owner_rpc(args,origin,secret,"Command",op,{"scope":sub,"args":arguments,
                          "requestId":request_id(),"expected":branch_expected(owner_read,sub)})
     past={"mode":"at","branchId":scope["branchId"],"commitSeq":stage["commitSeq"]}
-    frozen=send("checkpoint.create",scope,{"fromReadPoint":past,"continuation":"portable",
-                   "closureRequired":True,"label":"Before independent tally execution"})
+    if not transfer_base or transfer_base["request"]["args"]["fromReadPoint"] != past:
+        raise AssertionError("the transfer target lost its original staged-input checkpoint")
+    frozen=transfer_base["receipt"]
     checkpoint={k:frozen["resultRef"][k] for k in ("id","digest")}
     fork=owner_write("branch.fork",scope,{"checkpointRef":checkpoint,"name":"Independent accepted-result target",
                        "initialState":"paused","continuation":"portable"})

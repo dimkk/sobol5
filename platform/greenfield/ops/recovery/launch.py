@@ -1,0 +1,38 @@
+"""Start the isolated engineering installation. Release generations use runtime_switch."""
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+
+from recovery import require, digest
+from runtime_generation import fingerprints
+from runtime_health import serve
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("anchor")
+    parser.add_argument("--port", type=int, default=3773)
+    parser.add_argument("--bootstrap-fd", type=int)
+    args = parser.parse_args()
+    require(1 <= args.port <= 65535, "invalid port")
+    runtime = Path(__file__).resolve().parents[1]
+    state = runtime.parent / "state"
+    os.environ["XDG_RUNTIME_DIR"] = str(state / "run")
+    fd = os.open(state, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    os.set_inheritable(fd, True)
+    manifest = runtime / "runtime.json"
+    require(digest(manifest) == args.anchor, "wrong application manifest")
+    record = json.loads(manifest.read_bytes())
+    require(record["schema"] == "sobol.engineering-install/v1" and record["closure"] == fingerprints(runtime),
+            "installed application changed")
+    require(record["hermes"] == json.loads((state / "hermes/release.json").read_bytes()),
+            "Hermes installation changed")
+    print(f"Office http://127.0.0.1:{args.port}/office", flush=True)
+    serve(runtime, state, args.port, bootstrap_fd=args.bootstrap_fd, open_browser=True)
+
+
+if __name__ == "__main__":
+    main()

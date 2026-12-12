@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
 import type { SobolOperation, SobolOutput } from "@t3tools/contracts/sobol-office";
+import { Button } from "../components/ui/button";
+import { label } from "./OwnerLabels";
+import { indexOffice } from "./organization";
 import { Action } from "./Action";
 import {
   checked,
@@ -28,6 +31,7 @@ export function WorkOrders({
   selected: string | undefined;
   onReceipt: (r: Receipt) => void;
 }) {
+  const { byId } = indexOffice(snapshot.data.entities);
   const head = snapshot.readPoint.commitSeq,
     branch = scope.branchId;
   const [orders, setOrders] = useState<readonly Work[]>([]),
@@ -74,7 +78,10 @@ export function WorkOrders({
     };
   }, [call, scope, branch, listCut, cursor, canList]);
   const current =
-    orders.find((o) => o.id === id) ?? orders.find((o) => o.assigneeId === selected) ?? orders[0];
+    orders.find((o) => o.id === id) ??
+    orders.find((o) => o.id === selected) ??
+    orders.find((o) => o.assigneeId === selected) ??
+    orders[0];
   const orderId = current?.id,
     canPlan = available.includes("plan.get");
   useEffect(() => {
@@ -117,35 +124,43 @@ export function WorkOrders({
       {error && <p role="alert">{error}</p>}
       {canList && (
         <>
-          <table>
-            <thead>
-              <tr>
-                <th>Поручение</th>
-                <th>Исполнитель</th>
-                <th>Статус</th>
-                <th>Приёмка</th>
-              </tr>
-            </thead>
-            <tbody>
-              {orders.map((o) => (
-                <tr key={o.id} aria-selected={current?.id === o.id}>
-                  <td>
-                    <button
-                      onClick={() => {
-                        select(o.id);
-                        setMode(null);
-                      }}
-                    >
-                      {o.title}
-                    </button>
-                  </td>
-                  <td>{o.assigneeId ?? "—"}</td>
-                  <td>{o.status}</td>
-                  <td>{o.acceptanceState}</td>
+          <div className="overflow-x-auto">
+            <table>
+              <thead>
+                <tr>
+                  <th>Поручение</th>
+                  <th>Исполнитель</th>
+                  <th>Статус</th>
+                  <th>Приёмка</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {orders.map((o) => (
+                  <tr key={o.id} aria-selected={current?.id === o.id}>
+                    <td>
+                      <Button
+                        variant="link"
+                        size="multiline"
+                        onClick={() => {
+                          select(o.id);
+                          setMode(null);
+                        }}
+                      >
+                        {o.title}
+                      </Button>
+                    </td>
+                    <td>
+                      {o.assigneeId
+                        ? (byId.get(o.assigneeId)?.title ?? o.assigneeId)
+                        : "Не назначен"}
+                    </td>
+                    <td>{label(o.status)}</td>
+                    <td>{label(o.acceptanceState)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
           <div className="so-toolbar">
             {cursor && <button onClick={() => page(null)}>Сначала</button>}
             {nextCursor && <button onClick={() => page(nextCursor)}>Следующие поручения</button>}
@@ -203,9 +218,15 @@ export function WorkOrders({
                   (!!current?.criteriaRef && current.resultRefs.length > 0)),
             )
             .map(([o, label]) => (
-              <button key={o} aria-pressed={mode === o} onClick={() => setMode(o)}>
+              <Button
+                size="sm"
+                variant={mode === o ? "secondary" : "outline"}
+                key={o}
+                aria-pressed={mode === o}
+                onClick={() => setMode(o)}
+              >
                 {label}
-              </button>
+              </Button>
             ))}
         </div>
       )}

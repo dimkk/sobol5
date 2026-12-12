@@ -1,0 +1,275 @@
+import { EnvironmentId } from "@t3tools/contracts";
+import type { OwnerOverview } from "@t3tools/contracts/sobol-office";
+import { expect, it, vi } from "vite-plus/test";
+import { page as browser } from "vite-plus/test/browser";
+import { render } from "../../test/render";
+import { Action } from "./Action";
+import { Entrance } from "./Directory";
+import { OwnerWorkspace } from "./OwnerWorkspace";
+import { ownerDirectory, ownerOverview, setOwnerProfile, fundOrganization } from "./native";
+import type { Page } from "./read";
+
+vi.mock("./native", () => ({
+  ownerDirectory: vi.fn(),
+  ownerOverview: vi.fn(),
+  setOwnerProfile: vi.fn(),
+  fundOrganization: vi.fn(),
+}));
+
+function setup() {
+  const branchId = "main",
+    organizationId = "office";
+  const expected = { branchRevision: 4, activationGeneration: 1, policyRevision: 9 };
+  const page: Page = {
+    snapshot: {
+      readPoint: { branchId, commitSeq: 13, branchRevision: 4 },
+      data: {
+        organizationId,
+        advisorId: "advisor",
+        entities: [
+          {
+            id: "advisor",
+            originId: "advisor",
+            parentId: null,
+            kind: "matryoshka",
+            role: "advisor",
+            title: "Советник",
+            executionState: "paused",
+            stateEvidenceRef: null,
+            modelId: null,
+            runtimeId: null,
+            nativeSessionId: null,
+            activeWorkOrderId: null,
+          },
+        ],
+        summary: { active: 0, blocked: 0, inactive: 1, unavailable: 0 },
+      },
+      page: { returned: 1, hasMore: false, nextCursor: null },
+      coverage: {
+        stateCoverage: "complete",
+        nativeCoverage: "unavailable",
+        gaps: [],
+        history: {
+          available: true,
+          firstCommitSeq: 1,
+          lastCommitSeq: 13,
+          timeMapping: "complete",
+          ordinalOnlyThroughCommitSeq: null,
+        },
+      },
+    },
+    capabilities: {
+      schemaVersion: "sobol.office-mcp.v1",
+      availableOperations: ["organization.create", "workOrder.create", "budget.allocate"],
+      disabledOperations: [],
+      allowedModelIds: ["a", "b"],
+      nativeFork: "unavailable",
+      serverEpoch: "test",
+      bindingEpoch: 1,
+      grantEpoch: 1,
+      policyRevision: 9,
+      responseBudgetBytes: 65536,
+    },
+    branches: [],
+    more: false,
+    moreBranches: false,
+    branchLimit: 200,
+    currentBranch: undefined,
+    limit: 200,
+    observedThrough: 13,
+    liveExpected: expected,
+  };
+  const overview: OwnerOverview = {
+    branchId,
+    commitSeq: 13,
+    canFund: true,
+    profiles: [
+      {
+        instanceId: "opencode",
+        model: "Runtime A",
+        harness: "opencode",
+        modelId: "a",
+        effort: "default",
+      },
+      {
+        instanceId: "sobol-hermes",
+        model: "Runtime B",
+        harness: "hermes",
+        modelId: "b",
+        effort: "high",
+      },
+      {
+        instanceId: "unapproved",
+        model: "No permission",
+        harness: "hermes",
+        modelId: "c",
+        effort: "high",
+      },
+    ],
+    accounts: [],
+    goals: [],
+    windows: [],
+    trace: [],
+    signals: [],
+    exams: [
+      { memberId: "advisor", modelId: "b", role: "BA", status: "CURRENT" },
+      { memberId: "other", modelId: "b", role: "BA", status: "OTHER_MEMBER" },
+      { memberId: "advisor", modelId: "a", role: "BA", status: "OTHER_MODEL" },
+    ],
+  };
+  vi.mocked(ownerOverview).mockReset().mockResolvedValue(overview);
+  vi.mocked(ownerDirectory).mockReset();
+  vi.mocked(setOwnerProfile).mockReset().mockRejectedValue(Error("connection interrupted"));
+  vi.mocked(fundOrganization)
+    .mockReset()
+    .mockResolvedValue({ commitSeq: 14, budgetId: "account", branchRevision: 5 });
+  const call = vi.fn(async (_operation: string, _input: unknown) => {
+    throw Error("connection interrupted");
+  });
+  const scope = { branchId, organizationId, rootId: null, extent: "subtree" as const };
+  const props = {
+    page,
+    expected,
+    call,
+    scope,
+    selected: undefined,
+    environmentId: EnvironmentId.make("local"),
+    onReceipt: vi.fn(),
+    inspect: vi.fn(),
+    reload: vi.fn(),
+    loadMore: vi.fn(),
+    reviewOperation: vi.fn(),
+  };
+  return { props, overview };
+}
+
+it("creates the paused organization using installation defaults after explicit review", async () => {
+  const { props } = setup();
+  const advisorDefinitionRef = { id: "advisor.v1", digest: "sha256:" + "a".repeat(64) };
+  vi.mocked(ownerDirectory).mockResolvedValue({
+    branches: [],
+    advisorDefinitionRef,
+    policyRevision: 9,
+  });
+  await using view = await render(
+    <Entrance
+      environmentId={props.environmentId}
+      organization={undefined}
+      open={vi.fn()}
+      canOperate
+      call={props.call}
+    />,
+  );
+  await view.getByRole("textbox", { name: "Название", exact: true }).fill("Поддержка");
+  await view.getByRole("button", { name: "Проверить команду" }).click();
+  expect(props.call).not.toHaveBeenCalled();
+  await view.getByRole("button", { name: "Подтвердить" }).click();
+  expect(props.call).toHaveBeenCalledWith(
+    "organization.create",
+    expect.objectContaining({
+      args: { name: "Поддержка", advisorDefinitionRef, initialState: "paused" },
+      expected: { policyRevision: 9 },
+    }),
+  );
+});
+
+it("does not offer stale budget controls or show cross-cut budget data", async () => {
+  const { props, overview } = setup();
+  vi.mocked(ownerOverview).mockResolvedValue({ ...overview, commitSeq: 15 });
+  await using view = await render(<OwnerWorkspace {...props} />);
+  await expect.element(view.getByText(/Состояние изменилось/)).toBeVisible();
+  await expect
+    .element(view.getByRole("button", { name: "Задать первый бюджет" }))
+    .not.toBeInTheDocument();
+});
+
+it("requires confirmation and sends exactly one reviewed local opening allowance", async () => {
+  const { props } = setup();
+  await using view = await render(<OwnerWorkspace {...props} />);
+  await view.getByRole("button", { name: "Задать первый бюджет" }).click();
+  await view.getByRole("spinbutton", { name: "Токены" }).fill("500");
+  await view.getByRole("spinbutton", { name: "Время в минутах" }).fill("10");
+  await view.getByRole("button", { name: "Проверить изменение" }).click();
+  expect(fundOrganization).not.toHaveBeenCalled();
+  await view.getByRole("button", { name: "Подтвердить" }).click();
+  await expect.element(view.getByText(/Подтверждено на срезе 14/)).toBeVisible();
+  expect(fundOrganization).toHaveBeenCalledTimes(1);
+  expect(fundOrganization).toHaveBeenCalledWith(props.environmentId, {
+    scope: props.scope,
+    expected: props.expected,
+    requestId: expect.any(String),
+    amount: { tokens: 500, wallTimeMs: 600000, money: null },
+    tariff: { inputTokenMinorUnits: 0, outputTokenMinorUnits: 0 },
+  });
+  expect(props.reload).toHaveBeenCalledTimes(1);
+});
+
+it("keeps the approved harness selection and request identity when a reply is lost", async () => {
+  const { props } = setup();
+  await using view = await render(<OwnerWorkspace {...props} />);
+  await view.getByRole("button", { name: "Профиль исполнения" }).click();
+  await view.getByRole("combobox", { name: "Среда, модель и уровень рассуждения" }).click();
+  await expect.element(browser.getByRole("option", { name: /OpenCode/ })).toBeVisible();
+  await expect
+    .element(browser.getByRole("option", { name: /No permission/ }))
+    .not.toBeInTheDocument();
+  await browser.getByRole("option", { name: /Hermes Agent/ }).click();
+  await expect.element(view.getByText("BA · CURRENT")).toBeVisible();
+  await expect.element(view.getByText(/OTHER_MEMBER|OTHER_MODEL/)).not.toBeInTheDocument();
+  await view.getByRole("button", { name: "Проверить изменение" }).click();
+  expect(setOwnerProfile).not.toHaveBeenCalled();
+  await view.getByRole("button", { name: "Подтвердить" }).click();
+  await view.getByRole("button", { name: "Повторить этот запрос" }).click();
+  expect(setOwnerProfile).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(setOwnerProfile).mock.calls[0]).toEqual(
+    vi.mocked(setOwnerProfile).mock.calls[1],
+  );
+  expect(setOwnerProfile).toHaveBeenCalledWith(
+    props.environmentId,
+    expect.objectContaining({
+      scope: props.scope,
+      expected: props.expected,
+      args: { entityId: "advisor", modelId: "b" },
+    }),
+  );
+});
+
+it("uses the chosen guardian and branch for a new house without writing on preview", async () => {
+  const { props } = setup();
+  const members = props.page.snapshot.data.entities;
+  await using view = await render(
+    <Action
+      op="structure.change"
+      houseMembers={members}
+      defaults={{
+        action: "create_module",
+        name: "",
+        parentId: "advisor",
+        guardianId: "",
+      }}
+      scope={props.scope}
+      expected={props.expected}
+      call={props.call}
+      onReceipt={props.onReceipt}
+    />,
+  );
+  await view.getByRole("textbox", { name: "Название дома" }).fill("Поддержка");
+  await view.getByRole("combobox", { name: "Хранитель дома" }).click();
+  await browser.getByRole("option", { name: "Советник" }).click();
+  await view.getByRole("button", { name: "Проверить команду" }).click();
+  expect(props.call).not.toHaveBeenCalled();
+  await view.getByRole("button", { name: "Подтвердить" }).click();
+  expect(props.call).toHaveBeenCalledWith(
+    "structure.change",
+    expect.objectContaining({
+      scope: props.scope,
+      expected: props.expected,
+      args: {
+        action: "create_module",
+        name: "Поддержка",
+        parentId: "advisor",
+        guardianId: "advisor",
+      },
+    }),
+  );
+});

@@ -1,0 +1,42 @@
+import type { Expected, ResourceAmount, Scope, ImmutableRef } from "./generated/types.ts";
+
+// These are installation owner projections. They do not enlarge the model tool list.
+export type OwnerDirectory = {
+  policyRevision: number;
+  branches: { organizationId: string; branchId: string; name: string }[];
+  advisorDefinitionRef: ImmutableRef | null;
+};
+export type OwnerProfileIntent = {
+  scope: Scope;
+  requestId: string;
+  expected: Expected;
+  args: { entityId: string; modelId: string };
+};
+export type OwnerProfile = {
+  modelId: string;
+  instanceId: string;
+  model: string;
+  harness: "hermes" | "opencode";
+  effort: string;
+  qualification?: { contextDigest: string; toolsDigest: string; immunity: "OFF" | "FLAG_ONLY" | "ACTIVE" };
+};
+type Range = { tokens: number; wallTimeMs: number; minorUnits: number | null };
+export type OwnerOverview = {
+  branchId: string;
+  commitSeq: number;
+  canFund: boolean;
+  profiles: OwnerProfile[];
+  accounts: { id: string; subjectId: string; revision: number; limit: ResourceAmount;
+    spent: ResourceAmount; reserved: ResourceAmount }[];
+  goals: { id: string; remaining: number | null; deadlineMs: number | null;
+    decision: "continue" | "switch" | "wait" | "escalate" | "unknown" | "complete";
+    routeId: string | null;
+    alternatives: { routeId: string; modelId: string; harness: string; effort: string;
+      reason: string | null; low: Range | null; high: Range | null }[] }[];
+  windows: { hours: number; requests: number | null; pending: number | null;
+    inputTokens: number | null; outputTokens: number | null }[];
+  trace: { workOrderId: string; threadId: string; modelId: string; runId: string | null;
+    attemptId: string | null; status: string; evidence: ImmutableRef }[];
+  signals: { workOrderId: string; kind: string; status: string; detail: string }[];
+  exams: { memberId: string; modelId: string; role: string; status: string }[];
+};

@@ -11,6 +11,9 @@ import {
   parseSobolStreamMessage,
   type SobolOperation,
   type SobolInput,
+  type OwnerDirectory,
+  type OwnerOverview,
+  type OwnerProfileIntent,
 } from "@t3tools/contracts/sobol-office";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -98,4 +101,94 @@ export function officeObserver(environmentId: EnvironmentId, scope: Scope): Obse
       { immediate: true },
     );
   };
+}
+
+async function ownerRead(
+  environmentId: EnvironmentId,
+  operation: "owner.list" | "owner.overview",
+  input: { scope: Scope } | Record<string, never>,
+) {
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    query,
+    { environmentId, input: { operation, input } },
+    { reportFailure: false },
+  );
+  if (result._tag !== "Success") throw squashAtomCommandFailure(result);
+  if (!result.value || typeof result.value !== "object" || "error" in result.value) {
+    throw Error("Сводка владельца недоступна с текущими правами.");
+  }
+  return result.value;
+}
+
+export async function ownerDirectory(environmentId: EnvironmentId): Promise<OwnerDirectory> {
+  const data = (await ownerRead(environmentId, "owner.list", {})) as OwnerDirectory;
+  if (!Array.isArray(data.branches) || !Number.isSafeInteger(data.policyRevision)) {
+    throw Error("Каталог организаций не соответствует версии Office.");
+  }
+  return data;
+}
+
+export async function ownerOverview(
+  environmentId: EnvironmentId,
+  scope: Scope,
+): Promise<OwnerOverview> {
+  if (scope.rootId !== null || scope.extent !== "subtree") throw Error("Выберите всю организацию.");
+  const data = (await ownerRead(environmentId, "owner.overview", { scope })) as OwnerOverview;
+  if (
+    data.branchId !== scope.branchId ||
+    !Number.isSafeInteger(data.commitSeq) ||
+    ![
+      data.accounts,
+      data.profiles,
+      data.goals,
+      data.windows,
+      data.trace,
+      data.exams,
+      data.signals,
+    ].every(Array.isArray)
+  ) {
+    throw Error("Сводка относится к другой ветви или версии Office.");
+  }
+  return data;
+}
+
+export async function setOwnerProfile(environmentId: EnvironmentId, input: OwnerProfileIntent) {
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    command,
+    { environmentId, input: { operation: "owner.profile", input } },
+    { reportFailure: false },
+  );
+  if (result._tag !== "Success") throw squashAtomCommandFailure(result);
+  const receipt = parseSobolOutput("branch.configure", result.value);
+  if (receipt.requestId !== input.requestId) throw Error("Получен ответ на другой запрос.");
+  return receipt;
+}
+
+export type FirstFunding = {
+  scope: Scope;
+  requestId: string;
+  expected: OwnerProfileIntent["expected"];
+  amount: { money: null; tokens: number; wallTimeMs: number };
+  tariff: { inputTokenMinorUnits: 0; outputTokenMinorUnits: 0 };
+};
+
+export async function fundOrganization(environmentId: EnvironmentId, input: FirstFunding) {
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    command,
+    { environmentId, input: { operation: "owner.fund", input } },
+    { reportFailure: false },
+  );
+  if (result._tag !== "Success") throw squashAtomCommandFailure(result);
+  const data = result.value as { budgetId: string; branchRevision: number; commitSeq: number };
+  if (
+    !data ||
+    typeof data.budgetId !== "string" ||
+    !Number.isSafeInteger(data.branchRevision) ||
+    !Number.isSafeInteger(data.commitSeq)
+  )
+    throw Error("Нет подтверждения создания бюджета. Сверьте счета до следующей операции.");
+  return data;
 }

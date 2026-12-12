@@ -1,0 +1,31 @@
+import { localHarness } from "./officeRouting.ts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import type * as SqlClient from "effect/sql/SqlClient";
+import { ProviderRegistry } from "../provider/ProviderRegistry.ts";
+import { execute } from "./orgRuntime.ts";
+import { officeRequest } from "./officeRuntime.ts";
+import { notifyOfficeCommit } from "./officeSignal.ts";
+import { firstFunding, ownerList, ownerOverview } from "./officeOwnerView.ts";
+import { profileIntent } from "./officeProfile.ts";
+
+export function ownerRpc(sql:SqlClient.SqlClient,sessionId:string,kind:"query"|"mutation",
+    payload:{readonly operation:string;readonly input:unknown}) {
+  const {operation,input}=payload;
+  return Effect.gen(function*(){
+    if(kind==="query"&&operation==="owner.list")
+      return yield* sql.withTransaction(execute(sql,ownerList(sessionId,input)));
+    if(kind==="query"&&operation==="owner.overview"){
+      const providers=yield* Effect.withFiber(f=>Context.getOrUndefined(f.context,ProviderRegistry)?.getProviders??Effect.succeed([]));
+      return yield* sql.withTransaction(execute(sql,ownerOverview(sessionId,input,providers,Date.now(),
+        localHarness())));
+    }
+    if(kind==="mutation"&&operation==="owner.profile"){
+      const intent=yield* Effect.try(()=>profileIntent(input));
+      return yield* officeRequest(sql,{channel:"office",sessionId},"branch.configure",intent,true);
+    }
+    if(kind==="mutation"&&operation==="owner.fund")
+      return yield* sql.withTransaction(execute(sql,firstFunding(sessionId,input))).pipe(Effect.tap(()=>Effect.sync(notifyOfficeCommit)));
+    return yield* Effect.fail("INVALID_ARGUMENT");
+  });
+}

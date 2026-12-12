@@ -5,10 +5,12 @@ umask 077
 
 usage() {
   cat <<'EOF'
-Usage: bash platform/greenfield/ops/demo.sh [--build-only] [NEW_OUTPUT_DIRECTORY]
+Usage: bash platform/greenfield/ops/demo.sh [--build-only|--build-product] [NEW_OUTPUT_DIRECTORY]
 
 --build-only prepares pinned source, installs its dependencies and compiles the two
 entry points for a separate qualification. The default runs the complete fixture.
+--build-product builds the native application without a fixture CLI or worker
+qualification. It cannot provide an installed release verdict.
 
 Requires a non-root Linux x86-64 host with glibc, local rootless Podman, Git,
 Python 3.10+, npm and standard Linux build utilities. Preparation downloads
@@ -24,11 +26,12 @@ fail() { printf 'A1 demo: %s\n' "$*" >&2; exit 1; }
 if (( $# == 1 )) && [[ "$1" == "--help" || "$1" == "-h" ]]; then usage; exit 0; fi
 mode=full
 if [[ ${1:-} == --build-only ]]; then mode=build; shift; fi
+if [[ ${1:-} == --build-product ]]; then mode=product; shift; fi
 if (( $# > 1 )); then usage >&2; exit 2; fi
 [[ $(uname -sm) == 'Linux x86_64' ]] || fail "use a Linux x86-64 host"
 getconf GNU_LIBC_VERSION >/dev/null || fail "the locked toolchain requires glibc"
 (( EUID != 0 )) || fail "run as the non-root account that owns rootless Podman"
-for exe in python3 npm node git podman realpath curl tar sha256sum; do
+for exe in python3 npm node git realpath curl tar sha256sum; do
   command -v "$exe" >/dev/null || fail "missing $exe on PATH"
 done
 python3 -c 'import sys; sys.exit(sys.version_info < (3,10))' || fail "Python 3.10 or newer is required"
@@ -60,7 +63,9 @@ run_stage() {
 }
 in_dir() (cd -- "$1"; shift; "$@")
 
-run_stage rootless-preflight python3 "$package/worker/worker.py" doctor
+if [[ $mode != product ]]; then
+  run_stage rootless-preflight python3 "$package/worker/worker.py" doctor
+fi
 run_stage prepare-sources python3 "$ops/candidate.py" prepare "$source_dir"
 run_stage verify-sources python3 "$ops/candidate.py" verify "$source_dir"
 
@@ -85,7 +90,9 @@ t3="$source_dir/t3"
 oc="$source_dir/opencode"
 run_stage install-t3 in_dir "$t3" pnpm --filter 't3...' --filter '@t3tools/web...' --filter '@t3tools/scripts...' install --frozen-lockfile --reporter=append-only
 run_stage build-native-opencode python3 "$ops/build-native-opencode.py" "$source_dir" "$package/candidate.lock.json" "$output/native-opencode.json"
-run_stage install-opencode in_dir "$oc" bun install --frozen-lockfile
+if [[ $mode != product ]]; then
+  run_stage install-opencode in_dir "$oc" bun install --frozen-lockfile
+fi
 if [[ $mode == full ]]; then
   run_stage test-binding in_dir "$t3" env SOBOL_OFFICE_REQUEST_VECTORS="$package/qualification/handoff2/contracts/fixtures/requests.valid.json" node --test apps/server/src/sobol/admission.test.ts apps/server/src/sobol/semanticHistory.test.ts apps/server/src/sobol/plan.test.ts apps/server/src/sobol/orgRuntime.test.ts apps/server/src/sobol/orgRestoreObjects.test.ts apps/server/src/sobol/providerGrant.test.ts apps/server/src/sobol/delegation.test.ts apps/server/src/sobol/visibleTranscript.test.ts apps/server/src/sobol/scopedLineEdit.test.ts apps/server/src/sobol/orgTime.test.ts apps/server/src/sobol/officeProgram.test.ts apps/server/src/sobol/officeBranches.test.ts apps/server/src/sobol/officeBranches.native.test.ts
   run_stage history-pruning in_dir "$t3" pnpm --filter t3 exec vp test run --config ../../vite.config.ts src/orchestration-v2/ProjectionMaintenance.test.ts -t 'retains Sobol history'
@@ -100,6 +107,10 @@ fi
 # the matching Vite output into the server's own static directory.
 run_stage build-t3 in_dir "$t3" env T3CODE_WEB_SOURCEMAP=false pnpm exec vp run --filter t3 build
 [[ -s "$t3/apps/server/dist/client/index.html" && -s "$t3/apps/server/dist/client/.vite/manifest.json" ]] || fail "the native build did not produce the web client"
+if [[ $mode == product ]]; then
+  printf 'Native product compiled in %s. Worker and installed qualification pending.\n' "$output"
+  exit 0
+fi
 run_stage build-opencode in_dir "$oc/packages/cli" env OPENCODE_CHANNEL=sobol OPENCODE_VERSION=2.4.3 \
   bun run script/build.ts --single --skip-install --skip-web-ui
 if [[ $mode == build ]]; then
