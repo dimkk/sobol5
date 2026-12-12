@@ -33,6 +33,8 @@ export function Compare({
   onReceipt: (r: Receipt) => void;
 }) {
   const others = branches.filter((b) => b.id !== scope.branchId);
+  const target=branches.find(b=>b.id===scope.branchId);
+  const destination=scope.rootId?snapshot.data.entities.find(e=>e.id===scope.rootId)?.title:undefined;
   const [selected, choose] = useState(""),
     other = others.find((b) => b.id === selected) ?? others[0];
   const [result, show] = useState<{
@@ -145,9 +147,11 @@ export function Compare({
               ))}
             </select>
           </label>
-          <p>
-            Назначение · {scope.branchId} / {scope.rootId ?? scope.organizationId}
-          </p>
+          <p>Назначение · {target?.name ?? scope.branchId}{scope.rootId && " / "+(destination ?? scope.rootId)}</p>
+          <details>
+            <summary>Реквизиты назначения</summary>
+            <small>{scope.branchId} / {scope.rootId ?? scope.organizationId}</small>
+          </details>
           <button disabled={busy} onClick={compare}>
             Сравнить ветви
           </button>
@@ -390,6 +394,7 @@ export function AcceptedTransfer({
           <p>Независимый приёмщик · {approved.reviewer}</p>
           <Action
             op="result.transfer"
+            receiptInParent
             defaults={{targetParentId:scope.rootId}}
             call={call}
             scope={scope}
@@ -404,7 +409,10 @@ export function AcceptedTransfer({
                 revision: criteria.revision,
               },
             }}
-            onReceipt={onReceipt}
+            onReceipt={(receipt)=>{
+              if(receipt.status==="succeeded") approve(null);
+              onReceipt(receipt);
+            }}
           />
         </>
       )}

@@ -2,13 +2,16 @@ import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../test/render";
 import OfficePage from "./OfficePage";
-import type { Entity, Location } from "./model";
+import { officeClient } from "./native";
+import { page as browser } from "vite-plus/test/browser";
+import "../index.css";
+import type { Entity, Location, Call } from "./model";
 
 vi.mock("../state/environments", () => ({ usePrimaryEnvironmentId: () => "historical-test" }));
 vi.mock("./native", () => ({
-  useOfficePermissions: () => ({ read: true, operate: false }),
+  useOfficePermissions: () => ({ read: true, operate: true }),
   officeObserver: () => () => () => {},
-  officeClient: () => readHistorical,
+  officeClient: vi.fn(() => readHistorical),
 }));
 
 const common = {
@@ -94,7 +97,7 @@ async function readHistorical(
             branchId: "main",
             commitSeq: n,
             type: "entity.changed",
-            subjectId: "worker",
+            subjectId: "worker." + "x".repeat(139),
           })),
       },
     };
@@ -201,3 +204,189 @@ it.each([1, 4, 10])(
     }
   },
 );
+
+it("wraps native event names and identifiers without widening a mobile history page", async () => {
+  const original = { width: window.innerWidth, height: window.innerHeight };
+  await using _size = {
+    [Symbol.asyncDispose]: () => browser.viewport(original.width, original.height),
+  };
+  await browser.viewport(390, 844);
+  await using view = await render(<Replay root="guardian" view="table" />);
+  await expect.element(view.getByTestId("office-commit")).toHaveTextContent("13");
+  await view.getByRole("button", { name: "История", exact: true }).click();
+  await expect.element(view.getByRole("button", { name: "10", exact: true })).toBeVisible();
+  const main = view.container.querySelector("main")!;
+  const events = main.querySelector("ol[aria-label='События выборки']")!;
+  expect(events.textContent).toContain("worker." + "x".repeat(139));
+  expect(main.scrollWidth).toBeLessThanOrEqual(main.clientWidth + 1);
+  expect(events.scrollWidth).toBeLessThanOrEqual(events.clientWidth + 1);
+});
+
+it.each(["live", "historical"])(
+  "shows one complete checkpoint and fork receipt on the %s board",
+  async (mode) => {
+    const writes: string[] = [];
+    const page = { nextCursor: null, hasMore: false };
+    const digest = "sha256:" + "a".repeat(64);
+    const scope = { organizationId: "org", branchId: "main", rootId: null, extent: "subtree" };
+    const point = {
+      id: "point",
+      digest,
+      scope,
+      readPoint: { branchId: "main", commitSeq: 13, branchRevision: 13 },
+      completeness: "complete",
+      closure: { domain: "complete", workspace: "complete" },
+      continuations: ["portable"],
+      blockingReasons: [],
+      createdAt: null,
+    };
+    const branch = {
+      id: "main",
+      name: "Редакция",
+      organizationId: "org",
+      executionState: "paused",
+      activationGeneration: 1,
+      policyRevision: 1,
+      parentBranchId: null,
+    };
+    const read = async (
+      op: string,
+      input: Parameters<typeof readHistorical>[1] & { requestId?: string },
+    ) => {
+      const readPoint = {
+        branchId: "main",
+        commitSeq: input.readPoint?.commitSeq ?? 13,
+        branchRevision: 13,
+      };
+      if (op === "capabilities.get")
+        return {
+          readPoint,
+          data: {
+            availableOperations: [
+              "organization.get",
+              "branches.list",
+              "checkpoints.list",
+              "checkpoint.create",
+              "branch.fork",
+            ],
+            allowedModelIds: [],
+            serverEpoch: "test",
+            grantEpoch: 1,
+            bindingEpoch: 1,
+            policyRevision: 1,
+          },
+        };
+      if (op === "branches.list") return { readPoint, page, data: { items: [branch] } };
+      if (op === "checkpoints.list")
+        return { readPoint, page, data: { items: writes.length ? [point] : [] } };
+      if (op === "branch.fork" || op === "checkpoint.create") {
+        writes.push(op);
+        const fork = op === "branch.fork";
+        return {
+          requestId: input.requestId,
+          operationId: "operation-" + writes.length,
+          intentDigest: digest,
+          commitSeq: 13 + writes.length,
+          status: "succeeded",
+          audit: { operation: op, channel: "office" },
+          resultRef: { kind: fork ? "branch" : "checkpoint", id: fork ? "copy" : "point", scope },
+        };
+      }
+      return readHistorical(op, input);
+    };
+    vi.mocked(officeClient).mockReturnValue(read as Call);
+    const board = (cut?: number) => (
+      <OfficePage
+        organization="org"
+        location={{ branch: "main", view: "table", ...(cut ? { cut } : {}) }}
+        open={vi.fn()}
+      />
+    );
+    try {
+      await using view = await render(board(mode === "live" ? undefined : 13));
+      await view.getByRole("button", { name: "Ветви", exact: true }).click();
+      await view.getByRole("button", { name: "Создать точку выбранного среза" }).click();
+      await view.getByLabelText("label", { exact: true }).fill("Исходный текст");
+      for (const step of [1, 2]) {
+        if (step === 2) {
+          await view.getByRole("button", { name: "Создать приостановленную ветвь" }).click();
+          await view
+            .getByRole("textbox", { name: "Название", exact: true })
+            .fill("Пробная редакция");
+        }
+        await view.getByRole("button", { name: "Проверить команду" }).click();
+        const confirmation = view.container.querySelector<HTMLElement>("section.so-confirm")!;
+        expect(confirmation.innerText).toContain("Ожидаемое состояние");
+        await view.getByRole("button", { name: "Подтвердить" }).click();
+        const status = view.getByRole("status", { name: "Квитанция", exact: true });
+        await expect.element(status).toBeVisible();
+        const rendered = status.element().querySelector("dl")!.innerText;
+        expect(rendered).toContain("operation-" + step);
+        expect(rendered).toContain(digest);
+        expect(rendered).toContain(step === 1 ? "point" : "copy");
+        expect(view.container.querySelectorAll("section.so-receipt")).toHaveLength(1);
+      }
+      expect(writes).toEqual(["checkpoint.create", "branch.fork"]);
+      await view.rerender(board(12));
+      await expect.element(view.getByTestId("office-commit")).toHaveTextContent("12");
+      await expect
+        .element(view.getByRole("status", { name: "Квитанция", exact: true }))
+        .not.toBeInTheDocument();
+    } finally {
+      vi.mocked(officeClient).mockReset();
+    }
+  },
+);
+
+it("keeps the stop control operable while a 10× replay waits for the next authorized cut", async () => {
+  const gate = Promise.withResolvers<void>();
+  const requested: number[] = [];
+  const read = async (op: string, input: Parameters<typeof readHistorical>[1]) => {
+    const seq = input.readPoint.commitSeq ?? 13;
+    if (op === "organization.get") {
+      requested.push(seq);
+      if (seq === 9) await gate.promise;
+    }
+    const response = await readHistorical(op, input);
+    if (op !== "events.read") return response;
+    const events = [7, 8, 9, 13]
+      .filter((n) => n <= seq)
+      .map((n) => ({
+        id: "cut-" + n,
+        branchId: "main",
+        commitSeq: n,
+        type: "entity.changed",
+        subjectId: "worker",
+      }));
+    return { ...response, data: { headCommitSeq: seq, deliveredThroughCommitSeq: seq, events } };
+  };
+  vi.mocked(officeClient).mockReturnValue(read as Call);
+  try {
+    await using view = await render(<Replay root="guardian" view="table" />);
+    const marker = view.getByTestId("office-commit");
+    await expect.element(marker).toHaveTextContent("13");
+    await view.getByRole("button", { name: "История", exact: true }).click();
+    await expect.element(view.getByRole("button", { name: "7", exact: true })).toBeVisible();
+    const select = view.getByRole("combobox", { name: /^Скорость/ }).element() as HTMLSelectElement;
+    await act(() => {
+      select.value = "10";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const start = view.getByRole("button", { name: "Воспроизвести выборку", exact: true });
+    const original = start.element();
+    await start.click();
+    await expect.poll(() => requested, { timeout: 3500 }).toEqual([13, 7, 8, 9]);
+    expect(original.isConnected).toBe(true);
+    const stop = view.getByRole("button", { name: "Остановить воспроизведение", exact: true });
+    expect(stop.element()).toBe(original);
+    await stop.click();
+    gate.resolve();
+    await expect.element(marker).toHaveTextContent("9");
+    await expect.element(start).toBeEnabled();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(requested).toEqual([13, 7, 8, 9]);
+  } finally {
+    gate.resolve();
+    vi.mocked(officeClient).mockReset();
+  }
+});

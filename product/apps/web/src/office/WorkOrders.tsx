@@ -161,6 +161,7 @@ export function WorkOrders({
                       <Button
                         variant="link"
                         size="multiline"
+                        className="min-w-28 max-w-[min(60cqi,24rem)] justify-start text-left whitespace-normal wrap-anywhere"
                         onClick={() => {
                           select(o.id);
                           setMode(null);

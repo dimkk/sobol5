@@ -10,6 +10,23 @@ import {
   type Snapshot,
 } from "./model";
 type Point = Extract<SobolOutput<"checkpoints.list">, { data: unknown }>["data"]["items"][number];
+const closureLabels: Record<string, string> = {
+  domain: "Данные организации",
+  runtime: "Среда исполнения",
+  context: "Контекст",
+  workspace: "Рабочие файлы",
+  assets: "Материалы",
+  externalEffects: "Внешние действия",
+};
+const coverageLabels: Record<string, string> = {
+  complete: "Полностью",
+  partial: "Частично",
+  unavailable: "Нет данных",
+  reconciled: "Сверены",
+  unresolved: "Требуют сверки",
+};
+const continuations = { portable: "Переносимое продолжение", native: "Нативное продолжение T3" };
+
 export function Fork({
   scope,
   snapshot,
@@ -80,7 +97,10 @@ export function Fork({
         setId(r.resultRef.id);
         move("choose");
       }
-      if (r.resultRef?.kind === "branch") setCreated(r);
+      if (r.resultRef?.kind === "branch") {
+        setCreated(r);
+        move("choose");
+      }
       refresh((n) => n + 1);
     }
     onReceipt(r);
@@ -109,14 +129,15 @@ export function Fork({
               value={continuation === "native" && !nativeFork ? "portable" : continuation}
               onChange={(e) => setContinuation(e.target.value as typeof continuation)}
             >
-              <option value="portable">Переносимое продолжение</option>
+              <option value="portable">{continuations.portable}</option>
               <option disabled={!nativeFork} value="native">
-                Нативное продолжение T3
+                {continuations.native}
               </option>
             </select>
           </label>
           <p>Метка контрольной точки поможет узнать её при создании ветви.</p>
           <Action
+            receiptInParent
             key={["cp", seq, continuation].join("/")}
             op="checkpoint.create"
             defaults={{ label: "Срез " + seq }}
@@ -147,7 +168,8 @@ export function Fork({
               <option value="">Выберите точку</option>
               {points.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.id} · {p.readPoint.commitSeq}
+                  Срез {p.readPoint.commitSeq} ·{" "}
+                  {p.createdAt ? new Date(p.createdAt).toLocaleString("ru-RU") : p.id}
                 </option>
               ))}
             </select>
@@ -178,39 +200,53 @@ export function Fork({
       )}
       {point && (
         <section>
-          <dl>
-            <dt>Байтовый отпечаток</dt>
-            <dd>{point.digest}</dd>
-            <dt>Полнота</dt>
-            <dd>{point.completeness}</dd>
-            {Object.entries(point.closure).map(([k, v]) => (
-              <div key={k}>
-                <dt>{k}</dt>
-                <dd>{v}</dd>
-              </div>
-            ))}
-          </dl>
+          <p>
+            Состояние на срезе {point.readPoint.commitSeq} ·{" "}
+            {coverageLabels[point.completeness] ?? point.completeness}
+          </p>
+          <details>
+            <summary>Состав и контрольная сумма</summary>
+            <dl>
+              <dt>Идентификатор</dt>
+              <dd>{point.id}</dd>
+              <dt>Байтовый отпечаток</dt>
+              <dd>{point.digest}</dd>
+              {Object.entries(point.closure).map(([k, v]) => (
+                <div key={k}>
+                  <dt>{closureLabels[k] ?? k}</dt>
+                  <dd>{coverageLabels[v] ?? v}</dd>
+                </div>
+              ))}
+            </dl>
+          </details>
           <ul>
             {point.blockingReasons.map((reason) => (
               <li key={reason}>{reason}</li>
             ))}
           </ul>
-          <label>
-            Режим продолжения
-            <select
-              value={mode ?? ""}
-              onChange={(e) => setContinuation(e.target.value as typeof continuation)}
-            >
-              {modes.map((c) => (
-                <option key={c}>{c}</option>
-              ))}
-            </select>
-          </label>
+          {modes.length ? (
+            <label>
+              Режим продолжения
+              <select
+                value={mode ?? ""}
+                onChange={(e) => setContinuation(e.target.value as typeof continuation)}
+              >
+                {modes.map((c) => (
+                  <option key={c} value={c}>
+                    {continuations[c]}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <p>Для этой точки нет доступного режима продолжения.</p>
+          )}
           {expected && ops.includes("branch.fork") && mode && (
             <button onClick={() => move("fork")}>Создать приостановленную ветвь</button>
           )}
           {phase === "fork" && expected && ops.includes("branch.fork") && mode && (
             <Action
+              receiptInParent
               key={[point.digest, mode].join("/")}
               op="branch.fork"
               scope={scope}

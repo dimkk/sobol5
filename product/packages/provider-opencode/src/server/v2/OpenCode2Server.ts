@@ -23,7 +23,7 @@ export interface OpenCode2Connection extends OpenCode2Client.OpenCode2Api {
   readonly url: string;
   readonly version: string;
   readonly external: boolean;
-  readonly physicalChannel?: OfficePhysicalChannel;
+  readonly physicalChannel?: OfficePhysicalChannel | undefined;
   /** Only owned processes have an authoritative lifetime signal. */
   readonly processExit?: Effect.Effect<void>;
 }

@@ -1,3 +1,5 @@
+import { recoverOfficeCompletions } from "./officeContinuation.ts";
+import type { EffectOutboxV2Shape } from "../orchestration-v2/EffectOutbox.ts";
 import { officeHostIO } from "./officeHostIO.ts";
 import { officeReviewerContext } from "./officeManagedReview.ts";
 import { CommandId, MessageId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
@@ -22,6 +24,7 @@ import { nativeSelectionCatalog } from "./nativeModelSelection.ts";
 import { notifyOfficeCommit } from "./officeSignal.ts";
 
 export class OfficeActivationWorker extends Context.Service<OfficeActivationWorker,{
+  recover:(outbox:EffectOutboxV2Shape,now:number)=>Effect.Effect<void,unknown>;
   seal:(thread:string)=>Effect.Effect<void,unknown>;
   stop:(thread:string,run:string,command:string)=>Effect.Effect<void,unknown>;
   run:(operation:string,willRetry:boolean)=>Effect.Effect<void,unknown>
@@ -106,5 +109,5 @@ export const activationWorkerLayer=Layer.effect(OfficeActivationWorker,Effect.ge
       if(a)yield* failPendingActivation(a,domainFailure(error)?.code??"TEMPORARILY_UNAVAILABLE");
     })()).pipe(Effect.tap(()=>Effect.sync(notifyOfficeCommit)))),
   ));
-  return OfficeActivationWorker.of({seal,stop,run});
+  return OfficeActivationWorker.of({seal,stop,run, recover:(outbox,now)=>recoverOfficeCompletions(sql,outbox,now)});
 }));

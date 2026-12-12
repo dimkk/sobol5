@@ -45,9 +45,8 @@ export function diagnose(workOrderId:string,facts:Evidence,mode:FeedbackMode,hel
     [{workOrderId,kind,status:held?"held":"flagged",detail:r.detail}]:[]);
 }
 
-// No new scheduler: callback and timeout can claim only the same immutable
-// repair marker. The unique (order_id, repair_marker) key in the native queue
-// serializes both paths. A missing acknowledgment cannot justify a second send.
+// A signed repair has one immutable (order_id, repair_marker). Replaying
+// a terminal event can wake a queued sibling but cannot authorize a repair.
 export function correctionAdvice(mode:FeedbackMode, priorRepairs:number) {
   if(mode!=="ACTIVE" || priorRepairs!==0)return undefined;
   return "Recheck the original criteria against the signed review. Address the specific defect, preserve useful work, and return evidence for fresh independent review. Do not repeat an unresolved external action.";
@@ -108,7 +107,9 @@ export function* officeSignals(g:Graph,cut:number,trace:OwnerOverview["trace"],g
       unplannedDelegation:sub.length>0&&!hasPlan,missingAssignee:parent?.kind!=="matryoshka"&&!order.links.some(l=>l.rel==="assigned"),
       invalidReview:stale.has(order.key)&&!done.has(order.key),unpublished:ended&&hasOutput&&!items.some(n=>n.kind==="artifact"&&n.state==="published"),
       incompleteHandoff:!!handoff&&!items.some(i=>i.kind==="criteria")&&!order.text?.includes('"criteriaRef"'),
-      continuationLost:observed?.status==="failed"&&!held&&!done.has(order.key)};
+      // Native cancellation and interruption share the paused observation.
+      // An actual scope fence is intentional and never requests intervention.
+      continuationLost:(observed?.status==="failed"||observed?.status==="paused")&&!held&&!done.has(order.key)};
     out.push(...diagnose(id,facts,mode,held));
   }
   if(tables.has("sobol_control_native_orders")){

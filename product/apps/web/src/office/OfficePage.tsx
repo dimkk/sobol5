@@ -217,7 +217,11 @@ function Board({
   const [query, chooseQuery] = useState<SobolOperation>("resources.get"),
     [manualCut, setCut] = useState("");
   const [lost, setLost] = useState(false),
-    [receipt, setReceipt] = useState<Receipt | null>(null);
+    [receipt, setReceipt] = useState<{
+      value: Receipt;
+      coordinate: string;
+      tab: (typeof tabs)[number];
+    } | null>(null);
   const fallback = useCallback(() => setLost(true), []);
   const [eventPage, setEvents] = useState<{
       coordinate: string;
@@ -342,7 +346,7 @@ function Board({
   const setSelected = (id: string) => open(organization, { ...location, selected: id });
   const expected = canOperate ? (page?.liveExpected ?? null) : null;
   function record(r: Receipt) {
-    setReceipt(r);
+    setReceipt({ value: r, coordinate, tab });
     refresh((v) => v + 1);
   }
   const commands = available.filter(
@@ -383,7 +387,10 @@ function Board({
                 key={t}
                 aria-pressed={t === activeTab}
                 onClick={() => {
-                  if (t !== tab) setReceipt(null);
+                  if (t !== tab) {
+                    setReceipt(null);
+                    if (tab === "История") playback.stop();
+                  }
                   setTab(t);
                 }}
               >
@@ -416,6 +423,43 @@ function Board({
             </Button>
           </span>
         </div>
+        {/* Keep the playback controls mounted during each authorized cut read. */}
+        {tab === "История" && (
+          <div className="so-toolbar" role="group" aria-label="Управление воспроизведением">
+            <button
+              onClick={() => {
+                playback.stop();
+                const { cut, ...rest } = location;
+                open(organization, rest);
+              }}
+            >
+              Вернуться в Live
+            </button>
+            <button
+              disabled={!playback.playing && points.length < 2}
+              onClick={() => {
+                if (playback.playing) {
+                  playback.stop();
+                  return;
+                }
+                playback.start(points);
+              }}
+            >
+              {playback.playing ? "Остановить воспроизведение" : "Воспроизвести выборку"}
+            </button>
+            <label>
+              Скорость
+              <select
+                value={playback.speed}
+                onChange={(e) => playback.setSpeed(Number(e.target.value))}
+              >
+                {historySpeeds.map((v) => (
+                  <option key={v}>{v}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
         {failure && (
           <Alert variant="error">
             <AlertDescription>{failure}</AlertDescription>
@@ -822,42 +866,8 @@ function Board({
                     open(organization, { ...location, cut });
                   }}
                 />
-                <div className="so-toolbar">
-                  <button
-                    onClick={() => {
-                      playback.stop();
-                      const { cut, ...rest } = location;
-                      open(organization, rest);
-                    }}
-                  >
-                    Вернуться в Live
-                  </button>
-                  <button
-                    disabled={!playback.playing && points.length < 2}
-                    onClick={() => {
-                      if (playback.playing) {
-                        playback.stop();
-                        return;
-                      }
-                      playback.start(points);
-                    }}
-                  >
-                    {playback.playing ? "Остановить воспроизведение" : "Воспроизвести выборку"}
-                  </button>
-                  <label>
-                    Скорость
-                    <select
-                      value={playback.speed}
-                      onChange={(e) => playback.setSpeed(Number(e.target.value))}
-                    >
-                      {historySpeeds.map((v) => (
-                        <option key={v}>{v}</option>
-                      ))}
-                    </select>
-                  </label>
-                </div>
                 {eventError && <p role="alert">{eventError}</p>}
-                <ol aria-label="События выборки">
+                <ol className="min-w-0 grid-cols-1 wrap-anywhere" aria-label="События выборки">
                   {events.map((e) => (
                     <li key={e.id}>
                       <button
@@ -1034,10 +1044,7 @@ function Board({
                               }
                             : undefined
                       }
-                      onReceipt={(r) => {
-                        setReceipt(r);
-                        refresh((v) => v + 1);
-                      }}
+                      onReceipt={record}
                     />
                   </>
                 ) : (
@@ -1079,9 +1086,16 @@ function Board({
                 />
               </section>
             )}
-            {receipt && canOperate && cut === undefined && tab !== "Управление" && (
-              <ReceiptView receipt={receipt} />
-            )}
+            {receipt &&
+              canOperate &&
+              receipt.coordinate === coordinate &&
+              receipt.tab === tab &&
+              tab !== "Управление" &&
+              (cut === undefined ||
+                receipt.value.audit.operation === "checkpoint.create" ||
+                receipt.value.audit.operation === "branch.fork") && (
+                <ReceiptView key={receipt.value.requestId} receipt={receipt.value} />
+              )}
           </>
         )}
       </WorkspacePageContainer>

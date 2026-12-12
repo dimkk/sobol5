@@ -662,7 +662,7 @@ test("generated fork budgets conserve holdings across allocations, retries and p
           const branch=read.data.items.find((b:{id:string})=>b.id===s.branchId);
           return {policyRevision:branch.policyRevision,branchRevision:read.readPoint.branchRevision,activationGeneration:branch.activationGeneration};
         };
-        const issue=(s:TestScope,op:SobolOperation,args:object)=>call(db,owner,op,{scope:s,requestId:randomUUID(),expected:cas(s),args});
+        const issue=(s:TestScope,op:SobolOperation,args:object):ReturnType<typeof call>=>call(db,owner,op,{scope:s,requestId:randomUUID(),expected:cas(s),args});
         const order=call(db,owner,"workOrder.create",draft(parent,initial.branchRevision));
         const pos=call(db,owner,"organization.get",live(parent)).readPoint;
         const checkpoint=issue(parent,"checkpoint.create",{fromReadPoint:{mode:"at",branchId:parent.branchId,commitSeq:pos.commitSeq},
@@ -721,7 +721,7 @@ test("generated fork budgets conserve holdings across allocations, retries and p
           let totalLimits=0;
           for(let i=0;i<2;i++){
             const actual=call(db,owner,"resources.get",live(scopes[i],{groupBy:"organization"})).data;
-            const limit=actual.groups.reduce((n:number,g:{limit:{money:{minorUnits:number}}|null})=>n+(g.limit?.money.minorUnits??0),0);
+            const limit:number=actual.groups.reduce((n:number,g:{limit:{money:{minorUnits:number}}|null})=>n+(g.limit?.money.minorUnits??0),0);
             assert.deepEqual([limit,actual.total.spent.minorUnits,actual.total.reserved.minorUnits],
               [wallets[i]!.limit,wallets[i]!.spent,wallets[i]!.hold],where);
             totalLimits+=limit;
@@ -823,7 +823,7 @@ test("a bound module keeper delegates from its own order with a narrowed escrow 
       requestId:randomUUID(),args:{reason:"Issue one physically managed child"}},catalog,new Set(),"/workspace"))));
     assert.equal(issued.status,"accepted");
     const job=db.prepare("SELECT thread,message FROM sobol_control_native_orders WHERE order_id=?").get(child)!;
-    db.prepare("UPDATE sobol_control_native_orders SET prepared=1 WHERE thread=?").run(job.thread);
+    db.prepare("UPDATE sobol_control_native_orders SET prepared=1 WHERE thread=?").run(job.thread!);
     tx(releasePreparedActivation(issued.operationId,catalog));
     const turn:SobolTurn={mcpCredentialId:"child-credential",mcpFingerprint:"b".repeat(64),t3ProviderSessionId:"child-provider-session",
       nativeMessageId:String(job.message),threadId:String(job.thread),runId:"child-run",
@@ -924,14 +924,14 @@ test("a bound module keeper delegates from its own order with a narrowed escrow 
       event_id,aggregate_kind,stream_id,stream_version,event_type,occurred_at,actor_kind,payload_json,metadata_json
       ) VALUES('other','thread','normal',1,'updated','now','server','{}','{}')`).run().lastInsertRowid;
     for(const ev of saved){
-      assert.throws(()=>db.prepare("DELETE FROM orchestration_events WHERE sequence=?").run(ev.sequence),/immutable managed tool receipt/);
-      assert.throws(()=>db.prepare("UPDATE orchestration_events SET payload_json='{}' WHERE event_id=?").run(ev.event_id),/immutable managed tool receipt/);
-      for(const [seq,id,kind,ver] of [[ev.sequence,"new","thread",2],[null,ev.event_id,"thread",2],[null,"new","sobol-managed-tool",ev.stream_version]] as const){
+      assert.throws(()=>db.prepare("DELETE FROM orchestration_events WHERE sequence=?").run(ev.sequence!),/immutable managed tool receipt/);
+      assert.throws(()=>db.prepare("UPDATE orchestration_events SET payload_json='{}' WHERE event_id=?").run(ev.event_id!),/immutable managed tool receipt/);
+      for(const [seq,id,kind,ver] of [[ev.sequence!,"new","thread",2],[null,ev.event_id!,"thread",2],[null,"new","sobol-managed-tool",ev.stream_version!]] as const){
         assert.throws(()=>db.prepare(`INSERT OR REPLACE INTO orchestration_events
           (sequence,event_id,aggregate_kind,stream_id,stream_version,event_type,occurred_at,actor_kind,payload_json,metadata_json)
-          VALUES(?,?,?,?,?,'replace','now','server','{}','{}')`).run(seq,id,kind,ev.stream_id,ver),/immutable managed tool receipt/);
+          VALUES(?,?,?,?,?,'replace','now','server','{}','{}')`).run(seq,id,kind,ev.stream_id!,ver),/immutable managed tool receipt/);
       }
-      assert.throws(()=>db.prepare("UPDATE OR REPLACE orchestration_events SET event_id=? WHERE sequence=?").run(ev.event_id,normal),/immutable managed tool receipt/);
+      assert.throws(()=>db.prepare("UPDATE OR REPLACE orchestration_events SET event_id=? WHERE sequence=?").run(ev.event_id!,normal),/immutable managed tool receipt/);
     }
     assert.equal(db.prepare("UPDATE orchestration_events SET payload_json='{}' WHERE sequence=?").run(normal).changes,1);
     assert.equal(db.prepare("DELETE FROM orchestration_events WHERE sequence=?").run(normal).changes,1);
@@ -975,16 +975,16 @@ test("a bound module keeper delegates from its own order with a narrowed escrow 
       const content="the actual child result",path="results/app.mjs";
       const oid=execFileSync("git",["--git-dir",dir,"hash-object","-w","--stdin"],{input:content}).toString().trim();
       const tree=execFileSync("git",["--git-dir",dir,"mktree"],{input:""}).toString().trim();
-      const previous=tx(historicalOrgGraph(scope.branchId)),workspace=db.prepare("SELECT workspace_key FROM sobol_control_native_orders WHERE thread=?").get(job.thread)!;
+      const previous=tx(historicalOrgGraph(scope.branchId)),workspace=db.prepare("SELECT workspace_key FROM sobol_control_native_orders WHERE thread=?").get(job.thread!)!;
       tx(recordNativeOrderWorkspace(previous,key(child),String(workspace.workspace_key),tree,[{name:path,oid}]));
       const artifactKey=officeFileKey(key(child),path,oid),artifactRef={id:instanceId(previous.namespace,artifactKey),digest:"sha256:"+createHash("sha256").update(content).digest("hex")};
       const requestReview=(args={producerWorkOrderId:child,artifactRef,criteriaRef})=>({scope:ownScope,requestId:randomUUID(),expected:cas(),args});
       const publish=(input:ReturnType<typeof requestReview>)=>call(db,native,"acceptance.request",input);
       assert.equal(publish(requestReview()).error.code,"EVIDENCE_INVALID");
-      db.prepare("UPDATE sobol_control_native_orders SET prepared=1,submitted=1,settled=1,sealed_tree=? WHERE thread=?").run(tree,job.thread);
+      db.prepare("UPDATE sobol_control_native_orders SET prepared=1,submitted=1,settled=1,sealed_tree=? WHERE thread=?").run(tree,job.thread!);
       db.prepare("UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id=?").run(turn.runId);
       db.prepare("UPDATE orchestration_v2_projection_run_attempts SET status='completed' WHERE attempt_id=?").run(turn.attemptId);
-      db.prepare("INSERT INTO sobol_control_native_results VALUES(?,?,?,?)").run(job.thread,artifactKey,path,oid);
+      db.prepare("INSERT INTO sobol_control_native_results VALUES(?,?,?,?)").run(job.thread!,artifactKey,path,oid);
       const wrong=requestReview();wrong.args.artifactRef={...artifactRef,digest:"sha256:"+"0".repeat(64)};
       assert.equal(publish(wrong).error.code,"ARTIFACT_CHANGED");
       guardian(org.advisorId);assert.equal(publish(requestReview()).error.code,"FORBIDDEN");
@@ -1006,7 +1006,7 @@ test("MC-28 owner bootstrap permit is for one registered writable client and one
   const db=install();
   try {
     for(const q of bootstrapPermitSchema)db.exec(q);
-    for(const [id,scope] of [["delegate","orchestration:operate"],["other","orchestration:operate"],["observer","orchestration:read"]])
+    for(const [id,scope] of [["delegate","orchestration:operate"],["other","orchestration:operate"],["observer","orchestration:read"]] as const)
       db.prepare("INSERT INTO auth_sessions VALUES(?, 'mcp-client', ?, '2100-01-01',NULL)").run(id,JSON.stringify([scope]));
     const caller={channel:"mcp" as const,sessionId:"delegate"};
     const first=create("Isolated paused instance");

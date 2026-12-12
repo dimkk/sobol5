@@ -15,18 +15,15 @@ import { checked, type Entity, type Call, type Scope, type Expected, type Receip
 export function ReceiptView({ receipt: r }: { receipt: Receipt }) {
   return (
     <section role="status" aria-label="Квитанция" className="so-receipt">
-      <p className="font-medium">
-        {label(r.status)}
-        {r.audit.operation && " · " + operationLabels[r.audit.operation]}
-      </p>
-      <h3 className="so-operation-code" aria-label={"Квитанция · " + r.status}>
-        Квитанция
+      <h3 aria-label={"Квитанция · " + r.status} aria-description={label(r.status)}>
+        Квитанция · {label(r.status)}
       </h3>
+      {r.audit.operation && <p>{operationLabels[r.audit.operation]}</p>}
       <details open>
         <summary>Реквизиты операции · срез {r.commitSeq}</summary>
         <dl>
           <dt>Статус</dt>
-          <dd>{r.status}</dd>
+          <dd>{label(r.status)}</dd>
           <dt>Операция</dt>
           <dd>{r.operationId}</dd>
           <dt>Запрос</dt>
@@ -36,7 +33,7 @@ export function ReceiptView({ receipt: r }: { receipt: Receipt }) {
           {r.phase && (
             <>
               <dt>Фаза</dt>
-              <dd>{r.phase}</dd>
+              <dd>{label(r.phase)}</dd>
             </>
           )}
           <dt>Канал</dt>
@@ -263,7 +260,9 @@ export function Action({
                 ].join(" / ")
               : "Новая организация"}
           </p>
-          <p className="text-xs wrap-anywhere text-muted-foreground">Ожидаемое состояние · {JSON.stringify(pending.expected)}</p>
+          <p className="text-xs wrap-anywhere text-muted-foreground">
+            Ожидаемое состояние · {JSON.stringify(pending.expected)}
+          </p>
           <details>
             <summary>Параметры</summary>
             <small>Код операции · {op}</small>
@@ -291,7 +290,7 @@ export function Action({
       {receipt && op === "organization.create" && receipt.status === "succeeded" && (
         <p className="my-3 font-medium">Организация «{submittedTitle}» создана на паузе.</p>
       )}
-      {receipt && !receiptInParent && <ReceiptView receipt={receipt} />}
+      {receipt && !receiptInParent && <ReceiptView key={receipt.requestId} receipt={receipt} />}
     </section>
   );
 }

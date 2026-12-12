@@ -38,7 +38,7 @@ class Update(unittest.TestCase):
         self.put(self.hermes / "release.json", canonical(self.release))
         old = self.build(self.app, self.shim)
         prior = digest(self.app / "distribution.json")
-        self.enterContext(mock.patch.object(update, "PREVIOUS", prior))
+        self.enterContext(mock.patch.object(update, "PREDECESSORS", frozenset({prior, "0" * 64})))
         self.put(self.runtime / "runtime.json", canonical({**old, "hermes": self.release}))
         self.put(self.app / "sobol", update.launcher(digest(self.runtime / "runtime.json")))
         adapter = self.kit / "hermes/sobol_hermes.py"
@@ -86,6 +86,21 @@ class Update(unittest.TestCase):
                 self.change(rollback=not rollback)
             self.change(rollback=rollback)
 
+    def test_failed_flush_never_publishes_staged_application(self):
+        original = update.flush
+        for failed in ("version", "runtime"):
+            def flush(path):
+                if path.name == failed:
+                    raise OSError("flush failed")
+                original(path)
+            with mock.patch.object(update, "flush", flush), self.assertRaisesRegex(OSError, "flush failed"):
+                self.change()
+            self.assertFalse((self.app / "retained").exists())
+            self.assertEqual(self.shim.read_bytes(), b"prior")
+            self.assertEqual((self.runtime / "version").read_bytes(), b"prior")
+        self.change()
+        self.assertEqual(self.shim.read_bytes(), b"next")
+
     def test_live_or_active_refused(self):
         fd = os.open(self.state, os.O_DIRECTORY)
         try:
@@ -111,6 +126,27 @@ class Update(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "application changed"):
             self.change(rollback=True)
         self.assertEqual(self.shim.read_bytes(), b"next")
+
+    def test_existing_pair_cannot_be_replaced_by_a_third_build(self):
+        self.change()
+        retained = self.app / "retained/runtime/runtime.json"
+        before = digest(retained)
+        allowed = {digest(path / "distribution.json") for path in (self.app, self.kit)}
+        unrelated = self.app.parent / "third"
+        unrelated.mkdir()
+        self.put(unrelated / "distribution.json", b"unrelated")
+        with mock.patch.object(update, "PREDECESSORS", frozenset(allowed)):
+            with self.assertRaisesRegex(ValueError, "unexpected retained application"):
+                update.change(self.app, unrelated, None)
+        self.assertEqual(digest(retained), before)
+        self.change(rollback=True)
+        self.assertEqual(self.shim.read_bytes(), b"prior")
+
+    def test_unknown_predecessor_cannot_be_upgraded(self):
+        with mock.patch.object(update, "PREDECESSORS", frozenset({"0" * 64, "1" * 64})):
+            with self.assertRaisesRegex(ValueError, "unsupported application pair"):
+                self.change()
+        self.assertFalse((self.app / "retained").exists())
 
     def test_reserved_work_or_pending_charge_blocks_switch(self):
         db = self.state / "t3/userdata/statev2.sqlite"

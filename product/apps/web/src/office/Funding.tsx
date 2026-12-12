@@ -124,6 +124,7 @@ export function Funding({
             </dl>
           )}
           <Action
+            receiptInParent
             key={[
               scope.branchId,
               scope.rootId,

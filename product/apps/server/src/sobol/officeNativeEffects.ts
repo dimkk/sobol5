@@ -5,7 +5,7 @@ import { hostFenceReason } from "./officeHostGuard.ts";
 
 type ToolItem = Pick<OrchestrationV2TurnItem, "type"|"status"> & {
   id:string;threadId:string;runId:string|null;providerThreadId:string|null;nativeItemRef:{nativeId:string|null}|null;
-  input?:unknown;toolName?:string|null;toolNonExecutionKind?:string;
+  input?:unknown;toolName?:string|null;toolNonExecutionKind?:string|undefined;
 };
 const issued = new Set(["running","completed","failed","interrupted"]);
 

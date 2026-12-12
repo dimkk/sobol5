@@ -72,7 +72,7 @@ export function LiveAttention({
                   {request===a.id&&<section><label>Решение<select value={resolution} onChange={e=>choose(e.target.value as typeof resolution)}>
                     <option value="approved">Одобрить</option><option value="rejected">Отклонить</option><option value="deferred">Отложить</option></select></label>
                     {resolution==="deferred"&&<label>Отложить до<input type="datetime-local" required value={later} onChange={e=>setLater(e.target.value)}/></label>}
-                    {(resolution!=="deferred"||Number.isFinite(time))&&<Action key={[a.id,resolution,later].join("/")} op="decision.record" call={call}
+                    {(resolution!=="deferred"||Number.isFinite(time))&&<Action receiptInParent key={[a.id,resolution,later].join("/")} op="decision.record" call={call}
                       scope={scope} expected={expected} locked={{decisionRequestId:a.id,decision:resolution,deferUntil:resolution==="deferred"?new Date(time).toISOString():null}}
                       defaults={{evidenceRefs:a.evidenceRefs.map(r=>({id:r.id,digest:r.digest}))}} onReceipt={r=>{onReceipt(r);if(r.status==="succeeded")setRequest("");}}/>}
                   </section>}

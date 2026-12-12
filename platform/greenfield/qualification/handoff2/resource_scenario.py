@@ -425,3 +425,32 @@ def exercise_seeded_resources(args, origin, bootstrap, session_id, mcp, previous
                lambda: owner("Command", "workOrder.create", draft(scope, "New work updates the state descriptor")),
                foreign_scope=foreign, partial=True, primary=args.verified)
     return scope, proof
+
+
+def exercise_generation_close(mcp, scope, ids, issue_grant, revoke_grant, pause, generation, primary):
+    """Observe the subscription fence separately from a stable-generation state update."""
+    descs={kind:descriptor(scope,kind,ids[key]["id"] if kind=="artifact" else ids[key] if key else None)
+           for kind,(_,key) in FAMILIES.items()}
+    uris=[address(d) for d in descs.values()]
+    evidence={"phase":"installed-native-resource-generation-fence","grant":issue_grant(),"scope":scope,
+              "requested":uris,"packets":[]}
+    primary.append(evidence)
+    try:
+        with listen(mcp,uris) as (sub_id,take):
+            evidence["subscriptionId"]=sub_id
+            def sample():
+                message=take()
+                evidence["packets"].append(message)
+                return message
+            ack(sample(),sub_id,uris)
+            before=generation()
+            receipt=pause()
+            after=generation()
+            evidence.update({"before":before,"pause":receipt,"after":after})
+            if (receipt["status"]!="succeeded" or receipt["audit"]["operation"]!="scope.pause" or
+                    receipt["commitSeq"]<=evidence["grant"]["commitSeq"] or after!=before+1):
+                raise AssertionError("independent pause did not advance the activation generation")
+            complete(sample(),sub_id)
+    finally:
+        evidence["revoke"]=revoke_grant()
+    return evidence

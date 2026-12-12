@@ -19,6 +19,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             product/apps/server/src/sobol
+            product/apps/server/src/orchestration-v2
             product/packages/contracts
             product/packages/shared
             platform/greenfield/qualification/handoff2/contracts/fixtures

@@ -20,20 +20,36 @@ def raster(data):
         return size, image.convert("RGBA").tobytes()
 
 
+def player_from_ocr(read):
+    def status(scale):
+        match = re.search(r"Player\s+(.+?)\s*\|\s*Players\s+0\s*\|\s*Hits\s+0", read(scale))
+        require(match, "could not read the frozen worker preview identity from the original pixels")
+        return match.group(1)
+
+    player = re.sub("[^0-9a-f-]", "", status(3))
+    if PLAYER.fullmatch(player):
+        return player
+    # At 3x OCR may confuse the digit 1 with a letter. Do not guess or
+    # substitute characters. All three raw readings must agree before the
+    # original complete raster and restoration checks can even run.
+    alternatives = {status(scale) for scale in (4, 5, 6)}
+    require(len(alternatives) == 1 and PLAYER.fullmatch(next(iter(alternatives))),
+            "ambiguous player identity in the original worker preview")
+    return alternatives.pop()
+
+
 def player_hint(data, size):
     from PIL import Image
     with Image.open(io.BytesIO(data)) as image:
         strip = image.crop((0, 119, min(size[0], 850), min(size[1], 146)))
+
+    def read(scale):
         result = io.BytesIO()
-        strip.resize((strip.width * 3, strip.height * 3), Image.Resampling.LANCZOS).save(result, "PNG")
-    text = subprocess.check_output(["tesseract", "stdin", "stdout", "--psm", "7"], input=result.getvalue(),
-                                   stderr=subprocess.DEVNULL, timeout=15).decode()
-    match = re.search(r"Player\s+(.+?)\s*\|\s*Players\s+0\s*\|\s*Hits\s+0", text)
-    require(match, "could not read the frozen worker preview identity from the original pixels")
-    # OCR is a hint only. An incorrect character cannot pass a full independent raster comparison.
-    player = re.sub("[^0-9a-f-]", "", match.group(1))
-    require(PLAYER.fullmatch(player), "ambiguous player identity in the original worker preview")
-    return player
+        strip.resize((strip.width * scale, strip.height * scale), Image.Resampling.LANCZOS).save(result, "PNG")
+        return subprocess.check_output(["tesseract", "stdin", "stdout", "--psm", "7"], input=result.getvalue(),
+                                       stderr=subprocess.DEVNULL, timeout=15).decode()
+
+    return player_from_ocr(read)
 
 
 def normalize(store, original, clean, rejected):

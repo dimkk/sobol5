@@ -9,6 +9,8 @@ import { OwnerWorkspace } from "./OwnerWorkspace";
 import { WorkOrders } from "./WorkOrders";
 import { EntityTable } from "./EntityTable";
 import { organizationLevel } from "./organization";
+import { WorkspacePageContainer } from "../components/WorkspacePageContainer";
+import "../index.css";
 import "./office.css";
 import {
   ownerDirectory,
@@ -178,7 +180,8 @@ it("creates the paused organization using installation defaults after explicit r
         audit: { operation, channel: "office" },
         status: "succeeded",
         commitSeq: 14,
-        operationId:"op-create",intentDigest:"sha256:"+"b".repeat(64),
+        operationId: "op-create",
+        intentDigest: "sha256:" + "b".repeat(64),
         resultRef: { scope: props.scope, id: "office" },
       }) as never,
   );
@@ -196,9 +199,11 @@ it("creates the paused organization using installation defaults after explicit r
   expect(props.call).not.toHaveBeenCalled();
   await view.getByRole("button", { name: "Подтвердить" }).click();
   await expect.element(view.getByRole("button", { name: "Открыть Поддержка" })).toBeVisible();
-  const receipt=view.container.querySelector<HTMLElement>('[role="status"][aria-label="Квитанция"] dl')!;
+  const receipt = view.container.querySelector<HTMLElement>(
+    '[role="status"][aria-label="Квитанция"] dl',
+  )!;
   expect(receipt.innerText).toContain("op-create");
-  expect(receipt.innerText).toContain("sha256:"+"b".repeat(64));
+  expect(receipt.innerText).toContain("sha256:" + "b".repeat(64));
   await expect.element(view.getByText(/Организаций пока нет/)).not.toBeInTheDocument();
   expect(props.call).toHaveBeenCalledWith(
     "organization.create",
@@ -570,14 +575,33 @@ it("shows a verified plan on its original cut and pins the recipient while scrol
   };
   await browser.viewport(390, 844);
   const workOrderId = "task";
-  const limit = { money: null, tokens: 300, wallTimeMs: 6000 };
+  const primary = "Редакция журнала",
+    subtitle = "Сверить оглавление";
+  const worker = props.page.snapshot.data.entities[0]!;
+  props.page.snapshot.data.entities.push(
+    { ...worker, kind: "organization", id: "org", title: primary, role: null },
+    { ...worker, kind: "order", id: workOrderId, title: subtitle, role: null },
+  );
+  const limit = { money: null, tokens: 2100, wallTimeMs: 600000 };
+  const zero = { money: null, tokens: 0, wallTimeMs: 0 };
+  const longTitle =
+    "Проверить авторов и названия мест в подписях к фотографиям по каталогу городского архива за последние три года";
   props.page.capabilities.availableOperations.push("workOrders.list");
   vi.mocked(ownerOverview).mockResolvedValue({
     ...overview,
     inputs: [{ workOrderId, path: "goal.md", digest: "sha256:" + "d".repeat(64), managed: false }],
     accounts: [
-      { id: "child", subjectId: "advisor", revision: 1, limit, spent: limit, reserved: limit },
+      { id: "root", subjectId: "org", revision: 1, limit, spent: zero, reserved: zero },
+      {
+        id: "child",
+        subjectId: workOrderId,
+        revision: 1,
+        limit: { ...limit, tokens: 1100, wallTimeMs: 300000 },
+        spent: zero,
+        reserved: zero,
+      },
     ],
+    briefs: [{ workOrderId, title: longTitle, description: "Сверить", criteria: [] }],
     goals: [
       {
         id: workOrderId,
@@ -600,7 +624,9 @@ it("shows a verified plan on its original cut and pins the recipient while scrol
   );
   await using view = await render(
     <main className="sobol-office">
-      <OwnerWorkspace {...props} />
+      <WorkspacePageContainer width="expanded" className="gap-3">
+        <OwnerWorkspace {...props} />
+      </WorkspacePageContainer>
     </main>,
   );
   await expect.element(view.getByText(/План сохранён/)).toBeVisible();
@@ -608,12 +634,49 @@ it("shows a verified plan on its original cut and pins the recipient while scrol
     "workOrders.list",
     expect.objectContaining({ readPoint: { mode: "at", branchId: "main", commitSeq: 13 } }),
   );
-  const first = view.container.querySelector<HTMLElement>(".so-budget tbody td")!;
-  const parent = first.closest<HTMLElement>('[data-slot="table-container"]')!;
+  const table = view.container.querySelector<HTMLTableElement>(".so-budget")!;
+  const parent = table.closest<HTMLElement>('[data-slot="table-container"]')!;
+  const rows = [...table.rows];
+  const first = rows[1]!.cells[0]!;
+  const main = view.container.querySelector("main")!;
+  await document.fonts.ready;
+  parent.scrollIntoView({ block: "center" });
   expect(getComputedStyle(first).position).toBe("sticky");
+  expect(parent.scrollWidth).toBeGreaterThan(parent.clientWidth);
   const x = first.getBoundingClientRect().x;
   parent.scrollLeft = parent.scrollWidth;
-  expect(Math.abs(first.getBoundingClientRect().x - x)).toBeLessThan(2);
+  await expect
+    .poll(() => parent.scrollWidth - parent.scrollLeft - parent.clientWidth)
+    .toBeLessThan(2);
+  expect(first.innerText).toBe(primary);
+  expect(rows[2]!.cells[0]!.innerText).toBe(subtitle);
+  const viewport = parent.getBoundingClientRect();
+  for (const row of rows) {
+    const pinned = row.cells[0]!,
+      last = row.cells[4]!;
+    const left = pinned.getBoundingClientRect(),
+      right = last.getBoundingClientRect();
+    expect(left.width).toBeGreaterThan(100);
+    expect(left.height).toBeLessThan(86);
+    expect(Math.abs(left.x - x)).toBeLessThan(2);
+    expect(left.right).toBeLessThanOrEqual(right.left);
+    expect(right.right).toBeLessThanOrEqual(viewport.right + 1);
+    for (const cell of [pinned, last]) {
+      const rect = cell.getBoundingClientRect();
+      expect(
+        cell.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)),
+      ).toBe(true);
+      expect(cell.scrollWidth).toBeLessThanOrEqual(cell.clientWidth + 1);
+    }
+  }
+  expect(rows[1]!.cells[4]!.innerText.replace(/\s/g, "")).toContain("2100ток.");
+  const title = view.getByRole("button", { name: longTitle, exact: true });
+  await expect.element(title).toBeVisible();
+  expect(title.element().getBoundingClientRect().width).toBeLessThanOrEqual(parent.clientWidth);
+  expect(title.element().getBoundingClientRect().height).toBeGreaterThan(48);
+  expect(main.scrollWidth).toBeLessThanOrEqual(main.clientWidth + 1);
+  await title.click();
+  expect(props.inspect).toHaveBeenCalledWith(workOrderId);
 });
 
 it("keeps plan steps and same-cut briefs on the second page and avoids showing newer terms on old cursors", async () => {

@@ -864,6 +864,8 @@ export const layerWithOptions = (
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       const executor = yield* OrchestrationEffectExecutorV2;
+      const office = yield* Effect.serviceOption(OfficeActivationWorker);
+      let nextCompletionPoll = 0;
       const workerId = options.workerId ?? `orchestration-v2:${process.pid}`;
       const maxAttempts = Math.max(1, options.maxAttempts ?? 5);
       const wasCancelled = (effectId: string) =>
@@ -961,6 +963,15 @@ export const layerWithOptions = (
       // The worker probes for work repeatedly, including when the outbox is empty.
       const runOnce = Effect.fnUntraced(
         function* (filter: ClaimFilter = {}) {
+          if (Option.isSome(office)) {
+            const now = DateTime.toEpochMillis(yield* DateTime.now);
+            if (now >= nextCompletionPoll) {
+              nextCompletionPoll = now + DEFAULT_EFFECT_WORKER_LIVENESS_POLL_INTERVAL_MS;
+              yield* office.value.recover(outbox, now).pipe(
+                Effect.catch(() => Effect.logWarning("Office completion reconciliation deferred")),
+              );
+            }
+          }
           const claimExit = yield* Effect.exit(outbox.claimNext({ workerId, ...filter }));
           yield* increment(orchestrationEffectClaimsTotal, {
             result: Exit.isFailure(claimExit)

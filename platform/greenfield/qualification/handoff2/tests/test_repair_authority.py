@@ -1,5 +1,6 @@
 """Cross-check the native receiver's S08/S12/S15/S17 evidence with the detached S21 verifier."""
 from copy import deepcopy
+import json
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -10,7 +11,39 @@ sys.path[:0] = [str(HERE), str(HERE / "independent")]
 from advisor_scenario import NativeOfficeActor, Step, TOOLS
 from repair_parity_bytes import canonical, sha
 from repair_seed import temporary_authority
-from repair_parity_world import check_resume_grant
+from repair_parity_world import check_resume_grant, fixture_rate
+from repair_worker_preview import player_from_ocr
+
+
+class PlayerIdentity(unittest.TestCase):
+    def test_only_three_identical_raw_uuids_resolve_an_ambiguous_hint(self):
+        uuid = "00000000-0000-4000-8000-000000000001"
+        line = f"Player {uuid} | Players 0 | Hits 0"
+        values = {3: line.replace("001", "00l"), 4: line, 5: line, 6: line}
+        self.assertEqual(player_from_ocr({3: line}.__getitem__), uuid)
+        self.assertEqual(player_from_ocr(values.__getitem__), uuid)
+        for bad in (line.replace("001", "002"), line.replace("001", "0!01"), line.replace("Hits 0", "Hits 1")):
+            for scale in (4, 5, 6):
+                with self.subTest(scale=scale, bad=bad), self.assertRaises(ValueError):
+                    player_from_ocr({**values, scale: bad}.__getitem__)
+        with self.assertRaises(ValueError):
+            player_from_ocr(lambda scale: values[3])
+
+
+class FixtureRates(unittest.TestCase):
+    def test_installed_instance_selects_tariff_not_wire_model(self):
+        fixture = json.loads((HERE / "fixtures/organization.fixture.v1.json").read_bytes())
+        rates = fixture["pricing"]["ratesPerToken"]
+        wire = {"providerId": "release-witness-provider", "model": "release-witness-model",
+                "selection": "release-witness-provider/release-witness-model"}
+        self.assertNotEqual(rates["inert"], rates["inert-alt"])
+        for instance, alias in (("opencode_alt", "inert-alt"), ("opencode", "inert")):
+            profile = dict(wire, instanceId=instance)
+            self.assertEqual(fixture_rate(profile, fixture), rates[alias])
+            with self.assertRaises(ValueError):
+                fixture_rate(dict(profile, model=alias), fixture)
+        with self.assertRaises(ValueError):
+            fixture_rate(dict(wire, instanceId="unexpected"), fixture)
 
 
 class RepairAuthority(unittest.TestCase):

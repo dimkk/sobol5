@@ -305,17 +305,76 @@
 .sobol-office .so-organization-fields fieldset input {
   text-overflow: ellipsis;
 }
+.sobol-office .so-accounts {
+  container-type: inline-size;
+}
+.sobol-office .so-accounts [data-slot="table-container"] {
+  --recipient-width: clamp(7rem, 36cqi, 14rem);
+  isolation: isolate;
+  scroll-padding-inline-start: var(--recipient-width);
+}
 .sobol-office .so-budget :is(th, td):first-child {
   position: sticky;
   inset-inline-start: 0;
   z-index: 1;
   background: var(--background);
   box-shadow: 1px 0 var(--so-edge);
-  max-width: min(32cqi, 16rem);
+  width: var(--recipient-width);
+  min-width: var(--recipient-width);
+  max-width: var(--recipient-width);
   white-space: normal;
   overflow-wrap: anywhere;
 }
 .sobol-office .so-organization-fields label {
   display: grid;
   gap: 0.3rem;
+}
+
+/* Pin the recipient and show two complete value columns per narrow viewport. */
+@container (max-width: 40rem) {
+  .sobol-office .so-accounts [data-slot="table-container"] {
+    scroll-snap-type: x proximity;
+  }
+  .sobol-office .so-budget {
+    width: calc(200cqi - var(--recipient-width));
+    table-layout: fixed;
+  }
+  .sobol-office .so-budget :is(th, td):not(:first-child) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .sobol-office .so-budget th:not(:first-child) {
+    scroll-snap-align: start;
+  }
+}
+@container (max-width: 18rem) {
+  .sobol-office .so-budget {
+    width: calc(400cqi - 3 * var(--recipient-width));
+  }
+}
+
+/* Keep both the human outcome and the complete receipt readable on a narrow panel. */
+.sobol-office .so-receipt {
+  container-type: inline-size;
+}
+.sobol-office .so-receipt h3 {
+  margin-block: 0 0.1rem;
+}
+.sobol-office .so-receipt details {
+  margin-block-start: 0.45rem;
+}
+.sobol-office .so-receipt dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0.35rem 0.8rem;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+.sobol-office .so-receipt dd {
+  margin: 0;
+}
+@container (max-width: 17rem) {
+  .sobol-office .so-receipt dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

@@ -2,7 +2,9 @@ import {expect,it,vi} from "vite-plus/test";
 import {parseSobolOutput,type SobolOperation,type SobolInput} from "@t3tools/contracts/sobol-office";
 import {render} from "../../test/render";
 import {AcceptedTransfer} from "./Compare";
-import type {Scope} from "./model";
+import {useState} from "react";
+import {ReceiptView} from "./Action";
+import type {Receipt,Scope} from "./model";
 
 // These values use the frozen signed-review, artifact and event wire shapes.
 const input={
@@ -187,7 +189,16 @@ for(const valid of [true,false]) it("resolves the frozen receipt without retypin
     if(op==="acceptance.get")return parseSobolOutput(op,{...base,data:{decision:{...input.decision,validForReadPoint:valid}}});
     throw Error("Unexpected operation "+op);
   };
-  await using ui=await render(<AcceptedTransfer call={call} scope={targetScope} source={source} order={{...input.order,resultRefs:[...input.order.resultRefs]}} artifact={version} expected={expected} onReceipt={receipt}/>);
+  function TransferPanel(){
+    const [saved,save]=useState<Receipt|null>(null);
+    return <>
+      <AcceptedTransfer call={call} scope={targetScope} source={source}
+        order={{...input.order,resultRefs:[...input.order.resultRefs]}}
+        artifact={version} expected={expected} onReceipt={r=>{receipt(r);save(r);}}/>
+      {saved && <ReceiptView receipt={saved}/>}
+    </>;
+  }
+  await using ui=await render(<TransferPanel/>);
   await expect.element(ui.getByRole("textbox",{name:"Отпечаток решения"})).toHaveValue(decisionDigest);
   await ui.getByRole("button",{name:"Проверить решение"}).click();
   if(!valid){
@@ -203,6 +214,13 @@ for(const valid of [true,false]) it("resolves the frozen receipt without retypin
     source,artifactRef:version,criteriaRef:input.order.criteriaRef,acceptanceRef:{id:input.decision.id,digest:decisionDigest},targetParentId:null,
   }});
   await expect.poll(()=>receipt.mock.calls.length).toBe(1);
+  const status=ui.getByRole("status",{name:"Квитанция",exact:true});
+  await expect.element(status).toBeVisible();
+  expect(ui.container.querySelectorAll("section.so-receipt")).toHaveLength(1);
+  const fields=status.element().querySelector("dl")!.innerText;
+  expect(fields).toContain(input.receipt.operationId);
+  expect(fields).toContain(input.receipt.intentDigest);
+  await expect.element(ui.getByRole("button",{name:"Подтвердить"})).not.toBeInTheDocument();
 });
 
 it("reads the entire pinned source and excludes earlier rejected versions from the transfer picker",async()=>{

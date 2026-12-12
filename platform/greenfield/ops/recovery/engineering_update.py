@@ -1,4 +1,4 @@
-"""One reviewed engineering kit transition, independent of the qualified H2 selector."""
+"""One retained pair per installation, independent of the qualified H2 selector."""
 import contextlib
 import ctypes
 import fcntl
@@ -14,7 +14,10 @@ from recovery import canonical, digest, flush, publish, require
 from runtime_generation import fingerprints
 from runtime_health import managed_hermes, verifier_bytes
 
-PREVIOUS = "d80baf8127d2aa8e02165692b085e17001ae592a531eb846b494c767c3636cf6"
+PREDECESSORS = frozenset({
+    "d80baf8127d2aa8e02165692b085e17001ae592a531eb846b494c767c3636cf6",
+    "3f387e348781931207de98a678f21892c03d75c69609dcd21b8a96b29208f33b",
+})
 
 
 def launcher(anchor):
@@ -123,13 +126,14 @@ def change(root, kit, unpack, rollback=False, fault=None):
         idle(state)
         target = digest(kit / "distribution.json")
         current, anchor, record = inspect(active)
-        require(current in (PREVIOUS, target) and PREVIOUS != target, "unsupported application pair")
+        require(target not in PREDECESSORS and (current == target or current in PREDECESSORS),
+                "unsupported application pair")
         shim, release = hermes / "sobol_hermes.py", hermes / "release.json"
         for path in (shim, release, hermes / "profile.json", hermes / "t3-provider.json"):
             private(path)
         retained = backup / "runtime"
         if not os.path.lexists(backup):
-            require(not rollback and current == PREVIOUS and command.read_bytes() == launcher(anchor),
+            require(not rollback and current in PREDECESSORS and command.read_bytes() == launcher(anchor),
                     "no compatible predecessor")
             managed_hermes(hermes)
             require(record["hermes"] == json.loads(release.read_bytes()), "Hermes profile changed")
@@ -145,15 +149,22 @@ def change(root, kit, unpack, rollback=False, fault=None):
                 new["hermes"] = {**record["hermes"], "shim": new["hermesFiles"]["sobol_hermes.py"]}
                 new["closure"] = fingerprints(stage / "runtime")
                 compatible(record, new)
+                # Persist the private copies and then their parent directories.
+                # The verified closure lists regular files separately from links.
+                for name in new["closure"]["files"]:
+                    flush(stage / "runtime" / name)
+                for name in reversed(new["closure"]["directories"]):
+                    flush(stage / "runtime" / name)
                 replace_bytes(stage / "old-shim.py", shim.read_bytes(), 0o400)
                 replace_bytes(stage / "runtime/runtime.json", canonical(new), 0o400)
                 flush(stage)
                 publish(stage, backup)
         private(backup, True)
         other, other_anchor, alternate = inspect(retained)
-        require({current, other} == {PREVIOUS, target}, "unexpected retained application")
+        previous = other if current == target else current
+        require(previous in PREDECESSORS and target in (current, other), "unexpected retained application")
         compatible(record, alternate)
-        desired = PREVIOUS if rollback else target
+        desired = previous if rollback else target
         selected, pin = (record, anchor) if current == desired else (alternate, other_anchor)
         source = backup / "old-shim.py" if rollback else kit / "hermes/sobol_hermes.py"
         require(not source.is_symlink() and digest(source) == selected["hermes"]["shim"]

@@ -233,6 +233,10 @@ export function* readActivation(id:string, catalog:ModelCatalog,repairEvidence?:
     yield* assertRepairCurrent(g,j,repairEvidence);
     yield* assertReviewerCurrent(g,j,reviewer);
     if(resume.marker && (j.repair_marker!==resume.marker || j.model_id!==resume.priorModel))fail("EVIDENCE_INVALID","The queued repair no longer matches the authorized return.");
+    // A settled sibling cannot be dispatched again. Its model may have left
+    // the catalogue since the first delivery. Keep all authority and evidence
+    // checks above, and require a live model for every pending order.
+    if(a.status==="ready" && j.settled===1 && j.attempt!==null)continue;
     const model=catalog.get(String(j.model_id));
     if (!model || !allowed.includes(String(j.model_id)) || model.instanceId!==j.instance || model.model!==j.model)
       fail("MODEL_NOT_ALLOWED","The native instance or selected model is unavailable.");

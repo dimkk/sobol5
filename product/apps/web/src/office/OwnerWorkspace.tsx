@@ -911,7 +911,7 @@ export function OwnerWorkspace({
       )}
       {active && (
         <>
-          <div>
+          <div className="so-accounts">
             <h3>Бюджет и обязательства</h3>
             {active.accounts.length > 0 && (
               <p className="so-table-hint">
@@ -921,7 +921,7 @@ export function OwnerWorkspace({
             {!active.accounts.length ? (
               <p>В этой ветви ещё нет выделенного бюджета.</p>
             ) : (
-              <Table className="so-budget">
+              <Table className="so-budget" aria-label="Бюджет и обязательства">
                 <TableHeader>
                   <TableRow>
                     {["Кому выделено", "Лимит", "Потрачено", "В резерве", "Доступно"].map((v) => (
@@ -965,10 +965,15 @@ export function OwnerWorkspace({
               return (
                 <article
                   key={goal.id}
-                  className="grid min-w-0 gap-2 border-t border-border py-3 wrap-anywhere"
+                  className="grid min-w-0 grid-cols-1 gap-2 border-t border-border py-3 wrap-anywhere"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <Button variant="link" size="multiline" onClick={() => inspect(goal.id)}>
+                  <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                    <Button
+                      variant="link"
+                      size="multiline"
+                      className="min-w-0 max-w-full shrink justify-start text-left whitespace-normal wrap-anywhere"
+                      onClick={() => inspect(goal.id)}
+                    >
                       {brief?.title ?? accountName(goal.id)}
                     </Button>
                     <Badge

@@ -396,8 +396,25 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
         return change_grant(origin,owner,http,session_id,scope,policy,op,permissions)
     provision("control.revoke",all_permissions)
     observer=["sobol:read","sobol:history:read","sobol:evidence:read"]
-    from resource_scenario import exercise_resources
+    from resource_scenario import exercise_generation_close, exercise_resources
+    def generation():
+        return branch_expected(owner_read,scope)["activationGeneration"]
     def stimulus():
+        # A new unassigned order and its criteria always change the summary
+        # on page one, even if both generated keys sort onto a later page.
+        before=branch_expected(owner_read,scope)
+        receipt=owner_write("workOrder.create",scope,{
+            "title":"Directed resource observation","description":"An independent, unassigned observation draft.",
+            "priority":"normal","assigneeId":None,"parentWorkOrderId":None,
+            "criteria":{"kind":"draft","draft":{"items":[{"id":"observe","required":True,
+                "description":"An authorized observer can resolve the independent commit.",
+                "verification":{"kind":"test","instruction":"Check the live and fixed reads."}}]}}})
+        after=branch_expected(owner_read,scope)
+        if (before["activationGeneration"]!=after["activationGeneration"] or
+                before["policyRevision"]!=after["policyRevision"] or after["branchRevision"]<=before["branchRevision"]):
+            raise AssertionError("subscription stimulus changed authority or did not advance the branch")
+        return receipt
+    def pause():
         return owner_write("scope.pause",{**scope,"rootId":ids["research"],"extent":"subtree"},
                     {"reason":"Hold the distinct research module while the independent observer records a live state change"})
     # operation.get is principal-scoped even for an observer allowed to read
@@ -406,10 +423,13 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
     if (frozen["audit"]["channel"]!="mcp" or frozen["audit"]["actorRef"]==final["receipt"]["audit"]["actorRef"]
             or frozen["operationId"]==final["receipt"]["operationId"]):
         raise AssertionError("independent operation subjects were not distinct")
-    resources=exercise_resources(origin,mcp,scope,{"entityId":order,"operationId":frozen["operationId"],
+    subjects={"entityId":order,"operationId":frozen["operationId"],
               "privateOperationId":final["receipt"]["operationId"],"expectedOperation":frozen,
-              "checkpointId":checkpoint["id"],"artifactRef":final["artifactRef"],"acceptanceId":acceptance["id"]},
-              lambda:provision("control.grant",observer),lambda:provision("control.revoke",observer),stimulus,foreign_scope=target,primary=args.verified)
+              "checkpointId":checkpoint["id"],"artifactRef":final["artifactRef"],"acceptanceId":acceptance["id"]}
+    grant=lambda:provision("control.grant",observer)
+    revoke=lambda:provision("control.revoke",observer)
+    resources=exercise_resources(origin,mcp,scope,subjects,grant,revoke,stimulus,foreign_scope=target,primary=args.verified)
+    exercise_generation_close(mcp,scope,subjects,grant,revoke,pause,generation,args.verified)
     return {"phase":"signed-native-repair-and-acceptance","initial":first,"final":final,
             "crossBranchTransfer":{"receipt":transfer,"artifact":imported,"sourceAcceptance":acceptance,"independentViews":visual},
             "resources":resources,

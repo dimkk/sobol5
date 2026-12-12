@@ -158,6 +158,16 @@ def terminal_view(point, selected, accepted):
     return entities
 
 
+def fixture_rate(profile, fixture):
+    # S03 names the installed OpenCode model. S07 funds each isolated
+    # instance under a separate nominal tariff, independent of model names.
+    tariffs = {"opencode": "inert", "opencode_alt": "inert-alt"}
+    require(profile["instanceId"] in tariffs and
+            profile["selection"] == profile["providerId"] + "/" + profile["model"],
+            "unknown fixture instance or inconsistent provider selection")
+    return fixture["pricing"]["ratesPerToken"][tariffs[profile["instanceId"]]]
+
+
 def routes(o, profiles, fixture):
     allowed = {}
     for p in profiles:
@@ -166,7 +176,7 @@ def routes(o, profiles, fixture):
                 and not (url.username or url.password or url.query or url.fragment), "non-fixture provider path")
         key = (p["selection"], url.port)
         require(key not in allowed, "duplicate provider route")
-        allowed[key] = p["instanceId"]
+        allowed[key] = (p, fixture_rate(p, fixture))
     require(len({p["instanceId"] for p in profiles}) == len({p["port"] for p in profiles}) == len(profiles) == 2,
             "expected two isolated provider instances")
     rows = o["physicalRoutes"]
@@ -185,9 +195,8 @@ def routes(o, profiles, fixture):
                 and r["attempt"] not in attempts and r["turn_attempt"] and r["work_order_id"] and r["session_id"]
                 and type(r["generation"]) is int and r["generation"] > 0 and HEX.fullmatch(r["body_digest"]),
                 "physical native attempt lacks a unique fixture destination and identity")
-        [profile] = [p for p in profiles if p["selection"] == r["model"] and p["port"] == url.port]
+        profile, rate = allowed[key]
         recorded[profile["providerId"],url.port,r["body_digest"]] += 1
-        rate = fixture["pricing"]["ratesPerToken"][profile["model"]]
         usage, hold, settled = r["settlement"], r["hold"], r["settledAmount"]
         expected = fixture["provider"]["defaultUsage"]
         require(usage == [expected["inputTokens"], expected["outputTokens"]] and r["reservedRev"] < r["settledRev"]
@@ -200,7 +209,7 @@ def routes(o, profiles, fixture):
                 and 0 <= settled["money"]["minorUnits"] <= hold["money"]["minorUnits"]
                 and 0 <= settled["tokens"] <= hold["tokens"], "unfunded or overdrawn physical attempt")
         attempts.add(r["attempt"])
-        modeled.append({"workOrder":r["work_order_id"], "instance":allowed[key], "model":r["model"],
+        modeled.append({"workOrder":r["work_order_id"], "instance":profile["instanceId"], "model":r["model"],
                         "generation":r["generation"], "kind":r["kind"], "hold":hold, "settlement":settled})
     require(seen == recorded, "actual network POST multiset differs from the writer")
     wallet = single(o["physical"], "phase", "installed-native-wallet-summary")

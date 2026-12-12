@@ -68,6 +68,7 @@ export const stateLabels: Record<string, string> = {
   active: "Активен",
   preparing: "Подготовка",
   ready: "Готов к запуску",
+  reconciling: "Сверка результата",
   running: "В работе",
   blocked: "Заблокировано",
   pause_requested: "Завершает текущие действия",

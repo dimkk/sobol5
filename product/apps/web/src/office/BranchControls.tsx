@@ -118,6 +118,7 @@ export function BranchControls({
         choices.some(([op, , enabled]) => op === action && enabled) &&
         operations.includes(action) && (
           <Action
+            receiptInParent
             key={[
               scope.branchId,
               action,
