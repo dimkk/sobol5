@@ -177,3 +177,61 @@ export function verifyStagedInput(
   }
   return matches[0];
 }
+
+export type AllowanceIntent = StageIntent & { units: number; childUnits: number };
+
+export function allowanceIntent(
+  context: StageIntent,
+  units: number,
+  childUnits: number,
+): AllowanceIntent {
+  if (
+    !Number.isSafeInteger(units) ||
+    !Number.isSafeInteger(childUnits) ||
+    units > 1000 ||
+    units < 2 ||
+    childUnits < 1 ||
+    childUnits >= units
+  )
+    throw Error(
+      "Всего нужно от 2 до 1000 попыток. На дочернее поручение выделите минимум одну попытку и меньше общего лимита.",
+    );
+  return { ...context, units, childUnits };
+}
+
+export function canGrantAllowance(overview: OwnerOverview, id: string) {
+  return (
+    overview.allowances !== undefined &&
+    !overview.allowances.some((item) => item.workOrderId === id) &&
+    overview.inputs?.some(
+      (item) => item.workOrderId === id && item.path === "goal.md" && !item.managed,
+    ) &&
+    overview.accounts.some((account) => account.subjectId === id) &&
+    !overview.trace.some((run) => run.workOrderId === id) &&
+    overview.goals.some((goal) => goal.id === id && goal.decision !== "complete")
+  );
+}
+
+export function verifyAllowance(input: AllowanceIntent, reply: unknown, overview: OwnerOverview) {
+  const grant = reply as NonNullable<OwnerOverview["allowances"]>[number];
+  const matches = overview.allowances?.filter((item) => item.workOrderId === input.workOrderId);
+  const saved = matches?.[0];
+  if (
+    !grant ||
+    overview.branchId !== input.scope.branchId ||
+    !saved ||
+    matches?.length !== 1 ||
+    input.workOrderId !== grant.workOrderId ||
+    grant.units !== input.units ||
+    grant.childUnits !== input.childUnits ||
+    !/^sha256:[a-f0-9]{64}$/.test(grant.profileDigest) ||
+    grant.profileDigest !== saved.profileDigest ||
+    saved.units !== grant.units ||
+    saved.childUnits !== grant.childUnits
+  ) {
+    throw Error(
+      "Не удалось сверить полномочия для этого поручения. До запуска проверьте сохранённые ограничения.",
+    );
+  }
+  return { ...saved, commitSeq: overview.commitSeq };
+}

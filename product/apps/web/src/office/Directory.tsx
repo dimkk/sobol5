@@ -28,12 +28,17 @@ export function Entrance({
   const [created, setCreated] = useState<Receipt | null>(null);
   const [directory, show] = useState<OwnerDirectory | null>(null);
   const [failed, setFailed] = useState(false);
+  const completed = created?.status === "succeeded" ? created.requestId : null;
+  const [formKey, nextForm] = useState(0);
   useEffect(() => {
     if (!canOperate) return;
     let active = true;
     void ownerDirectory(environmentId).then(
       (data) => {
-        if (active) show(data);
+        if (active) {
+          show(data);
+          setFailed(false);
+        }
       },
       () => {
         if (active) setFailed(true);
@@ -42,7 +47,7 @@ export function Entrance({
     return () => {
       active = false;
     };
-  }, [environmentId, canOperate]);
+  }, [environmentId, canOperate, completed]);
   const advisor = directory?.advisorDefinitionRef;
   return (
     <main className="sobol-office">
@@ -60,7 +65,9 @@ export function Entrance({
             {failed && (
               <p role="status">Каталог недоступен. Можно открыть организацию по её реквизитам.</p>
             )}
-            {directory &&
+            {canOperate &&
+              !failed &&
+              directory &&
               (directory.branches.length ? (
                 <ul className="divide-y divide-border">
                   {directory.branches.map((item) => (
@@ -70,7 +77,10 @@ export function Entrance({
                     >
                       <div className="min-w-0">
                         <p className="font-medium wrap-anywhere">{item.name}</p>
-                        <small>Ветвь {item.branchId}</small>
+                        <details>
+                          <summary>Реквизиты</summary>
+                          <small>Ветвь {item.branchId}</small>
+                        </details>
                       </div>
                       <Button
                         variant="outline"
@@ -82,6 +92,8 @@ export function Entrance({
                     </li>
                   ))}
                 </ul>
+              ) : completed ? (
+                <p role="status">Обновляем список организаций…</p>
               ) : (
                 <p className="text-muted-foreground">
                   Организаций пока нет. Создайте первую, задайте цель и выделите бюджет на работу.
@@ -134,6 +146,7 @@ export function Entrance({
                 </p>
               )}
               <Action
+                key={formKey}
                 op="organization.create"
                 scope={null}
                 expected={{ policyRevision: policy ?? directory.policyRevision }}
@@ -164,6 +177,18 @@ export function Entrance({
                   }}
                 >
                   Открыть созданную организацию
+                </Button>
+              )}
+              {completed && !failed && (
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    setCreated(null);
+                    setPolicy(null);
+                    nextForm((v) => v + 1);
+                  }}
+                >
+                  Создать ещё одну
                 </Button>
               )}
             </section>

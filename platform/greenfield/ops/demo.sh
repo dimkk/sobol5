@@ -105,6 +105,7 @@ if [[ $mode == full ]]; then
 fi
 # Use T3's native target: it builds @t3tools/web, packs the server and copies
 # the matching Vite output into the server's own static directory.
+if [[ $mode == product ]]; then export VITE_SOBOL_OFFICE=1; fi
 run_stage build-t3 in_dir "$t3" env T3CODE_WEB_SOURCEMAP=false pnpm exec vp run --filter t3 build
 [[ -s "$t3/apps/server/dist/client/index.html" && -s "$t3/apps/server/dist/client/.vite/manifest.json" ]] || fail "the native build did not produce the web client"
 if [[ $mode == product ]]; then

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  allowanceIntent,
+  verifyAllowance,
   readStagedInput,
   verifyStagedInput,
   allocate,
@@ -121,4 +123,46 @@ it("rejects foreign, corrupt or unconfirmed goal material", () => {
       inputs: [{ ...saved, digest: "sha256:" + "c".repeat(64) }],
     }),
   ).toThrow();
+});
+
+it("checks local bounds, exact goal, branch and grant digest before reporting delegation", () => {
+  const target = { ...context, workOrderId: "task" };
+  for (const [units, child] of [
+    [0, 0],
+    [1, 1],
+    [2, 2],
+    [4, 0],
+    [1001, 2],
+    [4, 1.2],
+  ] as const)
+    expect(() => allowanceIntent(target, units, child)).toThrow();
+  const input = allowanceIntent(target, 5, 2);
+  const reply = {
+    workOrderId: "task",
+    units: 5,
+    childUnits: 2,
+    profileDigest: "sha256:" + "a".repeat(64),
+  };
+  const board = {
+    branchId: "main",
+    commitSeq: 15,
+    canFund: false,
+    accounts: [],
+    goals: [],
+    profiles: [],
+    trace: [],
+    windows: [],
+    exams: [],
+    signals: [],
+    allowances: [reply],
+  };
+  expect(verifyAllowance(input, reply, board).commitSeq).toBe(15);
+  for (const wrong of [
+    { ...reply, childUnits: 1 },
+    { ...reply, units: 7 },
+    { ...reply, workOrderId: "other" },
+    { ...reply, profileDigest: "sha256:" + "d".repeat(64) },
+  ])
+    expect(() => verifyAllowance(input, reply, { ...board, allowances: [wrong] })).toThrow();
+  expect(() => verifyAllowance(input, reply, { ...board, branchId: "other" })).toThrow();
 });

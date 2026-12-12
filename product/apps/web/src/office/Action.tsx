@@ -17,10 +17,14 @@ export function ReceiptView({ receipt: r }: { receipt: Receipt }) {
         {label(r.status)}
         {r.audit.operation && " · " + operationLabels[r.audit.operation]}
       </p>
-      <h3 className="so-operation-code">Квитанция · {r.status}</h3>
+      <h3 className="so-operation-code" aria-label={"Квитанция · " + r.status}>
+        Квитанция
+      </h3>
       <details>
         <summary>Реквизиты операции · срез {r.commitSeq}</summary>
         <dl>
+          <dt>Статус</dt>
+          <dd>{r.status}</dd>
           <dt>Операция</dt>
           <dd>{r.operationId}</dd>
           <dt>Запрос</dt>

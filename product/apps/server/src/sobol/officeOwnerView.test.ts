@@ -1,3 +1,5 @@
+import { delegationSchema } from "./delegation.ts";
+import { grantLocalProducer } from "./officeOwnerAllowance.ts";
 import { officeDelegationSchema } from "./officeDelegationSchema.ts";
 import { goalInput } from "./officeGoalInput.ts";
 import { parseStageInput, commitStageInput } from "./officeInputProgram.ts";
@@ -162,5 +164,32 @@ test("owner can freeze exact criteria and inspect a retained non-executable revi
     assert.equal(plan.status,"succeeded");
     assert.equal(overview().briefs?.[0]?.description,"Два раздела");
     assert.equal(overview().inputs?.[0]?.digest,file.digest);
+    db.exec("CREATE TABLE sobol_model_attempts(work_order_id TEXT,attempt_id TEXT PRIMARY KEY,state TEXT,generation INTEGER);CREATE TABLE sobol_tool_reservations(work_order_id TEXT,invocation_id TEXT PRIMARY KEY,action_digest TEXT,generation INTEGER)");
+    for(const stmt of delegationSchema)db.exec(stmt);
+    const at=()=>expected(run(historicalOrgGraph(scope.branchId)).at);
+    const payload={scope,expected:at(),requestId:randomUUID(),workOrderId,units:24,childUnits:12};
+    assert.throws(()=>run(grantLocalProducer("paired",payload)),/owner/);
+    assert.throws(()=>run(grantLocalProducer("owner",{...payload,actions:[]})),/finite/);
+    assert.throws(()=>run(grantLocalProducer("owner",{...payload,childUnits:24})),/finite/);
+    assert.throws(()=>run(grantLocalProducer("owner",payload)),/budget/);
+    const amount={tokens:12000,wallTimeMs:60000,money:null};
+    const funding=run(firstFunding("owner",{scope,expected:at(),requestId:randomUUID(),amount,
+      tariff:{inputTokenMinorUnits:0,outputTokenMinorUnits:0}})) as {budgetId:string;budgetRevision:number};
+    const allocation=run(officeProgram(owner,"budget.allocate",{scope,expected:at(),requestId:randomUUID(),args:{
+      sourceScope:scope,sourceBudgetId:funding.budgetId,sourceBudgetRevision:funding.budgetRevision,
+      targetScope:{...scope,rootId:workOrderId},targetExpected:at(),amount}})) as Receipt;
+    assert.equal(allocation.status,"succeeded");
+    assert.throws(()=>run(grantLocalProducer("owner",payload)),/Refresh/);
+    const request={...payload,expected:at()};
+    const grant=run(grantLocalProducer("owner",request));
+    assert.deepEqual(run(grantLocalProducer("owner",request)),grant);
+    assert.deepEqual(overview().allowances,[grant]);
+    assert.throws(()=>run(grantLocalProducer("owner",{...request,childUnits:11})),/already used/);
+    const row=db.prepare("SELECT actions FROM sobol_delegation_grants WHERE work_order=?").get(workOrderId);
+    assert.deepEqual(JSON.parse(String(row?.actions)),[
+      "12cf988c7815ab1b3c3ea6d90bee34217a1f1be5fd8d5c81e14a4dbe747b349e",
+      "2c1bf319a84f29cbdda73f552803732c23561768fe4427d68e59fd6d3d1c339c",
+      "96fd379d13cc56dd47aa49e2bf42f4ac8591c3f59ae52b05baa3b73077d5a7ab"
+    ]);
   }finally{db.close();}
 });

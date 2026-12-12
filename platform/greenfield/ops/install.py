@@ -144,6 +144,13 @@ def install(args, demo=None):
         private = root.resolve()
         runtime = private / "runtime"
         record = unpack(runtime) if COMPILED else stage(demo.resolve(strict=True), runtime)
+        require("verifierSha256" not in record and not os.path.lexists(runtime / "verifier.pem"),
+                "the distribution must not supply verifier authority")
+        if args.verifier_public_key:
+            pem = runtime / "verifier.pem"
+            pem.write_bytes(runtime_health.verifier_bytes(args.verifier_public_key))
+            pem.chmod(0o400)
+            record["verifierSha256"] = digest(pem)
         state = private / "state"
         state.mkdir(mode=0o700)
         (state / "run").mkdir(mode=0o700)
@@ -182,6 +189,8 @@ def main():
         parser.add_argument("--package", action="store_true", help="freeze a new binary kit from the trusted build")
     parser.add_argument("--hermes-source", type=Path, help="optional local Git mirror of Hermes")
     parser.add_argument("--offline", type=Path, help="compiled kit only: matching offline supplement directory")
+    parser.add_argument("--verifier-public-key", type=Path, metavar="PEM",
+                        help="pin an owner-approved file of 1–16 distinct Ed25519 public keys")
     parser.add_argument("--model")
     parser.add_argument("--endpoint", help="authorized local Hermes model URL on 127.0.0.1")
     parser.add_argument("--effort", choices=["none", "low", "medium", "high"], default="none")
@@ -201,7 +210,7 @@ def main():
         print(json.dumps(install(args), indent=2))
         return
     if args.package:
-        if not args.from_build or args.model or args.hermes_source:
+        if not args.from_build or args.model or args.hermes_source or args.verifier_public_key:
             parser.error("--package needs --from-build only")
         print(json.dumps(package_build(args.from_build, args.directory), indent=2))
         return

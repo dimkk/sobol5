@@ -21,7 +21,7 @@ import { findProjectByPath } from "@t3tools/client-runtime/state/projects";
 import { projectEnvironment } from "../state/projects";
 import { readProjects, waitForProject } from "../state/entities";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { readStagedInput, type StageIntent } from "./ownerActions";
+import { readStagedInput, type StageIntent, type AllowanceIntent } from "./ownerActions";
 import type { Call, Scope } from "./model";
 import type { FeedCursor, Observe } from "./watch";
 import { subscribeDynamic } from "@t3tools/client-runtime/rpc";
@@ -246,4 +246,15 @@ export async function registerOfficeProject(
   const after = await ownerOverview(environmentId, scope);
   if (!after.projectReady || (after.workspaceRoot && after.workspaceRoot !== workspaceRoot))
     throw Error("Проект добавлен, но связь с рабочей папкой не подтверждена. Обновите сводку.");
+}
+
+export async function grantAllowance(environmentId: EnvironmentId, input: AllowanceIntent) {
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    command,
+    { environmentId, input: { operation: "owner.allowance", input } },
+    { reportFailure: false },
+  );
+  if (result._tag !== "Success") throw squashAtomCommandFailure(result);
+  return result.value;
 }

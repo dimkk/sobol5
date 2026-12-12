@@ -1,3 +1,4 @@
+import { grantLocalProducer } from "./officeOwnerAllowance.ts";
 import { ServerConfig } from "../config.ts";
 import { goalInput } from "./officeGoalInput.ts";
 import { stageOfficeInput } from "./officeStageInput.ts";
@@ -32,6 +33,8 @@ export function ownerRpc(sql:SqlClient.SqlClient,sessionId:string,kind:"query"|"
       const intent=yield* Effect.try(()=>profileIntent(input));
       return yield* officeRequest(sql,{channel:"office",sessionId},"branch.configure",intent,true);
     }
+    if(kind==="mutation"&&operation==="owner.allowance")
+      return yield* sql.withTransaction(execute(sql,grantLocalProducer(sessionId,input))).pipe(Effect.tap(()=>Effect.sync(notifyOfficeCommit)));
     if(kind==="mutation"&&operation==="owner.fund")
       return yield* sql.withTransaction(execute(sql,firstFunding(sessionId,input))).pipe(Effect.tap(()=>Effect.sync(notifyOfficeCommit)));
     return yield* Effect.fail("INVALID_ARGUMENT");

@@ -1,3 +1,4 @@
+import { localAllowances } from "./officeOwnerAllowance.ts";
 import { goalBriefs, inputReadback } from "./officeGoalInput.ts";
 import type { ServerProvider } from "@t3tools/contracts";
 import { sobolTools, parseSobolInput, type OwnerDirectory, type OwnerOverview, type OwnerProfile } from "@t3tools/contracts/sobol-office";
@@ -98,7 +99,7 @@ export function* ownerOverview(sessionId:string,raw:unknown,providers:readonly S
     "SELECT 1 FROM projection_projects WHERE workspace_root=? AND archived_at IS NULL AND deleted_at IS NULL LIMIT 1",
     workspaceRoot)).length}:{};
   return {branchId:g.branch,commitSeq,canFund,profiles,accounts,goals,windows,trace,signals,exams,
-    briefs:goalBriefs(g),inputs,...workspace};
+    briefs:goalBriefs(g),inputs,allowances:yield* localAllowances(g),...workspace};
 }
 
 export function* firstFunding(sessionId:string,raw:unknown) {

@@ -1,3 +1,4 @@
+import base64
 import hashlib
 import json
 import os
@@ -9,6 +10,11 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import runtime_health as health
+
+
+def synthetic_public(index):
+    der = bytes.fromhex("302a300506032b6570032100") + hashlib.sha256(str(index).encode()).digest()
+    return b"-----BEGIN PUBLIC KEY-----\n" + base64.b64encode(der) + b"\n-----END PUBLIC KEY-----\n"
 
 
 class InstalledProviders(unittest.TestCase):
@@ -89,6 +95,34 @@ class InstalledProviders(unittest.TestCase):
         self.config["enabled"] = False
         self.write_spec()
         self.assertEqual(health.managed_hermes(self.hermes), self.config)
+
+    def test_public_verifier_ring_requires_distinct_ed25519_spki(self):
+        source = self.state / "trust.pem"
+        keys = b"".join(synthetic_public(n) for n in range(16))
+        source.write_bytes(keys)
+        self.assertEqual(health.verifier_bytes(source), keys)
+        for invalid in (b"", keys + synthetic_public(16), keys + b"extra", synthetic_public(0) * 2,
+                        b" " * 8193, keys.replace(b"PUBLIC", b"PRIVATE"), keys.replace(b"MCow", b"MDow")):
+            source.write_bytes(invalid)
+            with self.assertRaises(ValueError):
+                health.verifier_bytes(source)
+
+    def test_only_checked_installation_pins_can_select_verifiers(self):
+        self.gen.mkdir()
+        verifier = self.gen / "verifier.pem"
+        verifier.write_bytes(synthetic_public(0) + synthetic_public(1))
+        pin = hashlib.sha256(verifier.read_bytes()).hexdigest()
+        with mock.patch.dict(os.environ, {"SOBOL_VERIFIER_PUBLIC_KEY": "untrusted"}), \
+                mock.patch.object(os, "execve") as execute, mock.patch.object(os, "chdir"):
+            health.serve(self.gen, self.state, 3773)
+            self.assertNotIn("SOBOL_VERIFIER_PUBLIC_KEY", execute.call_args.args[2])
+            health.serve(self.gen, self.state, 3773, verifier_sha256=pin)
+            self.assertEqual(execute.call_args.args[2]["SOBOL_VERIFIER_PUBLIC_KEY"], str(verifier.resolve()))
+            verifier.write_bytes(synthetic_public(2))
+            execute.reset_mock()
+            with self.assertRaisesRegex(ValueError, "installed verifier pin mismatch"):
+                health.serve(self.gen, self.state, 3773, verifier_sha256=pin)
+            execute.assert_not_called()
 
     def test_reject_different_launcher_and_profile(self):
         self.config["config"]["commandPath"] = "/another/interpreter"

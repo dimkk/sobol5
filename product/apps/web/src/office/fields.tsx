@@ -249,7 +249,10 @@ export function Fields({
   }
   if (s.const !== undefined)
     return (
-      <p>
+      <p
+        className={s.const === "paused" ? "so-state" : undefined}
+        aria-label={s.const === "paused" ? pretty(name) + " · На паузе" : undefined}
+      >
         {pretty(name)} · {String(s.const)}
       </p>
     );
@@ -293,6 +296,13 @@ export function Fields({
     <label>
       {pretty(name)}
       <input
+        placeholder={
+          name === "label"
+            ? "Название контрольной точки"
+            : name === "id"
+              ? "Латиница или цифры, например step-1"
+              : undefined
+        }
         required={!!s.minLength}
         minLength={s.minLength}
         maxLength={s.maxLength}

@@ -28,6 +28,7 @@ import { label } from "./OwnerLabels";
 import { checked, type Call, type Expected, type Receipt, type Scope } from "./model";
 import {
   fundOrganization,
+  grantAllowance,
   stageGoal,
   ownerOverview,
   setOwnerProfile,
@@ -40,9 +41,14 @@ import {
   limits,
   remaining,
   verifyStagedInput,
+  verifyAllowance,
+  canGrantAllowance,
+  allowanceIntent,
+  type AllowanceIntent,
   type StageIntent,
   type Account,
 } from "./ownerActions";
+import { trialNotice } from "./OwnerLabels";
 import type { Page } from "./read";
 
 type Props = {
@@ -63,8 +69,11 @@ type Pending = { summary: string } & (
   | { action: "owner.fund"; input: FirstFunding }
   | { action: "budget.allocate"; input: SobolInput<"budget.allocate"> }
   | { action: "owner.stage"; input: StageIntent; brief: Brief }
+  | { action: "owner.allowance"; input: AllowanceIntent }
   | { action: "owner.profile"; input: OwnerProfileIntent }
 );
+const allowanceLimits =
+  "Разрешается читать только goal.md и по одному разу записать результат в results/result.txt и исправление в results/corrected.txt. Перезапись исключена. Платные вызовы не разрешены. Потребуется независимая приёмка.";
 const forecast = {
   continue: "Можно продолжать",
   switch: "Рекомендуется смена профиля",
@@ -136,6 +145,9 @@ export function OwnerWorkspace({
   const [profileId, setProfile] = useState("");
   const [sourceId, setSource] = useState("");
   const [targetId, setTarget] = useState("");
+  const [allowanceId, setAllowanceId] = useState("");
+  const [units, setUnits] = useState("");
+  const [childUnits, setChildUnits] = useState("");
   const [tokens, setTokens] = useState("");
   const [minutes, setMinutes] = useState("");
   const [title, setTitle] = useState("");
@@ -174,6 +186,11 @@ export function OwnerWorkspace({
       !active?.accounts.some((a) => a.subjectId === e.id),
   );
   const target = targets.find((e) => e.id === targetId);
+  const pausedGoal = (id: string) =>
+    page.currentBranch?.executionState === "paused" || byId.get(id)?.executionState === "paused";
+  const allowanceTitle =
+    active?.briefs?.find((item) => item.workOrderId === allowanceId)?.title ??
+    byId.get(allowanceId)?.title;
   const accountName = (id: string) => byId.get(id)?.title ?? id;
   const name = (id: string) => active?.profiles.find((p) => p.modelId === id)?.model ?? id;
   const profileName = (id: string) => {
@@ -214,7 +231,30 @@ export function OwnerWorkspace({
     warn("");
     const context = { scope, expected, requestId: uuidV4Unsafe() };
     try {
-      if (action === "workOrder.create" && member && operations.includes(action)) {
+      if (
+        action === "owner.allowance" &&
+        allowanceTitle &&
+        pausedGoal(allowanceId) &&
+        canGrantAllowance(active, allowanceId)
+      ) {
+        const input = allowanceIntent(
+          { ...context, workOrderId: allowanceId },
+          Number(units),
+          Number(childUnits),
+        );
+        review({
+          action,
+          input,
+          summary:
+            "Разрешить локальное делегирование для цели «" +
+            allowanceTitle +
+            "». Всего попыток с учётом родительского поручения — " +
+            input.units +
+            ". На каждое дочернее поручение — " +
+            input.childUnits +
+            " из общего лимита.",
+        });
+      } else if (action === "workOrder.create" && member && operations.includes(action)) {
         const input = goalRequest(
           context,
           { title, description, criterion, verification, assigneeId: member.id },
@@ -305,6 +345,11 @@ export function OwnerWorkspace({
   }
 
   async function send(intent: Pending) {
+    if (intent.action === "owner.allowance") {
+      const reply = await grantAllowance(environmentId, intent.input);
+      const overview = await ownerOverview(environmentId, scope);
+      return verifyAllowance(intent.input, reply, overview);
+    }
     if (intent.action === "owner.stage") {
       const receipt = await stageGoal(environmentId, intent.input);
       const overview = await ownerOverview(environmentId, scope);
@@ -380,9 +425,11 @@ export function OwnerWorkspace({
       "Подтверждено на срезе " +
         result.commitSeq +
         ". " +
-        ("managed" in result
-          ? "Файл goal.md сохранён и сверен. Исполнение остаётся на паузе."
-          : pending.summary),
+        ("profileDigest" in result
+          ? "Полномочия делегирования сохранены и сверены. Работа остаётся на паузе."
+          : "managed" in result
+            ? "Файл goal.md сохранён и сверен. Исполнение остаётся на паузе."
+            : pending.summary),
     );
   }
 
@@ -401,10 +448,21 @@ export function OwnerWorkspace({
     (expected.branchRevision !== pending.input.expected.branchRevision ||
       expected.policyRevision !== pending.input.expected.policyRevision ||
       expected.activationGeneration !== pending.input.expected.activationGeneration);
-  const requiresReadback = pending?.action === "owner.fund" || pending?.action === "owner.stage";
+  const requiresReadback =
+    pending?.action === "owner.allowance" ||
+    pending?.action === "owner.fund" ||
+    pending?.action === "owner.stage";
+  const savedAllowance =
+    uncertain && pending?.action === "owner.allowance"
+      ? active?.allowances?.find((entry) => entry.workOrderId === pending.input.workOrderId)
+      : undefined;
   const branchState = page.currentBranch?.executionState;
   const control =
-    branchState === "paused" ? "scope.resume" : branchState === "running" ? "scope.pause" : null;
+    branchState === "paused"
+      ? "scope.resume"
+      : branchState === "running" || branchState === "unavailable"
+        ? "scope.pause"
+        : null;
   const ownerActions = (
     <div className="so-toolbar">
       {operations.includes("workOrder.create") && (
@@ -441,7 +499,9 @@ export function OwnerWorkspace({
         <h2>Цели и ресурсы</h2>
         <p className="text-muted-foreground">
           Ветвь {page.currentBranch?.name ?? scope.branchId} · срез {seq}
-          {branchState && " · " + label(branchState)}
+          {branchState === "unavailable"
+            ? " · Состояние исполнения не подтверждено"
+            : branchState && " · " + label(branchState)}
         </p>
       </div>
       {failure ? (
@@ -470,8 +530,11 @@ export function OwnerWorkspace({
         ))}
       {active && !action && branchState === "paused" && (
         <p>
-          Перед первым запуском подготовьте задание для цели, проверьте бюджет, проект T3 и допуск
-          модели. Возобновление затронет всю ветвь. Для отдельного дома выберите его в «Обзоре».
+          {active.goals.some(
+            (goal) => !active.inputs?.some((input) => input.workOrderId === goal.id),
+          ) && "Подготовьте задание для каждой цели. "}
+          Проверьте бюджет, проект T3 и допуск модели. Возобновление затронет всю ветвь. Для
+          отдельного дома выберите его в «Обзоре».
         </p>
       )}
       {active && !expected && (
@@ -494,6 +557,16 @@ export function OwnerWorkspace({
         >
           <h3>Проверьте изменение</h3>
           <p>{pending.summary}</p>
+          {pending.action === "owner.allowance" && <p>{allowanceLimits}</p>}
+          {(pending.action === "owner.profile" || pending.action === "owner.fund") && (
+            <p>{trialNotice}</p>
+          )}
+          {pending.action === "owner.profile" &&
+            !exams.some((e) => e.status === "PASS" && e.role === member?.role) && (
+              <p className="font-medium">
+                Действующий допуск к этой роли не подтверждён. Вы назначаете профиль для пробы.
+              </p>
+            )}
           {pending.action === "owner.stage" && (
             <>
               <GoalBrief brief={pending.brief} />
@@ -518,19 +591,31 @@ export function OwnerWorkspace({
             <summary>Область и параметры</summary>
             <pre>{JSON.stringify(pending.input, null, 2)}</pre>
           </details>
+          {savedAllowance && pending.action === "owner.allowance" && (
+            <p role="status">
+              {savedAllowance.units === pending.input.units &&
+              savedAllowance.childUnits === pending.input.childUnits
+                ? "В сводке подтверждены указанные лимиты. Закройте проверку и сверьте профиль поручения."
+                : "Обнаружены другие действующие лимиты. Проверьте профиль поручения до запуска."}
+            </p>
+          )}
           {outdated && (
             <p role="alert">Состояние изменилось. Вернитесь назад и проверьте актуальные данные.</p>
           )}
           <div className="so-toolbar">
             <Button
-              disabled={inFlight || !active || !expected || !!outdated}
+              disabled={inFlight || !active || !expected || !!outdated || !!savedAllowance}
               onClick={() => void submit()}
             >
               {inFlight ? "Передаём…" : uncertain ? "Повторить этот запрос" : "Подтвердить"}
             </Button>
             {uncertain && requiresReadback && (
               <Button variant="outline" disabled={inFlight} onClick={reload}>
-                {pending.action === "owner.stage" ? "Сверить задание" : "Сверить счета"}
+                {pending.action === "owner.allowance"
+                  ? "Сверить полномочия"
+                  : pending.action === "owner.stage"
+                    ? "Сверить задание"
+                    : "Сверить счета"}
               </Button>
             )}
             {uncertain && !requiresReadback && (
@@ -542,13 +627,17 @@ export function OwnerWorkspace({
               variant="ghost"
               disabled={inFlight || (uncertain && !requiresReadback)}
               onClick={() => {
-                if (pending.action === "owner.stage") choose(null);
+                if (
+                  pending.action === "owner.stage" ||
+                  (uncertain && pending.action === "owner.allowance")
+                )
+                  choose(null);
                 review(null);
                 reconcile(false);
                 warn("");
               }}
             >
-              Назад
+              {savedAllowance ? "Закрыть проверку" : "Назад"}
             </Button>
           </div>
         </section>
@@ -561,6 +650,40 @@ export function OwnerWorkspace({
             prepare();
           }}
         >
+          {action === "owner.allowance" && (
+            <>
+              <h3>Делегирование · {allowanceTitle}</h3>
+              <p>{allowanceLimits}</p>
+              <p>
+                Лимит устанавливается один раз. В общее число входят попытки родительского и всех
+                дочерних поручений.
+              </p>
+              <label>
+                Всего попыток
+                <Input
+                  required
+                  type="number"
+                  step={1}
+                  min={2}
+                  max={1000}
+                  value={units}
+                  onChange={(event) => setUnits(event.target.value)}
+                />
+              </label>
+              <label>
+                Попыток на дочернее поручение
+                <Input
+                  required
+                  type="number"
+                  step={1}
+                  min={1}
+                  max={units ? Number(units) - 1 : 999}
+                  value={childUnits}
+                  onChange={(event) => setChildUnits(event.target.value)}
+                />
+              </label>
+            </>
+          )}
           {action === "workOrder.create" && (
             <>
               <label>
@@ -645,6 +768,7 @@ export function OwnerWorkspace({
                 <div>
                   <h3>Практические экзамены профиля</h3>
                   <p>Наличие модели в списке не подтверждает допуск матрёшки к конкретной роли.</p>
+                  <p>{trialNotice}</p>
                   {profile.qualification && (
                     <p>
                       Иммунная система ·{" "}
@@ -781,8 +905,8 @@ export function OwnerWorkspace({
               const runs = active.trace.filter((r) => r.workOrderId === goal.id);
               const brief = active.briefs?.find((item) => item.workOrderId === goal.id);
               const inputs = active.inputs?.filter((item) => item.workOrderId === goal.id);
-              const paused =
-                branchState === "paused" || byId.get(goal.id)?.executionState === "paused";
+              const paused = pausedGoal(goal.id);
+              const allowance = active.allowances?.find((item) => item.workOrderId === goal.id);
               const canPrepare =
                 paused &&
                 !runs.length &&
@@ -823,8 +947,8 @@ export function OwnerWorkspace({
                       <p className="font-medium">Задание подготовлено</p>
                       {inputs.some((item) => !item.managed) && !runs.length && (
                         <p>
-                          Перед запуском проверьте план в разделе «Поручения». Для обычной цели
-                          нужен сохранённый план с проверкой каждого шага.
+                          Пробный запуск возможен без плана. Для независимой приёмки сохраните план
+                          с проверкой каждого шага в разделе «Поручения».
                         </p>
                       )}
                       {inputs.map((item) => (
@@ -855,6 +979,48 @@ export function OwnerWorkspace({
                           ? "Подготовка задания недоступна на этом срезе."
                           : "Для подготовки задания приостановите поручение."}
                       </p>
+                    )
+                  )}
+                  {!allowance &&
+                    paused &&
+                    !action &&
+                    !runs.length &&
+                    inputs?.some((file) => file.path === "goal.md" && !file.managed) &&
+                    active.allowances &&
+                    !active.accounts.some((account) => account.subjectId === goal.id) && (
+                      <p>
+                        Для делегирования выделите бюджет самому поручению через «Распределить
+                        бюджет».
+                      </p>
+                    )}
+                  {allowance ? (
+                    <details>
+                      <summary>
+                        Делегирование разрешено · всего попыток {allowance.units}, на каждое
+                        дочернее поручение {allowance.childUnits}
+                      </summary>
+                      <p>{allowanceLimits}</p>
+                      <small>Подтверждённый профиль · {allowance.profileDigest}</small>
+                    </details>
+                  ) : (
+                    !action &&
+                    paused &&
+                    expected &&
+                    canGrantAllowance(active, goal.id) && (
+                      <div>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setAllowanceId(goal.id);
+                            setUnits("");
+                            setChildUnits("");
+                            begin("owner.allowance");
+                          }}
+                        >
+                          Разрешить делегирование
+                        </Button>
+                      </div>
                     )
                   )}
                   <p>

@@ -1,0 +1,77 @@
+import { createHash } from "node:crypto";
+import { parseSobolInput, type OwnerOverview } from "@t3tools/contracts/sobol-office";
+import { delegationProgram } from "./delegation.ts";
+import { isRecord } from "./intent.ts";
+import { authorize, fail, hash, identify, keyOf, rows, type Program } from "./officeAuthority.ts";
+import { officeAccounts } from "./officeBudget.ts";
+import { provisionDelegation } from "./officeDelegation.ts";
+import { inputReadback } from "./officeGoalInput.ts";
+import { assertOfficeHostCanRun } from "./officeHostAuthority.ts";
+import { publishNative } from "./officeNativeHistory.ts";
+import { historicalOrgGraph, instanceId, pausedOrgMembers, type Graph } from "./orgTime.ts";
+
+const digest=(tool:string,path:string)=>createHash("sha256").update(JSON.stringify([tool,path])).digest("hex");
+const classes={read:[digest("read_workspace","goal.md")],
+  produce:[digest("write_result","result.txt"),digest("write_result","corrected.txt")]};
+const actions=[...classes.read,...classes.produce];
+type Grants=NonNullable<OwnerOverview["allowances"]>;
+
+export function* localAllowances(graph:Graph):Program<Grants>{
+  const tables=yield* rows("SELECT 1 FROM sqlite_schema WHERE name IN ('sobol_delegation_grants','sobol_control_delegation_profiles')");
+  if(tables.length!==2)return [];
+  const orderIds=new Set([...graph.nodes.values()].filter(e=>e.kind==="order").map(e=>instanceId(graph.namespace,e.key)));
+  const grants=yield* rows(`SELECT p.digest,p.attempts,p.parent,p.classes,g.actions,g.units FROM sobol_control_delegation_profiles p
+    JOIN sobol_delegation_grants g ON g.work_order=p.parent WHERE g.state='active' AND g.parent_order IS NULL`);
+  return grants.filter(row=>orderIds.has(String(row.parent))&&hash(JSON.parse(String(row.classes)))===hash(classes)&&
+    hash(JSON.parse(String(row.actions)).sort())===hash([...actions].sort())).map(row=>({
+      workOrderId:String(row.parent),units:Number(row.units),childUnits:Number(row.attempts),profileDigest:"sha256:"+row.digest}));
+}
+
+// Both native writes and the publication run under the same Office transaction.
+// No command, destination, credentials, executable or price is supplied by the UI.
+export function* grantLocalProducer(session:string,raw:unknown){
+  if(!isRecord(raw)||Object.keys(raw).sort().join()!=="childUnits,expected,requestId,scope,units,workOrderId"||
+     typeof raw.requestId!=="string"||!/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(raw.requestId)||
+     typeof raw.workOrderId!=="string"||!isRecord(raw.expected)||
+     Object.keys(raw.expected).sort().join()!=="activationGeneration,branchRevision,policyRevision"||
+     !Object.values(raw.expected).every(x=>Number.isSafeInteger(x)&&Number(x)>=0)||
+     typeof raw.units!=="number"||typeof raw.childUnits!=="number"||!Number.isSafeInteger(raw.units)||
+     !Number.isSafeInteger(raw.childUnits)||raw.childUnits<1||raw.units>1000||raw.units<=raw.childUnits)
+    fail("INVALID_ARGUMENT","Choose a finite allowance with room for the parent.");
+  const {scope}=parseSobolInput("organization.get",{scope:raw.scope,args:{},readPoint:{mode:"live"}});
+  if(scope.rootId!==null||scope.extent!=="subtree")fail("SCOPE_MISMATCH","Choose the whole organization.");
+  yield* rows("UPDATE sobol_control_authority SET policy=policy WHERE singleton=1");
+  const actor=yield* identify({channel:"office",sessionId:session});
+  if(!actor.owner)fail("FORBIDDEN","Installation owner required.");
+  yield* publishNative(scope.branchId);
+  const [branch]=yield* rows(`SELECT b.*,a.policy FROM sobol_control_branches b CROSS JOIN sobol_control_authority a
+    WHERE b.branch=? AND b.org=? AND b.creator=?`,scope.branchId,scope.organizationId,actor.principal);
+  if(!branch)fail("FORBIDDEN","Scope unavailable.");
+  const g=yield* historicalOrgGraph(scope.branchId);
+  yield* authorize(actor,branch,scope,"sobol:work:write",g);
+  yield* assertOfficeHostCanRun(g.branch);
+  const key=keyOf(g,raw.workOrderId)!;
+  const [prior]=yield* rows("SELECT digest FROM sobol_control_commits WHERE request=?",raw.requestId);
+  const signature="sha256:"+hash(["owner.allowance",raw]);
+  if(prior&&prior.digest!==signature)fail("IDEMPOTENCY_CONFLICT","Request already used.");
+  if(!prior){
+    if(raw.expected.branchRevision!==g.at||raw.expected.activationGeneration!==branch.generation||raw.expected.policyRevision!==branch.policy)
+      fail("STALE_REVISION","Refresh the selected branch.");
+    if(!pausedOrgMembers(g).has(key))fail("BRANCH_NOT_PAUSED","Pause the order before authorizing a producer.");
+    if(!(yield* inputReadback(g)).some(x=>x.workOrderId===raw.workOrderId&&x.path==="goal.md"&&!x.managed))
+      fail("INVALID_ARGUMENT","Prepare the original goal before authorization.");
+    if(!officeAccounts(g).some(a=>a.subject===key&&a.loopbackOnly))
+      fail("INSUFFICIENT_BUDGET","Allocate a local budget to this order first.");
+    if((yield* rows("SELECT 1 FROM sobol_delegation_grants WHERE work_order=?",raw.workOrderId)).length)
+      fail("IDEMPOTENCY_CONFLICT","The parent allowance is already pinned.");
+    yield* delegationProgram({op:"delegation.fund",branch:g.branch,request:"office."+raw.requestId,
+      expected:g.at,order:key,units:raw.units,actions:[...actions]});
+    yield* provisionDelegation(session,{op:"control.delegationProfile",branchId:g.branch,
+      parentWorkOrderId:raw.workOrderId,expectedPolicyRevision:branch.policy,requestId:raw.requestId,
+      attemptUnits:raw.childUnits,actionClasses:classes});
+    yield* publishNative(g.branch,{request:raw.requestId,digest:signature});
+  }
+  const grant=(yield* localAllowances(g)).find(x=>x.workOrderId===raw.workOrderId);
+  if(!grant||grant.units!==raw.units||grant.childUnits!==raw.childUnits)fail("BINDING_STALE","The original allowance is unavailable.");
+  return grant;
+}

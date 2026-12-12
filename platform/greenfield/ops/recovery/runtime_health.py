@@ -46,6 +46,28 @@ def port():
         return s.getsockname()[1]
 
 
+def verifier_bytes(path):
+    """Match the native Office 1–16 distinct Ed25519 SPKI PUBLIC KEY blocks."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        require(stat.S_ISREG(os.fstat(fd).st_mode), "expected a public verifier PEM file")
+        raw = stream.read(8193)
+    require(0 < len(raw) <= 8192, "invalid verifier key file size")
+    pattern = re.compile(rb"-----BEGIN PUBLIC KEY-----\s+([A-Za-z0-9+/=\s]+?)\s+-----END PUBLIC KEY-----")
+    blocks = pattern.findall(raw)
+    require(1 <= len(blocks) <= 16 and not pattern.sub(b"", raw).strip(), "expected only PUBLIC KEY blocks")
+    keys = set()
+    for block in blocks:
+        encoded = b"".join(block.split())
+        der = base64.b64decode(encoded, validate=True)
+        # RFC 8410 SubjectPublicKeyInfo with id-Ed25519 and a 32-byte public key.
+        require(len(der) == 44 and der.startswith(bytes.fromhex("302a300506032b6570032100"))
+                and base64.b64encode(der) == encoded, "expected Ed25519 SPKI public key")
+        require(der not in keys, "duplicate verifier public key")
+        keys.add(der)
+    return raw
+
+
 def managed_hermes(directory):
     """Provision the pinned local ACP launcher. Never import arbitrary provider settings."""
     for path in (directory, directory / "t3-provider.json", directory / "sobol_hermes.py",
@@ -149,10 +171,16 @@ def t3_args(root, home, project, listen):
             "--port", str(listen), "--base-dir", str(home), "--no-browser", "--log-level", "warn", str(project)]
 
 
-def serve(root, state, listen, opencode=None, bootstrap_fd=None, *, open_browser=False, feedback="FLAG_ONLY"):
+def serve(root, state, listen, opencode=None, bootstrap_fd=None, *, open_browser=False, feedback="FLAG_ONLY",
+          verifier_sha256=None):
     require(feedback in FEEDBACK_MODES, "invalid feedback mode")
     home, project, env = config(root, state, opencode, engineering=False)
     env["SOBOL_FEEDBACK"] = feedback
+    if verifier_sha256 is not None:
+        verifier = root / "verifier.pem"
+        require(hashlib.sha256(verifier_bytes(verifier)).hexdigest() == verifier_sha256,
+                "installed verifier pin mismatch")
+        env["SOBOL_VERIFIER_PUBLIC_KEY"] = str(verifier.resolve(strict=True))
     argv = t3_args(root, home, project, listen)
     if open_browser and bootstrap_fd is None:
         # T3's native browser startup owns device pairing. Do not copy its one-use

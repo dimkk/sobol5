@@ -64,12 +64,18 @@ export function* visibleBranches(actor: Actor, scope: Scope, current: OrgRow, cu
       }
     }
     if (filter !== undefined && (!source || source.scope.branchId !== filter)) continue;
+    // A resumed branch may be idle while waiting for an independent decision.
+    // Use the last released organization scope at this cut, never a later job.
+    const paused=[...graph.fences.values()].some(f=>f.root===null);
+    const [last]=paused?[]:yield* rows(`SELECT event_type FROM sobol_control_commits
+      WHERE branch=? AND seq<=? AND subject IS NULL AND event_type IN ('scope.paused','scope.resumed')
+      ORDER BY seq DESC LIMIT 1`,branchId,cut);
     result.push({
       id: branchId, name:String(candidate.name), organizationId:scope.organizationId,
       parentBranchId:source?.scope.branchId ?? null,
       sourceCheckpoint:source ? {id:source.id, digest:source.digest} : null,
       sourceReadPoint:source?.readPoint ?? null, continuation:source ? candidate.continuation as BranchSummary["continuation"] : null,
-      executionState:[...graph.fences.values()].some(f => f.root === null) ? "paused" : "unavailable",
+      executionState:paused?"paused":last?.event_type==="scope.resumed"?"running":"unavailable",
       activationGeneration:Number(candidate.cut_generation), policyRevision:livePolicy ?? Number(candidate.cut_policy),
     });
   }

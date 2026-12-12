@@ -381,7 +381,10 @@ function Board({
                 variant={t === activeTab ? "secondary" : "ghost-muted"}
                 key={t}
                 aria-pressed={t === activeTab}
-                onClick={() => setTab(t)}
+                onClick={() => {
+                  if (t !== tab) setReceipt(null);
+                  setTab(t);
+                }}
               >
                 {t}
               </Button>
@@ -472,11 +475,13 @@ function Board({
                   }}
                   loadMore={() => setLimit((limit) => limit + 200)}
                   reviewOperation={(op) => {
+                    setReceipt(null);
                     setCreatingHouse(op === "structure.change");
                     choose(op);
                     setTab("Управление");
                   }}
                   inspect={(id) => {
+                    setReceipt(null);
                     setSelected(id);
                     setTab("Обзор");
                   }}
@@ -557,7 +562,7 @@ function Board({
                               .map((p) => p.title)
                               .join(" / ")}
                           </button>{" "}
-                          · {e.executionState}
+                          · {label(e.executionState)}
                         </li>
                       ))}
                   </ul>
@@ -678,9 +683,11 @@ function Board({
                               <small>{byId.get(e.parentId)?.title ?? e.parentId} → </small>
                             )}
                             <button onClick={() => setSelected(e.id)}>{e.title}</button>
-                            <small>
-                              {label(e.role ?? e.kind)} · {label(e.executionState)} ·{" "}
-                              {e.executionState}
+                            <small
+                              className="so-state"
+                              aria-label={label(e.role ?? e.kind) + " · " + label(e.executionState)}
+                            >
+                              {e.role ?? e.kind} · {e.executionState}
                             </small>
                           </li>
                         ))}
@@ -704,9 +711,23 @@ function Board({
                                     {e.id}
                                   </small>
                                 </td>
-                                <td>{label(e.role ?? e.kind)}</td>
-                                <td className="so-state" aria-label={label(e.executionState)}>
-                                  {e.executionState}
+                                <td aria-label={label(e.role ?? e.kind)}>
+                                  <details>
+                                    <summary
+                                      className="so-state"
+                                      aria-label={label(e.role ?? e.kind)}
+                                    ></summary>
+                                    <code>{e.role ?? e.kind}</code>
+                                  </details>
+                                </td>
+                                <td aria-label={label(e.executionState)}>
+                                  <details>
+                                    <summary
+                                      className="so-state"
+                                      aria-label={label(e.executionState)}
+                                    ></summary>
+                                    <code>{e.executionState}</code>
+                                  </details>
                                 </td>
                               </tr>
                             ))}

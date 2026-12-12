@@ -36,7 +36,8 @@ def main():
     require(record["hermes"] == json.loads((state / "hermes/release.json").read_bytes()),
             "Hermes installation changed")
     print(f"Office http://127.0.0.1:{args.port}/office", flush=True)
-    serve(runtime, state, args.port, bootstrap_fd=args.bootstrap_fd, open_browser=True, feedback=args.feedback)
+    serve(runtime, state, args.port, bootstrap_fd=args.bootstrap_fd, open_browser=True, feedback=args.feedback,
+          verifier_sha256=record.get("verifierSha256"))
 
 
 if __name__ == "__main__":

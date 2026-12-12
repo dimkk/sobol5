@@ -9,6 +9,7 @@ import { OwnerWorkspace } from "./OwnerWorkspace";
 import {
   ownerDirectory,
   ownerOverview,
+  grantAllowance,
   stageGoal,
   setOwnerProfile,
   fundOrganization,
@@ -19,6 +20,7 @@ import type { Page } from "./read";
 vi.mock("./native", () => ({
   ownerDirectory: vi.fn(),
   registerOfficeProject: vi.fn(),
+  grantAllowance: vi.fn(),
   stageGoal: vi.fn(),
   ownerOverview: vi.fn(),
   setOwnerProfile: vi.fn(),
@@ -128,6 +130,7 @@ function setup() {
   };
   vi.mocked(ownerOverview).mockReset().mockResolvedValue(overview);
   vi.mocked(ownerDirectory).mockReset();
+  vi.mocked(grantAllowance).mockReset();
   vi.mocked(stageGoal).mockReset();
   vi.mocked(registerOfficeProject).mockReset().mockResolvedValue(undefined);
   vi.mocked(setOwnerProfile).mockReset().mockRejectedValue(Error("connection interrupted"));
@@ -157,11 +160,23 @@ function setup() {
 it("creates the paused organization using installation defaults after explicit review", async () => {
   const { props } = setup();
   const advisorDefinitionRef = { id: "advisor.v1", digest: "sha256:" + "a".repeat(64) };
-  vi.mocked(ownerDirectory).mockResolvedValue({
-    branches: [],
-    advisorDefinitionRef,
-    policyRevision: 9,
-  });
+  vi.mocked(ownerDirectory)
+    .mockResolvedValueOnce({ branches: [], advisorDefinitionRef, policyRevision: 9 })
+    .mockResolvedValue({
+      branches: [{ organizationId: "office", branchId: "main", name: "Поддержка" }],
+      advisorDefinitionRef,
+      policyRevision: 9,
+    });
+  props.call.mockImplementation(
+    async (operation, input) =>
+      ({
+        requestId: (input as { requestId: string }).requestId,
+        audit: { operation, channel: "office" },
+        status: "succeeded",
+        commitSeq: 14,
+        resultRef: { scope: props.scope, id: "office" },
+      }) as never,
+  );
   await using view = await render(
     <Entrance
       environmentId={props.environmentId}
@@ -175,6 +190,8 @@ it("creates the paused organization using installation defaults after explicit r
   await view.getByRole("button", { name: "Проверить команду" }).click();
   expect(props.call).not.toHaveBeenCalled();
   await view.getByRole("button", { name: "Подтвердить" }).click();
+  await expect.element(view.getByRole("button", { name: "Открыть Поддержка" })).toBeVisible();
+  await expect.element(view.getByText(/Организаций пока нет/)).not.toBeInTheDocument();
   expect(props.call).toHaveBeenCalledWith(
     "organization.create",
     expect.objectContaining({
@@ -371,4 +388,86 @@ it("asks the owner to confirm only the installation project before connecting T3
   );
   expect(props.reload).toHaveBeenCalledOnce();
   expect(stageGoal).not.toHaveBeenCalled();
+});
+
+it.each(["running", "unavailable"] as const)(
+  "retains authorized pause for a %s branch",
+  async (executionState) => {
+    const { props } = setup();
+    props.page.currentBranch = {
+      id: "main",
+      name: "Организация",
+      organizationId: "office",
+      parentBranchId: null,
+      sourceCheckpoint: null,
+      sourceReadPoint: null,
+      executionState,
+      activationGeneration: 1,
+      policyRevision: 9,
+      continuation: null,
+    };
+    props.page.capabilities.availableOperations.push("scope.pause", "scope.resume");
+    await using view = await render(<OwnerWorkspace {...props} />);
+    await view.getByRole("button", { name: "Приостановить работу" }).click();
+    expect(props.reviewOperation).toHaveBeenCalledWith("scope.pause");
+    await expect
+      .element(view.getByRole("button", { name: "Возобновить работу" }))
+      .not.toBeInTheDocument();
+  },
+);
+
+it("limits delegation to a funded prepared goal and retries with the same reviewed intent", async () => {
+  const { props, overview } = setup();
+  const workOrderId = "task";
+  props.page.snapshot.data.entities.push({
+    ...props.page.snapshot.data.entities[0]!,
+    id: workOrderId,
+    kind: "order",
+    role: null,
+    title: "Задача",
+  });
+  const limit = { money: null, tokens: 300, wallTimeMs: 6000 };
+  const zero = { money: null, tokens: 0, wallTimeMs: 0 };
+  const initial: OwnerOverview = {
+    ...overview,
+    inputs: [{ workOrderId, path: "goal.md", digest: "sha256:" + "d".repeat(64), managed: false }],
+    allowances: [],
+    accounts: [
+      { id: "child", subjectId: workOrderId, revision: 1, limit, spent: zero, reserved: zero },
+    ],
+    goals: [
+      {
+        id: workOrderId,
+        decision: "unknown",
+        routeId: null,
+        remaining: 1,
+        deadlineMs: null,
+        alternatives: [],
+      },
+    ],
+  };
+  vi.mocked(ownerOverview).mockResolvedValue(initial);
+  const reply = { workOrderId, units: 5, childUnits: 2, profileDigest: "sha256:" + "a".repeat(64) };
+  vi.mocked(grantAllowance).mockRejectedValueOnce(Error("transport")).mockResolvedValue(reply);
+  await using view = await render(<OwnerWorkspace {...props} />);
+  await view.getByRole("button", { name: "Разрешить делегирование" }).click();
+  await view.getByRole("spinbutton", { name: "Всего попыток" }).fill("5");
+  await view.getByRole("spinbutton", { name: "Попыток на дочернее поручение" }).fill("2");
+  await view.getByRole("button", { name: "Проверить изменение" }).click();
+  await expect.element(view.getByText(/results\/corrected.txt/)).toBeVisible();
+  expect(grantAllowance).not.toHaveBeenCalled();
+  await view.getByRole("button", { name: "Подтвердить" }).click();
+  vi.mocked(ownerOverview).mockResolvedValue({ ...initial, commitSeq: 14, allowances: [reply] });
+  await view.getByRole("button", { name: "Повторить этот запрос" }).click();
+  await expect.element(view.getByText(/Полномочия делегирования сохранены/)).toBeVisible();
+  expect(grantAllowance).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(grantAllowance).mock.calls[0]).toEqual(vi.mocked(grantAllowance).mock.calls[1]);
+  expect(grantAllowance).toHaveBeenCalledWith(props.environmentId, {
+    scope: props.scope,
+    expected: props.expected,
+    requestId: expect.any(String),
+    workOrderId,
+    units: 5,
+    childUnits: 2,
+  });
 });

@@ -6,6 +6,9 @@ import {
   PairingRouteSurface,
 } from "../components/auth/PairingRouteSurface";
 
+// Only the packaged Office build changes the landing page after normal pairing.
+const pairedHome = import.meta.env.VITE_SOBOL_OFFICE === "1" ? "/office" : "/";
+
 export const Route = createFileRoute("/pair")({
   beforeLoad: async ({ context }) => {
     const { authGateState } = context;
@@ -13,6 +16,10 @@ export const Route = createFileRoute("/pair")({
       return {
         authGateState,
       };
+    }
+
+    if (authGateState.status === "authenticated" && pairedHome === "/office") {
+      throw redirect({ href: pairedHome, replace: true });
     }
 
     if (
@@ -47,7 +54,7 @@ function PairRouteView() {
       auth={authGateState.auth}
       onAuthenticated={() => {
         // Recreate the connection so WebSocket and cached scopes use the new pairing cookie.
-        router.history.replace("/");
+        router.history.replace(pairedHome);
         router.history.flush();
         window.location.reload();
       }}

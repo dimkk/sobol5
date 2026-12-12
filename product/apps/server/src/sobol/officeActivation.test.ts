@@ -138,6 +138,10 @@ test("native identity, grant, physical reservation, receipt and terminal usage s
     assert.equal(f.db.prepare("SELECT COUNT(*) n FROM sobol_control_charges").get()?.n,0);
     f.tx(admitOfficeNativeTurn(turn));
     assert.equal(f.request("scope.resume",input).status,"succeeded");
+    for(const ddl of officeBranchSchema)f.db.exec(ddl);
+    const at=(readPoint:object)=>f.request("branches.list",{scope:f.scope,readPoint,args:{}}).data.items[0].executionState;
+    assert.equal(at({mode:"live"}),"running");
+    assert.equal(at({mode:"at",branchId:f.scope.branchId,commitSeq:receipt.commitSeq}),"paused");
     assert.throws(()=>f.tx(admitOfficeNativeTurn(turn)),/no current issued/);
     const historical=f.request("operation.get",{scope:f.scope,readPoint:{mode:"at",branchId:f.scope.branchId,commitSeq:receipt.commitSeq},args:{operationId:receipt.operationId}});
     assert.equal(historical.data.receipt.status,"accepted");
