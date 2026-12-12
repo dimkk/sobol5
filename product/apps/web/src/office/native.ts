@@ -16,7 +16,12 @@ import {
   type OwnerProfileIntent,
 } from "@t3tools/contracts/sobol-office";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { newProjectId } from "../lib/utils";
+import { findProjectByPath } from "@t3tools/client-runtime/state/projects";
+import { projectEnvironment } from "../state/projects";
+import { readProjects, waitForProject } from "../state/entities";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { readStagedInput, type StageIntent } from "./ownerActions";
 import type { Call, Scope } from "./model";
 import type { FeedCursor, Observe } from "./watch";
 import { subscribeDynamic } from "@t3tools/client-runtime/rpc";
@@ -191,4 +196,54 @@ export async function fundOrganization(environmentId: EnvironmentId, input: Firs
   )
     throw Error("Нет подтверждения создания бюджета. Сверьте счета до следующей операции.");
   return data;
+}
+
+export async function stageGoal(environmentId: EnvironmentId, input: StageIntent) {
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    command,
+    { environmentId, input: { operation: "owner.stage", input } },
+    { reportFailure: false },
+  );
+  if (result._tag !== "Success") throw squashAtomCommandFailure(result);
+  return readStagedInput(input, result.value);
+}
+
+export async function registerOfficeProject(
+  environmentId: EnvironmentId,
+  scope: Scope,
+  workspaceRoot: string,
+  title: string,
+) {
+  const before = await ownerOverview(environmentId, scope);
+  if (before.projectReady) return;
+  if (before.projectReady !== false || !workspaceRoot || before.workspaceRoot !== workspaceRoot)
+    throw Error("Папка установки изменилась. Обновите сводку и проверьте путь.");
+  const projects = readProjects().filter((project) => project.environmentId === environmentId);
+  const existing = findProjectByPath(projects, workspaceRoot);
+  if (existing)
+    throw Error(
+      "Проект уже зарегистрирован в T3. Проверьте, что он не в архиве, и обновите сводку.",
+    );
+  const projectId = newProjectId();
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    projectEnvironment.create,
+    {
+      environmentId,
+      input: {
+        projectId,
+        title,
+        workspaceRoot,
+        createWorkspaceRootIfMissing: false,
+        defaultModelSelection: null,
+      },
+    },
+    { reportFailure: false },
+  );
+  if (result._tag !== "Success") throw squashAtomCommandFailure(result);
+  await waitForProject({ environmentId, projectId });
+  const after = await ownerOverview(environmentId, scope);
+  if (!after.projectReady || (after.workspaceRoot && after.workspaceRoot !== workspaceRoot))
+    throw Error("Проект добавлен, но связь с рабочей папкой не подтверждена. Обновите сводку.");
 }

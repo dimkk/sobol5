@@ -57,3 +57,26 @@ The first probe exercises the real ACP process including restart, cancellation
 and negative receipts. The second runs the native T3 ACP registry adapter.
 Both use deterministic model, Office and meter receivers. The writer tests
 exercise native delegation and immutable tool receipts against SQLite.
+
+## Mixed organization on an extracted Linux kit
+
+Run the following command using a checkout of the pinned Hermes release for
+the optional local mirror. For a kit with a matching offline supplement,
+replace `--hermes-source /path/to/hermes-agent` with `--offline /path/to/supplement`.
+Set `TMPDIR` to a private, executable filesystem with room for the disposable
+installation.
+
+```sh
+python3 platform/greenfield/hermes/qualify_installed.py /path/to/kit \
+  --hermes-source /path/to/hermes-agent
+```
+
+The test creates a fresh installation and authenticated Office session,
+registers the workspace, selects two members of one organization, and funds
+one shared token and time account. The same synthetic model name is served
+by two isolated loopback receivers. Both native harnesses must complete
+separate goals with their own model requests, verified usage receipts,
+distinct threads and sealed workspaces. The test pauses the organization,
+reassigns the first member and compares the original trace and account
+before removing the disposable installation. This tests routing and
+accounting. It does not certify the skills of a real model.

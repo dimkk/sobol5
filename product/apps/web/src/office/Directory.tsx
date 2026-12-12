@@ -123,10 +123,12 @@ export function Entrance({
           {canOperate && directory && (
             <section>
               <h2>Создать организацию</h2>
-              <p className="text-muted-foreground">
-                Новая организация появится на паузе, без бюджета и разрешений на внешние действия.
-              </p>
-              {advisor && (
+              {created?.status !== "succeeded" && (
+                <p className="text-muted-foreground">
+                  Новая организация появится на паузе, без бюджета и разрешений на внешние действия.
+                </p>
+              )}
+              {advisor && created?.status !== "succeeded" && (
                 <p className="mt-2">
                   Укажите название. Определение советника и текущая политика уже выбраны.
                 </p>
@@ -143,15 +145,17 @@ export function Entrance({
                 }
                 onReceipt={setCreated}
               />
-              <label>
-                Ревизия политики
-                <Input
-                  type="number"
-                  min="0"
-                  value={policy ?? directory.policyRevision}
-                  onChange={(e) => setPolicy(Number(e.target.value))}
-                />
-              </label>
+              {created?.status !== "succeeded" && (
+                <label>
+                  Ревизия политики
+                  <Input
+                    type="number"
+                    min="0"
+                    value={policy ?? directory.policyRevision}
+                    onChange={(e) => setPolicy(Number(e.target.value))}
+                  />
+                </label>
+              )}
               {created?.status === "succeeded" && created.resultRef && (
                 <Button
                   onClick={() => {

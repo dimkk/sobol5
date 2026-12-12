@@ -1,3 +1,6 @@
+import { officeDelegationSchema } from "./officeDelegationSchema.ts";
+import { goalInput } from "./officeGoalInput.ts";
+import { parseStageInput, commitStageInput } from "./officeInputProgram.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -22,7 +25,7 @@ const expected=(branchRevision:number)=>({policyRevision:1,branchRevision,activa
 function world(){
   const db=new DatabaseSync(":memory:");
   for(const sql of [...orgSchema,...officeSchema,...officeBranchSchema,...nativeHistorySchema,
-    ...officeBudgetSchema,...officeActivationSchema,...officeUsageSchema])db.exec(sql);
+    ...officeBudgetSchema,...officeActivationSchema,...officeDelegationSchema,...officeUsageSchema])db.exec(sql);
   db.exec(`CREATE TABLE auth_sessions(session_id TEXT PRIMARY KEY,subject TEXT,scopes TEXT,expires_at TEXT,revoked_at TEXT);
     INSERT INTO auth_sessions VALUES('owner','desktop-bootstrap','["access:write"]','2100-01-01',NULL),
       ('paired','paired-client','["access:write","orchestration:operate"]','2100-01-01',NULL)`);
@@ -112,4 +115,52 @@ test("feedback separates observation from one bounded signed correction",()=>{
   assert.equal(correctionAdvice("FLAG_ONLY",0),undefined);
   assert.equal(correctionAdvice("ACTIVE",1),undefined);
   assert.match(correctionAdvice("ACTIVE",0)!,/signed review/);
+});
+
+test("owner can freeze exact criteria and inspect a retained non-executable review input",()=>{
+  const {db,run,scope,overview}=world();
+  try{
+    const graph=run(historicalOrgGraph(scope.branchId));
+    const key=[...graph.nodes.values()].find(e=>e.kind==="matryoshka")!.key;
+    const goal=run(officeProgram(owner,"workOrder.create",{scope,expected:expected(3),requestId:randomUUID(),
+      args:{title:"Сводка",description:"Два раздела",assigneeId:instanceId(graph.namespace,key),
+        priority:"normal",parentWorkOrderId:null,criteria:{kind:"draft",draft:{items:[
+          {id:"ok",description:"Проверяемые ссылки",required:true,verification:{kind:"domain",instruction:"Сверить с реестром"}}
+        ]}}}})) as Receipt;
+    assert.equal(goal.status,"succeeded");
+    const workOrderId=goal.resultRef!.id;
+    const raw={scope,expected:expected(5),requestId:randomUUID(),workOrderId};
+    assert.throws(()=>run(goalInput("paired",raw)),/owner/);
+    assert.throws(()=>run(goalInput("owner",{...raw,files:[]})),/retained/);
+    assert.throws(()=>run(goalInput("owner",{...raw,workOrderId:"outside"})),/original/);
+    assert.equal(overview().briefs?.[0]?.criteria[0]?.verification,"Сверить с реестром");
+    const parsed=parseStageInput(run(goalInput("owner",raw)));
+    assert.equal(parsed.purpose,undefined);
+    assert.equal(parsed.files.length,1);
+    const file=parsed.files[0]!;
+    assert.equal(file.executable,false);
+    assert.equal(file.bytes.toString(),"# Сводка\n\nДва раздела\n\n## 1. Проверяемые ссылки\n\nСверить с реестром\n");
+    const snapshot={tree:"c".repeat(40),results:[{name:"goal.md",oid:"b".repeat(40)}]};
+    const commit=()=>run(commitStageInput("owner",parsed,snapshot));
+    const receipt=commit();
+    assert.deepEqual(commit(),receipt);
+    assert.deepEqual(overview().inputs,[{workOrderId,path:"goal.md",digest:file.digest,managed:false}]);
+    const retry=parseStageInput(run(goalInput("owner",{...raw,requestId:randomUUID()})));
+    assert.throws(()=>run(commitStageInput("owner",retry,snapshot)),/changed/);
+    const change=(patch:Record<string,unknown>)=>run(officeProgram(owner,"workOrder.update",{
+      scope,requestId:randomUUID(),expected:expected(run(historicalOrgGraph(scope.branchId)).at),
+      args:{workOrderId,...patch}})) as Receipt;
+    for(const patch of [{title:"Другое задание"},{description:"Один раздел"},
+      {criteria:{kind:"draft",draft:{items:[{id:"changed",description:"Достаточно одной ссылки",
+        required:true,verification:{kind:"domain",instruction:"Пересчитать"}}]}}}]){
+      assert.equal(change(patch).error?.code,"CRITERIA_CHANGED");
+    }
+    assert.equal(change({priority:"high"}).status,"succeeded");
+    const plan=run(officeProgram(owner,"plan.set",{scope,requestId:randomUUID(),
+      expected:expected(run(historicalOrgGraph(scope.branchId)).at),
+      args:{workOrderId,basedOnPlanVersion:null,steps:[{id:"check",text:"Собрать ссылки",verify:"Сверить с реестром"}]}})) as Receipt;
+    assert.equal(plan.status,"succeeded");
+    assert.equal(overview().briefs?.[0]?.description,"Два раздела");
+    assert.equal(overview().inputs?.[0]?.digest,file.digest);
+  }finally{db.close();}
 });

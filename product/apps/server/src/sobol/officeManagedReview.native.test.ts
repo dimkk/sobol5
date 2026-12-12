@@ -23,7 +23,8 @@ import migration150 from "../persistence/Migrations/150_SobolManagedReview.ts";
 import {managedReviewSchema,officeAcceptanceSchema} from "./officeAcceptanceSchema.ts";
 import {artifactView,readDecision,resolveArtifactResource,resolveAcceptedResult} from "./officeAcceptance.ts";
 import {officeSignals} from "./officeFeedback.ts";
-import {officeReviewState} from "./officeAcceptance.ts";
+import {observeNativeOrder} from "./officeOrderHistory.ts";
+import {orderEvidence,officeReviewState} from "./officeAcceptance.ts";
 import {officeReviewerContext} from "./officeManagedReview.ts";
 import {officeProgram} from "./officeProgram.ts";
 import {officeBudgetSchema} from "./officeBudgetSchema.ts";
@@ -234,6 +235,31 @@ test(`native managed submission requires terminal producer + reviewer T3 project
       const checked=yield* execute(sql,officeReviewState(yield* execute(sql,historicalOrgGraph(branch)),0));
       assert.equal(checked.accepted.has("produce"),verdict==="accepted");
       if(verdict==="accepted")assert.equal(checked.accepted.get("produce")!.oid,resultOid);
+      if(criteriaSource==="direct"){
+        // A retry can seal the identical output under a different T3 thread.
+        // Its current projection cannot inherit the original review.
+        yield* sql.unsafe("SAVEPOINT accepted_retry");
+        const reviewedGraph=yield* execute(sql,historicalOrgGraph(branch));
+        const projection=(cut:number)=>execute(sql,orderEvidence(reviewedGraph,scope,reviewedGraph.nodes.get("produce")!,
+          new Set(reviewedGraph.nodes.keys()),cut));
+        yield* execute(sql,observeNativeOrder("thread","completed"));
+        const [recorded]=yield* sql<{seq:number}>`SELECT MAX(seq) AS seq FROM sobol_control_native_observations`;
+        assert.equal((yield* projection(recorded!.seq)).acceptanceState,"independently_accepted");
+        yield* sql.unsafe(`INSERT INTO sobol_control_activations(id,branch,org,root,extent,request,caller,principal,policy,generation,revision,status)
+          VALUES('retry','main',?,'org','subtree','request2','{}','installation-owner',1,1,1,'running')`,[root.id]);
+        yield* sql.unsafe(`INSERT INTO sobol_control_native_orders(thread,activation,order_id,order_key,project,model_id,workspace_key,tree_oid,sealed_tree,instance,model,title,prompt,
+          create_id,dispatch_id,message,run,attempt,provider_thread,provider_session,native_session,prepared,submitted,settled)
+          VALUES('retry','retry',?,'produce','project','registered','ws',?,?,'opencode','inert','work',?,
+          'retry-create','retry-dispatch','retry-message','retry-run','retry-attempt','retry-pt','retry-ps','retry-session',1,1,1)`,
+          [order.id,tree,tree,prompt]);
+        yield* sql.unsafe("INSERT INTO sobol_control_native_results VALUES('retry','result','results/app.mjs',?)",[resultOid]);
+        yield* execute(sql,observeNativeOrder("retry","completed"));
+        assert.equal((yield* projection(recorded!.seq)).acceptanceState,"independently_accepted");
+        assert.equal((yield* projection(recorded!.seq+1)).acceptanceState,"none");
+        assert.equal((yield* execute(sql,officeReviewState(reviewedGraph,recorded!.seq+1))).accepted.has("produce"),false);
+        yield* sql.unsafe("ROLLBACK TO accepted_retry");
+        yield* sql.unsafe("RELEASE accepted_retry");
+      }
       const next={workOrderId:order.id,basedOnPlanVersion:1,steps:[{id:"fix",text:"Fix the tally",verify:"Observe the repaired output"}]};
       const amended=yield* call("plan.set",next,true);
       if(verdict==="repair"){
@@ -362,7 +388,7 @@ test(`native managed submission requires terminal producer + reviewer T3 project
           yield* put("foreign-write","knowledge","org",{text:"A concurrent owner decision"});
           yield* rejected("GENERATION_CHANGED");
           yield* sql.unsafe("ROLLBACK TO with_keeper_reservation");
-          yield* execute(sql,chargeOfficeAttempt(controller.id,randomUUID(),"reserve",0,0,
+          yield* execute(sql,chargeOfficeAttempt(String(controller.id),randomUUID(),"reserve",0,0,
             {inputTokens:4,outputTokens:4,wallTimeMs:1000},modelId));
           yield* rejected("GENERATION_CHANGED");
           yield* sql.unsafe("ROLLBACK TO with_keeper_reservation");

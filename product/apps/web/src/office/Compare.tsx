@@ -1,4 +1,4 @@
-import { useEffect,useState } from "react";
+import { useEffect,useRef,useState } from "react";
 import type { SobolOperation, SobolOutput } from "@t3tools/contracts/sobol-office";
 import { Action } from "./Action";
 import { Facts } from "./QueryPanel";
@@ -41,6 +41,8 @@ export function Compare({
     } | null>(null),
     [error, fail] = useState(""),
     [busy, setBusy] = useState(false);
+  const heading=useRef<HTMLHeadingElement>(null);
+  useEffect(()=>{ if(result)heading.current?.focus(); },[result]);
   const [orderId, selectOrder] = useState(""),
     [artifactId, selectArtifact] = useState("");
   const order = result?.orders.find((o) => o.id === orderId),
@@ -155,12 +157,12 @@ export function Compare({
       {error && <p role="alert">{error}</p>}
       {result && (
         <>
-          <h3>
+          <h3 ref={heading} tabIndex={-1}>
             Две фиксированные точки · {result.out.readPoint.commitSeq} /{" "}
             {result.source.readPoint.commitSeq}
           </h3>
           <p>Общий предок · {result.out.data.commonAncestorReadPoint?.commitSeq ?? "недоступен"}</p>
-          <table>
+          <div className="overflow-x-auto"><table>
             <thead>
               <tr>
                 <th>Происхождение</th>
@@ -182,7 +184,7 @@ export function Compare({
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
           <details>
             <summary>Сопоставимость ресурсов и контекста</summary>
             <h3>Общий предок</h3>

@@ -122,3 +122,58 @@ export function allocate(
   };
   return parseSobolInput("budget.allocate", input);
 }
+
+export type StageIntent = Context & { workOrderId: string };
+type Staged = {
+  workOrderId: string;
+  requestId?: string;
+  reviewInputPath: string;
+  inputs: { path: string; digest: string }[];
+  branchRevision: number;
+  commitSeq: number;
+};
+
+export function readStagedInput(input: StageIntent, response: unknown) {
+  const result = response as Staged;
+  const file =
+    Array.isArray(result?.inputs) && result.inputs.length === 1 ? result.inputs[0] : null;
+  if (
+    !file ||
+    result.workOrderId !== input.workOrderId ||
+    (result.requestId !== undefined && result.requestId !== input.requestId) ||
+    result.reviewInputPath !== "goal.md" ||
+    file.path !== result.reviewInputPath ||
+    !/^sha256:[a-f0-9]{64}$/.test(file.digest) ||
+    !Number.isSafeInteger(result.commitSeq) ||
+    result.commitSeq < 1 ||
+    !Number.isSafeInteger(result.branchRevision) ||
+    result.branchRevision <= input.expected.branchRevision
+  ) {
+    throw Error("Нет подтверждения записи задания. Сверьте его с текущей версией поручения.");
+  }
+  return {
+    workOrderId: result.workOrderId,
+    path: file.path,
+    digest: file.digest,
+    commitSeq: result.commitSeq,
+  };
+}
+
+export function verifyStagedInput(
+  scope: Scope,
+  receipt: ReturnType<typeof readStagedInput>,
+  overview: OwnerOverview,
+) {
+  const matches = overview.inputs?.filter(
+    (item) => item.workOrderId === receipt.workOrderId && item.path === receipt.path,
+  );
+  if (
+    scope.branchId !== overview.branchId ||
+    receipt.commitSeq > overview.commitSeq ||
+    matches?.length !== 1 ||
+    matches[0]?.digest !== receipt.digest
+  ) {
+    throw Error("Сохранённое задание пока не удалось сверить. Обновите сводку перед запуском.");
+  }
+  return matches[0];
+}

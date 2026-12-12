@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { chmodSync,mkdtempSync,rmSync,writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { constrainProvider } from "./officePacerPolicy.ts";
 import { describe,it } from "node:test";
 import { forecastPortfolio, quotaPool, type PacerUsage, type PacerPool, type PacerRoute } from "./officePacer.ts";
 import { DatabaseSync } from "node:sqlite";
@@ -193,6 +197,35 @@ it("binds a recommendation to the exact runtime, member and measured independent
     const plan=forecast();
     const assigned=plan.goals.find(x=>x.id===id("first"))!;
     assert.equal(assigned.decision,"continue");
+    const dir=mkdtempSync(join(tmpdir(),"pacer-owner-"));
+    const old=process.env.SOBOL_PACER_POLICY;
+    try{
+      const path=join(dir,"pacer.json");
+      process.env.SOBOL_PACER_POLICY=path;
+      const active=()=>forecast().goals.find(x=>x.id===id("first"))!.alternatives[0]!;
+      assert.equal(active().reason,null);
+      const providerPolicy={instanceId:instance,seats:2,reserveSeats:1,windows:[{hours:1,requests:8}]};
+      const config={version:1,maxAgeMs:1000,reserveBps:0,quotaReserveBps:50,providers:[providerPolicy]};
+      const set=(opts:unknown)=>writeFileSync(path,JSON.stringify(opts),{mode:0o600});
+      set(config);
+      assert.equal(active().reason,"limit");
+      assert.equal(active().constraints[0]!.remaining,5);
+      set({...config,providers:[],reserveBps:9000});
+      assert.equal(active().reason,"budget");
+      for(const invalid of [{...config,providers:[providerPolicy,providerPolicy]},
+        {...config,kind:"free"},{...config,reserveBps:-1},
+        {...config,providers:[{...providerPolicy,windows:[{hours:1,tokens:-5}]}]},
+        {...config,providers:[{...providerPolicy,windows:[{hours:1,tokens:8},{hours:1,requests:8}]}]}]){
+        set(invalid);
+        assert.equal(active().reason,"unknown-telemetry");
+      }
+      set(config);chmodSync(path,0o644);
+      assert.equal(active().reason,"unknown-telemetry");
+    }finally{
+      if(old===undefined)delete process.env.SOBOL_PACER_POLICY;
+      else process.env.SOBOL_PACER_POLICY=old;
+      rmSync(dir,{recursive:true,force:true});
+    }
     const wrong=forecast([{...exam,producerWorkOrderId:id("first")}]);
     assert.notEqual(wrong.goals.find(x=>x.id===id("first"))!.decision,"complete");
     const fake=runOrg(db,null,forecastForOffice(g,1,{nowMs,work:[{id:id("first"),remaining:0,routeIds:[]}]}));
@@ -209,4 +242,19 @@ it("binds a recommendation to the exact runtime, member and measured independent
     db.exec("UPDATE orchestration_v2_projection_runs SET thread_id='unrelated' WHERE run_id='r0'");
     assert.equal(forecast().goals.some(x=>x.routeId),false);
   }finally{db.close();}
+});
+
+it("preserves old reservations in every configured rolling cap without inventing subscription capacity",()=>{
+  const policy={reserveBps:1000,allowances:new Map([[base.id,
+    {seats:3,reserveSeats:1,windows:[{hours:1,requests:10,tokens:100},{hours:6,tokens:300,wallTimeMs:99000}]}]])};
+  const past={...charge,instanceId:base.id,started:nowMs-3600000};
+  const pending={...past,pending:true,started:nowMs-8*3600000,attempt:"delayed",amount:amount(10)};
+  const facts=[past,pending,{...charge,attempt:"another-instance"}];
+  const pool=constrainProvider(base,policy,facts,nowMs);
+  assert.deepEqual(pool.limits.map(l=>[l.metric,l.used,l.committed,l.reserve]),[
+    ["requests",0,1,1],["tokens",0,10,10],["tokens",20,10,30],["wallTimeMs",20000,10000,9900]]);
+  assert.equal(first({routes:[left],pools:[{...pool,kind:"subscription"}]}).decision,"unknown");
+  assert.equal(constrainProvider(base,policy,null,nowMs).telemetryUnknown,true);
+  assert.equal(constrainProvider(base,policy,[{...past,started:nowMs+1}],nowMs).telemetryUnknown,true);
+  assert.equal(constrainProvider(base,policy,[{...pending,amount:{...pending.amount,tokens:null}}],nowMs).telemetryUnknown,true);
 });

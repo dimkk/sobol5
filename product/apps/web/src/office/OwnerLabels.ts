@@ -55,6 +55,11 @@ export const consequences: Partial<Record<SobolOperation, string>> = {
 };
 
 export const stateLabels: Record<string, string> = {
+  NOT_RUN: "Экзамен не проводился",
+  PASS: "Экзамен пройден",
+  FAIL: "Экзамен не пройден",
+  EXPIRED: "Срок допуска истёк",
+  historical: "Историческая ветвь",
   idle: "Свободен",
   active: "Активен",
   preparing: "Подготовка",

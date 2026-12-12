@@ -2,6 +2,7 @@ import type { OwnerProfile } from "@t3tools/contracts/sobol-office";
 import type { ServerProvider } from "@t3tools/contracts";
 import { nativeSelectionCatalog, nativeSelectionId } from "./nativeModelSelection.ts";
 import { officeReviewState } from "./officeAcceptance.ts";
+import { constrainProvider, readResourcePolicy, type ResourcePolicy } from "./officePacerPolicy.ts";
 import { reviewWorker } from "./officeReviewerIdentity.ts";
 import { rows, OfficeFault, type Program } from "./officeAuthority.ts";
 import { dispatchAccount, officeAccounts, validAmount } from "./officeBudget.ts";
@@ -155,13 +156,6 @@ type Exam = {
   producerWorkOrderId?:string;
   reviewerWorkOrderIds?:readonly string[];
 };
-type ResourcePolicy = {
-  providers?:ReadonlyMap<string,PacerPool>;
-  reserveBps?:number;
-  maxAgeMs?:number;
-  quotaReserveBps?:number;
-};
-
 function estimateEpisode(byGoal:ReadonlyMap<string,PacerUsage[]>,exam:Exam,profile:OwnerProfile):PacerRoute["estimate"] {
   const producer=exam.producerWorkOrderId,reviewers=exam.reviewerWorkOrderIds;
   if(!producer || !reviewers || reviewers.length<2 ||
@@ -192,7 +186,7 @@ function estimateEpisode(byGoal:ReadonlyMap<string,PacerUsage[]>,exam:Exam,profi
 // Inputs are already authenticated by the owner facade. Native catalog, verified
 // grades and physical settlement are independent requirements for a usable route.
 export function* officeForecastPolicy(g:Graph,profiles:readonly OwnerProfile[],exams:readonly Exam[],
-    providers:readonly ServerProvider[],nowMs:number,tuning:ResourcePolicy={}):Program<OfficePacerPolicy>{
+    providers:readonly ServerProvider[],nowMs:number,tuning:ResourcePolicy=readResourcePolicy()):Program<OfficePacerPolicy>{
   const usage=yield* readPacerUsage(g.branch,g.at);
   const history=new Map<string,PacerUsage[]>();
   for(const c of usage??[]){
@@ -214,9 +208,10 @@ export function* officeForecastPolicy(g:Graph,profiles:readonly OwnerProfile[],e
     const limits=provider.usageLimits;
     const defaults={id,seats:1,occupied:new Set((usage??[]).filter(c=>c.instanceId===provider.instanceId&&
       c.pending).map(c=>c.turnAttempt)).size,reserveSeats:0};
-    const pool=configured??(limits?
+    const base=limits?
       quotaPool(defaults,limits,{reserveBps:tuning.quotaReserveBps??0,maxAgeMs:tuning.maxAgeMs??0},models):
-      {...defaults,kind:"api" as const,limits:[],telemetryUnknown:provider.auth.type!=="api"});
+      {...defaults,kind:"api" as const,limits:[],telemetryUnknown:provider.auth.type!=="api"};
+    const pool=configured??constrainProvider(base,tuning,usage,nowMs);
     const prior=pools.get(id);
     if(prior&&prior!==pool)throw new Error("Ambiguous shared provider pool.");
     pools.set(id,pool);poolFor.set(provider.instanceId,id);

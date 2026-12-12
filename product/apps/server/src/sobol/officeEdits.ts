@@ -122,6 +122,17 @@ export function* editOffice(op:SobolOperation,input:unknown,g:Graph,scope:Scope,
     return saved(scope,yield* writeOfficeDefinition(g,{...order,parent:assignee.key,text:content({...data,assigneeId:a.assigneeId}),
       links:[...links,{rel:"assigned",to:assignee.key}]}),"workOrder","workOrder.changed");
   }
+  // The staged brief is both the producer's input and the reviewer's baseline.
+  // Never diverge from it while permitting scheduling and plan changes.
+  if((a.title!==undefined&&a.title!==data.title)||(a.description!==undefined&&a.description!==data.description)||a.criteria){
+    for(const node of g.nodes.values()){
+      if(node.parent!==order.key||node.kind!=="artifact"||node.state!=="input"||
+          !node.text?.startsWith('{"officeV1":'))continue;
+      const file=metadata(node);
+      if(file.reviewInput===true&&file.role==="input"&&file.path==="goal.md")
+        fail("CRITERIA_CHANGED","The original goal and acceptance criteria are pinned in goal.md.");
+    }
+  }
   if(a.title!==undefined)data.title=a.title;
   if(a.description!==undefined)data.description=a.description;
   if(a.priority!==undefined)data.priority=a.priority;

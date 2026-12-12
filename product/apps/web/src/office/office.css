@@ -224,3 +224,63 @@
   min-width: 0;
   max-width: 100%;
 }
+
+.sobol-office h3.so-operation-code {
+  color: var(--so-muted);
+  font-size: 0.8rem;
+  font-weight: 400;
+  margin-block: 0.25rem;
+}
+.sobol-office .so-identifier {
+  max-width: 13ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sobol-office .so-identifier:hover {
+  max-width: 24ch;
+  white-space: normal;
+}
+@media (max-width: 767px) {
+  .sobol-office header {
+    padding-inline-start: 2rem;
+  }
+}
+
+.so-owner {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.so-owner > * {
+  min-width: 0;
+}
+.sobol-office .so-state {
+  color: var(--so-muted);
+  font-size: 0.75rem;
+}
+.sobol-office .so-state::before {
+  display: block;
+  content: attr(aria-label);
+  font-size: 0.875rem;
+  color: var(--foreground);
+}
+.so-table-hint {
+  display: none;
+}
+@container (max-width: 40rem) {
+  .sobol-office table:not([data-slot]) {
+    overflow-wrap: normal;
+    min-width: 20rem;
+  }
+  .sobol-office th {
+    white-space: nowrap;
+  }
+  .sobol-office .so-table-hint {
+    display: block;
+    font-size: 0.8rem;
+    color: var(--so-muted);
+  }
+  .sobol-office [aria-label="Разделы Office"] {
+    padding-inline-start: 1.5rem;
+  }
+}

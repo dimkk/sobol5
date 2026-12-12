@@ -88,9 +88,13 @@ export function Fork({
   return (
     <section>
       <h2>Контрольная точка и новая ветвь</h2>
-      <p>
-        Источник · {scope.branchId} / {scope.rootId ?? scope.organizationId} / фиксация {seq}
-      </p>
+      <p>Источник · фиксация {seq}</p>
+      <details>
+        <summary>Реквизиты источника</summary>
+        <small>
+          {scope.branchId} / {scope.rootId ?? scope.organizationId}
+        </small>
+      </details>
       {error && <p role="alert">{error}</p>}
       {expected && ops.includes("checkpoint.create") && (
         <button aria-pressed={phase === "create"} onClick={() => move("create")}>
@@ -111,9 +115,11 @@ export function Fork({
               </option>
             </select>
           </label>
+          <p>Метка контрольной точки поможет узнать её при создании ветви.</p>
           <Action
             key={["cp", seq, continuation].join("/")}
             op="checkpoint.create"
+            defaults={{ label: "Срез " + seq }}
             call={call}
             scope={scope}
             expected={expected}

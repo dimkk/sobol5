@@ -193,32 +193,25 @@ export function* readDecision(g:Graph,s:Scope,marker:Entity,cut=0) {
 type AcceptedResult={artifactKey:string;oid:string;eventId:string};
 export type OfficeReviewState={accepted:Map<string,AcceptedResult>;stale:Set<string>};
 
-// Full owner read only. The latest verifiable review of this precise producer
-// controls completion. A tie, stale evidence or an unrelated exam cannot close it.
+// The owner decision, work list and feedback must agree at the same cut.
 export function* officeReviewState(g:Graph,cut:number):Program<OfficeReviewState>{
-  const accepted=new Map<string,AcceptedResult>(),stale=new Set<string>(),latest=new Map<string,number>();
-  const markers=[...g.nodes.values()].filter(n=>n.kind==="decision"&&n.parent&&
-    n.links.some(l=>l.rel==="native-review"&&!l.external));
-  if(!markers.length)return {accepted,stale};
+  const accepted=new Map<string,AcceptedResult>(),stale=new Set<string>();
+  const producers=new Set<string>();
+  for(const n of g.nodes.values())if(n.kind==="decision"&&n.parent&&
+      n.links.some(l=>l.rel==="native-review"&&!l.external))producers.add(n.parent);
+  if(!producers.size)return {accepted,stale};
   const [branch]=yield* rows("SELECT org FROM sobol_control_branches WHERE branch=?",g.branch);
   const scope:Scope={organizationId:String(branch?.org),branchId:g.branch,rootId:null,extent:"subtree"};
-  for(const marker of markers){
-    const key=marker.parent!;
+  const visible=new Set(g.nodes.keys());
+  for(const key of producers){
+    const order=g.nodes.get(key);
+    if(order?.kind!=="order")continue;
     try{
-      const {data,active}=yield* readDecision(g,scope,marker,cut);
-      const time=Date.parse(data.recordedAt??"");
-      if(!Number.isFinite(time)||data.producerWorkOrderId!==instanceId(g.namespace,key)||
-          data.independence!=="verified"||!data.validForReadPoint){stale.add(key);continue;}
-      const prior=latest.get(key);
-      if(prior!==undefined&&prior>time)continue;
-      latest.set(key,time);
-      accepted.delete(key);
-      if(prior===time){stale.add(key);continue;}
-      if(data.decision==="accepted")accepted.set(key,{artifactKey:active.item.key,
-        oid:oid(active.item,"artifact"),eventId:data.evidenceRef.id});
+      const review=yield* projectOrderReview(g,scope,order,visible,cut);
+      if(review.accepted)accepted.set(key,review.accepted);
+      if(review.acceptanceState==="stale"||review.acceptanceState==="unavailable")stale.add(key);
     }catch(error){if(!(error instanceof OfficeFault))throw error;stale.add(key);}
   }
-  for(const key of stale)accepted.delete(key);
   return {accepted,stale};
 }
 export function* acceptanceView(g:Graph,s:Scope,args:Args<"acceptance.get">,cut=0) {
@@ -268,25 +261,75 @@ export function* artifactView(g:Graph,s:Scope,args:Args<"artifact.get">,visible:
   return {artifact:{id:id(g,e),...info,name:String(meta(e).title??e.key).slice(0,160),mediaType:"application/octet-stream",
     producerWorkOrderId:id(g,producer),createdAt:null,acceptanceIds:decisions.map(d=>id(g,d)),availability:"available",linkRef:null}};
 }
-export function* orderEvidence(g:Graph,s:Scope,e:Entity,visible:Set<string>,cut:number) {
+type AcceptanceState=Extract<SobolOutput<"workOrders.list">,{data:unknown}>["data"]["items"][number]["acceptanceState"];
+
+// Keep all earlier result references browsable. When a native repair creates a
+// new set of results, only the attempt observed at the selected cut can close
+// this order. A retry may even produce the same file bytes on a new thread.
+function* observedResults(g:Graph,order:Entity,cut:number){
+  if(!cut||!(yield* rows("SELECT 1 FROM sqlite_schema WHERE name='sobol_control_native_observations'")).length)return;
+  const [current]=yield* rows(`SELECT thread FROM sobol_control_native_observations
+    WHERE branch=? AND subject=? AND seq<=? ORDER BY seq DESC LIMIT 1`,g.branch,order.key,cut);
+  if(!current)return;
+  const thread=String(current.thread);
+  const files=yield* rows("SELECT artifact_key,oid FROM sobol_control_native_results WHERE thread=?",thread);
+  return {thread,files:new Map(files.map(f=>[String(f.artifact_key),String(f.oid)]))};
+}
+
+function* projectOrderReview(g:Graph,s:Scope,e:Entity,visible:Set<string>,cut:number):Program<{
+    resultRefs:Ref[];acceptanceState:AcceptanceState;accepted?:AcceptedResult}>{
   const resultRefs:Ref[]=[];
-  let acceptanceState:Extract<SobolOutput<"workOrders.list">,{data:unknown}>["data"]["items"][number]["acceptanceState"]="none";
   const artifacts=[...g.nodes.values()].filter(i=>producerOutput(i) && !(i.key.startsWith("n.")&&!i.refs.some(ref=>ref.kind==="artifact")) && visible.has(i.key)&&contains(g,e.key,i.key)&&owningOrder(g,i).key===e.key);
   if(artifacts.length>20)return fail("PAYLOAD_TOO_LARGE","A work order exceeds this contract's artifact count.");
+  if(!artifacts.length)return {resultRefs,acceptanceState:"none"};
+  const current=yield* observedResults(g,e,cut);
+  const states=new Set<AcceptanceState>();
+  let accepted:AcceptedResult|undefined,acceptedAt=-1,matched=0;
   for(const item of artifacts){
     try{
-      resultRefs.push({id:id(g,item),digest:reviewObject(oid(item,"artifact"),12*1024*1024).digest});
+      const object=oid(item,"artifact");
+      resultRefs.push({id:id(g,item),digest:reviewObject(object,12*1024*1024).digest});
+      if(current&&current.files.get(item.key)!==object)continue;
+      matched++;
       const reviews=yield* markers(g,visible,item.origin!,cut);
+      const reviewed=new Set<string>();
+      let latest=-1,state:AcceptanceState="none";
       for(const marker of reviews){
-        const verified=yield* readDecision(g,s,marker,cut);
-        acceptanceState=verified.data.validForReadPoint?(verified.data.decision==="accepted"?"independently_accepted":"rejected"):"stale";
+        const {data,active}=yield* readDecision(g,s,marker,cut);
+        const time=Date.parse(data.recordedAt??"");
+        if(!data.validForReadPoint||!Number.isFinite(time)||data.independence!=="verified"||
+            data.producerWorkOrderId!==id(g,e)||active.item.key!==item.key||marker.parent!==e.key){
+          states.add("stale");continue;
+        }
+        reviewed.add(data.reviewWorkOrderId);
+        if(current){
+          const {proof}=yield* nativeReview(data.evidenceRef.id);
+          const producer=isRecord(proof.evidence)?proof.evidence.producer:null;
+          if(!isRecord(producer)||producer.threadId!==current.thread)continue;
+        }
+        if(time<latest)continue;
+        if(time===latest){states.add("stale");continue;}
+        latest=time;
+        state=data.decision==="accepted"?"independently_accepted":"rejected";
+        if(data.decision==="accepted"&&time>acceptedAt){
+          accepted={artifactKey:item.key,oid:object,eventId:data.evidenceRef.id};acceptedAt=time;
+        }
       }
-      if(!reviews.length){
-        const requests=yield* rows("SELECT review_origin FROM sobol_office_review_requests WHERE artifact_origin=?",item.origin!);
-        if(requests.some(r=>[...g.nodes.values()].some(n=>visible.has(n.key)&&n.origin===r.review_origin)))acceptanceState="requested";
-      }
-    }catch(error){if(!(error instanceof OfficeFault))throw error;acceptanceState="unavailable";}
+      const requests=yield* rows("SELECT review_origin FROM sobol_office_review_requests WHERE artifact_origin=?",item.origin!);
+      if(requests.some(r=>[...g.nodes.values()].some(n=>visible.has(n.key)&&n.origin===r.review_origin&&!reviewed.has(id(g,n)))))
+        states.add("requested");
+      states.add(state);
+    }catch(error){if(!(error instanceof OfficeFault))throw error;states.add("unavailable");}
   }
+  if(current&&(!matched||matched!==current.files.size))states.add("stale");
+  if(states.has("independently_accepted")&&states.has("none")&&!states.has("requested"))states.add("stale");
+  for(const status of ["unavailable","stale","rejected","requested","none"] as const)
+    if(states.has(status))return {resultRefs,acceptanceState:status};
+  return accepted?{resultRefs,acceptanceState:"independently_accepted",accepted}:{resultRefs,acceptanceState:"none"};
+}
+
+export function* orderEvidence(g:Graph,s:Scope,e:Entity,visible:Set<string>,cut:number) {
+  const {resultRefs,acceptanceState}=yield* projectOrderReview(g,s,e,visible,cut);
   return {resultRefs,acceptanceState};
 }
 

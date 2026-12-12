@@ -21,12 +21,28 @@ import {
   TableHeader,
   TableRow,
 } from "../components/ui/table";
+import { ProjectSetup } from "./ProjectSetup";
+import { GoalBrief, type Brief } from "./GoalBrief";
 import { OfficeChoice } from "./OfficeChoice";
 import { label } from "./OwnerLabels";
 import { checked, type Call, type Expected, type Receipt, type Scope } from "./model";
-import { fundOrganization, ownerOverview, setOwnerProfile, type FirstFunding } from "./native";
+import {
+  fundOrganization,
+  stageGoal,
+  ownerOverview,
+  setOwnerProfile,
+  type FirstFunding,
+} from "./native";
 import { indexOffice } from "./organization";
-import { allocate, goalRequest, limits, remaining, type Account } from "./ownerActions";
+import {
+  allocate,
+  goalRequest,
+  limits,
+  remaining,
+  verifyStagedInput,
+  type StageIntent,
+  type Account,
+} from "./ownerActions";
 import type { Page } from "./read";
 
 type Props = {
@@ -46,6 +62,7 @@ type Pending = { summary: string } & (
   | { action: "workOrder.create"; input: SobolInput<"workOrder.create"> }
   | { action: "owner.fund"; input: FirstFunding }
   | { action: "budget.allocate"; input: SobolInput<"budget.allocate"> }
+  | { action: "owner.stage"; input: StageIntent; brief: Brief }
   | { action: "owner.profile"; input: OwnerProfileIntent }
 );
 const forecast = {
@@ -105,6 +122,10 @@ export function OwnerWorkspace({
   const [pending, review] = useState<Pending | null>(null);
   const [inFlight, busy] = useState(false);
   const sending = useRef(false);
+  const reviewRegion = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (pending) reviewRegion.current?.focus();
+  }, [pending]);
   const [uncertain, reconcile] = useState(false);
   const [action, choose] = useState<Pending["action"] | null>(null);
   const [memberId, setMember] = useState(() =>
@@ -264,7 +285,32 @@ export function OwnerWorkspace({
     }
   }
 
+  function prepareBrief(brief: Brief) {
+    if (
+      !active ||
+      !expected ||
+      action ||
+      pending ||
+      active.inputs?.some((item) => item.workOrderId === brief.workOrderId) ||
+      active.trace.some((run) => run.workOrderId === brief.workOrderId)
+    )
+      return;
+    begin("owner.stage");
+    review({
+      action: "owner.stage",
+      brief,
+      input: { scope, expected, requestId: uuidV4Unsafe(), workOrderId: brief.workOrderId },
+      summary: "Подготовить задание «" + brief.title + "» для первого запуска.",
+    });
+  }
+
   async function send(intent: Pending) {
+    if (intent.action === "owner.stage") {
+      const receipt = await stageGoal(environmentId, intent.input);
+      const overview = await ownerOverview(environmentId, scope);
+      const staged = verifyStagedInput(scope, receipt, overview);
+      return { ...receipt, managed: staged.managed };
+    }
     if (intent.action === "owner.fund") return fundOrganization(environmentId, intent.input);
     if (intent.action === "owner.profile") return setOwnerProfile(environmentId, intent.input);
     if (intent.action === "budget.allocate") return call(intent.action, intent.input);
@@ -330,7 +376,14 @@ export function OwnerWorkspace({
     choose(null);
     setTokens("");
     setMinutes("");
-    notify("Подтверждено на срезе " + result.commitSeq + ". " + pending.summary);
+    notify(
+      "Подтверждено на срезе " +
+        result.commitSeq +
+        ". " +
+        ("managed" in result
+          ? "Файл goal.md сохранён и сверен. Исполнение остаётся на паузе."
+          : pending.summary),
+    );
   }
 
   function begin(next: Pending["action"] | null) {
@@ -340,7 +393,15 @@ export function OwnerWorkspace({
     setTokens("");
     setMinutes("");
   }
-  const editing = action !== null && !pending;
+  const editing = action !== null && action !== "owner.stage" && !pending;
+  const outdated =
+    pending &&
+    !uncertain &&
+    expected &&
+    (expected.branchRevision !== pending.input.expected.branchRevision ||
+      expected.policyRevision !== pending.input.expected.policyRevision ||
+      expected.activationGeneration !== pending.input.expected.activationGeneration);
+  const requiresReadback = pending?.action === "owner.fund" || pending?.action === "owner.stage";
   const branchState = page.currentBranch?.executionState;
   const control =
     branchState === "paused" ? "scope.resume" : branchState === "running" ? "scope.pause" : null;
@@ -375,7 +436,7 @@ export function OwnerWorkspace({
     </div>
   );
   return (
-    <section className="grid min-w-0 gap-4">
+    <section className="so-owner grid min-w-0 gap-4">
       <div>
         <h2>Цели и ресурсы</h2>
         <p className="text-muted-foreground">
@@ -392,10 +453,25 @@ export function OwnerWorkspace({
       )}
       {notice && <p role="status">{notice}</p>}
       {active && expected && !action && ownerActions}
+      {active?.projectReady && <p>Проект T3 подключён.</p>}
+      {active?.projectReady === false &&
+        expected &&
+        !action &&
+        (active.workspaceRoot ? (
+          <ProjectSetup
+            key={active.workspaceRoot}
+            environmentId={environmentId}
+            scope={scope}
+            workspaceRoot={active.workspaceRoot}
+            reload={reload}
+          />
+        ) : (
+          <p>Рабочий проект T3 не подключён. Путь к папке установки недоступен.</p>
+        ))}
       {active && !action && branchState === "paused" && (
         <p>
-          Для запуска нужны цель, бюджет и допущенная модель. Возобновление затронет всю ветвь. Для
-          отдельного дома выберите его в «Обзоре».
+          Перед первым запуском подготовьте задание для цели, проверьте бюджет, проект T3 и допуск
+          модели. Возобновление затронет всю ветвь. Для отдельного дома выберите его в «Обзоре».
         </p>
       )}
       {active && !expected && (
@@ -410,9 +486,24 @@ export function OwnerWorkspace({
         </div>
       )}
       {pending && (
-        <section className="so-confirm">
+        <section
+          className="so-confirm"
+          ref={reviewRegion}
+          tabIndex={-1}
+          aria-label="Подтверждение изменения"
+        >
           <h3>Проверьте изменение</h3>
           <p>{pending.summary}</p>
+          {pending.action === "owner.stage" && (
+            <>
+              <GoalBrief brief={pending.brief} />
+              <p>
+                В рабочем месте поручения будет закреплён файл goal.md с названием, описанием и
+                критериями. Файлы проекта не копируются. После подготовки заменить файл нельзя.
+                Запуск и выдача полномочий выполняются отдельно.
+              </p>
+            </>
+          )}
           {pending.action === "workOrder.create" && (
             <dl>
               <dt>Результат</dt>
@@ -427,27 +518,31 @@ export function OwnerWorkspace({
             <summary>Область и параметры</summary>
             <pre>{JSON.stringify(pending.input, null, 2)}</pre>
           </details>
-          <small>
-            Ревизия {pending.input.expected.branchRevision} · запрос {pending.input.requestId}
-          </small>
+          {outdated && (
+            <p role="alert">Состояние изменилось. Вернитесь назад и проверьте актуальные данные.</p>
+          )}
           <div className="so-toolbar">
-            <Button disabled={inFlight || !active || !expected} onClick={() => void submit()}>
+            <Button
+              disabled={inFlight || !active || !expected || !!outdated}
+              onClick={() => void submit()}
+            >
               {inFlight ? "Передаём…" : uncertain ? "Повторить этот запрос" : "Подтвердить"}
             </Button>
-            {uncertain && pending.action === "owner.fund" && (
+            {uncertain && requiresReadback && (
               <Button variant="outline" disabled={inFlight} onClick={reload}>
-                Сверить счета
+                {pending.action === "owner.stage" ? "Сверить задание" : "Сверить счета"}
               </Button>
             )}
-            {uncertain && pending.action !== "owner.fund" && (
+            {uncertain && !requiresReadback && (
               <Button variant="outline" disabled={inFlight} onClick={() => void submit(true)}>
                 Проверить квитанцию
               </Button>
             )}
             <Button
               variant="ghost"
-              disabled={inFlight || (uncertain && pending.action !== "owner.fund")}
+              disabled={inFlight || (uncertain && !requiresReadback)}
               onClick={() => {
+                if (pending.action === "owner.stage") choose(null);
                 review(null);
                 reconcile(false);
                 warn("");
@@ -549,9 +644,20 @@ export function OwnerWorkspace({
               {profile && member && (
                 <div>
                   <h3>Практические экзамены профиля</h3>
+                  <p>Наличие модели в списке не подтверждает допуск матрёшки к конкретной роли.</p>
+                  {profile.qualification && (
+                    <p>
+                      Иммунная система ·{" "}
+                      {profile.qualification.immunity === "ACTIVE"
+                        ? "Включена"
+                        : profile.qualification.immunity === "FLAG_ONLY"
+                          ? "Только сигналы"
+                          : "Выключена"}
+                    </p>
+                  )}
                   {exams.map((e, i) => (
                     <p key={i}>
-                      {e.role} · {e.status}
+                      {label(e.role)} · {label(e.status)}
                     </p>
                   ))}
                   {!exams.length && <p>Нет подтверждённых результатов.</p>}
@@ -586,7 +692,10 @@ export function OwnerWorkspace({
           )}
           {(action === "owner.fund" || action === "budget.allocate") && (
             <>
-              <p>Локальное исполнение без оплаты. Лимиты учитывают время и токены.</p>
+              <p>
+                Лимит учитывает время и токены. Денежные средства не выделяются. Даже локальный
+                адрес модели может вести к платному API. Проверьте тариф поставщика до запуска.
+              </p>
               <label>
                 Токены
                 <Input
@@ -635,6 +744,11 @@ export function OwnerWorkspace({
         <>
           <div>
             <h3>Бюджет и обязательства</h3>
+            {active.accounts.length > 0 && (
+              <p className="so-table-hint">
+                Прокрутите таблицу вправо, чтобы увидеть резервы и доступный остаток.
+              </p>
+            )}
             {!active.accounts.length ? (
               <p>В этой ветви ещё нет выделенного бюджета.</p>
             ) : (
@@ -665,6 +779,19 @@ export function OwnerWorkspace({
             {!active.goals.length && <p>Пока нет целей для прогноза.</p>}
             {active.goals.map((goal) => {
               const runs = active.trace.filter((r) => r.workOrderId === goal.id);
+              const brief = active.briefs?.find((item) => item.workOrderId === goal.id);
+              const inputs = active.inputs?.filter((item) => item.workOrderId === goal.id);
+              const paused =
+                branchState === "paused" || byId.get(goal.id)?.executionState === "paused";
+              const canPrepare =
+                paused &&
+                !runs.length &&
+                !action &&
+                expected &&
+                brief &&
+                inputs &&
+                !inputs.length &&
+                goal.decision !== "complete";
               const signals = active.signals.filter((s) => s.workOrderId === goal.id);
               return (
                 <article
@@ -673,7 +800,7 @@ export function OwnerWorkspace({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <Button variant="link" size="multiline" onClick={() => inspect(goal.id)}>
-                      {accountName(goal.id)}
+                      {brief?.title ?? accountName(goal.id)}
                     </Button>
                     <Badge
                       variant={
@@ -685,6 +812,51 @@ export function OwnerWorkspace({
                       {forecast[goal.decision]}
                     </Badge>
                   </div>
+                  {brief && (
+                    <details>
+                      <summary>Задание и критерии приёмки</summary>
+                      <GoalBrief brief={brief} />
+                    </details>
+                  )}
+                  {inputs?.length ? (
+                    <div className="grid gap-1">
+                      <p className="font-medium">Задание подготовлено</p>
+                      {inputs.some((item) => !item.managed) && !runs.length && (
+                        <p>
+                          Перед запуском проверьте план в разделе «Поручения». Для обычной цели
+                          нужен сохранённый план с проверкой каждого шага.
+                        </p>
+                      )}
+                      {inputs.map((item) => (
+                        <details key={item.path}>
+                          <summary>
+                            {item.path} ·{" "}
+                            {item.managed ? "Делегированная работа по плану" : "Входные материалы"}
+                          </summary>
+                          <small>Контрольная сумма · {item.digest}</small>
+                        </details>
+                      ))}
+                    </div>
+                  ) : canPrepare && brief ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button variant="outline" size="sm" onClick={() => prepareBrief(brief)}>
+                        Подготовить задание
+                      </Button>
+                      <span className="text-muted-foreground">
+                        Закрепить условия перед первым запуском
+                      </span>
+                    </div>
+                  ) : (
+                    !runs.length &&
+                    !action &&
+                    goal.decision !== "complete" && (
+                      <p className="text-muted-foreground">
+                        {paused
+                          ? "Подготовка задания недоступна на этом срезе."
+                          : "Для подготовки задания приостановите поручение."}
+                      </p>
+                    )
+                  )}
                   <p>
                     Осталось шагов · {value(goal.remaining)} · Срок ·{" "}
                     {goal.deadlineMs === null

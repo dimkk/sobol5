@@ -86,7 +86,7 @@ function* authorizeWorker(bearer:string,b:Record<string,unknown>):Program<Bindin
   const work=graph.nodes.get(String(job.order_key));
   if(!work)return reject();
   const plan=officePlanAt(graph,work);
-  yield* authorizeWorkerPlan(job,kind,b.planContext,evidence.report,{revision:plan.planVersion,digest:plan.planRef?.digest});
+  yield* authorizeWorkerPlan(job,kind,b.planContext,evidence.report,{revision:plan.planVersion,digest:plan.planRef?.digest??null});
   return {thread:String(job.thread),attempt:b.turnAttempt,invocation:b.invocation,kind,workOrderId:String(job.order_id),
     generation:Number(job.generation),run:String(job.run),sessionID:b.rootSession,sourceTree:job.tree_oid,reportOid:report.oid,preview};
 }

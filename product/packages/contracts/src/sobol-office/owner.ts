@@ -25,6 +25,10 @@ export type OwnerOverview = {
   branchId: string;
   commitSeq: number;
   canFund: boolean;
+  workspaceRoot?: string;
+  projectReady?: boolean;
+  briefs?: {workOrderId: string; title: string; description: string; criteria: {description: string; verification: string}[]}[];
+  inputs?: {workOrderId: string; path: string; digest: string; managed: boolean}[];
   profiles: OwnerProfile[];
   accounts: { id: string; subjectId: string; revision: number; limit: ResourceAmount;
     spent: ResourceAmount; reserved: ResourceAmount }[];

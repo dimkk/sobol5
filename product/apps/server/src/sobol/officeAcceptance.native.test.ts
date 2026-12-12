@@ -15,7 +15,7 @@ import {orgSchema} from "./orgSchema.ts";
 import {officeSchema} from "./officeSchema.ts";
 import {nativeHistorySchema} from "./officeNativeHistory.ts";
 import {officeAcceptanceSchema} from "./officeAcceptanceSchema.ts";
-import {resolveArtifactResource,resolveAcceptedResult} from "./officeAcceptance.ts";
+import {officeReviewState,orderEvidence,resolveArtifactResource,resolveAcceptedResult} from "./officeAcceptance.ts";
 import {officeRepairEvidence} from "./officeRepairEvidence.ts";
 import {rows,type Scope} from "./officeAuthority.ts";
 import {historicalOrgGraph,instanceId,parseInstanceId} from "./orgTime.ts";
@@ -205,6 +205,25 @@ for (const {verdict,generated} of cases) test("H2 "+verdict+(generated?" "+gener
       yield* org({op:"resume",branch,expected:yield* at(),request:randomUUID(),root:null,scope:"subtree"});
       const markerKey=parseInstanceId(decision.resultRef.id)!.key;
       assert.ok(yield* Effect.isFailure(put(markerKey,"decision","producer",{text:"edited"})));
+      if(!generated&&verdict==="accepted"){
+        yield* put("other","artifact","producer",{refs:[{kind:"artifact",oid:blob("another output")}]});
+        const amended=yield* execute(sql,historicalOrgGraph(branch));
+        for(const candidate of [amended,{...amended,nodes:new Map([...amended.nodes].reverse())}]){
+          const review=yield* execute(sql,orderEvidence(candidate,scope,candidate.nodes.get("producer")!,new Set(candidate.nodes.keys()),0));
+          assert.equal(review.resultRefs.length,2);
+          assert.equal(review.acceptanceState,"stale","an extra output cannot inherit a prior accepted result");
+          assert.equal((yield* execute(sql,officeReviewState(candidate,0))).accepted.has("producer"),false);
+        }
+        yield* org({op:"pause",branch,expected:yield* at(),request:randomUUID(),root:null,scope:"subtree"});
+        yield* call("workOrders.list",{});
+        const again=yield* call("acceptance.request",subject,true);
+        assert.equal(again.status,"succeeded",JSON.stringify(again.error));
+        const pending=yield* call("workOrders.list",{});
+        assert.equal(pending.data.items.find((o:{id:string})=>o.id===producerId).acceptanceState,"requested");
+        yield* org({op:"resume",branch,expected:yield* at(),request:randomUUID(),root:null,scope:"subtree"});
+        const earlier=yield* call("workOrders.list",{},false,{mode:"at",branchId:branch,commitSeq:decision.commitSeq});
+        assert.equal(earlier.data.items.find((o:{id:string})=>o.id===producerId).acceptanceState,"independently_accepted");
+      }
       yield* put("result","artifact","producer",{refs:[{kind:"artifact",oid:blob("amended result")}]});
       assert.equal((yield* call("acceptance.get",args)).data.decision.validForReadPoint,false);
       assert.equal((yield* call("acceptance.get",args,false,{mode:"at",branchId:branch,commitSeq:decision.commitSeq})).data.decision.validForReadPoint,true);

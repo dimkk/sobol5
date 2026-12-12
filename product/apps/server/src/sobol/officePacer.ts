@@ -220,7 +220,7 @@ export function forecastPortfolio(input:Proposal) {
         if(pending)return "reconcile";
         if(!cost)return "unknown-estimate";
         if(!pool||pool.telemetryUnknown||![pool.seats,pool.occupied,pool.reserveSeats].every(count) ||
-          (pool.kind==="subscription"&&!limits.length))return "unknown-telemetry";
+          (pool.kind==="subscription"&&!limits.some(l=>l.metric==="quotaBps")))return "unknown-telemetry";
         if(pool.occupied+(usedSeats.get(pool)??0)>=pool.seats-(goal.critical?0:pool.reserveSeats))return "busy";
         if(goal.deadlineMs!=null && (!count(goal.deadlineMs)||cost.high.wallTimeMs>goal.deadlineMs-nowMs))return "deadline";
         const a=headroom.get(w.key)!;

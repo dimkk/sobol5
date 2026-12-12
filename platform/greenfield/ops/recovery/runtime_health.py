@@ -26,6 +26,7 @@ from recovery import canonical, require, retain, restore
 
 
 START_FILES = ("runtime_switch.py", "runtime_generation.py", "runtime_health.py", "component_stage.py", "recovery.py")
+FEEDBACK_MODES = ("OFF", "FLAG_ONLY", "ACTIVE")
 START_FRAME = re.compile(r"^SOBOL_START_FRAME ((?:" + "|".join(map(re.escape, START_FILES)) + r"):[1-9][0-9]{0,4})$", re.MULTILINE)
 
 
@@ -59,10 +60,14 @@ def managed_hermes(directory):
                 "managed Hermes install digest mismatch")
     python = directory / ".venv/bin/python"
     require(python.is_file() and os.access(python, os.X_OK), "missing managed Hermes Python")
+    model = json.loads((directory / "profile.json").read_bytes())["model"]
     provider = {"driver": "acpRegistry", "displayName": "Hermes Agent",
-                "enabled": bool(json.loads((directory / "profile.json").read_bytes())["model"]),
+                "enabled": bool(model),
                 "usageAccess": "denied", "config": {"source": "local", "commandPath": str(python),
                 "commandArgs": ["-I", "-B", str(directory / "sobol_hermes.py")]}}
+    # Keep the pinned local route available while native ACP discovery starts.
+    if model:
+        provider["config"]["customModels"] = [model]
     data = json.loads((directory / "t3-provider.json").read_bytes())
     require(data == {"providerInstances": {"sobol-hermes": provider}}, "unexpected Hermes provider settings")
     return provider
@@ -116,6 +121,8 @@ def config(root, state, opencode=None, *, engineering=True):
         "SOBOL_OFFICE_PORTABLE": str(root / "tools/portable.py"), "SOBOL_OFFICE_MANIFEST_DIR": str(manifests),
         "SOBOL_ORG_GIT_DIR":str(artifacts), "LANG":"C.UTF-8", "CI":"1", "T3CODE_HOME":str(home), "NO_PROXY":"127.0.0.1,localhost",
     }
+    if not engineering:
+        env["SOBOL_PACER_POLICY"] = str(state / "pacer.json")
     if "sobol-hermes" in providers:
         env["SOBOL_HERMES_ROOT"] = str(hermes)
     worker_cli = root / "worker/worker.py"
@@ -142,8 +149,10 @@ def t3_args(root, home, project, listen):
             "--port", str(listen), "--base-dir", str(home), "--no-browser", "--log-level", "warn", str(project)]
 
 
-def serve(root, state, listen, opencode=None, bootstrap_fd=None, *, open_browser=False):
+def serve(root, state, listen, opencode=None, bootstrap_fd=None, *, open_browser=False, feedback="FLAG_ONLY"):
+    require(feedback in FEEDBACK_MODES, "invalid feedback mode")
     home, project, env = config(root, state, opencode, engineering=False)
+    env["SOBOL_FEEDBACK"] = feedback
     argv = t3_args(root, home, project, listen)
     if open_browser and bootstrap_fd is None:
         # T3's native browser startup owns device pairing. Do not copy its one-use

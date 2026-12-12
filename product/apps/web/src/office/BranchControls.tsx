@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { SobolOperation } from "@t3tools/contracts/sobol-office";
+import { label } from "./OwnerLabels";
 import { Action } from "./Action";
 import { Funding } from "./Funding";
 import type { Branch, Capabilities } from "./read";
@@ -47,7 +48,7 @@ export function BranchControls({
     <section>
       <h2>Исполнение ветви</h2>
       <p>
-        {branch.name} · {branch.executionState} · поколение {branch.activationGeneration}
+        {branch.name} · {label(branch.executionState)} · поколение {branch.activationGeneration}
       </p>
       <div className="so-toolbar">
         {choices

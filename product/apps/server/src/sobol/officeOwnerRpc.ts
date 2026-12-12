@@ -1,3 +1,6 @@
+import { ServerConfig } from "../config.ts";
+import { goalInput } from "./officeGoalInput.ts";
+import { stageOfficeInput } from "./officeStageInput.ts";
 import { localHarness } from "./officeRouting.ts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -16,9 +19,14 @@ export function ownerRpc(sql:SqlClient.SqlClient,sessionId:string,kind:"query"|"
     if(kind==="query"&&operation==="owner.list")
       return yield* sql.withTransaction(execute(sql,ownerList(sessionId,input)));
     if(kind==="query"&&operation==="owner.overview"){
+      const cwd=yield* Effect.withFiber(f=>Effect.succeed(Context.getOrUndefined(f.context,ServerConfig)?.cwd));
       const providers=yield* Effect.withFiber(f=>Context.getOrUndefined(f.context,ProviderRegistry)?.getProviders??Effect.succeed([]));
       return yield* sql.withTransaction(execute(sql,ownerOverview(sessionId,input,providers,Date.now(),
-        localHarness())));
+        localHarness(),cwd)));
+    }
+    if(kind==="mutation"&&operation==="owner.stage"){
+      const command=yield* sql.withTransaction(execute(sql,goalInput(sessionId,input)));
+      return yield* stageOfficeInput(sql,sessionId,command);
     }
     if(kind==="mutation"&&operation==="owner.profile"){
       const intent=yield* Effect.try(()=>profileIntent(input));

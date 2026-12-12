@@ -7,7 +7,7 @@ import {
 } from "@t3tools/contracts/sobol-office";
 import { Button } from "../components/ui/button";
 import { operationLabels, label, consequences } from "./OwnerLabels";
-import { Fields, argsSchema, initial, type Value } from "./fields";
+import { Fields, argsSchema, initial, pretty, type Value } from "./fields";
 import { HouseFields } from "./HouseFields";
 import { checked, type Entity, type Call, type Scope, type Expected, type Receipt } from "./model";
 export function ReceiptView({ receipt: r }: { receipt: Receipt }) {
@@ -17,31 +17,34 @@ export function ReceiptView({ receipt: r }: { receipt: Receipt }) {
         {label(r.status)}
         {r.audit.operation && " · " + operationLabels[r.audit.operation]}
       </p>
-      <h3>Квитанция · {r.status}</h3>
-      <dl>
-        <dt>Операция</dt>
-        <dd>{r.operationId}</dd>
-        <dt>Запрос</dt>
-        <dd>{r.requestId}</dd>
-        <dt>Фиксация</dt>
-        <dd>{r.commitSeq}</dd>
-        {r.phase && (
-          <>
-            <dt>Фаза</dt>
-            <dd>{r.phase}</dd>
-          </>
-        )}
-        <dt>Канал</dt>
-        <dd>{r.audit.channel}</dd>
-        <dt>Отпечаток</dt>
-        <dd>{r.intentDigest}</dd>
-        {r.resultRef && (
-          <>
-            <dt>Результат</dt>
-            <dd>{r.resultRef.id}</dd>
-          </>
-        )}
-      </dl>
+      <h3 className="so-operation-code">Квитанция · {r.status}</h3>
+      <details>
+        <summary>Реквизиты операции · срез {r.commitSeq}</summary>
+        <dl>
+          <dt>Операция</dt>
+          <dd>{r.operationId}</dd>
+          <dt>Запрос</dt>
+          <dd>{r.requestId}</dd>
+          <dt>Фиксация</dt>
+          <dd>{r.commitSeq}</dd>
+          {r.phase && (
+            <>
+              <dt>Фаза</dt>
+              <dd>{r.phase}</dd>
+            </>
+          )}
+          <dt>Канал</dt>
+          <dd>{r.audit.channel}</dd>
+          <dt>Отпечаток</dt>
+          <dd>{r.intentDigest}</dd>
+          {r.resultRef && (
+            <>
+              <dt>Результат</dt>
+              <dd>{r.resultRef.id}</dd>
+            </>
+          )}
+        </dl>
+      </details>
       {r.error && (
         <p>
           {r.error.code} · {r.error.detail}
@@ -85,6 +88,7 @@ export function Action({
     [error, setError] = useState(""),
     [receipt, setReceipt] = useState<Receipt | null>(null);
   const sending = useRef(false);
+  const [submittedTitle, setSubmittedTitle] = useState("");
   const editSchema = useMemo(
     () => ({
       ...schema,
@@ -119,6 +123,9 @@ export function Action({
         requestId: uuidV4Unsafe(),
       });
       if (!("requestId" in parsed)) throw Error("Требуется операция записи");
+      const args = parsed.args as Record<string, unknown>;
+      const title = args.name ?? args.title ?? args.label ?? args.reason;
+      setSubmittedTitle(typeof title === "string" ? title : "");
       setPending(parsed);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -166,38 +173,52 @@ export function Action({
   }
   return (
     <section>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          prepare();
-        }}
-      >
-        <fieldset disabled={!!pending}>
-          {locked && (
-            <dl>
-              {Object.entries(locked).map(([name, v]) => (
-                <div key={name}>
-                  <dt>{name}</dt>
-                  <dd>{typeof v === "object" ? JSON.stringify(v) : String(v)}</dd>
-                </div>
-              ))}
-            </dl>
-          )}
-          {houseMembers ? (
-            <HouseFields entities={houseMembers} value={value} change={setValue} />
-          ) : (
-            !preparedArgsOnly && (
-              <Fields name="args" schema={editSchema} defs={defs} value={value} change={setValue} />
-            )
-          )}
-          <Button type="submit">Проверить команду</Button>
-        </fieldset>
-      </form>
+      {!pending && !(op === "organization.create" && receipt?.status === "succeeded") && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            prepare();
+          }}
+        >
+          <fieldset disabled={!!pending}>
+            {locked && (
+              <details>
+                <summary>Зафиксированные параметры</summary>
+                <dl>
+                  {Object.entries(locked).map(([name, v]) => (
+                    <div key={name}>
+                      <dt>{pretty(name)}</dt>
+                      <dd>{typeof v === "object" ? JSON.stringify(v) : String(v)}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </details>
+            )}
+            {houseMembers ? (
+              <HouseFields entities={houseMembers} value={value} change={setValue} />
+            ) : (
+              !preparedArgsOnly && (
+                <Fields
+                  name="args"
+                  schema={editSchema}
+                  defs={defs}
+                  value={value}
+                  change={setValue}
+                />
+              )
+            )}
+            <Button type="submit">Проверить команду</Button>
+          </fieldset>
+        </form>
+      )}
       {pending && (
         <section className="so-confirm">
-          <p className="font-medium">{operationLabels[op]}</p>
+          <p className="font-medium">
+            {operationLabels[op]}
+            {submittedTitle && " · «" + submittedTitle + "»"}
+          </p>
           {consequences[op] && <p>{consequences[op]}</p>}
-          <h3>{op}</h3>
+          <h3 className="so-operation-code">{op}</h3>
           <p>
             {scope
               ? [
@@ -208,10 +229,10 @@ export function Action({
                 ].join(" / ")
               : "Новая организация"}
           </p>
-          <p>Ожидаемое состояние · {JSON.stringify(pending.expected)}</p>
-          <code>{pending.requestId}</code>
           <details>
             <summary>Параметры</summary>
+            <p>Ожидаемое состояние · {JSON.stringify(pending.expected)}</p>
+            <code>{pending.requestId}</code>
             <pre>{JSON.stringify(pending.args, null, 2)}</pre>
           </details>
           <Button disabled={working} onClick={submit}>
@@ -232,6 +253,9 @@ export function Action({
           </Button>
         )}
       {error && <p role="alert">{error}</p>}
+      {receipt && op === "organization.create" && receipt.status === "succeeded" && (
+        <p className="my-3 font-medium">Организация «{submittedTitle}» создана на паузе.</p>
+      )}
       {receipt && <ReceiptView receipt={receipt} />}
     </section>
   );

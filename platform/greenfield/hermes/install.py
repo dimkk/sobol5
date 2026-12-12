@@ -82,6 +82,10 @@ def main():
     write(root / "release.json", {"commit": COMMIT, "version": "1.0.3", "uvLock": LOCK,
                                  "shim": sha(shim), "profile": sha(root / "profile.json")})
     config = {"source": "local", "commandPath": str(py), "commandArgs": ["-I", "-B", str(shim)]}
+    # T3 publishes a provisional local ACP catalog before its asynchronous probe.
+    # Seed only the pinned model so a fresh Office can select it on first launch.
+    if args.model:
+        config["customModels"] = [args.model]
     provider = {"driver": "acpRegistry", "displayName": "Hermes Agent", "enabled": bool(args.model),
                 "usageAccess": "denied", "config": config}
     write(root / "t3-provider.json", {"providerInstances": {"sobol-hermes": provider}})

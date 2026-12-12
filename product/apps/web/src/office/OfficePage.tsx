@@ -42,6 +42,7 @@ import {
 } from "../components/WorkspaceBreadcrumb";
 import { ArrowRightIcon, RefreshCwIcon } from "lucide-react";
 import { Entrance } from "./Directory";
+import { ScopeParents } from "./ScopeParents";
 import { OfficeChoice } from "./OfficeChoice";
 import { operationLabels, label } from "./OwnerLabels";
 import { OwnerWorkspace } from "./OwnerWorkspace";
@@ -102,12 +103,11 @@ function Detail({
     <aside aria-label="Инспектор">
       <h2>{entity.title}</h2>
       <dl>
-        <dt>Идентификатор</dt>
-        <dd>{entity.id}</dd>
+        <dt>Текущее состояние</dt>
+        <dd>{label(entity.executionState)}</dd>
         <dt>Роль</dt>
         <dd>{label(entity.role ?? entity.kind)}</dd>
-        <dt>Состояние</dt>
-        <dd title={label(entity.executionState)}>{entity.executionState}</dd>
+
         <dt>Модель</dt>
         <dd>{entity.modelId ?? "Нет данных"}</dd>
         <dt>Поручение</dt>
@@ -119,6 +119,15 @@ function Detail({
         <dt>Сессия T3</dt>
         <dd>{entity.nativeSessionId ?? "Нет привязки"}</dd>
       </dl>
+      <details>
+        <summary>Идентификатор и код состояния</summary>
+        <dl>
+          <dt>Идентификатор</dt>
+          <dd>{entity.id}</dd>
+          <dt>Состояние</dt>
+          <dd>{entity.executionState}</dd>
+        </dl>
+      </details>
       {result === null && <p role="status">Загружаем подробности…</p>}
       {result?.error && <p role="alert">{result.error}</p>}
       {result?.detail?.links
@@ -362,7 +371,7 @@ function Board({
         </header>
         <nav
           aria-label="Разделы Office"
-          className="flex min-w-0 gap-1 overflow-x-auto border-b border-border pb-2"
+          className="flex min-w-0 flex-wrap gap-1 border-b border-border pb-2"
         >
           {tabs
             .filter((t) => t !== "Цели и ресурсы" || ownerView)
@@ -457,7 +466,10 @@ function Board({
                   selected={location.selected}
                   expected={expected}
                   onReceipt={record}
-                  reload={() => refresh((v) => v + 1)}
+                  reload={() => {
+                    setReceipt(null);
+                    refresh((v) => v + 1);
+                  }}
                   loadMore={() => setLimit((limit) => limit + 200)}
                   reviewOperation={(op) => {
                     setCreatingHouse(op === "structure.change");
@@ -473,11 +485,7 @@ function Board({
             {activeTab === "Обзор" && (
               <>
                 <h2>
-                  {level === 1
-                    ? "L1 · Организация"
-                    : level === 2
-                      ? "L2 · Модуль"
-                      : "L3 · Рабочее место"}
+                  {level === 1 ? "Организация" : level === 2 ? "L2 · Модуль" : "L3 · Рабочее место"}
                 </h2>
                 <div
                   className="flex flex-wrap gap-3 text-sm text-muted-foreground"
@@ -499,6 +507,18 @@ function Board({
                   </button>
                   {location.root && (
                     <>
+                      {ownerView && available.includes("entity.get") && (
+                        <ScopeParents
+                          key={[scope.rootId, seq, page.capabilities.grantEpoch].join("/")}
+                          call={call}
+                          scope={scope}
+                          seq={snapshot.readPoint.commitSeq}
+                          onSelect={(id) => {
+                            const { extent, ...rest } = location;
+                            open(organization, { ...rest, root: id, selected: id });
+                          }}
+                        />
+                      )}
                       <span> / {byId.get(location.root)?.title ?? location.root}</span>
                       <label>
                         Охват области
@@ -519,7 +539,7 @@ function Board({
                       </label>
                     </>
                   )}
-                  {selected && <span> / {selected.title}</span>}
+                  {selected && selected.id !== location.root && <span> / {selected.title}</span>}
                 </nav>
                 <details>
                   <summary>Организационное дерево</summary>
@@ -659,7 +679,8 @@ function Board({
                             )}
                             <button onClick={() => setSelected(e.id)}>{e.title}</button>
                             <small>
-                              {e.role ?? e.kind} · {e.executionState}
+                              {label(e.role ?? e.kind)} · {label(e.executionState)} ·{" "}
+                              {e.executionState}
                             </small>
                           </li>
                         ))}
@@ -679,10 +700,14 @@ function Board({
                               <tr key={e.id} aria-selected={location.selected === e.id}>
                                 <td>
                                   <button onClick={() => setSelected(e.id)}>{e.title}</button>
-                                  <small>{e.id}</small>
+                                  <small className="so-identifier" title={e.id}>
+                                    {e.id}
+                                  </small>
                                 </td>
                                 <td>{label(e.role ?? e.kind)}</td>
-                                <td title={label(e.executionState)}>{e.executionState}</td>
+                                <td className="so-state" aria-label={label(e.executionState)}>
+                                  {e.executionState}
+                                </td>
                               </tr>
                             ))}
                           </tbody>
@@ -759,6 +784,9 @@ function Board({
             {tab === "Поручения" && (
               <WorkOrders
                 key={[cut ?? "live", page.capabilities.grantEpoch].join("/")}
+                ownerEnvironment={
+                  ownerView && cut === undefined && !scope.rootId ? environmentId : undefined
+                }
                 scope={scope}
                 snapshot={snapshot}
                 available={available}
@@ -872,39 +900,43 @@ function Board({
             {tab === "Ветви" && (
               <section>
                 <h2>Ветви организации</h2>
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Ветвь</th>
-                      <th>Состояние</th>
-                      <th>Источник</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {page.branches.map((b) => (
-                      <tr key={b.id}>
-                        <td>
-                          <button onClick={() => open(organization, { branch: b.id })}>
-                            {b.name}
-                          </button>
-                          <small>{b.id}</small>
-                        </td>
-                        <td>{b.executionState}</td>
-                        <td>
-                          {b.parentBranchId ?? "—"}
-                          {b.sourceCheckpoint && (
-                            <small>
-                              {b.sourceCheckpoint.id} · {b.sourceCheckpoint.digest}
-                            </small>
-                          )}
-                          {b.sourceReadPoint && (
-                            <small>Фиксация {b.sourceReadPoint.commitSeq}</small>
-                          )}
-                        </td>
+                <div className="overflow-x-auto">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Ветвь</th>
+                        <th>Состояние</th>
+                        <th>Источник</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {page.branches.map((b) => (
+                        <tr key={b.id}>
+                          <td>
+                            <button onClick={() => open(organization, { branch: b.id })}>
+                              {b.name}
+                            </button>
+                            <small className="so-identifier" title={b.id}>
+                              {b.id}
+                            </small>
+                          </td>
+                          <td>{label(b.executionState)}</td>
+                          <td>
+                            {b.parentBranchId ?? "—"}
+                            {b.sourceCheckpoint && (
+                              <small>
+                                {b.sourceCheckpoint.id} · {b.sourceCheckpoint.digest}
+                              </small>
+                            )}
+                            {b.sourceReadPoint && (
+                              <small>Фиксация {b.sourceReadPoint.commitSeq}</small>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
                 <Fork
                   nativeFork={page.capabilities.nativeFork === "available"}
                   call={call}
@@ -947,23 +979,25 @@ function Board({
                 <h2>Управление</h2>
                 {operation && expected && cut === undefined ? (
                   <>
-                    <label>
-                      Операция
-                      <select
-                        aria-label="Операция"
-                        value={operation}
-                        onChange={(e) => {
-                          setCreatingHouse(false);
-                          choose(e.target.value as SobolOperation);
-                        }}
-                      >
-                        {commands.map((c) => (
-                          <option key={c} value={c}>
-                            {operationLabels[c]}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                    {!(operation === "structure.change" && creatingHouse) && (
+                      <label>
+                        Операция
+                        <select
+                          aria-label="Операция"
+                          value={operation}
+                          onChange={(e) => {
+                            setCreatingHouse(false);
+                            choose(e.target.value as SobolOperation);
+                          }}
+                        >
+                          {commands.map((c) => (
+                            <option key={c} value={c}>
+                              {operationLabels[c]}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
                     {operation === "structure.change" && creatingHouse && (
                       <div className="so-toolbar">
                         <Button size="sm" variant="ghost" onClick={() => setCreatingHouse(false)}>

@@ -6,11 +6,20 @@ import { render } from "../../test/render";
 import { Action } from "./Action";
 import { Entrance } from "./Directory";
 import { OwnerWorkspace } from "./OwnerWorkspace";
-import { ownerDirectory, ownerOverview, setOwnerProfile, fundOrganization } from "./native";
+import {
+  ownerDirectory,
+  ownerOverview,
+  stageGoal,
+  setOwnerProfile,
+  fundOrganization,
+} from "./native";
+import { registerOfficeProject } from "./native";
 import type { Page } from "./read";
 
 vi.mock("./native", () => ({
   ownerDirectory: vi.fn(),
+  registerOfficeProject: vi.fn(),
+  stageGoal: vi.fn(),
   ownerOverview: vi.fn(),
   setOwnerProfile: vi.fn(),
   fundOrganization: vi.fn(),
@@ -119,6 +128,8 @@ function setup() {
   };
   vi.mocked(ownerOverview).mockReset().mockResolvedValue(overview);
   vi.mocked(ownerDirectory).mockReset();
+  vi.mocked(stageGoal).mockReset();
+  vi.mocked(registerOfficeProject).mockReset().mockResolvedValue(undefined);
   vi.mocked(setOwnerProfile).mockReset().mockRejectedValue(Error("connection interrupted"));
   vi.mocked(fundOrganization)
     .mockReset()
@@ -272,4 +283,92 @@ it("uses the chosen guardian and branch for a new house without writing on previ
       },
     }),
   );
+});
+
+it("reviews goal content before staging and reconciles the stored input with the same branch", async () => {
+  const { props, overview } = setup();
+  const workOrderId = "order";
+  props.page.snapshot.data.entities.push({
+    ...props.page.snapshot.data.entities[0]!,
+    id: workOrderId,
+    title: "Сверка",
+    kind: "order",
+    role: null,
+  });
+  const brief = {
+    workOrderId,
+    title: "Сверка",
+    description: "Сверить список",
+    criteria: [{ description: "Без пропусков", verification: "Сравнить строки" }],
+  };
+  const initial: OwnerOverview = {
+    ...overview,
+    inputs: [],
+    briefs: [brief],
+    goals: [
+      {
+        id: workOrderId,
+        decision: "unknown",
+        routeId: null,
+        remaining: 1,
+        deadlineMs: null,
+        alternatives: [],
+      },
+    ],
+  };
+  const file = { workOrderId, path: "goal.md", digest: "sha256:" + "d".repeat(64), managed: false };
+  const stored = { ...initial, commitSeq: 14, inputs: [file] };
+  vi.mocked(ownerOverview).mockResolvedValue(initial);
+  vi.mocked(stageGoal).mockResolvedValue({ ...file, commitSeq: 14 });
+  await using view = await render(<OwnerWorkspace {...props} />);
+  await view.getByRole("button", { name: "Подготовить задание" }).click();
+  const preview = view.getByRole("region", { name: "Подтверждение изменения" });
+  await expect.element(preview).toBeVisible();
+  for (const field of ["Сверить список", "Без пропусков", "Сравнить строки", "goal.md"]) {
+    expect(preview.element().textContent).toContain(field);
+  }
+  expect(stageGoal).not.toHaveBeenCalled();
+  vi.mocked(ownerOverview).mockResolvedValue(stored);
+  await view.getByRole("button", { name: "Подтвердить" }).click();
+  await expect.element(view.getByText(/сохранён и сверен/)).toBeVisible();
+  expect(stageGoal).toHaveBeenCalledWith(props.environmentId, {
+    scope: props.scope,
+    expected: props.expected,
+    workOrderId,
+    requestId: expect.any(String),
+  });
+  const snapshot = {
+    ...props.page.snapshot,
+    readPoint: { ...props.page.snapshot.readPoint, commitSeq: 14 },
+  };
+  await view.rerender(<OwnerWorkspace {...props} page={{ ...props.page, snapshot }} />);
+  await expect.element(view.getByText("Задание подготовлено")).toBeVisible();
+  await expect
+    .element(view.getByRole("button", { name: "Подготовить задание" }))
+    .not.toBeInTheDocument();
+  expect(props.call).not.toHaveBeenCalled();
+});
+
+it("asks the owner to confirm only the installation project before connecting T3", async () => {
+  const { props, overview } = setup();
+  vi.mocked(ownerOverview).mockResolvedValue({
+    ...overview,
+    workspaceRoot: "/local/office",
+    projectReady: false,
+  });
+  await using view = await render(<OwnerWorkspace {...props} />);
+  await view.getByRole("button", { name: "Подключить проект T3" }).click();
+  await view.getByRole("textbox", { name: "Название проекта" }).fill("Редакция");
+  await view.getByRole("button", { name: "Проверить подключение" }).click();
+  await expect.element(view.getByText("/local/office")).toBeVisible();
+  expect(registerOfficeProject).not.toHaveBeenCalled();
+  await view.getByRole("button", { name: "Подтвердить" }).click();
+  expect(registerOfficeProject).toHaveBeenCalledWith(
+    props.environmentId,
+    props.scope,
+    "/local/office",
+    "Редакция",
+  );
+  expect(props.reload).toHaveBeenCalledOnce();
+  expect(stageGoal).not.toHaveBeenCalled();
 });

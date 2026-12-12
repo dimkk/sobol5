@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
-import { allocate, goalRequest, limits, remaining, type Account } from "./ownerActions";
+import {
+  readStagedInput,
+  verifyStagedInput,
+  allocate,
+  goalRequest,
+  limits,
+  remaining,
+  type Account,
+} from "./ownerActions";
 import type { Entity } from "./model";
 
 const context = {
@@ -71,4 +79,46 @@ describe("owner commands", () => {
     for (const n of ["", "-1", "0", "1.5", "Infinity", "999999999999999999999"])
       expect(() => limits("10", n)).toThrow();
   });
+});
+
+it("rejects foreign, corrupt or unconfirmed goal material", () => {
+  const input = { ...context, workOrderId: "task" };
+  const file = { path: "goal.md", digest: "sha256:" + "a".repeat(64) };
+  const result = {
+    workOrderId: "task",
+    branchRevision: 8,
+    commitSeq: 19,
+    reviewInputPath: "goal.md",
+    inputs: [file],
+  };
+  const receipt = readStagedInput(input, result);
+  expect(() => readStagedInput(input, { ...result, workOrderId: "other" })).toThrow();
+  expect(() =>
+    readStagedInput(input, { ...result, inputs: [{ ...file, digest: "invalid" }] }),
+  ).toThrow();
+  const saved = { ...file, workOrderId: "task", managed: false };
+  const overview = {
+    branchId: "main",
+    commitSeq: 19,
+    canFund: false,
+    accounts: [],
+    goals: [],
+    profiles: [],
+    windows: [],
+    trace: [],
+    signals: [],
+    exams: [],
+    inputs: [saved],
+  };
+  expect(verifyStagedInput(input.scope, receipt, overview)).toEqual(saved);
+  expect(() =>
+    verifyStagedInput(input.scope, receipt, { ...overview, branchId: "fork" }),
+  ).toThrow();
+  expect(() => verifyStagedInput(input.scope, receipt, { ...overview, commitSeq: 18 })).toThrow();
+  expect(() =>
+    verifyStagedInput(input.scope, receipt, {
+      ...overview,
+      inputs: [{ ...saved, digest: "sha256:" + "c".repeat(64) }],
+    }),
+  ).toThrow();
 });

@@ -77,6 +77,7 @@ const labels: Record<string, string> = {
   instruction: "Инструкция",
   required: "Обязательно",
   newParentId: "Новый родитель",
+  closureRequired: "Требуется полная копия",
   continuation: "Продолжение",
   checkpointRef: "Контрольная точка",
   fromReadPoint: "Исторический срез",
@@ -108,7 +109,7 @@ const labels: Record<string, string> = {
   criteriaRef: "Версия критериев",
   artifactRef: "Версия результата",
 };
-const pretty = (s: string) => labels[s] ?? s;
+export const pretty = (s: string) => labels[s] ?? s;
 function matches(s: Schema, v: Value, defs: Defs): boolean {
   const r = resolve(s, defs);
   if (r.const !== undefined) return Object.is(v, r.const);

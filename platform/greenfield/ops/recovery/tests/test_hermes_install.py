@@ -1,9 +1,11 @@
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import runtime_health as health
@@ -26,7 +28,7 @@ class InstalledProviders(unittest.TestCase):
         self.profile.write_text(json.dumps({"model": "offline"}))
         self.config = {"driver": "acpRegistry", "displayName": "Hermes Agent", "enabled": True,
                        "usageAccess": "denied", "config": {"source": "local", "commandPath": str(self.python),
-                       "commandArgs": ["-I", "-B", str(self.shim)]}}
+                       "commandArgs": ["-I", "-B", str(self.shim)], "customModels": ["offline"]}}
         self.write_spec()
         release = self.hermes / "release.json"
         release.write_text(json.dumps({"shim": hashlib.sha256(self.shim.read_bytes()).hexdigest(),
@@ -44,6 +46,7 @@ class InstalledProviders(unittest.TestCase):
         self.assertEqual(set(providers), {"opencode", "sobol-hermes"})
         self.assertEqual(self.config, providers["sobol-hermes"])
         self.assertEqual(env["SOBOL_HERMES_ROOT"], str(self.hermes))
+        self.assertEqual(env["SOBOL_PACER_POLICY"], str(self.state / "pacer.json"))
         providers["sobol-hermes"]["enabled"] = False
         edited = json.dumps({"providerInstances": providers})
         settings.write_text(edited)
@@ -53,7 +56,39 @@ class InstalledProviders(unittest.TestCase):
     def test_standalone_engineering_fixture_never_loads_hermes(self):
         home, _, env = health.config(self.gen, self.state)
         self.assertNotIn("SOBOL_HERMES_ROOT", env)
+        self.assertNotIn("SOBOL_PACER_POLICY", env)
         self.assertNotIn("sobol-hermes", (home / "userdata/settings.json").read_text())
+
+    def test_pinned_model_available_before_first_discovery(self):
+        actual = health.managed_hermes(self.hermes)
+        self.assertEqual(actual["config"]["customModels"], ["offline"])
+        self.config["config"]["customModels"].append("another")
+        self.write_spec()
+        with self.assertRaisesRegex(ValueError, "unexpected Hermes provider"):
+            health.managed_hermes(self.hermes)
+
+    def test_only_explicit_feedback_mode_reaches_office(self):
+        with mock.patch.dict(os.environ, {"SOBOL_FEEDBACK": "ACTIVE"}), \
+                mock.patch.object(os, "execve") as execute, mock.patch.object(os, "chdir"):
+            for args, expected in (({}, "FLAG_ONLY"), ({"feedback": "OFF"}, "OFF"),
+                                   ({"feedback": "ACTIVE"}, "ACTIVE")):
+                health.serve(self.gen, self.state, 3773, **args)
+                self.assertEqual(execute.call_args.args[2]["SOBOL_FEEDBACK"], expected)
+            execute.reset_mock()
+            with self.assertRaisesRegex(ValueError, "invalid feedback"):
+                health.serve(self.gen, self.state, 3773, feedback="all")
+            execute.assert_not_called()
+
+    def test_no_model_does_not_advertise_a_provider_route(self):
+        self.profile.write_text(json.dumps({"model": None}))
+        release = self.hermes / "release.json"
+        data = json.loads(release.read_bytes())
+        data["profile"] = hashlib.sha256(self.profile.read_bytes()).hexdigest()
+        release.write_text(json.dumps(data))
+        del self.config["config"]["customModels"]
+        self.config["enabled"] = False
+        self.write_spec()
+        self.assertEqual(health.managed_hermes(self.hermes), self.config)
 
     def test_reject_different_launcher_and_profile(self):
         self.config["config"]["commandPath"] = "/another/interpreter"

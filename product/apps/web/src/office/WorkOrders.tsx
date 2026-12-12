@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import type { SobolOperation, SobolOutput } from "@t3tools/contracts/sobol-office";
+import type { EnvironmentId } from "@t3tools/contracts";
+import { LiveGoalBrief } from "./GoalBrief";
 import { Button } from "../components/ui/button";
 import { label } from "./OwnerLabels";
 import { indexOffice } from "./organization";
@@ -16,6 +18,7 @@ type Work = Extract<SobolOutput<"workOrders.list">, { data: unknown }>["data"]["
 type Plan = Extract<SobolOutput<"plan.get">, { data: unknown }>["data"];
 export function WorkOrders({
   call,
+  ownerEnvironment,
   scope,
   snapshot,
   available,
@@ -24,6 +27,7 @@ export function WorkOrders({
   onReceipt,
 }: {
   call: Call;
+  ownerEnvironment?: EnvironmentId | undefined;
   scope: Scope;
   snapshot: Snapshot;
   available: readonly SobolOperation[];
@@ -170,6 +174,19 @@ export function WorkOrders({
       {current && (
         <section>
           <h3>{current.title}</h3>
+          {ownerEnvironment &&
+            expected &&
+            !cursor &&
+            !scope.rootId &&
+            scope.extent === "subtree" && (
+              <LiveGoalBrief
+                key={listCut}
+                scope={scope}
+                environmentId={ownerEnvironment}
+                commitSeq={listCut}
+                workOrderId={current.id}
+              />
+            )}
           <dl>
             <dt>Версия критериев</dt>
             <dd>

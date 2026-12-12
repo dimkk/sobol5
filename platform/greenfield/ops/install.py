@@ -106,6 +106,36 @@ def unpack(runtime):
     return record
 
 
+def seed_offline(directory, hermes):
+    """Prime the exact Python 3.14 environment before the normal frozen sync."""
+    bundle = directory / "hermes.bundle"
+    requirements = directory / "requirements.txt"
+    require(digest(bundle) == "1ef306a089bca1e022ce0685b78c553850eed6e392a455c3d912c03f01f04d8a"
+            and digest(requirements) == "f26e330b944c7ec09bd5fb272f08cebabd9f0e0a4427a44204f5a87f89b24b42",
+            "wrong Hermes supplement")
+    env = {**os.environ, "UV_OFFLINE": "1", "UV_NO_CACHE": "1", "UV_NO_INDEX": "1",
+           "UV_PYTHON_DOWNLOADS": "never", "UV_LINK_MODE": "copy"}
+    revision = "0d1146454c1f98757ec420f14ab480c29dc8367e"
+    hermes.mkdir(mode=0o700)
+    src = hermes / "source"
+    git = ["git", "-c", "core.hooksPath=/dev/null", "-C", src]
+    src.mkdir(mode=0o700)
+    subprocess.run([*git, "init", "--quiet"], check=True)
+    # The bundle contains only the pinned public commit, without parent history.
+    (src / ".git/shallow").write_text(revision + "\n")
+    subprocess.run([*git, "bundle", "unbundle", bundle], stdout=subprocess.DEVNULL, check=True)
+    subprocess.run([*git, "checkout", "--quiet", "--detach", revision], check=True)
+    require(digest(src / "uv.lock") == "d62b333e2f7dd30426cfe25f4d03edb3b9bca63253a48c00e68926c188af7494",
+            "wrong Hermes lock")
+    venv = hermes / ".venv"
+    subprocess.run(["uv", "venv", "--python", "3.14", venv], check=True, env=env)
+    pip = ["uv", "pip", "install", "--no-deps", "--python", venv / "bin/python"]
+    subprocess.run([*pip, "--find-links", directory / "wheels", "--require-hashes", "-r", requirements],
+                   check=True, env=env)
+    subprocess.run([*pip, "--no-build-isolation", "--editable", src], check=True, env=env)
+    return env
+
+
 def install(args, demo=None):
     root = args.directory.absolute()
     # Reserve the final path before creating the virtual environment. Never move a venv.
@@ -124,7 +154,8 @@ def install(args, demo=None):
             cmd.extend(["--source", args.hermes_source])
         if args.model:
             cmd.extend(["--model", args.model, "--endpoint", args.endpoint])
-        subprocess.run(cmd, check=True)
+        env = seed_offline(args.offline.resolve(strict=True), hermes) if args.offline else None
+        subprocess.run(cmd, check=True, env=env)
         runtime_health.config(runtime, state, engineering=False)
         record["hermes"] = json.loads((hermes / "release.json").read_bytes())
         record["closure"] = generation.fingerprints(runtime)
@@ -150,6 +181,7 @@ def main():
         parser.add_argument("--from-build", type=Path, help="reuse a trusted local --build-product output")
         parser.add_argument("--package", action="store_true", help="freeze a new binary kit from the trusted build")
     parser.add_argument("--hermes-source", type=Path, help="optional local Git mirror of Hermes")
+    parser.add_argument("--offline", type=Path, help="compiled kit only: matching offline supplement directory")
     parser.add_argument("--model")
     parser.add_argument("--endpoint", help="authorized local Hermes model URL on 127.0.0.1")
     parser.add_argument("--effort", choices=["none", "low", "medium", "high"], default="none")
@@ -160,6 +192,8 @@ def main():
         parser.error("choose a new path outside the checkout")
     if bool(args.endpoint) != bool(args.model):
         parser.error("--endpoint and --model must be set together")
+    if args.offline and (not COMPILED or args.hermes_source):
+        parser.error("--offline needs the compiled kit and cannot be combined with --hermes-source")
     if not all(shutil.which(x) for x in ("git", "uv", "python3")) or sys.version_info < (3, 11):
         parser.error("requires git, uv and Python 3.11+")
     os.umask(0o077)

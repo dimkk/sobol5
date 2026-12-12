@@ -1,3 +1,4 @@
+import { goalBriefs, inputReadback } from "./officeGoalInput.ts";
 import type { ServerProvider } from "@t3tools/contracts";
 import { sobolTools, parseSobolInput, type OwnerDirectory, type OwnerOverview, type OwnerProfile } from "@t3tools/contracts/sobol-office";
 import { isRecord } from "./intent.ts";
@@ -56,7 +57,7 @@ export function ownerProfiles(providers:readonly ServerProvider[],hermes?:Instal
 }
 
 export function* ownerOverview(sessionId:string,raw:unknown,providers:readonly ServerProvider[],
-    nowMs:number,hermes?:InstalledHarness):Program<OwnerOverview> {
+    nowMs:number,hermes?:InstalledHarness,workspaceRoot?:string):Program<OwnerOverview> {
   const actor=yield* installationOwner(sessionId);
   if(!isRecord(raw)||Object.keys(raw).join()!=="scope")fail("INVALID_ARGUMENT","Expected one live scope.");
   const {scope}=parseSobolInput("organization.get",{scope:raw.scope,args:{},readPoint:{mode:"live"}});
@@ -92,7 +93,12 @@ export function* ownerOverview(sessionId:string,raw:unknown,providers:readonly S
       status:observation.state,evidence:observation.evidence});
   }
   const signals=yield* officeSignals(g,commitSeq,trace,goals,undefined,reviews);
-  return {branchId:g.branch,commitSeq,canFund,profiles,accounts,goals,windows,trace,signals,exams};
+  const inputs=yield* inputReadback(g);
+  const workspace=workspaceRoot?{workspaceRoot,projectReady:!!(yield* rows(
+    "SELECT 1 FROM projection_projects WHERE workspace_root=? AND archived_at IS NULL AND deleted_at IS NULL LIMIT 1",
+    workspaceRoot)).length}:{};
+  return {branchId:g.branch,commitSeq,canFund,profiles,accounts,goals,windows,trace,signals,exams,
+    briefs:goalBriefs(g),inputs,...workspace};
 }
 
 export function* firstFunding(sessionId:string,raw:unknown) {
