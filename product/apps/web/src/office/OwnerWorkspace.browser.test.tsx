@@ -1137,3 +1137,49 @@ it("shows automatic readback and reviews a manual return without carrying an exa
     args: { entityId: "advisor", modelId: "b" },
   });
 });
+
+it("keeps the available balance visible and identifies separate accounts with identical paths", async () => {
+  const { props, overview } = setup();
+  const original = { width: window.innerWidth, height: window.innerHeight };
+  await using _size = {
+    [Symbol.asyncDispose]: () => browser.viewport(original.width, original.height),
+  };
+  await browser.viewport(1440, 900);
+  const sample = props.page.snapshot.data.entities[0]!;
+  const title = "Проверить таблицу";
+  const ids = ["reportA", "reportB"];
+  for (const id of ids)
+    props.page.snapshot.data.entities.push({ ...sample, kind: "order", role: null, id, title });
+  const limit = {
+    tokens: 123456789,
+    wallTimeMs: 1234567890,
+    money: { currency: "XTS", minorUnits: 99999999 },
+  };
+  const zero = { tokens: 0, wallTimeMs: 0, money: { currency: "XTS", minorUnits: 0 } };
+  vi.mocked(ownerOverview).mockResolvedValue({
+    ...overview,
+    accounts: ids.map((id) => ({
+      id,
+      subjectId: id,
+      revision: 1,
+      limit,
+      spent: zero,
+      reserved: zero,
+    })),
+  });
+  await using view = await render(
+    <main className="sobol-office" style={{ width: 840 }}>
+      <OwnerWorkspace {...props} />
+    </main>,
+  );
+  await expect.element(view.getByText(/счёт 1$/)).toBeVisible();
+  await expect.element(view.getByText(/счёт 2$/)).toBeVisible();
+  const table = view.container.querySelector<HTMLTableElement>(".so-budget")!;
+  const panel = table.closest<HTMLElement>('[data-slot="table-container"]')!;
+  await document.fonts.ready;
+  expect(panel.clientWidth).toBeGreaterThan(640);
+  expect(panel.scrollWidth).toBeLessThanOrEqual(panel.clientWidth + 1);
+  for (const row of table.rows)
+    for (const cell of row.cells)
+      expect(cell.scrollWidth).toBeLessThanOrEqual(cell.clientWidth + 1);
+});

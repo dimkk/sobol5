@@ -330,6 +330,18 @@
   gap: 0.3rem;
 }
 
+/* Fit long prices and time limits into the available desktop panel, even with the sidebar open. */
+@container (width > 40rem) {
+  .sobol-office .so-budget {
+    table-layout: fixed;
+    width: 100%;
+  }
+  .sobol-office .so-budget :is(th, td):not(:first-child) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
 /* Pin the recipient and show two complete value columns per narrow viewport. */
 @container (max-width: 40rem) {
   .sobol-office .so-accounts [data-slot="table-container"] {

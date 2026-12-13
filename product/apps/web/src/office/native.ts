@@ -23,7 +23,7 @@ import { readProjects, waitForProject } from "../state/entities";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readStagedInput, type StageIntent, type AllowanceIntent } from "./ownerActions";
 import type { Call, Scope } from "./model";
-import type { FeedCursor, Observe } from "./watch";
+import { pageSignal, type FeedCursor, type Observe } from "./watch";
 import { subscribeDynamic } from "@t3tools/client-runtime/rpc";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -78,7 +78,9 @@ export function officeObserver(environmentId: EnvironmentId, scope: Scope): Obse
           target.rootId !== scope.rootId ||
           target.extent !== scope.extent ||
           frame.readPoint.branchId !== scope.branchId ||
-          frame.events.some((e) => e.commitSeq > frame.deliveredThroughCommitSeq)
+          frame.events.some(
+            (e) => e.branchId !== scope.branchId || e.commitSeq > frame.deliveredThroughCommitSeq,
+          )
         ) {
           signal({
             kind: "incompatible",
@@ -86,7 +88,13 @@ export function officeObserver(environmentId: EnvironmentId, scope: Scope): Obse
           });
           return;
         }
-        signal({ kind: "committed", through: frame.deliveredThroughCommitSeq });
+        signal(
+          pageSignal(
+            frame.deliveredThroughCommitSeq,
+            frame.readPoint.commitSeq,
+            frame.coverage.history,
+          ),
+        );
       } catch (error) {
         signal({ kind: "incompatible", detail: String(error) });
       }

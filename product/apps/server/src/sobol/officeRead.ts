@@ -97,7 +97,7 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
   if(readPoint.mode!=="live"&&readPoint.branchId!==scope.branchId)fail("READ_POINT_MISMATCH","Read point belongs to another branch.");
   const ctx=hash([epoch,actor.principal,actor.epoch,policy,op,scope,readPoint,args,req.page?.limit??50]);
   const cursor=req.page?.cursor?decode(req.page.cursor,ctx):null;
-  const [range]=yield* rows("SELECT MIN(seq) AS low,MAX(seq) AS high FROM sobol_control_commit_scopes WHERE branch=?",scope.branchId);
+  const [range]=yield* rows("SELECT MIN(seq) AS low FROM sobol_control_commit_scopes WHERE branch=?",scope.branchId);
   const [global]=yield* rows("SELECT MAX(seq) AS high FROM sobol_control_commits");
   const head=Number(global?.high??0), first=Number(range?.low??0);
   const seq=cursor?.seq??(readPoint.mode==="at"?readPoint.commitSeq:head);
@@ -248,12 +248,17 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
     // rebuilt from an ever-growing journal. One projection per (seq,branch).
     const after=Math.max(Number(args.afterCommitSeq??0),cursor?.index??0);
     if(after>cut)fail("READ_POINT_MISMATCH","Event cursor is newer than the requested cut.");
-    const batch=yield* rows(projection+" AND s.seq>? AND s.seq<=? ORDER BY s.seq LIMIT 501",scope.branchId,after,cut);
+    // Most visible pages reach the byte limit early. Continue in the same
+    // transaction for filtered runs, retaining the 501st look-ahead row.
+    const window=(from:number,size:number)=>rows(projection+" AND s.seq>? AND s.seq<=? ORDER BY s.seq LIMIT ?",scope.branchId,from,cut,size);
+    const initial=48;
+    let batch=yield* window(after,initial);
     const limit=req.page?.limit??50,events=[];
     let through=after,encodedBytes=0,hasMore=false;
     let previousGraph=g;
-    for(const r of batch){
-      if(events.length>=limit || (Number(r.seq)===Number(batch[500]?.seq))) {hasMore=true;break;}
+    for(let i=0;i<batch.length;i++){
+      const r=batch[i]!;
+      if(events.length>=limit || i===500) {hasMore=true;break;}
       const native=r.principal==="native-writer",subject=r.subject===null?null:String(r.subject);
       const owned=actor.owner||r.principal===actor.principal;
       // Rejections are principal-private. An observer can see a successful
@@ -287,6 +292,7 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
         encodedBytes+=bytes;events.push(event);
       }
       through=Number(r.seq);
+      if(i+1===initial)batch=batch.concat(yield* window(through,501-initial));
     }
     if(!hasMore)through=cut;
     return {...reply({events,headCommitSeq:cut,deliveredThroughCommitSeq:through}),

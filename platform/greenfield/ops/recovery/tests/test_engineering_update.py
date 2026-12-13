@@ -23,6 +23,7 @@ class PinnedTransitions(unittest.TestCase):
             "b81273357e23ad6e7f1bf2df3d231ee36a60f81436cef1c7f39fd7f2d613828f",
             "7a99875f17e431e257ac7c33983c69cc170c4f212d60480600d105b281b9c2fb",
             "f284951b8c34c9dfacad8fa30b173889622f04f6ef94786ea87ae5bdf91b08d6",
+            "d454a8bbd4334924ba84c680b7b74616e585ba4aace32d7654848408c333b69f",
         })
         self.assertLessEqual(update.MULTI_PROFILE_PREDECESSORS, update.PREDECESSORS)
 
@@ -93,6 +94,33 @@ class Update(unittest.TestCase):
             self.assertEqual((self.runtime / "version").read_bytes(), expected)
             self.assertEqual((self.runtime / "bin/opencode").read_bytes(), b"engine-" + expected)
             self.assertEqual((self.state / "preserved").read_bytes(), b"fact")
+
+    def test_switches_preserve_migrated_history_and_the_ledger(self):
+        db = self.state / "t3/userdata/statev2.sqlite"
+        db.parent.mkdir(parents=True)
+        conn = sqlite3.connect(db)
+        try:
+            conn.executescript("""
+                CREATE TABLE orchestration_events(x);
+                CREATE TABLE sobol_bindings(x);
+                CREATE TABLE sobol_control_commits(seq INTEGER PRIMARY KEY, branch TEXT, operation TEXT);
+                CREATE TABLE effect_sql_migrations(migration_id INTEGER PRIMARY KEY, name TEXT);
+                INSERT INTO sobol_control_commits VALUES (1, 'main', 'native.observe');
+            """)
+            self.change()
+            # Simulate the first candidate startup. The installer must never alter these rows.
+            conn.executescript("""
+                CREATE INDEX sobol_control_ordinal_only ON sobol_control_commits(branch,seq)
+                    WHERE operation IN ('native.observe','legacy.observe');
+                INSERT INTO effect_sql_migrations VALUES (158, 'SobolOfficeHistoryIndex');
+                INSERT INTO sobol_control_commits VALUES (2, 'main', 'legacy.observe');
+            """)
+        finally:
+            conn.close()
+        after_start = digest(db)
+        for rollback in (True, False):
+            self.change(rollback=rollback)
+            self.assertEqual(digest(db), after_start)
 
     def test_native_pin_is_mandatory_even_with_a_matching_distribution(self):
         manifest = self.kit / "distribution.json"

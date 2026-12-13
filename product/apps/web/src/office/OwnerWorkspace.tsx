@@ -327,6 +327,27 @@ export function OwnerWorkspace({
     path(e)
       .map((part) => part.title)
       .join(" / ");
+  // Disambiguate repeated titles consistently in the ledger, picker and confirmation.
+  const labels = new Map<string, string>();
+  const matches = new Map<string, Account[]>();
+  for (const account of active?.accounts ?? []) {
+    const title = accountName(account.subjectId);
+    const group = matches.get(title) ?? [];
+    group.push(account);
+    matches.set(title, group);
+  }
+  for (const [title, accounts] of matches) {
+    if (accounts.length === 1) continue;
+    const paths = accounts.map(({ subjectId }) => {
+      const entity = byId.get(subjectId);
+      return entity ? destination(entity) : title;
+    });
+    const distinct = new Set(paths).size === paths.length;
+    accounts.forEach((a, i) =>
+      labels.set(a.id, distinct ? paths[i]! : paths[i]! + " · счёт " + (i + 1)),
+    );
+  }
+  const ledgerName = (a: Account) => labels.get(a.id) ?? accountName(a.subjectId);
   const refreshPage = useEffectEvent(reload);
   const requestedCut = useRef<number | null>(null);
   useEffect(() => {
@@ -487,7 +508,7 @@ export function OwnerWorkspace({
             "Перенести " +
             amount(input.args.amount) +
             " со счёта «" +
-            accountName(source.subjectId) +
+            ledgerName(source) +
             "» получателю «" +
             destination(target) +
             "». Доступный остаток источника уменьшится.",
@@ -1242,7 +1263,7 @@ export function OwnerWorkspace({
                   { value: "", label: "Выберите счёт" },
                   ...sources.map((a) => ({
                     value: a.id,
-                    label: accountName(a.subjectId) + " · " + amount(remaining(a)),
+                    label: ledgerName(a) + " · " + amount(remaining(a)),
                   })),
                 ]}
               />
@@ -1390,7 +1411,7 @@ export function OwnerWorkspace({
                 <TableBody>
                   {active.accounts.map((a) => (
                     <TableRow key={a.id}>
-                      <TableCell>{accountName(a.subjectId)}</TableCell>
+                      <TableCell>{ledgerName(a)}</TableCell>
                       <TableCell>{amount(a.limit)}</TableCell>
                       <TableCell>{amount(a.spent)}</TableCell>
                       <TableCell>{amount(a.reserved)}</TableCell>

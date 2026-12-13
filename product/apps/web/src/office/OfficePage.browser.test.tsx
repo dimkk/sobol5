@@ -2,7 +2,8 @@ import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../test/render";
 import OfficePage from "./OfficePage";
-import { officeClient } from "./native";
+import { officeClient, officeObserver } from "./native";
+import { pageSignal, type FeedCursor, type Signal } from "./watch";
 import { page as browser } from "vite-plus/test/browser";
 import "../index.css";
 import type { Entity, Location, Call } from "./model";
@@ -10,7 +11,7 @@ import type { Entity, Location, Call } from "./model";
 vi.mock("../state/environments", () => ({ usePrimaryEnvironmentId: () => "historical-test" }));
 vi.mock("./native", () => ({
   useOfficePermissions: () => ({ read: true, operate: true }),
-  officeObserver: () => () => () => {},
+  officeObserver: vi.fn(() => () => () => {}),
   officeClient: vi.fn(() => readHistorical),
 }));
 
@@ -475,3 +476,61 @@ it("keeps the stop control operable while a 10× replay waits for the next autho
     vi.mocked(officeClient).mockReset();
   }
 });
+
+it.each([undefined, 13])(
+  "uses a stale event page to refresh live coverage without inventing a projection at cut %s",
+  async (cut) => {
+    let head = 100;
+    const delayed = Promise.withResolvers<void>();
+    const feeds: Array<{ cursor: () => FeedCursor; signal: (event: Signal) => void }> = [];
+    const requests: number[] = [];
+    const read = async (op: string, input: Parameters<typeof readHistorical>[1]) => {
+      const commitSeq = input.readPoint.commitSeq ?? head;
+      if (op === "organization.get") {
+        requests.push(commitSeq);
+        if (head === 147) await delayed.promise;
+      }
+      return readHistorical(op, { ...input, readPoint: { commitSeq } });
+    };
+    vi.mocked(officeClient).mockReturnValue(read as Call);
+    vi.mocked(officeObserver).mockReturnValue((cursor, signal) => {
+      const subscription = { cursor, signal };
+      feeds.push(subscription);
+      return () => {
+        feeds.splice(feeds.indexOf(subscription), 1);
+      };
+    });
+    try {
+      const location: Location = {
+        branch: "main",
+        view: "table",
+        ...(cut === undefined ? {} : { cut }),
+      };
+      await using view = await render(
+        <OfficePage organization="org" location={location} open={vi.fn()} />,
+      );
+      const marker = view.getByTestId("office-commit");
+      await expect.element(marker).toHaveTextContent(String(cut ?? 100));
+      expect(feeds).toHaveLength(1);
+      const feed = feeds[0]!;
+      const initialReads = requests.length;
+      const history = { available: true, firstCommitSeq: 1, lastCommitSeq: 145 };
+      head = 147;
+      await act(async () => feed.signal(pageSignal(18, 75, history)));
+      expect(requests).toHaveLength(initialReads + 1);
+      expect(requests.at(-1)).toBe(cut ?? 147);
+      expect(feed.cursor().afterCommitSeq).toBe(100);
+      await expect.element(marker).toHaveTextContent(String(cut ?? 100));
+      await act(async () => delayed.resolve());
+      await expect.poll(() => feed.cursor().afterCommitSeq).toBe(147);
+      await expect.element(marker).toHaveTextContent(String(cut ?? 147));
+      await act(async () => feed.signal(pageSignal(39, 75, history)));
+      expect(requests).toHaveLength(initialReads + 1);
+      expect(feeds).toEqual([feed]);
+    } finally {
+      delayed.resolve();
+      vi.mocked(officeObserver).mockReset();
+      vi.mocked(officeClient).mockReset();
+    }
+  },
+);

@@ -81,7 +81,7 @@ def grade_result(args, origin, secret, owner, http, database, witness, scope, or
         expected_instance={"a":witness.instance_id, "b":witness.alternate_instance_id}[slot], fence_order_only=True)
 
 
-def compare_and_transfer(args, origin, secret, actor, mcp, tools, main, child, left, right, read, write):
+def compare_and_transfer(args, origin, secret, actor, mcp, tools, main, child, left, right, read, write, confirm_advisor_read):
     if (left["verifierSha256"] == right["verifierSha256"] or
         left["reviewer"]["nativeSessionId"] == right["reviewer"]["nativeSessionId"] or
         left["producer"]["nativeSessionId"] == right["producer"]["nativeSessionId"]):
@@ -93,13 +93,13 @@ def compare_and_transfer(args, origin, secret, actor, mcp, tools, main, child, l
                     "dimensions": ["structure", "results", "cost", "performance"]}
     page_cursor = {"limit":50, "cursor":None}
     query = {"scope": main, "readPoint": left_point, "args": compare_args, "page":page_cursor}
-    comparison = actor.call("compare", query)["data"]
     external = mcp.call(tools["compare"]["mcpName"], query)["data"]
     rendered, physical = physical_office(args, origin, secret, "E2E-02", "S19", "compare", "Query", query)
-    if (comparison != external or comparison != read("compare", main, left_point, compare_args, page_cursor)["data"]
+    comparison = read("compare", main, left_point, compare_args, page_cursor)["data"]
+    if (comparison != external
             or comparison != rendered["data"] or rendered["page"]["nextCursor"] is not None
             or not physical.get("visibleQueryResult")):
-        raise AssertionError("the advisor, independent MCP observer and native Office disagree at the two accepted cuts")
+        raise AssertionError("the owner, independent MCP observer and native Office disagree at the two accepted cuts")
     if (comparison["leftReadPoint"]["commitSeq"] != left_point["commitSeq"] or
         comparison["rightReadPoint"]["commitSeq"] != right_point["commitSeq"] or not comparison["commonAncestorReadPoint"]):
         raise AssertionError("comparison did not bind the accepted cuts to their common ancestor")
@@ -123,6 +123,13 @@ def compare_and_transfer(args, origin, secret, actor, mcp, tools, main, child, l
             raise AssertionError("comparison could not measure split branch costs in the supplied currency")
         if total["minorUnits"] != shared["minorUnits"] + delta["minorUnits"]:
             raise AssertionError("branch total differs from common ancestry plus its incremental cost")
+    # This is an independent observation only. It must never count as the
+    # advisor's command or authorize a transfer when the actor cannot read.
+    args.verified.append({"phase":"fixed-owner-projections-agree","items":len(actual),
+                          "digest":hashlib.sha256(canonical(comparison)).hexdigest()})
+    confirm_advisor_read()
+    if actor.call("compare", query).get("data") != comparison:
+        raise AssertionError("the funded advisor failed to reproduce the independent fixed-cut comparison")
     args.verified.append({"phase":"advisor-and-owner-compare-two-fixed-cuts","scenarioId":"E2E-02","stepId":"S19",
                           "surface":"mcp_native","coverage":"operation_and_assertions","left":left_point,"right":right_point,
                           "comparisonSha256":hashlib.sha256(canonical(comparison)).hexdigest(),"physical":physical,

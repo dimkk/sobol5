@@ -556,26 +556,72 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
         surface.prepare("S20","result.transfer",study)
         if surface.variant=="mcp":
             grant_surface(child,["sobol:history:read","sobol:evidence:read"])
-        # Granting a separate reviewer or the transport observer changes the global policy stamp.
-        # Refresh this live advisor only when both of its original read rights still exist.
-        permission=by_op["compare"]["neededPermission"]
-        with closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db:
-            db.execute("BEGIN")
-            binding=db.execute("""SELECT j.mcp_policy,k.policy,a.generation+1 FROM sobol_control_native_orders j
-                JOIN sobol_control_activations a ON a.id=j.activation JOIN sobol_control_authority k ON k.singleton=1
-                WHERE j.thread=? AND j.order_id=? AND j.settled=0""",(actor.binding["threadId"],advisor_order)).fetchone()
-            held=set() if not binding else set(db.execute("""SELECT branch,root FROM sobol_control_grants
-                WHERE principal=? AND epoch=? AND permission=?""",("native:"+actor.binding["threadId"],binding[2],permission)))
-        if not binding or not {(study["branchId"],instance_key(study["rootId"])),(child["branchId"],"")}.issubset(held):
-            raise AssertionError("the advisor lost an explicitly named comparison right before the fixed reads")
-        if binding[0]!=binding[1]:
-            refreshed=actor.grant(study,[permission])
-            if refreshed["policyRevision"]!=binding[1]:
-                raise AssertionError("revalidating the advisor unexpectedly minted a new permission")
-            args.verified.append({"phase":"existing-advisor-policy-revalidated","scope":study,"permission":permission,
-                                  "policyRevision":binding[1],"receipt":refreshed})
+        def confirm_advisor_read():
+            # A new reviewer changes the policy epoch. Retain the very same
+            # order, named target, scope and permission. No replacement actor.
+            permission=by_op["compare"]["neededPermission"]
+            with closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db:
+                db.execute("BEGIN")
+                binding=db.execute("""SELECT j.mcp_policy,k.policy,a.generation+1,b.generation,a.revision,
+                    a.status IN ('ready','running'),j.provider_session=?,j.instance=?,
+                    EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r
+                     JOIN orchestration_v2_projection_run_attempts x ON x.run_id=r.run_id AND x.thread_id=r.thread_id
+                     WHERE r.run_id=j.run AND r.thread_id=j.thread AND x.attempt_id=j.attempt
+                       AND x.provider_thread_id=j.provider_thread AND r.status='running' AND x.status='running'
+                       AND json_extract(r.payload_json,'$.activeAttemptId')=j.attempt),
+                    EXISTS (SELECT 1 FROM orchestration_v2_projection_provider_threads p
+                     WHERE p.thread_id=j.thread AND p.provider_thread_id=j.provider_thread AND p.status='active'
+                       AND p.provider_session_id=j.provider_session AND p.owner_node_id IS NULL
+                       AND json_extract(p.payload_json,'$.nativeThreadRef.nativeId')=j.native_session),
+                    EXISTS (SELECT 1 FROM auth_sessions s WHERE s.session_id=json_extract(a.caller,'$.sessionId')
+                       AND s.revoked_at IS NULL AND julianday(s.expires_at)>julianday('now'))
+                    FROM sobol_control_native_orders j JOIN sobol_control_activations a ON a.id=j.activation
+                    JOIN sobol_control_authority k ON k.singleton=1
+                    JOIN sobol_control_branches b ON b.branch=a.branch
+                    WHERE j.thread=? AND j.order_id=? AND j.settled=0 AND a.branch=?""",
+                    (actor.binding["providerSessionId"],actor.binding["providerInstanceId"],
+                     actor.binding["threadId"],advisor_order,study["branchId"])).fetchone()
+                if not binding:
+                    raise AssertionError("the issued advisor is not active on the original branch")
+                held=set(db.execute("""SELECT branch,root FROM sobol_control_grants
+                    WHERE principal=? AND epoch=? AND permission=?""",("native:"+actor.binding["threadId"],binding[2],permission)))
+                # Only record booleans and ordinals. Never expose a session,
+                # prompt, issuer identity or the contents of the operation.
+                fences=db.execute("""SELECT e.rev,e.kind='resume',json_extract(e.value,'$.scope')='self',
+                    c.generation,c.principal=b.creator,json_extract(c.receipt,'$.audit.actual.activationGeneration')=c.generation-1
+                    FROM sobol_org_events e JOIN sobol_control_branches b ON b.branch=e.branch
+                    LEFT JOIN sobol_control_commits c ON c.branch=e.branch AND c.rev=e.rev
+                      AND c.subject=json_extract(e.value,'$.root') AND c.operation='scope.'||e.kind
+                      AND ((e.kind='pause' AND c.event_type='scope.paused' AND json_extract(c.receipt,'$.phase')='paused')
+                        OR (e.kind='resume' AND EXISTS (SELECT 1 FROM sobol_control_activation_receipts r
+                          WHERE r.seq=c.seq AND r.receipt=c.receipt AND json_extract(r.receipt,'$.phase')='ready')))
+                    WHERE e.branch=? AND e.rev>? AND e.kind IN ('pause','resume') ORDER BY e.rev""",
+                    (study["branchId"],binding[4]+1)).fetchall()
+            args.verified.append({"phase":"comparison-authority-observed","issued":binding[2],"current":binding[3],
+                "activationLive":bool(binding[5]),"sameProvider":all(binding[6:8]),"attemptLive":bool(binding[8]),
+                "sameSession":bool(binding[9]),"issuerLive":bool(binding[10]),"policyChanged":binding[0]!=binding[1],
+                "fences":[dict(zip(("revision","resume","selfOnly","generation","owner","conditional"),f)) for f in fences]})
+            if not {(study["branchId"],instance_key(study["rootId"])),(child["branchId"],"")}.issubset(held):
+                raise AssertionError("the advisor lost an explicitly named comparison right before the fixed reads")
+            if binding[0]!=binding[1]:
+                try:
+                    refreshed=actor.grant(study,[permission])
+                except urllib.error.HTTPError as exc:
+                    try:
+                        code=json.loads(exc.read(1024)).get("error")
+                    except (ValueError,AttributeError):
+                        code=None
+                    public=("BINDING_STALE","FORBIDDEN","POLICY_CHANGED","INVALID_ARGUMENT","PAUSED",
+                            "UNAUTHENTICATED","IDEMPOTENCY_CONFLICT","organization_command_rejected")
+                    args.verified.append({"phase":"comparison-authority-refused","httpStatus":exc.code,
+                                          "reason":code if code in public else "unknown"})
+                    raise
+                if refreshed["policyRevision"]!=binding[1]:
+                    raise AssertionError("revalidating the advisor unexpectedly minted a new permission")
+                args.verified.append({"phase":"existing-advisor-policy-revalidated","scope":study,"permission":permission,
+                                      "policyRevision":binding[1],"receipt":refreshed})
         accepted=compare_and_transfer(args,origin,secret,actor,mcp,by_op,study,child,accepted_main,accepted_child,read,
-            lambda op,target,arguments:variant_write("S20",op,target,arguments))
+            lambda op,target,arguments:variant_write("S20",op,target,arguments),confirm_advisor_read)
         args.verified.append({"phase":"independent-accepted-branch-results",**accepted})
         final_cost=read("resources.get",child)["data"]
         if sum(g["limit"]["money"]["minorUnits"] for g in final_cost["groups"] if g["limit"] and g["limit"]["money"])!=20000:
