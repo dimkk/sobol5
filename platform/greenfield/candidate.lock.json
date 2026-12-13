@@ -15,7 +15,7 @@
         "sha256": "4fba318d44b84cc6af5c6e70b65560ac0d72486fe033fe2efc835566d641a876"
       },
       "patches": [],
-      "patchedTree": "1844b81af9ca3997e773ebd3395c1a33449134a1",
+      "patchedTree": "ca33b511e6fa438806e266a48dae7656eb1c6d55",
       "workspacePath": "product"
     },
     "opencode": {
@@ -99,7 +99,7 @@
       "productProfile": {
         "kind": "upstream-native-physical-admission",
         "tree": "0106f6a56ceeb8774a06bf78d33b85a0592cfedd",
-        "patchedTree": "96296eceffc69d35038ac918ba25c4bc1cf35dda",
+        "patchedTree": "af68ff13c78672dc95772f48c3ca5af834c642ac",
         "patches": [
           {
             "path": "patches/opencode-native/0001-physical-admission.patch",
@@ -128,6 +128,10 @@
           {
             "path": "patches/opencode-native/0007-isolate-worker-preview-catalog.patch",
             "sha256": "02e1be21eaf2eae354c54e5ba293b2146a38f3dac305169cd4ddd0ca2a466fd4"
+          },
+          {
+            "path": "patches/opencode-native/0008-managed-workspace.patch",
+            "sha256": "80fdb7f822fcde7f189267559084e7d3ddfad619e662a1da152e140b9830999e"
           }
         ]
       }

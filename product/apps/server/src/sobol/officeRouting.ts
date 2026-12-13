@@ -1,5 +1,5 @@
 import type { ServerProvider } from "@t3tools/contracts";
-import { installedHermesProfile, hermesToolNames } from "@t3tools/provider-acp-registry/server";
+import { installedHermesProfiles, hermesToolNames } from "@t3tools/provider-acp-registry/server";
 import { ownerProfiles } from "./officeOwnerView.ts";
 import { officeForecastPolicy, forecastForOffice } from "./officePacerUsage.ts";
 import { qualifiedOfficeProfiles } from "./officeQualification.ts";
@@ -7,8 +7,8 @@ import { rows, type Program } from "./officeAuthority.ts";
 import { type Graph } from "./orgTime.ts";
 
 export function localHarness() {
-  const installed=installedHermesProfile();
-  return installed?{...installed,tools:hermesToolNames(true)}:undefined;
+  const tools=hermesToolNames(true);
+  return new Map([...installedHermesProfiles()].map(([id,p])=>[id,{...p,tools}] as const));
 }
 
 // Resolve recommendations in the writer transaction. The caller still enforces

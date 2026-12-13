@@ -1,7 +1,9 @@
+import { isHermesInstance } from "./nativeModelSelection.ts";
 import {createHash} from "node:crypto";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import {contains,fail,keyOf,rows,type Program} from "./officeAuthority.ts";
+import {localProducerWorkspace} from "./officeOwnerAllowance.ts";
 import {nativeOfficeActor} from "./officeNativeAdmission.ts";
 import {publishNative} from "./officeNativeHistory.ts";
 import {officePlanAt} from "./officePlans.ts";
@@ -81,8 +83,11 @@ export function* nativeWorkPlan(bearer:string,b:Record<string,unknown>){
     const captured=prior?snapshot(prior):live;
     if(!prior)yield* rows("INSERT INTO sobol_control_plan_snapshots VALUES(?,?,?,?,?)",thread,b.context,captured.revision,captured.digest,captured.body);
     const already=yield* rows("SELECT 1 FROM sobol_control_plan_versions WHERE thread=? AND revision<=? LIMIT 1",thread,captured.revision);
+    const workspace=b.workspaceTools===true && !isHermesInstance(job.instance) &&
+      JSON.parse(String(job.prompt)).reviewInput.path==="goal.md"
+      ? yield* localProducerWorkspace(String(job.order_id),thread) : undefined;
     return {allowed:true,enabled:true,requiresPlan:!already.length,context:b.context,revision:captured.revision,digest:captured.digest,
-      steps:captured.body?JSON.parse(captured.body).steps:[]};
+      ...(workspace?{workspace}:{}),steps:captured.body?JSON.parse(captured.body).steps:[]};
   }
   if(!prior || !planIdentifier(b.callID) || !Number.isSafeInteger(b.expectedRevision) ||
      b.expectedRevision!==prior.revision || b.expectedDigest!==prior.digest || !["office.plan.record","office.plan.receipt"].includes(String(b.kind)))return denied;

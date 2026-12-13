@@ -1,3 +1,4 @@
+import { openCodeProductTree } from "./nativeModelSelection.ts";
 import { readPacerUsage } from "./officePacerUsage.ts";
 import { readFileSync } from "node:fs";
 import type { OwnerProfile } from "@t3tools/contracts/sobol-office";
@@ -203,8 +204,10 @@ function* observedActions(exam: QualificationExam, providerThread: string): Prog
     WHERE aggregate_kind='sobol-managed-tool' AND event_type='sobol.tool.admission' AND actor_kind='server'
       AND correlation_id=? AND stream_id=? AND json_extract(payload_json,'$.generation')=?
       AND json_extract(payload_json,'$.turnAttempt')=? AND json_extract(payload_json,'$.sessionID')=?
-      AND json_type(payload_json,'$.allowed')='false'`,
-    p.workOrderId,p.threadId,p.generation,p.attemptId,p.nativeSessionId);
+      AND json_type(payload_json,'$.allowed')='false'
+      AND (? IS NULL OR json_extract(metadata_json,'$.openCodeProductTree')=?)`,
+    p.workOrderId,p.threadId,p.generation,p.attemptId,p.nativeSessionId,
+    exam.profile.harness==="opencode"?openCodeProductTree:null,openCodeProductTree);
   return [
     ...items.map(i=>({id:String(i.id),digest:shaBytes(String(i.body)),turnId:String(i.turn),kind:"completed" as const})),
     ...denied.map(i=>({id:String(i.id),digest:shaBytes(String(i.body)),turnId:p.attemptId,kind:"denied" as const})),

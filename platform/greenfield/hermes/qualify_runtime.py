@@ -15,6 +15,15 @@ from uuid import uuid4
 ROOT = Path(sys.argv[1]).resolve()
 profile = (ROOT / "profile.json").read_bytes()
 settings = json.loads(profile)
+release = (ROOT / "release.json").read_bytes()
+shim = hashlib.sha256((ROOT / "sobol_hermes.py").read_bytes()).hexdigest()
+instance = "sobol-hermes"
+if "--secondary" in sys.argv:
+    extra = json.loads(release)["profiles"][0]
+    profile = json.dumps([hashlib.sha256(profile).hexdigest(), extra["model"], extra["effort"]],
+                         separators=(",", ":")).encode()
+    instance += "-" + hashlib.sha256(profile).hexdigest()[:16]
+    settings.update(extra)
 model = settings["model"]
 project = Path(__file__).resolve().parents[3] / "product"
 catalog = json.loads((project / "packages/contracts/src/sobol-office/v1/mcp-tools.v1.json").read_bytes())["tools"]
@@ -55,6 +64,8 @@ def managed_probe():
                             "src/orchestration-v2/Adapters/SobolHermes.test.ts"],
                            cwd=project / "apps/server", check=True, env={
                 **os.environ, "SOBOL_HERMES_ROOT": str(ROOT), "SOBOL_TEST_THREAD": thread,
+                "SOBOL_TEST_HERMES_INSTANCE": instance,
+                "SOBOL_HERMES_RELEASE_SHA256": hashlib.sha256(release).hexdigest(),
                 "SOBOL_TEST_HERMES_AUTHORITY": authority})
             assert (work / "results/report.txt").read_text() == "held-output"
         else:
@@ -219,9 +230,10 @@ def rpc(method, params, *, notification=False):
     raise TimeoutError(method)
 
 
-def start():
+def start(selected=instance):
     global agent
-    agent = subprocess.Popen([str(ROOT / ".venv/bin/python"), "-I", "-B", str(ROOT / "sobol_hermes.py")],
+    args = [] if selected == "sobol-hermes" else [selected]
+    agent = subprocess.Popen([str(ROOT / ".venv/bin/python"), "-I", "-B", str(ROOT / "sobol_hermes.py"), *args],
                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
     hello = rpc("initialize", {"protocolVersion": 1, "clientCapabilities": {}})[0]
     assert hello["result"]["agentInfo"]["name"] == "hermes-agent"
@@ -246,6 +258,7 @@ def new_session():
 def prompt(session, **changes):
     grant = {"workOrderId": "order", "nativeSession": session, "turnAttempt": str(uuid4()), "generation": 2,
              "bearer": meter, "mcpAuthorization": auth, "profileDigest": hashlib.sha256(profile).hexdigest(),
+             "instanceId": instance, "shimDigest": shim,
              "thread": "test-thread", "model": model, "effort": settings["effort"], "tools": tools, "endpoint": authority, **changes}
     return rpc("session/prompt", {"sessionId": session, "_meta": {"sobol": grant},
         "prompt": [{"type": "text", "text": "Test message to Hermes"}]})
@@ -269,12 +282,20 @@ if __name__ == "__main__":
             assert reply["result"]["stopReason"] == "end_turn" and "verified response" in json.dumps(updates)
             assert meter not in json.dumps(updates) and auth not in json.dumps(updates)
             stop()
+            if instance != "sobol-hermes":
+                start("sobol-hermes")
+                events.clear()
+                _, replay = rpc("session/load", {"sessionId": session, "cwd": str(ROOT), "mcpServers": []})
+                assert "verified response" not in json.dumps(replay)
+                assert "error" in prompt(session)[0] and not events
+                stop()
             start()
             mode = "resume"
             result, updates = rpc("session/load", {"sessionId": session, "cwd": str(ROOT), "mcpServers": []})
             assert "result" in result and "verified response" in json.dumps(updates)
             events.clear()
-            for change in ({"thread": "different"}, {"effort": "invalid"}, {"profileDigest": "0" * 64}):
+            for change in ({"thread": "different"}, {"effort": "invalid"}, {"profileDigest": "0" * 64},
+                           {"shimDigest": "0" * 64}, {"instanceId": "unregistered"}):
                 assert "error" in prompt(session, **change)[0] and not events
             assert "result" in prompt(session)[0]
             print("restart", events, flush=True)

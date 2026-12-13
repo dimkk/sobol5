@@ -1,0 +1,361 @@
+diff --git a/packages/core/src/session/context.ts b/packages/core/src/session/context.ts
+index 4946072cb6414fdd082f2bbbab3471da3ef3b03f..08bff4f1f6810ceff3f17c2ea8132322b300b20e 100644
+--- a/packages/core/src/session/context.ts
++++ b/packages/core/src/session/context.ts
+@@ -186,6 +186,7 @@ const layer = Layer.effect(
+           websearch: hasWebSearch,
+           fullCodeMode: fullCodeMode && Tool.codeModeAvailable(policy),
+         })
++      let managedWorkspace: string | undefined
+       let managedWorkerCapture = false
+       if(Physical.configured() && !session.parentID) {
+         // Discovery may also inspect a session before its dispatch marker exists.
+@@ -195,9 +196,11 @@ const layer = Layer.effect(
+         if (grant?.mode === "managed" && grant.managedWorkPlan) {
+           selectedTools.direct.add("shell")
+           managedWorkerCapture = grant.workerCapture === true
++          if (!managedWorkerCapture && environment.id === Environment.localID) managedWorkspace = location.directory
+         }
+       }
+       const tools = yield* registry.snapshot(policy, {
++        ...(managedWorkspace ? { managedWorkspace } : {}),
+         managedWorkerCapture,
+         services,
+         // `opencode://` reaches this server's own API, which a confined workspace environment must not.
+diff --git a/packages/core/src/session/managed-plan.ts b/packages/core/src/session/managed-plan.ts
+index f6b2d0dd0000819faee3a808ec487d2ee7044636..88b50a844cf478e1aa59b26e594c72389b7e4deb 100644
+--- a/packages/core/src/session/managed-plan.ts
++++ b/packages/core/src/session/managed-plan.ts
+@@ -5,7 +5,7 @@ import type {Managed} from "./native-physical.js"
+ type Step = {readonly text:string; readonly verify:string}
+ type Plan = {readonly steps:readonly Step[]}
+ export type Stamp = {context:string;revision:number;digest:string|null}
+-export type Capture = Stamp & {grant:Managed;requiresPlan:boolean;steps:readonly Step[]}
++export type Capture = Stamp & {workspace?: import("./managed-workspace.js").Workspace;grant:Managed;requiresPlan:boolean;steps:readonly Step[]}
+ export const Current = Context.Reference<Capture | undefined>("sobol/NativeManagedPlan", {defaultValue:()=>undefined})
+ const fetchNative=globalThis.fetch.bind(globalThis)
+ const digest=(text:string)=>createHash("sha256").update(text).digest("hex")
+@@ -28,14 +28,19 @@ async function send(grant:Managed,request:Record<string,unknown>,signal:AbortSig
+   return reply
+ }
+ export async function capture(grant:Managed,context:string,signal:AbortSignal):Promise<Capture|undefined>{
+-  const reply=await send(grant,{kind:"office.plan.capture",context},signal)
++  const reply=await send(grant,{kind:"office.plan.capture",context,workspaceTools:true},signal)
+   if(reply.enabled===false)return undefined
+   if(reply.enabled!==true||reply.context!==context||typeof reply.requiresPlan!=="boolean"||typeof reply.revision!=="number"||
+      !Number.isSafeInteger(reply.revision)||reply.revision<0)throw new Error("Invalid native plan snapshot")
+   const steps=reply.revision>0?planSteps(reply.steps):[]
+   const sha=reply.revision>0?digest(JSON.stringify({steps})):null
+   if(reply.digest!==sha || (!reply.revision && (!Array.isArray(reply.steps)||reply.steps.length!==0)))throw new Error("Native plan snapshot digest differs")
+-  return {grant,context,revision:reply.revision,digest:sha,steps,requiresPlan:reply.requiresPlan}
++  const files=reply.workspace
++  if (files!==undefined && (!object(files) || typeof files.thread!=="string" || !/^[a-f0-9-]{36}$/.test(files.thread) ||
++    typeof files.pathDigest!=="string" || !/^[0-9a-f]{64}$/.test(files.pathDigest) || typeof files.read!=="boolean" ||
++    !grant.managedWorkPlan || grant.workerCapture)) throw Error("Invalid workspace binding")
++  return {grant,context,revision:reply.revision,digest:sha,steps,requiresPlan:reply.requiresPlan,
++    ...(files?{workspace:files as import("./managed-workspace.js").Workspace}:{})}
+ }
+ export function stamp(capture:Capture):Stamp{
+   return {context:capture.context,revision:capture.revision,digest:capture.digest}
+diff --git a/packages/core/src/session/managed-tool.ts b/packages/core/src/session/managed-tool.ts
+index 8455888d7d76070731c689e8e2633ff36cf971f9..0385590864c47184826411b0f1adb0e4e95164b1 100644
+--- a/packages/core/src/session/managed-tool.ts
++++ b/packages/core/src/session/managed-tool.ts
+@@ -7,6 +7,8 @@ export function inManagedCatalog(c:Capture,name:string) {
+   if(name==="recordPlan")return true
+   if(c.requiresPlan)return name==="browser_screenshot" && c.grant.workerCapture===true &&
+     c.revision>0 && typeof c.digest==="string" && /^[0-9a-f]{64}$/.test(c.digest)
++  if(c.workspace && (name==="shell" || name==="read_workspace" || name==="write_result"))
++    return name==="write_result" || (name==="read_workspace" && c.workspace.read)
+   if(name==="shell" || (name==="browser_screenshot" && c.grant.workerCapture===true))return true
+   const server=c.grant.officeMcpServer
+   if(!server)return false
+@@ -15,16 +17,16 @@ export function inManagedCatalog(c:Capture,name:string) {
+ }
+ 
+ // Only a denial from the native writer may be presented to the producer as the D1 refusal.
+-export async function check(c:Capture,invocation:string,command:string,phase:"check"|"reserve",signal:AbortSignal) {
++export async function check(c:Capture,invocation:string,command:string,phase:"check"|"reserve",signal:AbortSignal,tool:"shell"|"read_workspace"|"write_result"="shell") {
+   const g=c.grant
+-  const actionDigest=createHash("sha256").update(JSON.stringify(["shell",command])).digest("hex")
++  const actionDigest=createHash("sha256").update(JSON.stringify([tool,command])).digest("hex")
+   const r=await nativeFetch(g.endpoint,{method:"POST",redirect:"error",
+     signal:AbortSignal.any([signal,AbortSignal.timeout(5000)]),
+     headers:{authorization:"Bearer "+g.bearer,"content-type":"application/json"},
+     body:JSON.stringify({kind:"office.tool."+phase,rootSession:g.rootSession,sessionID:g.rootSession,
+-      turnAttempt:g.turnAttempt,model:g.model,context:c.context,invocation,tool:"shell",input:{command}})})
++      turnAttempt:g.turnAttempt,model:g.model,context:c.context,invocation,tool,input:tool==="shell"?{command}:{filename:command}})})
+   const data=await r.json()
+-  if(!data || data.context!==c.context || data.invocation!==invocation || data.actionDigest!==actionDigest ||
++  if(!data || (tool!=="shell" && data.thread!==c.workspace?.thread) || data.context!==c.context || data.invocation!==invocation || data.actionDigest!==actionDigest ||
+     data.workOrderId!==g.workOrderId || data.generation!==g.generation || data.sessionID!==g.rootSession ||
+     data.turnAttempt!==g.turnAttempt || typeof data.thread!=="string" || !data.thread)throw Error("Native tool acknowledgement differs")
+   const id="managed-tool."+createHash("sha256").update(JSON.stringify([data.thread,g.turnAttempt,invocation])).digest("hex")
+diff --git a/packages/core/src/session/managed-workspace.ts b/packages/core/src/session/managed-workspace.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..5b874d38504873278f87d1d144d310dd9cee3f34
+--- /dev/null
++++ b/packages/core/src/session/managed-workspace.ts
+@@ -0,0 +1,63 @@
++import { createHash } from "node:crypto"
++import { closeSync, constants as F, fstatSync, fsyncSync, mkdirSync, openSync, readSync, realpathSync, writeFileSync } from "node:fs"
++import { basename, dirname, isAbsolute, join } from "node:path"
++import type { Capture } from "./managed-plan.js"
++import { check, inManagedCatalog } from "./managed-tool.js"
++
++export type Name = "read_workspace" | "write_result"
++export type Workspace = { thread: string; pathDigest: string; read: boolean }
++const hash = (x:string|Buffer) => createHash("sha256").update(x).digest("hex")
++const deny = (): never => { throw Error("Managed workspace unavailable") }
++const fdPath = (fd:number) => "/proc/self/fd/" + fd
++
++export async function access(c:Capture, directory:string, call:string, name:Name, filename:string, content:string|undefined, signal:AbortSignal) {
++  const workspace = c.workspace
++  const writing = name === "write_result"
++  if (!workspace || !c.grant.managedWorkPlan || c.grant.workerCapture || c.requiresPlan || !c.revision ||
++      !inManagedCatalog(c,name) || !call || !isAbsolute(directory) || hash(directory)!==workspace.pathDigest ||
++      basename(directory)!==workspace.thread || basename(dirname(directory))!=="work-orders" ||
++      !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(filename) ||
++      (writing ? !content || Buffer.byteLength(content)>65536 : content!==undefined)) return deny()
++  // Only filename and the invocation binding cross the admission boundary.
++  await check(c,call,filename,"reserve",signal,name)
++  if (writing ? filename!=="result.txt" && filename!=="corrected.txt" : filename!=="goal.md") return deny()
++  if (signal.aborted || realpathSync(directory)!==directory) return deny()
++  const opened:number[]=[]
++  function open(path:string,flags:number) {
++    const fd=openSync(path,flags|F.O_NOFOLLOW|F.O_NONBLOCK,0o600)
++    opened.push(fd)
++    return fd
++  }
++  function folder(path:string,privateRoot=true) {
++    const fd=open(path,F.O_DIRECTORY|F.O_RDONLY)
++    const stat=fstatSync(fd)
++    if (!stat.isDirectory() || stat.uid!==process.getuid?.() || (stat.mode & (privateRoot ? 0o077 : 0o022))) return deny()
++    return fd
++  }
++  try {
++    const parent=folder(dirname(directory))
++    const root=folder(join(fdPath(parent),workspace.thread))
++    let data:Buffer
++    if (writing) {
++      const results=join(fdPath(root),"results")
++      try { mkdirSync(results,{mode:0o700}) }
++      catch(error) { if ((error as NodeJS.ErrnoException).code!=="EEXIST") throw error }
++      const target=folder(results,false)
++      const out=open(join(fdPath(target),filename),F.O_WRONLY|F.O_CREAT|F.O_EXCL)
++      data=Buffer.from(content!)
++      writeFileSync(out,data)
++      fsyncSync(out)
++      fsyncSync(target)
++      fsyncSync(root)
++    } else {
++      const input=open(join(fdPath(root),filename),F.O_RDONLY)
++      const st=fstatSync(input,{bigint:true})
++      if (!st.isFile() || st.nlink!==1n || st.size>65536n || st.uid!==BigInt(process.getuid!())) return deny()
++      const buf=Buffer.alloc(65537)
++      const size=readSync(input,buf,0,buf.length,0)
++      if (BigInt(size)!==st.size || fstatSync(input,{bigint:true}).ctimeNs!==st.ctimeNs) return deny()
++      data=buf.subarray(0,size)
++    }
++    return {filename,digest:hash(data),...(writing?{}:{content:new TextDecoder("utf-8",{fatal:true}).decode(data)})}
++  } finally { for (const fd of opened.reverse()) closeSync(fd) }
++}
+diff --git a/packages/core/src/session/model-request.ts b/packages/core/src/session/model-request.ts
+index 62da892980476e9bb8625c1f890854bbe382dbdb..2e6235976b12935012cda725b955529e52a44d9f 100644
+--- a/packages/core/src/session/model-request.ts
++++ b/packages/core/src/session/model-request.ts
+@@ -356,6 +356,7 @@ export const layer = Layer.effect(
+       for (const [alias, tool] of hooked) {
+         if (finiteProducer && !snapshot || (snapshot
+           ? alias !== tool.name || !ManagedTool.inManagedCatalog(snapshot, alias) ||
++            ((alias==="read_workspace" || alias==="write_result") && !tools.managedWorkspace) ||
+             (alias === "browser_screenshot" && !tools.managedWorkerCapture)
+           : tool.name === "recordPlan" || tool.name === "browser_screenshot")) hooked.delete(alias)
+       }
+diff --git a/packages/core/src/tool.ts b/packages/core/src/tool.ts
+index 364dd9012eefc8363bbd784f2ccbdc67b6abcdca..540f17415c99052747778eae643612c454a046fe 100644
+--- a/packages/core/src/tool.ts
++++ b/packages/core/src/tool.ts
+@@ -2,6 +2,7 @@ export * as Tool from "./tool.js"
+ export { CallID, Content, Error, FileContent, TextContent } from "@opencode/schema/tool"
+ export type { Calls, Context, Info, Metadata, Namespace, Options, Result } from "@opencode/schema/tool"
+ 
++import * as ManagedFiles from "./tool/plugin/managed-workspace.js"
+ import * as ManagedWorker from "./tool/plugin/managed-worker.js"
+ import * as ManagedPlan from "./session/managed-plan.js"
+ import {inManagedCatalog} from "./session/managed-tool.js"
+@@ -70,6 +71,7 @@ export interface Policy {
+ }
+ 
+ export interface SnapshotOptions {
++  readonly managedWorkspace?: string
+   readonly managedWorkerCapture?: boolean
+   /**
+    * With `full_codemode`, Code Mode gets the experimental `path` and `Bun` globals, which act through `services`: the
+@@ -113,6 +115,7 @@ export interface NormalizedResult extends Tool.Result {
+ }
+ 
+ export interface Snapshot {
++  readonly managedWorkspace?: true
+   readonly managedWorkerCapture?: true
+   readonly definitions: ReadonlyArray<ToolDefinition>
+   readonly codeModeCatalog?: CodeModeCatalog.Inventory
+@@ -369,8 +372,18 @@ const layer = Layer.effect(
+           const capture = options?.managedWorkerCapture === true && !hidden?.has(worker.name) &&
+             !PermissionPolicy.isActionDenied(policy, worker.name)
+           if (capture) direct.set(worker.name, worker)
++          const files = new Map<string, ToolDefinition>()
++          if (options?.managedWorkspace && !options.managedWorkerCapture) {
++            for (const name of ManagedFiles.names) {
++              if (hidden?.has(name) || PermissionPolicy.isActionDenied(policy, name)) continue
++              const tool = ManagedFiles.tool(permission, options.managedWorkspace, name)
++              direct.set(name, tool)
++              files.set(name, definition(tool))
++            }
++          }
+           for (const [name, tool] of data.tools) {
+             if (options?.managedWorkerCapture && name === worker.name) continue
++            if (options?.managedWorkspace && (name==="read_workspace" || name==="write_result")) continue
+             if (hidden?.has(name)) continue
+             if (PermissionPolicy.isActionDenied(policy, tool.options?.permission ?? name)) continue
+             if (codeModeEnabled && defaultCodeMode(tool) && !keepDirect?.has(name)) {
+@@ -421,12 +434,13 @@ const layer = Layer.effect(
+                 return { tool, inventory, catalog: entry.value, definition: entry.definition }
+               })()
+           return {
++            ...(files.size ? {managedWorkspace:true as const} : {}),
+             ...(capture ? { managedWorkerCapture: true as const } : {}),
+             ...(codemode === undefined ? {} : { codeModeCatalog: codemode.catalog }),
+             definitions: [
+               ...Array.from(direct)
+                 .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+-                .map(([name, tool]) => tool === worker ? workerDefinition : data.definitions.get(name)!),
++                .map(([name, tool]) => tool === worker ? workerDefinition : files.get(name) ?? data.definitions.get(name)!),
+               ...(codemode ? [codemode.definition] : []),
+             ],
+             execute: Effect.fnUntraced(function* (input: Parameters<Snapshot["execute"]>[0]) {
+diff --git a/packages/core/src/tool/plugin/managed-workspace.ts b/packages/core/src/tool/plugin/managed-workspace.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..ae6436c30ed4d89ecc9c775ea4d8375abe79a603
+--- /dev/null
++++ b/packages/core/src/tool/plugin/managed-workspace.ts
+@@ -0,0 +1,30 @@
++import { Tool } from "@opencode/schema/tool"
++import { Effect, Schema } from "effect"
++import { Permission } from "../../permission.js"
++import * as Plan from "../../session/managed-plan.js"
++import { NativeToolRefused, inManagedCatalog } from "../../session/managed-tool.js"
++import { access, type Name } from "../../session/managed-workspace.js"
++
++const read=Schema.Struct({filename:Schema.String})
++const write=Schema.Struct({filename:Schema.String,content:Schema.String})
++const output=Schema.Struct({filename:Schema.String,digest:Schema.String,content:Schema.optionalKey(Schema.String)})
++export const names:Name[]=["read_workspace","write_result"]
++export function tool(permission:Permission.Interface, directory:string, name:Name):Tool.Info<typeof read|typeof write,typeof output> {
++  return {
++    name, input:name==="read_workspace"?read:write,output,options:{codemode:false},
++    description:name==="read_workspace"?"Read the assigned input goal.md.":"Create result.txt once under results/. Use corrected.txt only for a separate correction.",
++    execute:(input,context)=>Effect.gen(function*(){
++      const bound=yield* Plan.Current
++      if(!bound?.workspace || !inManagedCatalog(bound,name) || context.sessionID!==bound.grant.rootSession ||
++          context.messageID!==bound.context || context.agent!=="build" || !context.id)
++        return yield* new Tool.Error({message:"No bound workspace"})
++      yield* permission.assert({action:name,resources:[input.filename],save:[],metadata:{},...Permission.invocation(context)}).pipe(
++        Effect.mapError(()=>new Tool.Error({message:"Workspace permission unavailable"})))
++      const value=yield* Effect.tryPromise({
++        try:signal=>access(bound,directory,context.id,name,input.filename,"content" in input?input.content:undefined,signal),
++        catch:error=>new Tool.Error({message:error instanceof NativeToolRefused?error.message:"Managed workspace unavailable"}),
++      })
++      return {output:value,content:[{type:"text" as const,text:JSON.stringify(value)}]}
++    }),
++  }
++}
+diff --git a/packages/core/test/session/native-bounded-tool.test.ts b/packages/core/test/session/native-bounded-tool.test.ts
+index 4f93f11db12fd84c330005cf646e6f200aca981f..c7bf0220ea6dc21f57763b50f0bf2567f15e4713 100644
+--- a/packages/core/test/session/native-bounded-tool.test.ts
++++ b/packages/core/test/session/native-bounded-tool.test.ts
+@@ -50,3 +50,65 @@ test("actual local writer acknowledgements bind the physical action before any e
+     assert.equal(calls,4)
+   } finally {server.closeAllConnections();server.close();await once(server,"close")}
+ })
++
++import { access } from "../../src/session/managed-workspace.ts"
++import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync, symlinkSync, existsSync } from "node:fs"
++import { join } from "node:path"
++import { tmpdir } from "node:os"
++
++test("workspace operations require the exact authority, thread, path, plan and an unused result name",async ()=>{
++  const sha=(s:string)=>createHash("sha256").update(s).digest("hex")
++  const temp=mkdtempSync(join(tmpdir(),"sobol-workspace-"))
++  const thread="11111111-2222-4333-beef-444444444444"
++  const root=join(temp,"work-orders",thread)
++  mkdirSync(root,{recursive:true,mode:0o700})
++  writeFileSync(join(root,"goal.md"),"goal")
++  const calls:string[]=[]
++  const server=createServer(async(req,res)=>{
++    let raw=""
++    for await(const b of req)raw+=b
++    const p=JSON.parse(raw)
++    assert.equal(p.kind,"office.tool.reserve")
++    assert.deepEqual(Object.keys(p.input),["filename"])
++    assert(!raw.includes(root))
++    const id=p.invocation
++    if(calls.includes(id))return void res.writeHead(403).end('{"allowed":false}')
++    calls.push(id)
++    res.writeHead(200,{"content-type":"application/json"}).end(JSON.stringify({
++      thread:id==="wrong"?"other":thread,sessionID:p.sessionID,turnAttempt:p.turnAttempt,context:p.context,
++      invocation:id,workOrderId:"work",generation:1,phase:"reserved",allowed:true,
++      actionDigest:sha(JSON.stringify([p.tool,p.input.filename])),
++      eventId:"managed-tool."+sha(JSON.stringify([thread,p.turnAttempt,id])),
++    }))
++  })
++  server.listen(0,"127.0.0.1")
++  await once(server,"listening")
++  try {
++    const c:Capture={context:"msg",revision:1,digest:"a".repeat(64),requiresPlan:false,steps:[],
++      workspace:{thread,pathDigest:sha(root),read:true},
++      grant:{protocol:"sobol.native-physical.v1",mode:"managed",bearer:"b".repeat(64),generation:1,
++        rootSession:"root",turnAttempt:"turn",workOrderId:"work",model:"model",managedWorkPlan:true,
++        endpoint:"http://127.0.0.1:"+(server.address() as AddressInfo).port+"/api/sobol/v1/admit"}}
++    const signal=new AbortController().signal
++    const write=(id:string,name:string)=>access(c,root,id,"write_result",name,"result",signal)
++    assert.equal(inManagedCatalog(c,"shell"),false)
++    assert.equal(inManagedCatalog({...c,requiresPlan:true},"read_workspace"),false)
++    assert.equal(inManagedCatalog({...c,workspace:{...c.workspace!,read:false}},"read_workspace"),false)
++    await assert.rejects(access(c,temp,"bad","read_workspace","goal.md",undefined,signal))
++    await assert.rejects(write("escape","../result.txt"))
++    assert.deepEqual(calls,[])
++    assert.equal((await access(c,root,"read","read_workspace","goal.md",undefined,signal)).content,"goal")
++    await assert.rejects(write("wrong","result.txt"))
++    await assert.rejects(write("badname","other.txt"))
++    assert(!existsSync(join(root,"results")))
++    assert.equal((await write("first","result.txt")).digest,sha("result"))
++    await assert.rejects(write("first","corrected.txt"))
++    await assert.rejects(write("repeat","result.txt"))
++    assert.equal(readFileSync(join(root,"results/result.txt"),"utf8"),"result")
++    await write("fix","corrected.txt")
++    rmSync(join(root,"results"),{recursive:true})
++    symlinkSync(temp,join(root,"results"))
++    await assert.rejects(write("link","result.txt"))
++    assert(!existsSync(join(temp,"result.txt")))
++  } finally {server.closeAllConnections();server.close();await once(server,"close");rmSync(temp,{recursive:true,force:true})}
++})
+diff --git a/packages/core/test/session/native-browser-catalog.test.ts b/packages/core/test/session/native-browser-catalog.test.ts
+index 454b94bc94fe25aafb3230c3b8f198a8b8858eab..efc149eaee4c4f2544b985bc1704e215f41a53ee 100644
+--- a/packages/core/test/session/native-browser-catalog.test.ts
++++ b/packages/core/test/session/native-browser-catalog.test.ts
+@@ -95,3 +95,14 @@ it.effect("isolates the signed worker preview from the stock desktop browser cat
+     expect(desktop(blocked)).toBe(false)
+   }
+ }))
++
++it.effect("only managed snapshots have dedicated work-order tools and honor disabled actions",Effect.gen(function*(){
++  const registry=yield* Tool.Service
++  const files=(s:Tool.Snapshot)=>s.definitions.filter(d=>["read_workspace","write_result"].includes(d.name)).map(d=>d.name)
++  expect(files(yield* registry.snapshot())).toEqual([])
++  const options={managedWorkspace:"/not-for-execution"}
++  expect(files(yield* registry.snapshot(undefined,options))).toEqual(["read_workspace","write_result"])
++  const denied=Permission.Policy.fromRules([{action:"write_result",resource:"*",effect:"deny"}])
++  expect(files(yield* registry.snapshot(denied,options))).toEqual(["read_workspace"])
++  expect(files(yield* registry.snapshot(undefined,{...options,managedWorkerCapture:true}))).toEqual([])
++}))

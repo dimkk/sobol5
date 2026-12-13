@@ -68,6 +68,19 @@ def verifier_bytes(path):
     return raw
 
 
+def check_hermes_profiles(primary, profiles):
+    require(primary.get("model") and isinstance(profiles, list) and 1 <= len(profiles) <= 15,
+            "additional Hermes profiles require a primary model and at most 15 distinct alternatives")
+    seen = {(primary["model"], primary["effort"])}
+    for item in profiles:
+        require(isinstance(item, dict) and set(item) == {"model", "effort"} and
+                isinstance(item["model"], str) and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}", item["model"]) and
+                item["effort"] in ("none", "low", "medium", "high"), "invalid Hermes model or effort")
+        pair = (item["model"], item["effort"])
+        require(pair not in seen, "duplicate Hermes profile")
+        seen.add(pair)
+
+
 def managed_hermes(directory):
     """Provision the pinned local ACP launcher. Never import arbitrary provider settings."""
     for path in (directory, directory / "t3-provider.json", directory / "sobol_hermes.py",
@@ -93,6 +106,25 @@ def managed_hermes(directory):
     data = json.loads((directory / "t3-provider.json").read_bytes())
     require(data == {"providerInstances": {"sobol-hermes": provider}}, "unexpected Hermes provider settings")
     return provider
+
+
+def hermes_providers(directory):
+    primary = managed_hermes(directory)
+    providers = {"sobol-hermes": primary}
+    release = json.loads((directory / "release.json").read_bytes())
+    if "profiles" not in release:
+        return providers
+    profile = json.loads((directory / "profile.json").read_bytes())
+    check_hermes_profiles(profile, release["profiles"])
+    for item in release["profiles"]:
+        model, effort = item["model"], item["effort"]
+        pin = json.dumps([release["profile"], model, effort], separators=(",", ":")).encode()
+        instance = "sobol-hermes-" + hashlib.sha256(pin).hexdigest()[:16]
+        require(instance not in providers, "ambiguous Hermes profile")
+        config = primary["config"]
+        providers[instance] = {**primary, "displayName": f"Hermes Agent · {model} · {effort}",
+            "config": {**config, "customModels": [model], "commandArgs": [*config["commandArgs"], instance]}}
+    return providers
 
 
 def config(root, state, opencode=None, *, engineering=True):
@@ -122,7 +154,7 @@ def config(root, state, opencode=None, *, engineering=True):
     providers = {"opencode": {"driver":"opencode", "enabled":True, "config":{"binaryPath":str(opencode or bundled)}}}
     hermes = state.resolve() / "hermes"
     if not engineering and os.path.lexists(hermes):
-        providers["sobol-hermes"] = managed_hermes(hermes)
+        providers.update(hermes_providers(hermes))
     body = canonical({"providerInstances": providers})
     try:
         fd = os.open(settings, os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_WRONLY, 0o600)
@@ -147,6 +179,7 @@ def config(root, state, opencode=None, *, engineering=True):
         env["SOBOL_PACER_POLICY"] = str(state / "pacer.json")
     if "sobol-hermes" in providers:
         env["SOBOL_HERMES_ROOT"] = str(hermes)
+        env["SOBOL_HERMES_RELEASE_SHA256"] = hashlib.sha256((hermes / "release.json").read_bytes()).hexdigest()
     worker_cli = root / "worker/worker.py"
     if worker_cli.is_file():
         env["SOBOL_WORKER_CLI"] = str(worker_cli.resolve(strict=True))

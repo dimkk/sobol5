@@ -23,8 +23,26 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parent
+SHIM_DIGEST = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
 PROFILE_BYTES = (ROOT / "profile.json").read_bytes()
 PROFILE = json.loads(PROFILE_BYTES)
+# Only the trusted launcher can select a registered alternative. Its digest
+# covers the base endpoint and limits plus the extra model and effort.
+INSTANCE = "sobol-hermes"
+if __name__ == "__main__" and sys.argv[1:]:
+    release = json.loads((ROOT / "release.json").read_bytes())
+    base = hashlib.sha256(PROFILE_BYTES).hexdigest()
+    if len(sys.argv) != 2 or release["profile"] != base:
+        raise SystemExit("Invalid Hermes installation")
+    for item in release.get("profiles", []):
+        pin = json.dumps([base, item["model"], item["effort"]], separators=(",", ":")).encode()
+        if sys.argv[1] == "sobol-hermes-" + hashlib.sha256(pin).hexdigest()[:16]:
+            PROFILE_BYTES = pin
+            INSTANCE = sys.argv[1]
+            PROFILE.update(model=item["model"], effort=item["effort"])
+            break
+    else:
+        raise SystemExit("Unknown Hermes profile")
 MODEL = PROFILE["model"]
 ROUTE = PROFILE["endpoint"]
 if not MODEL or not re.fullmatch(r"http://127\.0\.0\.1:[1-9][0-9]{0,4}/v1/chat/completions", ROUTE or ""):
@@ -119,6 +137,7 @@ def verified_tool_receipt(response, expected):
 class Turn:
     def __init__(self, grant, session):
         require(isinstance(grant, dict) and grant.get("nativeSession") == session and
+                grant["instanceId"] == INSTANCE and grant["shimDigest"] == SHIM_DIGEST and
                 grant["model"] == MODEL and grant["effort"] == PROFILE["effort"] and
                 grant["profileDigest"] == hashlib.sha256(PROFILE_BYTES).hexdigest())
         require(re.fullmatch(r"http://(?:127\.0\.0\.1|\[::1\]):[1-9][0-9]{0,4}/api/sobol/v1/admit", grant["endpoint"]))
@@ -457,13 +476,17 @@ class ManagedSessions(SessionManager):
         visible = [{"role": m["role"], "content": m["content"]} for m in state.history
                    if m.get("role") in {"user", "assistant"} and isinstance(m.get("content"), str)]
         tmp = path.with_suffix("." + str(uuid4()))
-        tmp.write_bytes(encode({"thread": state.agent.thread, "profile": state.agent.profile, "visible": visible}))
+        tmp.write_bytes(encode({"thread": state.agent.thread, "profile": state.agent.profile,
+                                "shim": SHIM_DIGEST, "visible": visible}))
         tmp.replace(path)
 
     def _path(self, session_id):
         require(re.fullmatch(r"[a-f0-9-]{36}", session_id))
         directory = ROOT / "sessions"
         directory.mkdir(mode=0o700, exist_ok=True)
+        if INSTANCE != "sobol-hermes":
+            directory = directory / INSTANCE
+            directory.mkdir(mode=0o700, exist_ok=True)
         return directory / (session_id + ".json")
 
     def _restore(self, session_id):
@@ -471,6 +494,7 @@ class ManagedSessions(SessionManager):
         if not path.exists():
             return None
         saved = json.loads(path.read_bytes())
+        require(saved.get("shim") == SHIM_DIGEST and saved.get("profile") == hashlib.sha256(PROFILE_BYTES).hexdigest())
         agent = self._make_agent(session_id=session_id)
         agent.thread, agent.profile = saved["thread"], saved["profile"]
         return self._install_state(session_id, agent, HOME.name, MODEL, saved["visible"], persist=False)

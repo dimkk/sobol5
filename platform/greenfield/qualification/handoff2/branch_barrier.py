@@ -59,6 +59,33 @@ def workspace_files(database, job):
             "input":file_record(path/"app.mjs"),"result":file_record(path/"results/app.mjs")}
 
 
+def barrier_observation(database, receipts, entered):
+    """Diagnose a missed deadline without recording prompts, identities or error text."""
+    result = {}
+    with contextlib.closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True,timeout=1)) as db:
+        db.execute("BEGIN")
+        db.row_factory = sqlite3.Row
+        for label, (order, response) in receipts.items():
+            status = response.get("status")
+            error = (response.get("error") or {}).get("code")
+            result[label] = {
+                "accepted": status == "accepted",
+                "entered": order in entered,
+                "denial": error if error in {"FORBIDDEN", "BINDING_STALE", "STALE_REVISION",
+                    "EXTERNAL_EFFECT_UNRESOLVED", "MODEL_NOT_ALLOWED", "INSUFFICIENT_BUDGET",
+                    "BRANCH_NOT_PAUSED", "SCOPE_MISMATCH", "GENERATION_CHANGED"} else None,
+                "jobs": [dict(row) for row in db.execute("""
+                    SELECT a.status AS activation,j.prepared,j.submitted,j.settled,
+                           j.attempt IS NOT NULL AS attempted,j.native_session IS NOT NULL AS attached,
+                           j.usage_problem IS NOT NULL AS disputed,
+                           (SELECT count(*) FROM sobol_control_native_physical p
+                             WHERE p.work_order_id=j.order_id AND p.turn_attempt=j.attempt) AS requests
+                    FROM sobol_control_native_orders j JOIN sobol_control_activations a ON a.id=j.activation
+                    WHERE j.activation=? AND j.order_id=?""", (response.get("operationId"),order))],
+            }
+    return result
+
+
 def overlap_and_pause(witness, database, main, experiment, launch_main, launch_experiment, pause, read_paused, read_fixed_pause,
                       main_reply, approve_main, main_wire, experiment_wire, record):
     """Both launch functions submit native funded canonical commands and return their receipts."""
@@ -105,6 +132,11 @@ def overlap_and_pause(witness, database, main, experiment, launch_main, launch_e
                     first=min(x["enteredNs"] for x in observations.values())
                     remaining=(first+8_000_000_000-time.monotonic_ns())/1e9
                     if not guard.wait_for(lambda:len(observations)==2,timeout=max(remaining,0)):
+                        try:
+                            detail = barrier_observation(database, {"source":(main,a),"child":(experiment,b)}, observations)
+                            record({"phase":"physical-overlap-timeout","deadlineMs":8000,"branches":detail})
+                        except (sqlite3.Error, KeyError, TypeError, AttributeError):
+                            record({"phase":"physical-overlap-observation-unavailable"})
                         raise TimeoutError("second real provider POST missed the frozen eight-second barrier")
                 if problems:
                     raise AssertionError("; ".join(problems))

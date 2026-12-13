@@ -50,13 +50,26 @@ try {
   await page.goto(url.href);
   await page.getByRole("button",{name:"История",exact:true}).click();
   const history = page.getByRole("heading",{name:"История и воспроизведение"}).locator("..");
-  const events = history.locator("ol li");
+  const events = history.getByRole("list",{name:"События выборки",exact:true}).locator(":scope > li");
   await events.filter({hasText:"coverage.changed"}).first().waitFor();
   async function capture(stage) {
     const screenshot = stage + ".png";
     const bytes = await page.screenshot({path:join(directory,screenshot),animations:"disabled",fullPage:true});
     const current = new URL(page.url());
-    observation.stages.push({stage,screenshot,sha256:createHash("sha256").update(bytes).digest("hex"),
+    // The human label is visible. The exact native type is a separate
+    // disclosure. textContent alone would also include hidden timestamps.
+    assert.equal(await events.count(),1,"ambiguous history event");
+    const entry=events.first(), details=entry.locator(":scope > details");
+    const toggle=details.locator("summary"), raw=details.locator("small");
+    assert.equal(await toggle.isVisible(),true);
+    assert.equal(await raw.isVisible(),false);
+    const visible=(await entry.innerText()).replace(/\s+/gu," ").trim();
+    await toggle.click();
+    assert.equal(await raw.isVisible(),true);
+    const identity=await raw.innerText();
+    await toggle.click();
+    assert.equal(await raw.isVisible(),false);
+    observation.stages.push({stage,screenshot,visible,identity,sha256:createHash("sha256").update(bytes).digest("hex"),
       pathname:current.pathname,query:Object.fromEntries(current.searchParams),
       displayedCut:await page.locator('[data-testid="office-commit"]').textContent(),
       events:await events.allTextContents(),alerts:await history.getByRole("alert").allTextContents(),

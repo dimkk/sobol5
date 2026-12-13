@@ -1,3 +1,4 @@
+import { openCodeProductTree, isHermesInstance } from "./nativeModelSelection.ts";
 import { createHash } from "node:crypto";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -55,7 +56,7 @@ export function* nativeToolAdmission(bearer:string,b:Record<string,unknown>) {
     (event_id,aggregate_kind,stream_id,stream_version,event_type,occurred_at,command_id,correlation_id,actor_kind,payload_json,metadata_json,application_event_version)
     SELECT ?,'sobol-managed-tool',?,COALESCE(MAX(stream_version),0)+1,'sobol.tool.admission',?,?,?,'server',?,?,2
     FROM orchestration_events WHERE aggregate_kind='sobol-managed-tool' AND stream_id=?`,eventId,thread,
-    new Date().toISOString(),eventId,workOrderId,JSON.stringify(receipt),JSON.stringify({origin:"live"}),thread);
+    new Date().toISOString(),eventId,workOrderId,JSON.stringify(receipt),JSON.stringify({origin:"live",...(isHermesInstance(job.instance)?{}:{openCodeProductTree})}),thread);
   return allowed ? {...receipt,phase:"reserved" as const,eventId} : {...receipt,error:"tool_forbidden" as const,eventId};
 }
 

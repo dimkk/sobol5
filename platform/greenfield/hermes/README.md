@@ -19,6 +19,27 @@ records requested effort and measured token counts. The endpoint must support
 the requested reasoning level. A usage receipt alone cannot establish that a
 particular reasoning algorithm ran.
 
+## Additional managed profiles
+
+At first installation, `ops/install.py` (or the extracted kit installer)
+accepts up to 15 additional model and effort pairs, for example
+`--model atlas --effort low --hermes-profile atlas high --hermes-profile small none`
+along with the authorized endpoint. Each pair must be distinct. Alternatives
+share the primary launch command, route, and limits. They cannot specify a
+different endpoint, credential, tool set or quota. Their IDs derive from the
+original profile digest and the pair, independent of order or install path.
+Each instance has its own native session directory. The context digest covers
+the installed shim bytes as well as the profile and effort. A changed context
+needs a fresh practical exam. Prior observations keep their original context.
+
+Declare shared resource windows once for `sobol-hermes` in `state/pacer.json`.
+For a local ACP probe with unknown authentication and no usage snapshot,
+recommendations require explicit nonempty owner windows, a monetary budget,
+observed episode cost and a PASSED exam for this exact profile. A stale snapshot
+remains UNKNOWN. These forecasts do not grant work or authorize expenditure.
+
+## Admission
+
 T3 pins the provider instance, launch command, release, profile digest and
 reasoning effort. Stale or missing settings block a new prompt. Each issued
 turn receives the current thread's MCP and physical admission capabilities via
@@ -66,6 +87,11 @@ Both probes use deterministic model, Office and meter receivers. The writer
 tests exercise native delegation and immutable tool receipts against SQLite.
 
 ## Mixed organization on an extracted Linux kit
+
+Add `--multiple-hermes` to the following check to exercise a third member
+on the same Hermes model with high effort. It verifies distinct native sessions,
+independent qualification contexts, the exact request digests observed for
+both efforts and one shared account across all three goals.
 
 Run the following command using a checkout of the pinned Hermes release for
 the optional local mirror. For a kit with a matching offline supplement,

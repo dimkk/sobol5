@@ -16,6 +16,7 @@ thread = str(uuid4())
 work = root.parent / "work-orders" / thread
 grant = dict(nativeSession="session", model=shim.MODEL, effort=shim.PROFILE["effort"], thread=thread,
              turnAttempt="attempt", workOrderId="order", generation=1, bearer="a" * 64,
+             instanceId=shim.INSTANCE, shimDigest=shim.SHIM_DIGEST,
              profileDigest=hashlib.sha256(shim.PROFILE_BYTES).hexdigest(),
              endpoint="http://127.0.0.1:43344/api/sobol/v1/admit", mcpAuthorization="Bearer " + "X" * 43)
 

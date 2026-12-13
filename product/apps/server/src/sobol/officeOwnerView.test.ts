@@ -1,12 +1,12 @@
 import { delegationSchema } from "./delegation.ts";
-import { grantLocalProducer } from "./officeOwnerAllowance.ts";
+import { grantLocalProducer, localProducerWorkspace } from "./officeOwnerAllowance.ts";
 import { officeDelegationSchema } from "./officeDelegationSchema.ts";
 import { goalInput } from "./officeGoalInput.ts";
 import { parseStageInput, commitStageInput } from "./officeInputProgram.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { orgSchema } from "./orgSchema.ts";
 import { officeSchema } from "./officeSchema.ts";
 import { officeBranchSchema } from "./officeBranchSchema.ts";
@@ -228,5 +228,20 @@ test("owner can freeze exact criteria and inspect a retained non-executable revi
       "2c1bf319a84f29cbdda73f552803732c23561768fe4427d68e59fd6d3d1c339c",
       "96fd379d13cc56dd47aa49e2bf42f4ac8591c3f59ae52b05baa3b73077d5a7ab"
     ]);
+    const thread=randomUUID(),store="/installation/state/assets.git";
+    const pathDigest=createHash("sha256").update("/installation/state/work-orders/"+thread).digest("hex");
+    const files=(id:string)=>run(localProducerWorkspace(id,thread,store));
+    assert.equal(files(workOrderId),undefined);
+    const child=randomUUID();
+    db.prepare(`INSERT INTO sobol_delegation_grants(work_order,parent_order,units,actions,lineage,state)
+      VALUES(?,?,12,?,'[]','active')`).run(child,workOrderId,String(row?.actions));
+    db.prepare("INSERT INTO sobol_control_delegate_bounds VALUES(?,?,?,?,?)")
+      .run(child,workOrderId,JSON.stringify(scope),'["read","produce"]',funding.budgetId);
+    assert.deepEqual(files(child),{thread,pathDigest,read:true});
+    assert.equal(run(localProducerWorkspace(child,thread,"relative")),undefined);
+    assert.equal(run(localProducerWorkspace(child,"../bad",store)),undefined);
+    db.prepare("UPDATE sobol_delegation_grants SET state='closed' WHERE work_order=?").run(child);
+    assert.equal(files(child),undefined);
+
   }finally{db.close();}
 });

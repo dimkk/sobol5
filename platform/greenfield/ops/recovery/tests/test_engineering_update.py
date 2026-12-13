@@ -45,6 +45,8 @@ class Update(unittest.TestCase):
         adapter.parent.mkdir()
         self.put(adapter, b"next")
         self.build(self.kit, adapter)
+        self.enterContext(mock.patch.object(update, "NATIVE_TRANSITION",
+            (digest(self.runtime / "bin/opencode"), digest(self.kit / "runtime/bin/opencode"))))
 
     @staticmethod
     def put(path, data):
@@ -55,7 +57,12 @@ class Update(unittest.TestCase):
         runtime = root / "runtime"
         runtime.mkdir(mode=0o700)
         self.put(runtime / "version", adapter.read_bytes())
+        (runtime / "bin").mkdir(mode=0o700)
+        native = runtime / "bin/opencode"
+        self.put(native, b"engine-" + adapter.read_bytes())
+        native.chmod(0o500)
         record = {"schema": "sobol.engineering-install/v1", "releaseQualified": False,
+                  "nativeOpenCodeSha256": digest(native),
                   "closure": fingerprints(runtime), "sources": {"sources": {"opencode": "same"}},
                   "hermesFiles": {"install.py": "same", "sobol_hermes.py": digest(adapter)}}
         self.put(root / "distribution.json", canonical(record))
@@ -73,7 +80,43 @@ class Update(unittest.TestCase):
             self.change(rollback=rollback)
             self.assertEqual(self.shim.read_bytes(), expected)
             self.assertEqual((self.runtime / "version").read_bytes(), expected)
+            self.assertEqual((self.runtime / "bin/opencode").read_bytes(), b"engine-" + expected)
             self.assertEqual((self.state / "preserved").read_bytes(), b"fact")
+
+    def test_native_pin_is_mandatory_even_with_a_matching_distribution(self):
+        manifest = self.kit / "distribution.json"
+        record = json.loads(manifest.read_bytes())
+        binary = self.kit / "runtime/bin/opencode"
+        binary.unlink()
+        self.put(binary, b"unreviewed")
+        binary.chmod(0o500)
+        record["nativeOpenCodeSha256"] = digest(binary)
+        record["closure"] = fingerprints(self.kit / "runtime")
+        self.put(manifest, canonical(record))
+        with self.assertRaisesRegex(ValueError, "unsupported OpenCode"):
+            self.change()
+        self.assertFalse((self.app / "retained").exists())
+        self.assertEqual((self.runtime / "bin/opencode").read_bytes(), b"engine-prior")
+
+    def test_other_native_dependencies_are_immutable(self):
+        manifest = self.kit / "distribution.json"
+        original = json.loads(manifest.read_bytes())
+        for kind in ("files", "links", "directories"):
+            record = json.loads(canonical(original))
+            if kind == "directories":
+                record["closure"][kind].append("worker/new")
+            else:
+                record["closure"][kind]["worker/new"] = "new"
+            with self.assertRaisesRegex(ValueError, "native dependency update"):
+                update.compatible(json.loads((self.runtime / "runtime.json").read_bytes()),
+                                  {**record, "hermes": {**self.release,"shim":record["hermesFiles"]["sobol_hermes.py"]}})
+
+    def test_updating_the_app_cannot_add_other_hermes_profiles(self):
+        target = json.loads((self.kit / "distribution.json").read_bytes())
+        target["hermes"] = {**self.release, "shim": target["hermesFiles"]["sobol_hermes.py"],
+                            "profiles": [{"model": "extra", "effort": "high"}]}
+        with self.assertRaisesRegex(ValueError, "profile change"):
+            update.compatible(json.loads((self.runtime / "runtime.json").read_bytes()), target)
 
     def test_interruption_requires_same_direction(self):
         for rollback, stage in ((False, "after_exchange"), (True, "before_launcher")):

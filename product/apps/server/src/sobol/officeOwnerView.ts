@@ -5,7 +5,7 @@ import { goalBriefs, inputReadback } from "./officeGoalInput.ts";
 import type { ServerProvider } from "@t3tools/contracts";
 import { sobolTools, parseSobolInput, type OwnerDirectory, type OwnerOverview, type OwnerProfile } from "@t3tools/contracts/sobol-office";
 import { isRecord } from "./intent.ts";
-import { nativeSelectionCatalog } from "./nativeModelSelection.ts";
+import { isHermesInstance, nativeSelectionCatalog, openCodeProductTree, openCodeManagedTools } from "./nativeModelSelection.ts";
 import { authorize, fail, hash, identify, rows, type Program } from "./officeAuthority.ts";
 import { officeAccounts, openOfficeBudget } from "./officeBudget.ts";
 import { hostFenceReason } from "./officeHostGuard.ts";
@@ -39,28 +39,30 @@ export function* ownerList(sessionId:string, raw:unknown):Program<OwnerDirectory
 }
 
 export type InstalledHarness = {
-  profileDigest:string; model:string; effort:string; tools:readonly string[];
+  profileDigest:string; shimDigest:string; model:string; effort:string; tools:readonly string[];
 };
-export function ownerProfiles(providers:readonly ServerProvider[],hermes?:InstalledHarness):OwnerProfile[] {
+export function ownerProfiles(providers:readonly ServerProvider[],installed?:ReadonlyMap<string,InstalledHarness>):OwnerProfile[] {
   const byId=new Map<string,ServerProvider>(providers.map(p=>[p.instanceId,p]));
   const result:OwnerProfile[]=[];
   for(const [modelId,sel] of nativeSelectionCatalog(providers)) {
     const driver=byId.get(sel.instanceId)?.driver;
-    const harness=driver==="opencode"?"opencode":
-      driver==="acpRegistry"&&sel.instanceId==="sobol-hermes"?"hermes":null;
+    const hermes=installed?.get(sel.instanceId);
+    const harness=driver==="opencode"&&!isHermesInstance(sel.instanceId)?"opencode":
+      driver==="acpRegistry"&&hermes?"hermes":null;
     if(!harness || (harness==="hermes" && hermes?.model!==sel.model))continue;
     const effort=harness==="hermes"?hermes!.effort:"default";
-    const contextDigest=hash({harness,modelId,effort,version:1,
-      source:harness==="hermes"?hermes!.profileDigest:"native-office"});
+    const contextDigest=harness==="hermes"
+      ?hash({harness,modelId,effort,version:2,source:hermes!.profileDigest,shim:hermes!.shimDigest})
+      :hash({harness,modelId,effort,version:2,source:openCodeProductTree});
     const toolsDigest=hash({schema:"sobol.office-mcp.v1",catalog:sobolTools,
-      exposed:harness==="hermes"?hermes!.tools:sobolTools.map(t=>t.name)});
+      exposed:harness==="hermes"?hermes!.tools:openCodeManagedTools});
     result.push({...sel,harness,modelId,effort,qualification:{contextDigest,toolsDigest,immunity:feedbackMode()}});
   }
   return result.sort((a,b)=>a.modelId.localeCompare(b.modelId,"en")).slice(0,100);
 }
 
 export function* ownerOverview(sessionId:string,raw:unknown,providers:readonly ServerProvider[],
-    nowMs:number,hermes?:InstalledHarness,workspaceRoot?:string):Program<OwnerOverview> {
+    nowMs:number,installed?:ReadonlyMap<string,InstalledHarness>,workspaceRoot?:string):Program<OwnerOverview> {
   const actor=yield* installationOwner(sessionId);
   if(!isRecord(raw)||Object.keys(raw).join()!=="scope")fail("INVALID_ARGUMENT","Expected one live scope.");
   const {scope}=parseSobolInput("organization.get",{scope:raw.scope,args:{},readPoint:{mode:"live"}});
@@ -78,7 +80,7 @@ export function* ownerOverview(sessionId:string,raw:unknown,providers:readonly S
     revision:a.revision,spent:a.spent,reserved:a.reserved,limit:a.limit}));
   const canFund=!accounts.length && branch.base===null && branch.imported===null &&
     [...g.fences.values()].some(f=>f.root===null&&f.scope==="subtree") && !(yield* hostFenceReason(g.branch));
-  const profiles=ownerProfiles(providers,hermes);
+  const profiles=ownerProfiles(providers,installed);
   const passed:Trial[]=[];
   const exams=yield* qualifiedOfficeProfiles(g,profiles,nowMs,passed);
   const methods=methodChoices(g,passed,nowMs).map(x=>x.choice);

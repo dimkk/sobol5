@@ -1,6 +1,6 @@
 import type { OwnerProfile } from "@t3tools/contracts/sobol-office";
 import type { ServerProvider } from "@t3tools/contracts";
-import { nativeSelectionCatalog, nativeSelectionId } from "./nativeModelSelection.ts";
+import { isHermesInstance, nativeSelectionCatalog, nativeSelectionId } from "./nativeModelSelection.ts";
 import { officeReviewState } from "./officeAcceptance.ts";
 import { constrainProvider, readResourcePolicy, type ResourcePolicy } from "./officePacerPolicy.ts";
 import { reviewWorker } from "./officeReviewerIdentity.ts";
@@ -34,23 +34,28 @@ export function measuredEffort(selection:unknown) {
   }
   visit(selection,0);
   if(!values.size && record(selection)&&typeof selection.model==="string"&&typeof selection.instanceId==="string" &&
-    selection.instanceId!=="sobol-hermes" &&
+    !isHermesInstance(selection.instanceId) &&
     (selection.options===undefined || Array.isArray(selection.options)&&selection.options.length===0))return "default";
   return values.size===1?[...values][0]??null:null;
 }
 
 // Never reconstruct yesterday's profile from today's launcher configuration.
-// The provider accepts these two pins together before any managed POST.
+// Historical two-option turns retain v1. A v1 observation cannot qualify v2.
 export function measuredHermesContext(selection:unknown,modelId:string) {
-  if(!record(selection)||selection.instanceId!=="sobol-hermes"||typeof selection.model!=="string"||
+  if(!record(selection)||!isHermesInstance(selection.instanceId)||typeof selection.model!=="string"||
     nativeSelectionId({instanceId:selection.instanceId,model:selection.model})!==modelId||
-    !Array.isArray(selection.options)||selection.options.length!==2)return null;
+    !Array.isArray(selection.options)||![2,3].includes(selection.options.length))return null;
   const effort=measuredEffort(selection);
   const source=selection.options.find(o=>record(o)&&o.id==="sobolProfileDigest")?.value;
   if(!effort||!["none","low","medium","high"].includes(effort)||
      !selection.options.some(o=>record(o)&&o.id==="effort"&&o.value===effort)||
-     typeof source!=="string"||!/^[a-f0-9]{64}$/.test(source))return null;
-  return hash({harness:"hermes",modelId,effort,version:1,source});
+     typeof source!=="string"||!/^[a-f0-9]{64}$/.test(source)||
+     (selection.instanceId!=="sobol-hermes"&&selection.instanceId!=="sobol-hermes-"+source.slice(0,16)))return null;
+  if(selection.options.length===2)return selection.instanceId==="sobol-hermes"?
+    hash({harness:"hermes",modelId,effort,version:1,source}):null;
+  const shim=selection.options.find(o=>record(o)&&o.id==="sobolShimDigest")?.value;
+  return typeof shim==="string" && /^[a-f0-9]{64}$/.test(shim)
+    ?hash({harness:"hermes",modelId,effort,version:2,source,shim}):null;
 }
 
 const count=(n:unknown):n is number=>typeof n==="number"&&Number.isSafeInteger(n)&&n>=0;
@@ -122,7 +127,7 @@ export function* readPacerUsage(branch:string,revision:number):Program<PacerUsag
       attempt:String(f.attempt),logicalId:String(f.logical_id),turnAttempt:String(f.turn_attempt),
       runId:String(f.run),sessionId:String(f.session_id),instanceId:String(f.instance),modelId:String(f.model_id),
       effort,generation:f.generation,pending,inputTokens,outputTokens,
-      ...(f.instance==="sobol-hermes"?{managedContextDigest:measuredHermesContext(selection,String(f.model_id))}:{}),
+      ...(isHermesInstance(f.instance)?{managedContextDigest:measuredHermesContext(selection,String(f.model_id))}:{}),
       cachedInputTokens:cached(f.turn_usage,inputTokens,outputTokens),amount});
   }
   return usage;
@@ -178,6 +183,7 @@ function estimateEpisode(byGoal:ReadonlyMap<string,PacerUsage[]>,exam:Exam,profi
      new Set([producer,...reviewers]).size!==reviewers.length+1)return null;
   let inputTokens=0,outputTokens=0,wallTimeMs=0,requests=0;
   let currency:string|undefined,minorUnits=0,priced=true;
+  const metered=new Map<string,{modelId:string;inputTokens:number;outputTokens:number}>();
   for(const id of [producer,...reviewers]){
     const charges=byGoal.get(id);
     if(!charges?.length)return null;
@@ -191,13 +197,15 @@ function estimateEpisode(byGoal:ReadonlyMap<string,PacerUsage[]>,exam:Exam,profi
         if(currency!==c.amount.money.currency)return null;
         minorUnits+=c.amount.money.minorUnits;
       }
+      const part=metered.get(c.modelId)??{modelId:c.modelId,inputTokens:0,outputTokens:0};
+      part.inputTokens+=c.inputTokens;part.outputTokens+=c.outputTokens;metered.set(c.modelId,part);
       inputTokens+=c.inputTokens;outputTokens+=c.outputTokens;wallTimeMs+=c.amount.wallTimeMs;requests++;
     }
   }
   // One reviewed episode is a planning analogue. Surface a stress case of a
   // second full episode, without claiming a calibrated success probability.
   return {inputTokens,outputTokens,wallTimeMs,requests,acceptanceBps:10_000,uncertaintyBps:10_000,
-    observedMoney:priced&&currency?{currency,minorUnits}:null};
+    metered:[...metered.values()],observedMoney:priced&&currency?{currency,minorUnits}:null};
 }
 
 // Inputs are already authenticated by the owner facade. Native catalog, verified
@@ -214,24 +222,50 @@ export function* officeForecastPolicy(g:Graph,profiles:readonly OwnerProfile[],e
   const pools=new Map<string,PacerPool>();
   const poolFor=new Map<string,string>();
   const drivers=new Map<string,string>();
+  // All installed Hermes profiles share one gateway. Keep the actual instance
+  // on evidence and grades, grouping only capacity and physical liabilities.
+  const primary="sobol-hermes";
+  const endpoint=(id:string)=>isHermesInstance(id)?primary:id;
+  const groups=new Map<string,ServerProvider[]>();
   for(const provider of providers){
-    const configured=tuning.providers?.get(provider.instanceId);
     drivers.set(provider.instanceId,provider.driver);
-    const id=configured?.id??provider.instanceId;
-    const models=profiles.filter(p=>p.instanceId===provider.instanceId).map(p=>({
-      slug:p.model,modelId:p.modelId,providerId:provider.models.find(m=>m.slug===p.model)?.subProvider??p.instanceId
-    }));
+    const key=endpoint(provider.instanceId);
+    const group=groups.get(key)??[];
+    group.push(provider);groups.set(key,group);
+  }
+  for(const [key,group] of groups){
+    const configured=tuning.providers?.get(key);
+    const id=configured?.id??key;
+    const models=group.flatMap(provider=>profiles.filter(p=>p.instanceId===provider.instanceId).map(p=>({
+      slug:p.model,modelId:p.modelId,providerId:provider.models.find(m=>m.slug===p.model)?.subProvider??key
+    })));
     if(!models.length)continue;
-    const limits=provider.usageLimits;
-    const defaults={id,seats:1,occupied:new Set((usage??[]).filter(c=>c.instanceId===provider.instanceId&&
-      c.pending).map(c=>c.turnAttempt)).size,reserveSeats:0};
-    const base=limits?
+    // Include withdrawn profiles. A held turn occupies one seat even if more
+    // than one physical request within it is awaiting settlement.
+    const facts=usage?.filter(c=>endpoint(c.instanceId)===key)??null;
+    const defaults={id,seats:1,occupied:new Set(facts?.filter(c=>c.pending).map(c=>c.turnAttempt)).size,
+      reserveSeats:0,usageModelIds:[...new Set(facts?.map(c=>c.modelId))]};
+    const snapshots=group.flatMap(p=>p.usageLimits?[p.usageLimits]:[]);
+    const limits=snapshots[0];
+    // ACP discovery does not disclose billing. Only an explicit owner window
+    // and measured prices can support a local planning ceiling in its absence.
+    // A provider snapshot (including stale or unavailable) always takes priority.
+    const api=group.every(p=>p.auth.type==="api");
+    const owner=key===primary&&!api&&!!tuning.allowances?.get(primary)?.windows.length&&
+      group.every(p=>p.driver==="acpRegistry"&&p.auth.type===undefined);
+    const base:PacerPool=limits?
       quotaPool(defaults,limits,{reserveBps:tuning.quotaReserveBps??0,maxAgeMs:tuning.maxAgeMs??0},models):
-      {...defaults,kind:"api" as const,limits:[],telemetryUnknown:provider.auth.type!=="api"};
-    const pool=configured??constrainProvider(base,tuning,usage,nowMs);
+      {...defaults,kind:owner?"owner":"api",limits:[],telemetryUnknown:!api&&!owner};
+    const normalized=facts?.map(c=>c.instanceId===key?c:{...c,instanceId:key})??null;
+    const measured=configured??constrainProvider(base,tuning,normalized,nowMs);
+    const conflict=key===primary&&(
+      [...tuning.providers?.keys()??[],...tuning.allowances?.keys()??[]].some(k=>k!==primary&&isHermesInstance(k))||
+      snapshots.some(s=>JSON.stringify(s)!==JSON.stringify(limits)));
+    const pool=conflict?{...measured,telemetryUnknown:true}:measured;
     const prior=pools.get(id);
     if(prior&&prior!==pool)throw new Error("Ambiguous shared provider pool.");
-    pools.set(id,pool);poolFor.set(provider.instanceId,id);
+    pools.set(id,pool);
+    for(const provider of group)poolFor.set(provider.instanceId,id);
   }
   const routes=new Map<string,PacerRoute>();
   const work:PacerWork[]=[];
@@ -262,7 +296,7 @@ export function* officeForecastPolicy(g:Graph,profiles:readonly OwnerProfile[],e
       if(!routes.has(routeId)){
         const selected=catalog.get(p.modelId),poolId=poolFor.get(p.instanceId);
         const driver=drivers.get(p.instanceId);
-        const matchingHarness=p.harness==="hermes"?driver==="acpRegistry"&&p.instanceId==="sobol-hermes":driver==="opencode";
+        const matchingHarness=p.harness==="hermes"?driver==="acpRegistry"&&isHermesInstance(p.instanceId):driver==="opencode";
         const qualified=exam.status==="PASS"&&matchingHarness&&memberGrades.filter(x=>x.modelId===p.modelId).length===1;
         routes.set(routeId,{id:routeId,modelId:p.modelId,harness:p.harness,effort:p.effort,
           poolId:poolId??p.instanceId,qualified,permitted:!!selected,available:!!poolId&&!!selected&&

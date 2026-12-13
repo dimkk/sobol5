@@ -33,6 +33,8 @@ const layers = Catalog.layerFromHost.pipe(Layer.provideMerge(dependencies));
 
 // Opt in via platform/greenfield/hermes/qualify_runtime.py --t3. No host model is used.
 const root = process.env.SOBOL_HERMES_ROOT;
+const targetInstance = process.env.SOBOL_TEST_HERMES_INSTANCE ?? "sobol-hermes";
+const targetThread = process.env.SOBOL_TEST_THREAD ?? "managed-hermes";
 const authority = process.env.SOBOL_TEST_HERMES_AUTHORITY;
 it.live.skipIf(!root || !authority)(
   "spawns pinned Hermes via T3 ACP, receives Office results and accounts for physical requests",
@@ -41,9 +43,20 @@ it.live.skipIf(!root || !authority)(
     const installed = JSON.parse(readFileSync(join(root, "t3-provider.json"), "utf8"));
     const bytes = readFileSync(join(root, "profile.json"));
     const profile = JSON.parse(bytes.toString("utf8"));
-    const settings = yield* Schema.decodeUnknownEffect(AcpRegistrySettings)(installed.providerInstances["sobol-hermes"].config);
-    const instanceId = ProviderInstanceId.make("sobol-hermes");
-    const threadId = ThreadId.make(process.env.SOBOL_TEST_THREAD ?? "managed-hermes");
+    const config = installed.providerInstances["sobol-hermes"].config;
+    const instanceId = ProviderInstanceId.make(targetInstance);
+    const release = JSON.parse(readFileSync(join(root, "release.json"), "utf8"));
+    const base = createHash("sha256").update(bytes).digest("hex");
+    let digest = base;
+    if (instanceId !== "sobol-hermes") {
+      Object.assign(profile, release.profiles[0]);
+      digest = createHash("sha256").update(JSON.stringify([base, profile.model, profile.effort])).digest("hex");
+      assert.equal(instanceId, "sobol-hermes-" + digest.slice(0, 16));
+      config.commandArgs.push(instanceId);
+      config.customModels = [profile.model];
+    }
+    const settings = yield* Schema.decodeUnknownEffect(AcpRegistrySettings)(config);
+    const threadId = ThreadId.make(targetThread);
     const sessions = yield* Mcp.McpProviderSessions;
     const token = "Bearer " + "X".repeat(43);
     yield* sessions.set({environmentId: EnvironmentId.make("isolated"), threadId,
@@ -54,7 +67,8 @@ it.live.skipIf(!root || !authority)(
     });
     const options = [
       { id: "effort", value: String(profile.effort) },
-      { id: "sobolProfileDigest", value: createHash("sha256").update(bytes).digest("hex") },
+      { id: "sobolProfileDigest", value: digest },
+      { id: "sobolShimDigest", value: String(release.shim) },
     ];
     const modelSelection = { instanceId, model: String(profile.model), options };
     const runtimePolicy = Provider.ProviderAdapterV2RuntimePolicy.make({
@@ -74,6 +88,9 @@ it.live.skipIf(!root || !authority)(
       [],
       options.map(o => o.id === "effort" ? { ...o, value: profile.effort === "high" ? "low" : "high" } : o),
       options.map(o => o.id === "sobolProfileDigest" ? { ...o, value: "0".repeat(64) } : o),
+      options.slice(0, 2),
+      options.map(o => o.id === "sobolShimDigest" ? { ...o, value: "0".repeat(64) } : o),
+      options.map(o => o.id === "sobolProfileDigest" ? { ...o, value: digest === base ? "1".repeat(64) : base } : o),
       [...options, ...options],
     ]) {
       assert.isTrue(yield* Effect.isFailure(runtime.startTurn({

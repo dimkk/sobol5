@@ -18,7 +18,14 @@ PREDECESSORS = frozenset({
     "d80baf8127d2aa8e02165692b085e17001ae592a531eb846b494c767c3636cf6",
     "3f387e348781931207de98a678f21892c03d75c69609dcd21b8a96b29208f33b",
     "224e7163fb00b5dc3ffc64832cefea5591cd1243a31484f61846d51497c70d17",
+    "0fe9c03516efff5147ebf9df34c73a0253d41ebe670a0064cd37843cbf3a426a",
 })
+# Both Linux binaries were built and tested separately. The reviewed pair
+# does not authorize other builds, even if they claim identical source pins.
+NATIVE_TRANSITION = (
+    "a0a02b5471b325013cd5424e9b1056ad5256633880ce940fca9e7f643223560a",
+    "b81b24ed3b5bc6832665a9c754624859c05fa0c172d2a136b7c8165132156681",
+)
 
 
 def launcher(anchor):
@@ -85,11 +92,20 @@ def compatible(old, new):
     require(old["sources"]["sources"]["opencode"] == new["sources"]["sources"]["opencode"]
             and old["hermesFiles"]["install.py"] == new["hermesFiles"]["install.py"]
             and old.get("verifierSha256") == new.get("verifierSha256")
+            and "profiles" not in old["hermes"]
             and {**old["hermes"], "shim": new["hermes"]["shim"]} == new["hermes"],
             "installation profile change is unsupported")
+    for record, pin in zip((old, new), NATIVE_TRANSITION, strict=True):
+        require(record.get("nativeOpenCodeSha256") == pin
+                and record["closure"]["files"].get("bin/opencode") == [pin, True],
+                "unsupported OpenCode executable transition")
     def fixed(record):
-        return {name: pin for name, pin in record["closure"]["files"].items()
-                if name.startswith(("bin/", "worker/", "modules/"))}
+        closure = record["closure"]
+        def dependency(name):
+            return name.split("/", 1)[0] in ("bin", "worker", "modules")
+        return ({name: pin for name, pin in closure["files"].items() if dependency(name) and name != "bin/opencode"},
+                {name: link for name, link in closure["links"].items() if dependency(name)},
+                [name for name in closure["directories"] if dependency(name)])
     require(fixed(old) == fixed(new), "native dependency update needs separate qualification")
 
 
@@ -164,7 +180,10 @@ def change(root, kit, unpack, rollback=False, fault=None):
         other, other_anchor, alternate = inspect(retained)
         previous = other if current == target else current
         require(previous in PREDECESSORS and target in (current, other), "unexpected retained application")
-        compatible(record, alternate)
+        if current == target:
+            compatible(alternate, record)
+        else:
+            compatible(record, alternate)
         desired = previous if rollback else target
         selected, pin = (record, anchor) if current == desired else (alternate, other_anchor)
         source = backup / "old-shim.py" if rollback else kit / "hermes/sobol_hermes.py"

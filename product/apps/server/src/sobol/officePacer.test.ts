@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { chmodSync,mkdtempSync,rmSync,writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { constrainProvider } from "./officePacerPolicy.ts";
+import { ownerProfiles } from "./officeOwnerView.ts";
+import { constrainProvider, type ResourcePolicy } from "./officePacerPolicy.ts";
 import { describe,it } from "node:test";
 import { forecastPortfolio, quotaPool, type PacerUsage, type PacerPool, type PacerRoute } from "./officePacer.ts";
 import { DatabaseSync } from "node:sqlite";
@@ -173,6 +174,9 @@ describe("resource proposals",()=>{
     const risk=first({usage:burst,pools,routes});
     assert.equal(risk.alternatives[0]!.reason,"pace");
     assert.equal(risk.routeId,right.id);
+    const retired=burst.map(c=>({...c,modelId:"withdrawn"}));
+    const shared=[{...pools[0]!,usageModelIds:["withdrawn"]},local];
+    assert.equal(first({usage:retired,pools:shared,routes}).alternatives[0]!.reason,"pace");
     assert.equal(plan({usage:null}).windows[0]!.requests,null);
   });
   it("accepts legacy, nested and explicit options without assuming a conflicting effort",()=>{
@@ -184,6 +188,19 @@ describe("resource proposals",()=>{
     assert.equal(measuredEffort({options:{temperature:"high"}}),null);
   });
 });
+
+function installMeter(db:DatabaseSync){
+    db.exec(`
+      CREATE TABLE sobol_control_charge_evidence(attempt,branch,account,action,amount,rev,work);
+      CREATE TABLE sobol_control_charges(attempt,branch,started,account,settlement);
+      CREATE TABLE sobol_control_native_physical(attempt,logical_id,turn_attempt,session_id,generation,max_input,max_output,work_order_id,model);
+      CREATE TABLE sobol_control_native_orders(attempt,order_id,order_key,model,model_id,instance,run,activation,thread,settled);
+      CREATE TABLE sobol_control_activations(id,branch,generation);
+      CREATE TABLE sobol_control_native_prices(attempt,model_id,input_rate,output_rate);
+      CREATE TABLE orchestration_v2_projection_runs(run_id,thread_id,payload_json);
+      CREATE TABLE orchestration_v2_projection_provider_turns(thread_id,run_attempt_id,status,payload_json)`);
+    db.prepare("INSERT INTO sobol_control_activations VALUES ('active',?,0)").run(branch);
+}
 
 it("binds a recommendation to the exact runtime, member and measured independent review episode",()=>{
   const db=new DatabaseSync(":memory:");
@@ -207,16 +224,7 @@ it("binds a recommendation to the exact runtime, member and measured independent
       version:null,enabled:true,installed:true,status:"ready",auth:{status:"authenticated",type:"api"},
       checkedAt:new Date(nowMs).toISOString(),
     });
-    db.exec(`
-      CREATE TABLE sobol_control_charge_evidence(attempt,branch,account,action,amount,rev,work);
-      CREATE TABLE sobol_control_charges(attempt,branch,started,account,settlement);
-      CREATE TABLE sobol_control_native_physical(attempt,logical_id,turn_attempt,session_id,generation,max_input,max_output,work_order_id,model);
-      CREATE TABLE sobol_control_native_orders(attempt,order_id,order_key,model,model_id,instance,run,activation,thread,settled);
-      CREATE TABLE sobol_control_activations(id,branch,generation);
-      CREATE TABLE sobol_control_native_prices(attempt,model_id,input_rate,output_rate);
-      CREATE TABLE orchestration_v2_projection_runs(run_id,thread_id,payload_json);
-      CREATE TABLE orchestration_v2_projection_provider_turns(thread_id,run_attempt_id,status,payload_json)`);
-    db.prepare("INSERT INTO sobol_control_activations VALUES ('active',?,0)").run(branch);
+    installMeter(db);
     for(const [i,key] of ["exam","review-a","review-b"].entries()){
       const post="a"+i,turn="t"+i,run="r"+i,thread="h"+i;
       for(const [j,action] of ["reserve","settle"].entries()){
@@ -301,4 +309,125 @@ it("preserves old reservations in every configured rolling cap without inventing
   assert.equal(constrainProvider(base,policy,null,nowMs).telemetryUnknown,true);
   assert.equal(constrainProvider(base,policy,[{...past,started:nowMs+1}],nowMs).telemetryUnknown,true);
   assert.equal(constrainProvider(base,policy,[{...pending,amount:{...pending.amount,tokens:null}}],nowMs).telemetryUnknown,true);
+});
+
+it("shares Hermes seats, spend, holds and pace while grading each installed effort separately",()=>{
+  const db=new DatabaseSync(":memory:");
+  try{
+    installMeter(db);
+    const namespace="e".repeat(32),model="one-model",shimDigest="d".repeat(64);
+    const id=(key:string)=>instanceId(namespace,key);
+    const key="sobol-hermes",alias=key+"-"+"b".repeat(16),retired=key+"-"+"c".repeat(16);
+    const selection=(instanceId:string)=>({model,instanceId});
+    const modelId=(key:string)=>nativeSelectionId(selection(key));
+    const harness=(effort:string,letter:string)=>({effort,model,tools:[],profileDigest:letter.repeat(64),shimDigest});
+    const installed=new Map([[key,harness("high","a")],[alias,harness("low","b")],[retired,harness("medium","c")]]);
+    const g:Graph={branch,namespace,at:14,imported:null,fences:new Map(),nodes:new Map()};
+    const put=(key:string,kind:string,parent:string|null,fields:Record<string,unknown>={})=>
+      g.nodes.set(key,{key,kind,parent,links:[],refs:[],text:JSON.stringify({officeV1:fields})});
+    put("house","organization",null);
+    put("worker","matryoshka","house",{role:"worker",definitionRef:{id:"developer"}});
+    put("work","order","worker");
+    g.nodes.get("worker")!.model=modelId(key);
+    g.nodes.set("wallet",{key:"wallet",kind:"budget",parent:"house",state:"funded",refs:[],links:[],
+      text:JSON.stringify({officeBudget:{...account,key:"wallet",subject:"house"}})});
+    const providers=[alias,key].map(instanceId=>Schema.decodeUnknownSync(ServerProvider)({
+      instanceId,driver:"acpRegistry",models:[{slug:model,name:"test",isCustom:false,capabilities:null}],
+      version:null,enabled:true,installed:true,status:"ready",auth:{status:"unknown"},
+      checkedAt:new Date(nowMs).toISOString(),
+    }));
+    const grades=[key,alias].map(instance=>({memberId:id("worker"),modelId:modelId(instance),
+      role:"developer",status:"PASS",producerWorkOrderId:id(instance),
+      reviewerWorkOrderIds:[id(instance+"-BA"),id(instance+"-TA")]}));
+    let seq=0;
+    function turn(instance:string,work:string,tokens:number,posts=1){
+      const h=installed.get(instance)!;
+      const t="t"+seq,thread="h"+seq,run="r"+seq;
+      const options=[{id:"effort",value:h.effort},{id:"sobolProfileDigest",value:h.profileDigest},
+        {id:"sobolShimDigest",value:shimDigest}];
+      db.prepare("INSERT INTO sobol_control_native_orders VALUES (?,?,?,?,?,?,?,'active',?,?)")
+        .run(t,id(work),work,model,modelId(instance),instance,run,thread,tokens?1:0);
+      db.prepare("INSERT INTO orchestration_v2_projection_runs VALUES (?,?,?)")
+        .run(run,thread,JSON.stringify({modelSelection:{...selection(instance),options}}));
+      for(let j=0;j<posts;j++){
+        const post="a"+seq;
+        const evidence=db.prepare("INSERT INTO sobol_control_charge_evidence VALUES (?,?,?,?,?,?,?)");
+        evidence.run(post,branch,"wallet","reserve",JSON.stringify(amount(8)),++seq,work);
+        if(tokens)evidence.run(post,branch,"wallet","settle",JSON.stringify(amount(tokens)),++seq,work);
+        db.prepare("INSERT INTO sobol_control_charges VALUES (?,?,?,?,?)").run(post,branch,
+          tokens?nowMs:nowMs-8*3600000,"wallet",tokens?JSON.stringify([tokens-1,1]):null);
+        db.prepare("INSERT INTO sobol_control_native_physical VALUES (?,?,?, ?,1,6,2,?,?)")
+          .run(post,"logical",t,"session"+t,id(work),model);
+        db.prepare("INSERT INTO sobol_control_native_prices VALUES (?,?,1,1)").run(post,modelId(instance));
+      }
+    }
+    for(const instance of [key,alias])for(const suffix of ["","-BA","-TA"])
+      turn(instance,instance+suffix,instance===key?6:3);
+    turn(retired,"old",4);
+    turn(retired,"late",0,2);
+    const allowance={seats:2,reserveSeats:1,windows:[{hours:1,requests:14,tokens:100}]};
+    const tuning={allowances:new Map([[key,allowance]])};
+    function project(policy:ResourcePolicy=tuning,catalog=providers,exams=grades){
+      const profiles=ownerProfiles(catalog,installed);
+      const data=runOrg(db,null,officeForecastPolicy(g,profiles,exams,catalog,nowMs,policy));
+      const forecast=runOrg(db,null,forecastForOffice(g,1,data));
+      return {...forecast,data,work:forecast.goals.find(w=>w.id===id("work"))!};
+    }
+    const result=project();
+    assert.equal(result.data.pools?.length,1);
+    assert.deepEqual(result.data.pools?.[0]?.limits.map(l=>[l.metric,l.used,l.committed]),
+      [["requests",7,0],["tokens",31,0]]);
+    assert.equal(result.work.decision,"switch");
+    const options=result.work.alternatives;
+    assert.deepEqual(options.map(x=>[x.poolId,x.kind,x.effort,x.high?.minorUnits]),
+      [[key,"owner","high",36],[key,"owner","low",18]]);
+    assert.equal(result.work.routeId,options[1]!.routeId);
+    assert.equal(options[1]!.constraints[0]!.depletedAt,nowMs+3600000);
+    assert.deepEqual(project(tuning,[...providers].reverse()).work,result.work);
+    assert.equal(project(tuning,providers.slice(0,1)).work.routeId,result.work.routeId);
+    assert.equal(project(tuning,providers,[grades[0]!,{...grades[1]!,producerWorkOrderId:id(key)}]).work.decision,"continue");
+    assert.equal(project(tuning,providers,[grades[0]!,{...grades[1]!,status:"EXPIRED"}]).work.decision,"continue");
+    // The low-effort producer now uses two high-effort reviewers. Reprice
+    // its three tokens only, leaving both six-token reviews at their own rate.
+    const mixed=[grades[0]!,{...grades[1]!,reviewerWorkOrderIds:grades[0]!.reviewerWorkOrderIds}];
+    const wallet=g.nodes.get("wallet")!,original=wallet.text!;
+    function reprice(inputTokenMinorUnits:number,outputTokenMinorUnits:number){
+      wallet.text=JSON.stringify({officeBudget:{...account,key:"wallet",subject:"house",modelRates:{
+        [modelId(alias)]:{inputTokenMinorUnits,outputTokenMinorUnits}}}});
+      const {work}=project(tuning,providers,mixed);
+      const next=work.alternatives[1]!;
+      return [work.decision,next.low?.minorUnits,next.high?.minorUnits,next.reason];
+    }
+    assert.deepEqual(reprice(1,1),["switch",15,30,null]);
+    assert.deepEqual(reprice(4,4),["continue",24,48,null]);
+    assert.deepEqual(reprice(0,1),["switch",13,30,null]);
+    assert.deepEqual(reprice(100,100),["continue",312,624,"budget"]);
+    assert.deepEqual(reprice(-1,1),["continue",undefined,undefined,"unknown-estimate"]);
+    wallet.text=original;
+    assert.equal(project({}).work.decision,"unknown");
+    assert.equal(project({allowances:new Map([[key,{...allowance,windows:[]}]])}).work.decision,"unknown");
+    assert.equal(project({allowances:new Map([[key,allowance],[alias,{...allowance,seats:999}]])}).work.decision,"unknown");
+    const stale={...providers[0]!,usageLimits:{checkedAt:new Date(nowMs-1).toISOString(),
+      windows:[{id:"day",kind:"session" as const,label:"day",usedPercent:20}]}};
+    assert.equal(project(tuning,[providers[1]!,stale]).work.decision,"unknown");
+    g.at=seq;
+    const held=project();
+    assert.equal(held.data.pools?.[0]?.occupied,1);
+    assert.deepEqual(held.data.pools?.[0]?.limits.map(l=>[l.metric,l.used,l.committed]),
+      [["requests",7,2],["tokens",31,16]]);
+    assert.deepEqual(held.work.alternatives.map(x=>x.reason),["limit","limit"]);
+    assert.equal(held.work.decision,"escalate");
+    assert.equal(held.windows[3]?.requests,9);
+    assert.equal(held.data.measured?.usage?.filter(u=>u.instanceId===retired).length,3);
+    const busy=project({allowances:new Map([[key,{...allowance,windows:[{hours:1,requests:15}]}]])});
+    assert.equal(busy.work.decision,"wait");
+    assert.deepEqual(busy.work.alternatives.map(x=>x.reason),["busy","busy"]);
+    g.at=14;
+    db.exec("UPDATE sobol_control_charge_evidence SET amount=json_set(amount,'$.money',NULL) WHERE action='settle'");
+    assert.equal(project().work.decision,"unknown");
+    const unpriced=(n:number)=>({...amount(n),money:null});
+    g.nodes.get("wallet")!.text=JSON.stringify({officeBudget:{...account,key:"wallet",subject:"house",
+      limit:unpriced(500),spent:unpriced(20),reserved:unpriced(30)}});
+    assert.deepEqual(project().work.alternatives.map(x=>x.reason),["unknown-price","unknown-price"]);
+  }finally{db.close();}
 });

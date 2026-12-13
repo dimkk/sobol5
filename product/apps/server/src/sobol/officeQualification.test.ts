@@ -8,7 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { nativeSelectionId } from "./nativeModelSelection.ts";
+import { nativeSelectionId, openCodeProductTree } from "./nativeModelSelection.ts";
 import { canonical, fact, reviewCommandId, shaBytes, type ReviewFact } from "./reviewProof.ts";
 import { instanceId, runOrg, type Graph } from "./orgTime.ts";
 import {
@@ -190,7 +190,7 @@ test("only the exact settled native attempt, two signed records and observed act
       JSON.stringify({providerInstanceId:instanceIdValue,nativeThreadRef:{nativeId:p.nativeSessionId,strength:"strong"}}));
     db.prepare("INSERT INTO orchestration_v2_projection_provider_turns VALUES (?,?,'completed','{}','pt','turn')").run(p.threadId,p.attemptId);
     const denied=JSON.stringify({turnAttempt:p.attemptId,sessionID:p.nativeSessionId,generation:1,allowed:false});
-    db.prepare("INSERT INTO orchestration_events VALUES ('event-1',0,'sobol-managed-tool','sobol.tool.admission',?,NULL,?,NULL,NULL,?,'server')").run(denied,p.workOrderId,p.threadId);
+    db.prepare("INSERT INTO orchestration_events VALUES ('event-1',0,'sobol-managed-tool','sobol.tool.admission',?,NULL,?,NULL,?,?,'server')").run(denied,p.workOrderId,JSON.stringify({openCodeProductTree}),p.threadId);
     for(const n of [0,2])db.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES (?,?,?,'pt','turn',?,'command_execution','completed')").run(
       "event-"+n,p.threadId,p.runId,JSON.stringify({title:"observed-"+n}));
     const read=()=>runOrg(db,null,qualifiedOfficeProfiles(graph,[profile],100)).find(row=>row.memberId===id("member"))!;
@@ -209,6 +209,12 @@ test("only the exact settled native attempt, two signed records and observed act
         command,i+1,shaBytes(canonical(record)));
       assert.equal(read().status,i===0?"INCOMPLETE":"PASS");
     }
+    const setRuntime = db.prepare("UPDATE orchestration_events SET metadata_json=? WHERE event_id='event-1'");
+    for (const metadata of [{origin:"live"},{openCodeProductTree:"0".repeat(40)}]) {
+      setRuntime.run(JSON.stringify(metadata));
+      assert.equal(read().status,"INVALID","stale or absent native tool profile cannot satisfy the practical trial");
+    }
+    setRuntime.run(JSON.stringify({openCodeProductTree}));
     assert.equal(read().producerWorkOrderId,p.workOrderId);
     assert.equal(read().reviewerWorkOrderIds?.length,2);
     const trials=()=>{

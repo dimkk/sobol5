@@ -166,6 +166,13 @@ def install(args, demo=None):
             cmd.extend(["--model", args.model, "--endpoint", args.endpoint])
         env = seed_offline(args.offline.resolve(strict=True), hermes) if args.offline else None
         subprocess.run(cmd, check=True, env=env)
+        if args.hermes_profile:
+            # The primary profile remains byte-for-byte identical. The install
+            # manifest also pins each additional model and effort at this endpoint.
+            release = hermes / "release.json"
+            pinned = json.loads(release.read_bytes())
+            pinned["profiles"] = [{"model": model, "effort": effort} for model, effort in args.hermes_profile]
+            release.write_bytes(canonical(pinned))
         runtime_health.config(runtime, state, engineering=False)
         record["hermes"] = json.loads((hermes / "release.json").read_bytes())
         record["closure"] = generation.fingerprints(runtime)
@@ -200,7 +207,15 @@ def main():
     parser.add_argument("--model")
     parser.add_argument("--endpoint", help="authorized local Hermes model URL on 127.0.0.1")
     parser.add_argument("--effort", choices=["none", "low", "medium", "high"], default="none")
+    parser.add_argument("--hermes-profile", nargs=2, action="append", default=[], metavar=("MODEL", "EFFORT"),
+                        help="additional model and effort at the same endpoint, repeatable up to 15 times")
     args = parser.parse_args()
+    if args.hermes_profile:
+        try:
+            runtime_health.check_hermes_profiles({"model": args.model, "effort": args.effort},
+                [{"model": model, "effort": effort} for model, effort in args.hermes_profile])
+        except ValueError as exc:
+            parser.error(str(exc))
     if platform.system() != "Linux" or platform.machine() != "x86_64" or os.geteuid() == 0:
         parser.error("requires a non-root Linux x86-64 account")
     if COMPILED and (args.upgrade or args.rollback):

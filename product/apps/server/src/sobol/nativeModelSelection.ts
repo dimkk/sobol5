@@ -1,6 +1,16 @@
 import { createHash } from "node:crypto";
 import type { ServerProvider } from "@t3tools/contracts";
 
+// Measured source of the managed CLI. A change to its native tools or session
+// adapter must invalidate the previous practical exam, even for the same model.
+export const openCodeProductTree = "af68ff13c78672dc95772f48c3ca5af834c642ac";
+export const openCodeManagedTools = ["recordPlan","shell","browser_screenshot","read_workspace","write_result"] as const;
+
+// Only the installer issues these IDs. Dispatch also verifies the exact
+// installation record, profile digest and launcher before model admission.
+export const isHermesInstance = (id: unknown): id is `sobol-hermes${string}` =>
+  typeof id === "string" && /^sobol-hermes(?:-[0-9a-f]{16})?$/.test(id);
+
 export type NativeSelection = { readonly instanceId: string; readonly model: string };
 type Inventory = Pick<ServerProvider, "instanceId" | "enabled" | "installed" | "status" | "availability" | "auth" | "modelsRetained" | "subProviders" | "updateRequiredModels" | "models">;
 

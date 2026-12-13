@@ -1,3 +1,4 @@
+import { openCodeProductTree } from "./nativeModelSelection.ts";
 import {officeToolEventSchema} from "./officeToolEventSchema.ts";
 import {nativeToolAdmission} from "./officeNativeTool.ts";
 import {parseInstallationAssets,installationAssetOwner,retainInstallationAssets} from "./officeInstallationAssets.ts";
@@ -920,6 +921,7 @@ test("a bound module keeper delegates from its own order with a narrowed escrow 
     db.close();db=new DatabaseSync(path);db.exec("PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=OFF");
     const saved=db.prepare("SELECT * FROM orchestration_events WHERE aggregate_kind='sobol-managed-tool' ORDER BY sequence").all();
     assert.equal(saved.length,2);
+    for(const ev of saved)assert.equal(JSON.parse(String(ev.metadata_json)).openCodeProductTree,openCodeProductTree);
     const normal=db.prepare(`INSERT INTO orchestration_events(
       event_id,aggregate_kind,stream_id,stream_version,event_type,occurred_at,actor_kind,payload_json,metadata_json
       ) VALUES('other','thread','normal',1,'updated','now','server','{}','{}')`).run().lastInsertRowid;

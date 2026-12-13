@@ -83,6 +83,7 @@ for(const unknown of [false,true]) test(unknown ? "a drained source retains its 
       a.prepare("INSERT INTO sobol_control_declared_effects VALUES(?,?,?,?)").run(order,"7dcf1030-cb0b-4d8b-9aa8-ea3d5cece709",actionDigest,"retained-input");
       const item={type:"command_execution" as const,status:"failed" as const,threadId:"thread",id:"native-item",runId:"native-run",
         providerThreadId:"bound-provider-thread",nativeItemRef:{nativeId:"native-tool-id"},input};
+      call(a,observeOfficeNativeTool("thread",{...item,providerThreadId:undefined}));
       call(a,observeOfficeNativeTool("thread",{...item,input:"some other input"}));
       call(a,observeOfficeNativeTool("thread",{...item,providerThreadId:"different-provider-thread"}));
       call(a,observeOfficeNativeTool("thread",{...item,status:"pending"}));

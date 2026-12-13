@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { dirname, isAbsolute, join } from "node:path";
 import { parseSobolInput, type OwnerOverview } from "@t3tools/contracts/sobol-office";
 import { delegationProgram } from "./delegation.ts";
 import { isRecord } from "./intent.ts";
@@ -15,6 +16,23 @@ const classes={read:[digest("read_workspace","goal.md")],
   produce:[digest("write_result","result.txt"),digest("write_result","corrected.txt")]};
 const actions=[...classes.read,...classes.produce];
 type Grants=NonNullable<OwnerOverview["allowances"]>;
+
+// Discovery only. A matching parent profile and a live, narrower child
+// delegation are both required. Every invocation still reserves its own action.
+export function* localProducerWorkspace(order:string,thread:string,store=process.env.SOBOL_ORG_GIT_DIR) {
+  if(!store || !isAbsolute(store) || !/^[a-f0-9-]{36}$/.test(thread))return;
+  const [row]=yield* rows(`SELECT p.classes AS profile,d.classes,g.actions
+    FROM sobol_control_delegate_bounds d JOIN sobol_control_delegation_profiles p ON p.parent=d.parent
+    JOIN sobol_delegation_grants g ON g.work_order=d.work AND g.parent_order=p.parent
+    WHERE d.work=? AND g.state='active' AND (g.expires_at IS NULL OR g.expires_at>unixepoch())`,order);
+  if(!row || hash(JSON.parse(String(row.profile)))!==hash(classes))return;
+  const selected=JSON.parse(String(row.classes)) as string[];
+  if(!selected.includes("produce") || selected.some(c=>c!=="read" && c!=="produce"))return;
+  const read=selected.includes("read");
+  if(hash(JSON.parse(String(row.actions)).sort())!==hash([...(read?actions:classes.produce)].sort()))return;
+  const pathDigest=createHash("sha256").update(join(dirname(store),"work-orders",thread)).digest("hex");
+  return {thread,pathDigest,read};
+}
 
 export function* localAllowances(graph:Graph):Program<Grants>{
   const tables=yield* rows("SELECT 1 FROM sqlite_schema WHERE name IN ('sobol_delegation_grants','sobol_control_delegation_profiles')");

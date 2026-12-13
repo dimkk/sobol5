@@ -4,7 +4,7 @@ import { hash, rows, type Program } from "./officeAuthority.ts";
 import { hostFenceReason } from "./officeHostGuard.ts";
 
 type ToolItem = Pick<OrchestrationV2TurnItem, "type"|"status"> & {
-  id:string;threadId:string;runId:string|null;providerThreadId:string|null;nativeItemRef:{nativeId:string|null}|null;
+  id:string;threadId:string;runId:string|null;providerThreadId?:string|null|undefined;nativeItemRef?:{nativeId:string|null}|null|undefined;
   input?:unknown;toolName?:string|null;toolNonExecutionKind?:string|undefined;
 };
 const issued = new Set(["running","completed","failed","interrupted"]);

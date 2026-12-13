@@ -59,6 +59,14 @@ def pin_workspace(lock_path):
     source = lock["sources"]["t3"]
     root_index_tree = git(lock_path.parent, "write-tree")
     root, tree = workspace_tree(lock_path.parent, source, root_index_tree)
+    # The receipt observer and the CLI must refer to the same managed tool
+    # implementation. Check the staged source, even with other unstaged edits.
+    native = lock["sources"].get("opencode", {}).get("productProfile")
+    if native:
+        selection = git(root, "cat-file", "blob", f"{tree}:apps/server/src/sobol/nativeModelSelection.ts")
+        pins = re.findall(r'^export const openCodeProductTree = "([0-9a-f]{40})";$', selection, re.M)
+        if pins != [native["patchedTree"]]:
+            raise CandidateError("Native command evidence refers to another OpenCode product tree")
     dep = source["dependencyLock"]
     raw = subprocess.check_output(["git", "-C", root, "cat-file", "blob", f"{tree}:{dep['path']}"])
     source["patchedTree"] = tree

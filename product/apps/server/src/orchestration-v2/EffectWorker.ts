@@ -1200,4 +1200,9 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
     }),
   );
 
-export const runDaemon = runDaemonWithOptions();
+// Enqueuing work and settling a provider can race the notification wait.
+// For managed organizations re-check pending rows promptly on a missed wakeup.
+// This neither reclaims a running lease nor changes the completion grace period.
+export const runDaemon = runDaemonWithOptions(
+  process.env.SOBOL_ORG_GIT_DIR ? { livenessPollIntervalMs: 1_000 } : {},
+);

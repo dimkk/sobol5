@@ -16,14 +16,17 @@ type Limit = {
   modelIds?:readonly string[];
 };
 export type PacerPool = {
-  id:string; kind:"subscription"|"api"|"local"|"free";
+  id:string; kind:"subscription"|"api"|"local"|"free"|"owner";
   seats:number; occupied:number; reserveSeats:number; limits:readonly Limit[];
   telemetryUnknown?:boolean;
+  // Metered profiles that may no longer be present in the live route catalog.
+  usageModelIds?:readonly string[];
 };
 // Estimate the entire episode per work unit, including review, failed attempts,
 // corrections and time. p(accept) converts that episode to cost per accepted unit.
 type Estimate = {
   observedMoney?:Amount["money"];
+  metered?:readonly {modelId:string;inputTokens:number;outputTokens:number}[];
   inputTokens:number; outputTokens:number; wallTimeMs:number; requests:number;
   acceptanceBps:number; uncertaintyBps:number; quotaBps?:number; gpuMs?:number; cpuMs?:number;
 };
@@ -119,25 +122,32 @@ function costs(w:Wallet,route:PacerRoute,remaining:number) {
       e.quotaBps??0,e.gpuMs??0,e.cpuMs??0].every(count) || !e.requests || !e.wallTimeMs ||
       !e.acceptanceBps || e.acceptanceBps>BPS || e.uncertaintyBps>BPS ||
       !count(remaining) || !remaining)return null;
-  const rate=w.modelRates?.[route.modelId];
-  const inputRate=rate?.inputTokenMinorUnits??w.inputRate,outputRate=rate?.outputTokenMinorUnits??w.outputRate;
-  if(!count(inputRate)||!count(outputRate))return null;
   if(e.observedMoney!==undefined&&e.observedMoney?.currency!==w.limit.money?.currency)return null;
-  const money=e.observedMoney?.minorUnits??(e.inputTokens*inputRate+e.outputTokens*outputRate);
-  if(!count(money)||!count(e.inputTokens+e.outputTokens))return null;
-  function scale(ratio:number) {
+  // Reprice producer and review calls using the target wallet. Historical
+  // payment is a floor for the stress case, never a second invoice.
+  let money=0,input=0,output=0;
+  for(const part of e.metered??[{modelId:route.modelId,inputTokens:e.inputTokens,outputTokens:e.outputTokens}]){
+    const rate=w.modelRates?.[part.modelId];
+    const inputRate=rate?.inputTokenMinorUnits??w.inputRate,outputRate=rate?.outputTokenMinorUnits??w.outputRate;
+    if(![inputRate,outputRate,part.inputTokens,part.outputTokens].every(count))return null;
+    money+=part.inputTokens*inputRate+part.outputTokens*outputRate;
+    input+=part.inputTokens;output+=part.outputTokens;
+  }
+  const observed=e.observedMoney?.minorUnits??money;
+  if(input!==e.inputTokens||output!==e.outputTokens||![money,observed,input+output].every(count))return null;
+  function scale(ratio:number,price:number) {
     const units=(n:number)=>{
       const numerator=BigInt(n)*BigInt(remaining)*BigInt(ratio);
       return Number((numerator+BigInt(e!.acceptanceBps-1))/BigInt(e!.acceptanceBps));
     };
     return {requests:units(e!.requests),tokens:units(e!.inputTokens+e!.outputTokens),
-      wallTimeMs:units(e!.wallTimeMs),minorUnits:units(money),
+      wallTimeMs:units(e!.wallTimeMs),minorUnits:units(price),
       cpuMs:e!.cpuMs===undefined?null:units(e!.cpuMs),gpuMs:e!.gpuMs===undefined?null:units(e!.gpuMs),
       quotaBps:e!.quotaBps===undefined?null:units(e!.quotaBps)};
   }
-  const high=scale(BPS+e.uncertaintyBps);
+  const high=scale(BPS+e.uncertaintyBps,Math.max(money,observed));
   if(!Object.values(high).every(v=>v===null||count(v)))return null;
-  return {low:scale(Math.max(e.acceptanceBps,BPS-e.uncertaintyBps)),high};
+  return {low:scale(Math.max(e.acceptanceBps,BPS-e.uncertaintyBps),money),high};
 }
 type Cost = NonNullable<ReturnType<typeof costs>>["high"];
 
@@ -193,6 +203,7 @@ export function forecastPortfolio(input:Proposal) {
   for(const pool of pools.values()){
     unique(pool.limits);
     const modelIds=new Set(input.routes.filter(r=>r.poolId===pool.id).map(r=>r.modelId));
+    for(const id of pool.usageModelIds??[])modelIds.add(id);
     const ambiguous=input.routes.some(r=>r.poolId!==pool.id&&modelIds.has(r.modelId));
     rates.set(pool,ambiguous?null:usage?.filter(u=>modelIds.has(u.modelId))??null);
   }
@@ -226,6 +237,7 @@ export function forecastPortfolio(input:Proposal) {
         if(goal.deadlineMs!=null && (!count(goal.deadlineMs)||cost.high.wallTimeMs>goal.deadlineMs-nowMs))return "deadline";
         const a=headroom.get(w.key)!;
         const assigned=commitments.get(w.key);
+        if(pool.kind==="owner"&&(!a.money||!route.estimate?.observedMoney))return "unknown-price";
         if(!a.money&&(cost.high.minorUnits>0||pool.kind==="api"))return "unknown-price";
         for(const metric of ["tokens","minorUnits","wallTimeMs"] as const){
           const available=metric==="minorUnits"?a.money?.minorUnits:a[metric];

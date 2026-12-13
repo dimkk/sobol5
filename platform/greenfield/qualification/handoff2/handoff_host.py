@@ -27,6 +27,36 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
 
 
+def native_acceptance_origin(frozen, review):
+    """The managed acceptance and its visible Office marker are separate records."""
+    from signed_scenario import instance_key
+    cmd = review["nativeCommand"]
+    marker_key = instance_key(review["acceptanceRef"]["id"])
+    by_key = {row["key"]: row for row in frozen}
+    native = by_key.get(cmd["key"])
+    marker = by_key.get(marker_key)
+    if (len(by_key) != len(frozen) or not native or not marker
+            or native["kind"] != "acceptance" or native["state"] != "verified-accepted"
+            or marker["kind"] != "decision" or marker["state"] != "accepted"
+            or marker["parent"] != cmd["order"] or native["parent"] != cmd["order"]
+            or not native.get("origin") or native["origin"] == marker.get("origin")):
+        raise AssertionError("checkpoint lacks a unique native acceptance and its Office marker")
+    def targets(row, relation):
+        return [(link["to"], link.get("external")) for link in row["links"] if link["rel"] == relation]
+    evidence = {"kind": "evidence", "oid": cmd["receiptOid"]}
+    binding = json.loads(native["text"])
+    if (targets(marker, "native-review") != [(cmd["key"], None)]
+            or targets(native, "result") != [(cmd["result"], None)]
+            or targets(native, "criteria") != [(cmd["criteria"], None)]
+            or any(evidence not in row["refs"] for row in (native, marker))
+            or binding["format"] != "sobol.org.acceptance.v1" or binding["mode"] != "verified"
+            or "sha256:" + binding["verifiedReceipt"] != review["proofRef"]["digest"]
+            or binding["managed"]["eventId"] != review["proofRef"]["id"]
+            or json.loads(marker["text"]) != {"officeV1": {"review": review["proofRef"]}}):
+        raise AssertionError("checkpoint changed the native verdict, signed evidence or Office binding")
+    return native["origin"]
+
+
 def verify_inactive_branch(database, scope):
     """Observe the entire fresh branch before its receiver issues any new grants."""
     branch = scope["branchId"]
@@ -263,8 +293,7 @@ def create_export(args, origin, mcp, state, scope, name, read, crash_and_restart
                 "surface":surface.variant if surface else "mcp","coverage":"operation_and_assertions","checkpoint":point,
                 "bundleSha256":sha,"thread":effect["thread"],**stopped})
         archive_review=args.accepted_source
-        native_decision=next(row for row in frozen if row["key"]==archive_review["nativeCommand"]["key"] and row["kind"]=="decision")
-        archive_review["sourceDecisionOrigin"]=native_decision["origin"]
+        archive_review["sourceDecisionOrigin"]=native_acceptance_origin(frozen,archive_review)
         archive_review["nativeDigest"]=json.loads(path.read_bytes())["officeOrigin"]["nativeDigest"]
         native_item=next(row for row in frozen if row["kind"]=="effect" and row["origin"]==effect["effectOrigin"])
         body=json.loads(native_item["text"])

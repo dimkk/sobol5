@@ -73,6 +73,42 @@ class InstalledProviders(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "unexpected Hermes provider"):
             health.managed_hermes(self.hermes)
 
+    def test_two_efforts_share_one_launcher_and_limits_with_distinct_pins(self):
+        main = {"model": "offline", "effort": "low", "maxInput": 1000}
+        self.profile.write_text(json.dumps(main))
+        primary = hashlib.sha256(self.profile.read_bytes()).hexdigest()
+        release = self.hermes / "release.json"
+        data = json.loads(release.read_bytes())
+        alternatives = [{"model": "offline", "effort": "high"}, {"model": "another", "effort": "none"}]
+        data.update(profile=primary, profiles=alternatives)
+        release.write_text(json.dumps(data))
+        home, _, env = health.config(self.gen, self.state, engineering=False)
+        self.assertEqual(env["SOBOL_HERMES_RELEASE_SHA256"], hashlib.sha256(release.read_bytes()).hexdigest())
+        providers = json.loads((home / "userdata/settings.json").read_bytes())["providerInstances"]
+        self.assertEqual(providers.pop("sobol-hermes"), self.config)
+        self.assertEqual(providers.pop("opencode")["driver"], "opencode")
+        for item in alternatives:
+            pin = json.dumps([primary, item["model"], item["effort"]], separators=(",", ":")).encode()
+            instance = "sobol-hermes-" + hashlib.sha256(pin).hexdigest()[:16]
+            provider = providers.pop(instance)
+            self.assertEqual(provider["usageAccess"], "denied")
+            self.assertEqual(provider["config"], {**self.config["config"], "customModels": [item["model"]],
+                "commandArgs": ["-I", "-B", str(self.shim), instance]})
+        self.assertFalse(providers)
+        self.assertEqual(json.loads(self.profile.read_bytes()), main)
+
+    def test_reject_ambiguous_or_unowned_alternatives(self):
+        main = {"model": "offline", "effort": "low"}
+        alt = {**main, "effort": "high"}
+        for profiles in ([], [main], None, [alt, alt], [{**alt, "effort": "unlimited"}],
+                         [{**alt, "endpoint": "remote"}], [{**alt, "commandPath": "arbitrary"}],
+                         [{**alt, "maxInput": 999999}], [{**alt, "model": "/bin/other"}],
+                         [{**alt, "model": str(i)} for i in range(16)]):
+            with self.subTest(profiles=profiles), self.assertRaises(ValueError):
+                health.check_hermes_profiles(main, profiles)
+        with self.assertRaises(ValueError):
+            health.check_hermes_profiles({"model": None}, [alt])
+
     def test_only_explicit_feedback_mode_reaches_office(self):
         with mock.patch.dict(os.environ, {"SOBOL_FEEDBACK": "ACTIVE"}), \
                 mock.patch.object(os, "execve") as execute, mock.patch.object(os, "chdir"):

@@ -30,6 +30,19 @@ def counts(database):
         return {t: db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in watched}
 
 
+def verify_event(event, row):
+    # This ordinal-only fixture produces one native coverage event. Keep the
+    # visible label, full DOM and expanded native identity independently bound.
+    if (event["type"] != "coverage.changed" or event["subjectId"] is not None
+            or event["sourceOccurredAt"] is not None):
+        raise ValueError("unexpected ordinal event")
+    text = (f'{event["commitSeq"]} Обновлены сведения о полноте данных · '
+            f'Зафиксировано {event["recordedAt"]} · Время источника неизвестно')
+    if (row["visible"] != text + " Реквизиты события" or row["identity"] != event["type"]
+            or row["events"] != [text + "Реквизиты события" + event["type"]]):
+        raise ValueError("event title, native identity or timestamp attribution changed")
+
+
 def qualify(report, directory):
     native = report["native"]
     event, live = native["event"], native["live"]
@@ -46,11 +59,7 @@ def qualify(report, directory):
                 or row["timeInputs"] != 1 or row["pathname"] != "/office/" + native["scope"]["organizationId"]
                 or row["query"]["branch"] != native["scope"]["branchId"]):
             raise ValueError("rendered stage scope, timestamp control or PNG mismatch")
-        displayed = [line for line in row["events"] if event["type"] in line]
-        expected_line = (f'{event["commitSeq"]} {event["type"]} · {event["subjectId"] or ""} · '
-                         f'Зафиксировано {event["recordedAt"]} · Время источника неизвестно')
-        if displayed != [expected_line]:
-            raise ValueError("rendered event attributed a timestamp to the native source")
+        verify_event(event, row)
     if (gap["query"] != first["query"] or gap["displayedCut"] != first["displayedCut"]
             or first["alerts"] or not any("HISTORY_TIME_UNAVAILABLE" in a for a in gap["alerts"])
             or known["alerts"] or known["query"].get("cut") != str(live["readPoint"]["commitSeq"])
