@@ -16,6 +16,12 @@ from recovery import canonical, digest
 from runtime_generation import fingerprints
 
 
+class PinnedTransitions(unittest.TestCase):
+    def test_multi_profile_installers_are_explicitly_supported(self):
+        self.assertEqual(len(update.MULTI_PROFILE_PREDECESSORS), 2)
+        self.assertLessEqual(update.MULTI_PROFILE_PREDECESSORS, update.PREDECESSORS)
+
+
 class Update(unittest.TestCase):
     def setUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
@@ -138,7 +144,7 @@ class Update(unittest.TestCase):
         prior = old["nativeOpenCodeSha256"]
         candidate = self.kit / "runtime"
         self.put(self.kit / "hermes/sobol_hermes.py", self.shim.read_bytes())
-        with mock.patch.object(update, "MULTI_PROFILE_PREDECESSOR", previous), \
+        with mock.patch.object(update, "MULTI_PROFILE_PREDECESSORS", {previous}), \
                 mock.patch.object(update, "NATIVE_TRANSITION", ("0" * 64, prior)):
             self.put(self.kit / "distribution.json", canonical({**old, "closure": fingerprints(candidate)}))
             with self.assertRaisesRegex(ValueError, "unsupported OpenCode"):
@@ -170,8 +176,9 @@ class Update(unittest.TestCase):
         old["hermes"]["profiles"] = profiles
         for revised in (profiles[:1], profiles[::-1]):
             target = {**old, "hermes": {**old["hermes"], "profiles": revised}}
-            with self.assertRaisesRegex(ValueError, "profile change"):
-                update.compatible(old, target, update.MULTI_PROFILE_PREDECESSOR)
+            for prior in update.MULTI_PROFILE_PREDECESSORS:
+                with self.subTest(distribution=prior), self.assertRaisesRegex(ValueError, "profile change"):
+                    update.compatible(old, target, prior)
 
     def test_failed_flush_never_publishes_staged_application(self):
         original = update.flush

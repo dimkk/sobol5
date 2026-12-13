@@ -30,6 +30,17 @@ def amount(n):
     return {"money":{"currency":"XTS","minorUnits":n},"tokens":n,"wallTimeMs":None}
 
 
+def configure_experiment_child(surface, actor, child, rights, envelope, settings):
+    # S15/S17 share one external MCP permission. Grant it first: it advances
+    # the global revision without refreshing the native advisor's binding.
+    surface.prepare_group(child, [("S15", "scope.pause"), ("S17", "scope.resume")])
+    issued = actor.grant(child, rights)
+    intent = envelope(child, settings)
+    if intent["expected"]["policyRevision"] != issued["policyRevision"]:
+        raise AssertionError("advisor policy changed before configuring the experiment")
+    return actor.call("branch.configure", intent)
+
+
 def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,standard,specs,*,installation,providers):
     from repair_scenario import seed_organization_through_s10
     seed=seed_organization_through_s10(args,origin,secret,session_id,mcp,specs,database,standard,witness,
@@ -339,14 +350,18 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
                               "inheritedFundingGroups":0,"authorityCounts":child_authority,
                               "sourceObserverDenied":True,"branchesForStableRequest":1})
         alternate=remap[primary]
+        # The continuation needs the fork's own research worker before funding.
+        # An order under the organization alone has no independent review lineage.
+        researcher=remap[ids["researcher_a"]]
+        members={e["id"]:e for e in inherited}
+        if (members[researcher]["kind"]!="matryoshka" or members[alternate]["parentId"]!=researcher
+                or members[researcher]["originId"]!=source_by_id[ids["researcher_a"]]["originId"]):
+            raise AssertionError("The continuation lost its branch-local research worker")
         strategy=target_by_origin[strategy_origin]
         rights=sorted({by_op[k]["neededPermission"] for k in ("branch.configure","scope.resume","budget.allocate","compare","organization.get","operation.get","branches.list","resources.get")}|{"sobol:model:select:"+selections[1]})
-        actor.grant(child,rights)
-        # S15/S17 share sobol:control. Reissuing the same grant cannot
-        # advance the policy revision, so provision the two steps together.
-        surface.prepare_group(child,[("S15","scope.pause"),("S17","scope.resume")])
-        configured=actor.call("branch.configure",envelope(child,{"targetBranchId":child["branchId"],"modelId":selections[1],
-                                         "strategyRef":{"id":strategy["id"],"digest":"sha256:"+defined["digest"].removeprefix("sha256:")}}))
+        configured=configure_experiment_child(surface,actor,child,rights,envelope,
+            {"targetBranchId":child["branchId"],"modelId":selections[1],
+             "strategyRef":{"id":strategy["id"],"digest":"sha256:"+defined["digest"].removeprefix("sha256:")}})
         if configured["status"]!="succeeded":
             raise AssertionError("the advisor could not configure its fresh authorized experiment")
         args.verified.append({"phase":"advisor-configures-fresh-fork","scenarioId":"E2E-02","stepId":"S10","surface":"mcp_native",
@@ -375,7 +390,7 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
             nonlocal follow
             # Both HTTP requests are in flight. The new obligation is funded
             # from the original allocation before the owner acknowledges pause.
-            follow=draft(child,"Complete the interrupted research",None,"Publish the remaining pre-funded research in a fresh session.")
+            follow=draft(child,"Complete the interrupted research",researcher,"Publish the remaining pre-funded research in a fresh session.")
             write("plan.set",child,{"workOrderId":follow,"basedOnPlanVersion":None,"steps":steps})
             write("budget.allocate",child,{"sourceScope":child,"targetScope":{**child,"rootId":follow},
                 "sourceBudgetId":target_fund,"sourceBudgetRevision":2,

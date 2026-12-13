@@ -32,7 +32,7 @@ import { delegationSchema } from "./delegation.ts";
 import { admitNativePhysical, issuePhysicalGrant, physicalAdmission } from "./officePhysicalAdmission.ts";
 import { chargeOfficeAttempt, openOfficeBudget } from "./officeBudget.ts";
 import { officeProgram } from "./officeProgram.ts";
-import { historicalOrgGraph, instanceId, parseInstanceId, orgProgram, orgAdmissionProgram, runOrg } from "./orgTime.ts";
+import { recordNativeOrderWorkspace, historicalOrgGraph, instanceId, parseInstanceId, orgProgram, orgAdmissionProgram, runOrg } from "./orgTime.ts";
 import { readActivation, releasePreparedActivation } from "./officeActivation.ts";
 import { officeSignals } from "./officeFeedback.ts";
 import { orderObservationsAt } from "./officeOrderHistory.ts";
@@ -43,7 +43,7 @@ import type { SobolTurn } from "./intent.ts";
 
 const selection={instanceId:"test-instance",model:"local-catalog/lab-model-v42"};
 const catalog=new Map([[nativeSelectionId(selection),selection]]);
-function fixture(assignCanonicalAdvisor=false,filename=":memory:",models=catalog,model=selection){
+function fixture(assignCanonicalAdvisor=false,filename=":memory:",models=catalog,model=selection,verified=new Set<string>()){
   const db=new DatabaseSync(filename);
   for(const statement of [...orgSchema,...officeSchema,...nativeHistorySchema,...officeActivationSchema,...officeBudgetSchema,...officeUsageSchema,...officeRestoreSchema,...officeHostSchema])db.exec(statement);
   db.exec(`CREATE TABLE auth_sessions(session_id TEXT,subject TEXT,scopes TEXT,expires_at TEXT,revoked_at TEXT);
@@ -64,7 +64,7 @@ function fixture(assignCanonicalAdvisor=false,filename=":memory:",models=catalog
     catch(error){db.exec("ROLLBACK");throw error;}
   }
   const request=(operation:Parameters<typeof officeProgram>[1],input:unknown,evidence:Parameters<typeof officeProgram>[6]={})=>
-    JSON.parse(JSON.stringify(tx(officeProgram({channel:"office",sessionId:"owner"},operation,input,models,new Set(),"/workspace",evidence))));
+    JSON.parse(JSON.stringify(tx(officeProgram({channel:"office",sessionId:"owner"},operation,input,models,verified,"/workspace",evidence))));
   const org=request("organization.create",{requestId:randomUUID(),expected:{policyRevision:1},args:{name:"Activation",initialState:"paused",
     advisorDefinitionRef:{id:"advisor",digest:"sha256:"+"a".repeat(64)}}});
   const scope=org.resultRef.scope;
@@ -332,7 +332,7 @@ test("continuing a ready queue requires the pending profile, never a settled sib
   }finally{f.db.close();}
 });
 
-function completionFixture(model=selection){
+function completionFixture(model=selection,verified=new Set<string>()){
   const dir=mkdtempSync(join(tmpdir(),"sobol-wake-")),filename=join(dir,"test.sqlite");
   const models=new Map([[nativeSelectionId(model),model]]);
   const f=fixture(false,filename,models,model);
@@ -767,4 +767,47 @@ test("OpenCode refusal reconciles only measured failure without retrying its wor
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sobol_control_charges").get()?.n,1);
     assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sobol_control_charge_evidence WHERE action='settle'").get()?.n,1);
   } finally {f.db.close();rmSync(dir,{recursive:true,force:true});}
+});
+test("a portable branch keeps historical native work inert and runs only the staged obligation",()=>{
+  const f=fixture(false,":memory:",catalog,selection,new Set(["workspace-tree/"+"b".repeat(40),"artifact/"+"a".repeat(40)]));
+  try{
+    for(const ddl of officeBranchSchema)f.db.exec(ddl);
+    const live=(scope:Scope)=>({scope,readPoint:{mode:"live"},args:{}});
+    const expected=(s:Scope)=>({branchRevision:f.tx(historicalOrgGraph(s.branchId)).at,
+      policyRevision:Number(f.db.prepare("SELECT policy FROM sobol_control_authority").get()!.policy),
+      activationGeneration:Number(f.db.prepare("SELECT generation FROM sobol_control_branches WHERE branch=?").get(s.branchId)!.generation)});
+    const envelope=(s:Scope,args:object)=>({scope:s,requestId:randomUUID(),expected:expected(s),args});
+    f.fund();
+    const source=()=>f.tx(historicalOrgGraph(f.scope.branchId));
+    const key=(id:string)=>[...source().nodes.values()].find(e=>instanceId(source().namespace,e.key)===id)!.key;
+    const previous=key(f.work.resultRef.id), first=randomUUID(), tree="b".repeat(40);
+    f.tx(recordNativeOrderWorkspace(source(),previous,first,tree,[],true));
+    f.tx(recordNativeOrderWorkspace(source(),previous,first));
+    f.tx(recordNativeOrderWorkspace(source(),previous,first,tree));
+    const pending=f.request("workOrder.create",envelope(f.scope,{title:"Pending",description:"Inspect a sealed input",
+      priority:"normal",assigneeId:null,parentWorkOrderId:null,criteria:{kind:"draft",draft:{
+        items:[{id:"check",description:"Inspect",verification:{kind:"test",instruction:"Read."},required:true}]}}}));
+    const pendingKey=key(pending.resultRef.id);
+    f.tx(recordNativeOrderWorkspace(source(),pendingKey,randomUUID(),tree,
+      [{name:"input",oid:"a".repeat(40),digest:"sha256:"+"c".repeat(64),reviewInput:true}],true));
+    const funded=[...source().nodes.values()].find(e=>e.kind==="budget"&&e.state==="funded")!;
+    const budget=JSON.parse(funded.text!).officeBudget;
+    const commitSeq=f.request("organization.get",live(f.scope)).readPoint.commitSeq;
+    const point=f.request("checkpoint.create",envelope(f.scope,{fromReadPoint:{mode:"at",branchId:f.scope.branchId,commitSeq},
+      continuation:"portable",label:"Resume pending work",closureRequired:true}));
+    assert.equal(point.status,"succeeded",JSON.stringify(point.error));
+    const fork=f.request("branch.fork",envelope(f.scope,{checkpointRef:{id:point.resultRef.id,digest:point.resultRef.digest},
+      initialState:"paused",continuation:"portable",name:"Restored"}));
+    assert.equal(fork.status,"succeeded",JSON.stringify(fork.error));
+    const child=fork.resultRef.scope, graph=f.tx(historicalOrgGraph(child.branchId));
+    const allocation=f.request("budget.allocate",envelope(f.scope,{sourceScope:f.scope,targetScope:child,
+      sourceBudgetId:instanceId(source().namespace,budget.key),sourceBudgetRevision:budget.revision,
+      targetExpected:expected(child),amount:{tokens:50,money:null,wallTimeMs:null}}));
+    assert.equal(allocation.status,"succeeded",JSON.stringify(allocation.error));
+    const result=f.request("scope.resume",envelope(child,{reason:"Only pending obligations"}));
+    assert.equal(result.status,"accepted",JSON.stringify(result.error));
+    const jobs=f.db.prepare("SELECT order_id,tree_oid FROM sobol_control_native_orders WHERE activation=?").all(result.operationId);
+    assert.deepEqual(jobs.map(x=>x.order_id),[instanceId(graph.namespace,pendingKey)]);
+    assert.equal(jobs[0]?.tree_oid,tree);
+  }finally{f.db.close();}
 });

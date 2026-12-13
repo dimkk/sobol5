@@ -5,7 +5,7 @@ import {authorizeResume,type ResumeAuthority} from "./officeKeeperRepair.ts";
 import { observeNativeOrder } from "./officeOrderHistory.ts";
 import { assertOfficeHostCanRun } from "./officeHostAuthority.ts";
 import { randomUUID } from "node:crypto";
-import { historicalOrgGraph, instanceId, officeConfiguration, officeEntityModel, pausedOrgMembers, orgAdmissionProgram, orgProgram, type Graph, type OrgRow } from "./orgTime.ts";
+import { nativeDispatched, historicalOrgGraph, instanceId, officeConfiguration, officeEntityModel, pausedOrgMembers, orgAdmissionProgram, orgProgram, type Graph, type OrgRow } from "./orgTime.ts";
 import { contains, fail, hash, identify, keyOf, rows, type Actor, type OfficeCaller, type Program, type Scope } from "./officeAuthority.ts";
 import { nativeSelectionId } from "./nativeModelSelection.ts";
 import { permittedModelIds, type ModelCatalog } from "./officeModels.ts";
@@ -73,6 +73,16 @@ export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{request
   const strategy = officeConfiguration(g)?.strategy;
   const routes=actor.owner && !context.resume?.marker && context.preferred ?
     yield* context.preferred(g) : new Map<string,string|null>();
+  // A fork/restore changes physical order IDs. Its new installation need not
+  // have any local activation rows from the source. Never replay a launched
+  // order just because that lookup is empty. Earlier snapshots can also carry
+  // a witnessed effect or produced output without the workspace marker.
+  const dispatched=new Set<string>();
+  for (const child of g.nodes.values()) {
+    if(child.parent && ((child.kind==="workspace" && child.text===nativeDispatched)
+        || child.kind==="effect" || child.kind==="acceptance"
+        || (child.kind==="artifact" && child.state==="produced"))) dispatched.add(child.parent);
+  }
   let queued=0;
   for (const e of orders) {
     if(stillPaused.has(e.key))continue;
@@ -81,6 +91,7 @@ export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{request
     // launch for this exact work order cannot be issued again by another request.
     const [prior] = yield* rows(`SELECT j.thread,j.settled,j.sealed_tree FROM sobol_control_native_orders j JOIN sobol_control_activations a ON a.id=j.activation
       WHERE j.order_id=? AND (a.status NOT IN ('failed','cancelled') OR j.attempt IS NOT NULL) ORDER BY a.rowid DESC LIMIT 1`,physical);
+    if(!prior && dispatched.has(e.key))continue;
     let repair:RepairEvidence|null=null;
     if(prior?.settled && prior?.sealed_tree){
       repair=context.repair?yield* context.repair(g,e.key,String(prior.thread)):null;

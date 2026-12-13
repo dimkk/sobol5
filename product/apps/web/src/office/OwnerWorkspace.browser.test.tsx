@@ -155,6 +155,7 @@ function setup() {
     selected: undefined,
     environmentId: EnvironmentId.make("local"),
     onReceipt: vi.fn(),
+    onVerification: vi.fn(),
     inspect: vi.fn(),
     reload: vi.fn(),
     loadMore: vi.fn(),
@@ -429,7 +430,7 @@ it.each(["running", "unavailable"] as const)(
   },
 );
 
-it("limits delegation to a funded prepared goal and retries with the same reviewed intent", async () => {
+function delegationSetup() {
   const { props, overview } = setup();
   const workOrderId = "task";
   props.page.snapshot.data.entities.push({
@@ -461,15 +462,28 @@ it("limits delegation to a funded prepared goal and retries with the same review
   };
   vi.mocked(ownerOverview).mockResolvedValue(initial);
   const reply = { workOrderId, units: 5, childUnits: 2, profileDigest: "sha256:" + "a".repeat(64) };
-  vi.mocked(grantAllowance).mockRejectedValueOnce(Error("transport")).mockResolvedValue(reply);
-  await using view = await render(<OwnerWorkspace {...props} />);
+  vi.mocked(grantAllowance)
+    .mockRejectedValueOnce(Error("38c4d41cc5a9 is not connected."))
+    .mockResolvedValue(reply);
+  return { initial, props, reply, workOrderId };
+}
+
+async function prepareDelegation(view: Awaited<ReturnType<typeof render>>) {
   await view.getByRole("button", { name: "Разрешить делегирование" }).click();
   await view.getByRole("spinbutton", { name: "Всего попыток" }).fill("5");
   await view.getByRole("spinbutton", { name: "Попыток на дочернее поручение" }).fill("2");
   await view.getByRole("button", { name: "Проверить изменение" }).click();
   await expect.element(view.getByText(/results\/corrected.txt/)).toBeVisible();
   expect(grantAllowance).not.toHaveBeenCalled();
+}
+
+it("limits delegation to a funded prepared goal and retries with the same reviewed intent", async () => {
+  const { initial, props, reply, workOrderId } = delegationSetup();
+  await using view = await render(<OwnerWorkspace {...props} />);
+  await prepareDelegation(view);
   await view.getByRole("button", { name: "Подтвердить" }).click();
+  await expect.element(view.getByText(/В свежей сводке полномочий/)).toBeVisible();
+  expect(grantAllowance).toHaveBeenCalledTimes(1);
   vi.mocked(ownerOverview).mockResolvedValue({ ...initial, commitSeq: 14, allowances: [reply] });
   await view.getByRole("button", { name: "Повторить этот запрос" }).click();
   await expect.element(view.getByText(/Полномочия делегирования сохранены/)).toBeVisible();
@@ -483,6 +497,72 @@ it("limits delegation to a funded prepared goal and retries with the same review
     units: 5,
     childUnits: 2,
   });
+});
+
+it("blocks an early grant replay until fresh readback and recovers a previously saved grant without writing", async () => {
+  const { props, initial, reply } = delegationSetup();
+  await using view = await render(<OwnerWorkspace {...props} />);
+  await prepareDelegation(view);
+  const slow = Promise.withResolvers<OwnerOverview>();
+  const delayed = Promise.withResolvers<OwnerOverview>();
+  vi.mocked(ownerOverview)
+    .mockRejectedValueOnce(Error("All fibers interrupted without error"))
+    .mockReturnValueOnce(slow.promise)
+    .mockReturnValueOnce(delayed.promise);
+  await view.getByRole("button", { name: "Подтвердить" }).click();
+  const retry = view.getByRole("button", { name: "Повторить этот запрос" });
+  await expect.element(retry).toBeDisabled();
+  await expect.element(view.getByText(/Подтверждение изменения не получено/)).toBeVisible();
+  await expect.element(view.getByText(/Нет связи с организацией/)).toBeVisible();
+  await expect.element(view.getByText(/fibers|not connected/)).not.toBeInTheDocument();
+  expect(props.onVerification).toHaveBeenLastCalledWith(true);
+  await expect.poll(() => vi.mocked(ownerOverview).mock.calls.length).toBeGreaterThanOrEqual(3);
+  await view.getByRole("button", { name: "Сверить полномочия" }).click();
+  await expect.poll(() => vi.mocked(ownerOverview).mock.calls.length).toBe(4);
+  slow.resolve(initial);
+  await slow.promise;
+  await expect.element(retry).toBeDisabled();
+  expect(grantAllowance).toHaveBeenCalledTimes(1);
+  const updated = { ...initial, commitSeq: 14, allowances: [reply] };
+  vi.mocked(ownerOverview).mockResolvedValue(updated);
+  delayed.resolve(updated);
+  await expect.poll(() => props.reload.mock.calls.length).toBe(1);
+  await expect.element(retry).toBeDisabled();
+  await expect.element(view.getByText(/В сводке подтверждены/)).not.toBeInTheDocument();
+  await view.rerender(
+    <OwnerWorkspace
+      {...props}
+      expected={{ ...props.expected, branchRevision: 5 }}
+      page={{
+        ...props.page,
+        snapshot: {
+          ...props.page.snapshot,
+          readPoint: { ...props.page.snapshot.readPoint, commitSeq: 14 },
+        },
+      }}
+    />,
+  );
+  await expect.element(view.getByText(/В сводке подтверждены указанные лимиты/)).toBeVisible();
+  await expect.element(view.getByText(/Подтверждено на срезе/)).not.toBeInTheDocument();
+  await expect.element(retry).toBeDisabled();
+  await view.getByRole("button", { name: "Закрыть проверку" }).click();
+  await expect.element(view.getByText(/Делегирование разрешено/)).toBeVisible();
+  expect(props.onVerification).toHaveBeenLastCalledWith(false);
+  expect(grantAllowance).toHaveBeenCalledTimes(1);
+  expect(props.onReceipt).not.toHaveBeenCalled();
+});
+
+it("does not mistake another grant for a successful reply or overwrite it", async () => {
+  const { props, initial, reply } = delegationSetup();
+  await using view = await render(<OwnerWorkspace {...props} />);
+  await prepareDelegation(view);
+  vi.mocked(ownerOverview).mockResolvedValue({ ...initial, allowances: [{ ...reply, units: 7 }] });
+  await view.getByRole("button", { name: "Подтвердить" }).click();
+  await expect.element(view.getByText(/Обнаружены другие действующие лимиты/)).toBeVisible();
+  await expect.element(view.getByText(/Подтверждено на срезе/)).not.toBeInTheDocument();
+  await expect.element(view.getByRole("button", { name: "Повторить этот запрос" })).toBeDisabled();
+  expect(grantAllowance).toHaveBeenCalledTimes(1);
+  expect(props.onReceipt).not.toHaveBeenCalled();
 });
 
 it("reviews a preset by name, restores both installation values and keeps technical controls editable", async () => {
@@ -670,6 +750,7 @@ it("shows a verified plan on its original cut and pins the recipient while scrol
     }
   }
   expect(rows[1]!.cells[4]!.innerText.replace(/\s/g, "")).toContain("2100ток.");
+  expect(rows[1]!.cells[4]!.textContent).toContain("600\u00a0с");
   const title = view.getByRole("button", { name: longTitle, exact: true });
   await expect.element(title).toBeVisible();
   expect(title.element().getBoundingClientRect().width).toBeLessThanOrEqual(parent.clientWidth);

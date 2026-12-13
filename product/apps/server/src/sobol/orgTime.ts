@@ -1346,12 +1346,15 @@ function* retainOrganizationPoint(g: Graph, p: Point): Program<Reply> {
 
 // Called inside the native attempt writer, or after its terminal workspace was
 // observed twice and pinned by the host. Only this issuer can attach the bytes.
+// The portable workspace survives re-identification. A staged tree is not an execution.
+export const nativeDispatched = "sobol.native-workspace.dispatched.v1";
 export const officeFileKey=(order:string,name:string,oid:string,input=false)=>(input?"i.":"r.")+digest([order,name,oid]).slice(0,38);
 export function* recordNativeOrderWorkspace(g:Graph,order:string,workspace:string,tree?:string,files:readonly {name:string;oid:string;digest?:string;reviewInput?:boolean}[]=[],input=false){
   if(g.nodes.get(order)?.kind!=="order" || (tree!==undefined&&!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(tree)))fail("invalid native work order workspace");
   const prior=g.nodes.get(workspace);
   if(prior && (prior.kind!=="workspace" || prior.parent!==order))fail("native work order workspace conflict");
   const ws:Entity={...prior,key:workspace,kind:"workspace",parent:order,links:prior?.links??[],
+    ...(input ? {} : {text:nativeDispatched}),
     refs:tree?[{kind:"workspace-tree",oid:tree}]:[],state:tree?"sealed":"unsealed"};
   let current=g;
   if(!prior || canonical(ws)!==canonical(prior)){

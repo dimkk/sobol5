@@ -235,3 +235,17 @@ export function verifyAllowance(input: AllowanceIntent, reply: unknown, overview
   }
   return { ...saved, commitSeq: overview.commitSeq };
 }
+
+// A lost reply is not a failed write. A matching summary proves the limits
+// currently in force, not who submitted them or which request committed them.
+export function allowanceReadback(input: AllowanceIntent, fresh: OwnerOverview | null) {
+  if (!fresh || fresh.branchId !== input.scope.branchId || !Array.isArray(fresh.allowances))
+    return "unknown";
+  const entries = fresh.allowances.filter((item) => item.workOrderId === input.workOrderId);
+  const grant = entries[0];
+  if (!grant) return canGrantAllowance(fresh, input.workOrderId) ? "retry" : "unknown";
+  if (entries.length !== 1 || !/^sha256:[a-f0-9]{64}$/.test(grant.profileDigest)) return "unknown";
+  return grant.units === input.units && grant.childUnits === input.childUnits
+    ? "matches"
+    : "conflict";
+}

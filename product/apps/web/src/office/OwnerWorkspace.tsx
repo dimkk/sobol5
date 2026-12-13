@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { uuidV4Unsafe } from "effect/crypto/SecureRandom";
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type {
   OwnerOverview,
@@ -24,7 +24,7 @@ import {
 import { ProjectSetup } from "./ProjectSetup";
 import { GoalBrief, type Brief } from "./GoalBrief";
 import { OfficeChoice } from "./OfficeChoice";
-import { label, receiptError, trialNotice } from "./OwnerLabels";
+import { label, officeReadError, receiptError, trialNotice } from "./OwnerLabels";
 import { checked, type Call, type Expected, type Receipt, type Scope } from "./model";
 import {
   fundOrganization,
@@ -42,6 +42,7 @@ import {
   remaining,
   verifyStagedInput,
   verifyAllowance,
+  allowanceReadback,
   canGrantAllowance,
   allowanceIntent,
   type AllowanceIntent,
@@ -58,6 +59,7 @@ type Props = {
   selected: string | undefined;
   expected: Expected | null;
   onReceipt: (receipt: Receipt) => void;
+  onVerification?: (unconfirmed: boolean) => void;
   inspect: (id: string) => void;
   reload: () => void;
   loadMore: () => void;
@@ -132,7 +134,7 @@ const value = (n: number | null) => (n === null ? "Нет данных" : n.toLo
 function amount(a: Account["limit"]) {
   const parts = [
     a.tokens !== null && value(a.tokens) + " ток.",
-    a.wallTimeMs !== null && value(a.wallTimeMs / 1000) + " с",
+    a.wallTimeMs !== null && value(a.wallTimeMs / 1000) + "\u00a0с",
     a.money && value(a.money.minorUnits) + " мин. ед. " + a.money.currency,
   ].filter(Boolean);
   return parts.length ? parts.join(" · ") : "Нет данных";
@@ -149,12 +151,15 @@ export function OwnerWorkspace({
   selected,
   expected,
   onReceipt,
+  onVerification,
   inspect,
   reload,
   loadMore,
   reviewOperation,
 }: Props) {
-  const [overview, show] = useState<OwnerOverview | null>(null);
+  const [readId, reread] = useState(0);
+  const [summary, show] = useState<{ data: OwnerOverview; readId: number } | null>(null);
+  const overview = summary?.readId === readId ? summary.data : null;
   const [failure, fail] = useState("");
   const [notice, notify] = useState("");
   const [methodCheck, checkMethod] = useState<MethodCheck | null>(null);
@@ -167,6 +172,18 @@ export function OwnerWorkspace({
     if (pending) reviewRegion.current?.focus();
   }, [pending]);
   const [uncertain, reconcile] = useState(false);
+  const verifying = uncertain || !!failure;
+  useEffect(() => {
+    onVerification?.(verifying);
+    return () => onVerification?.(false);
+  }, [verifying, onVerification]);
+
+  function checkAgain() {
+    // Invalidate even a previously successful read of the same cut. A delayed
+    // response to a read started before the write cannot authorize a retry.
+    fail("");
+    reread((id) => id + 1);
+  }
   const [action, choose] = useState<Pending["action"] | null>(null);
   const [memberId, setMember] = useState(() =>
     page.snapshot.data.entities.some((e) => e.id === selected && e.kind === "matryoshka")
@@ -234,30 +251,47 @@ export function OwnerWorkspace({
     path(e)
       .map((part) => part.title)
       .join(" / ");
+  const refreshPage = useEffectEvent(reload);
+  const requestedCut = useRef<number | null>(null);
   useEffect(() => {
     let current = true;
-    void ownerOverview(environmentId, scope).then(
-      (response) => {
+    let timer: ReturnType<typeof setTimeout>;
+    let attempts = 0;
+    async function read() {
+      try {
+        const response = await ownerOverview(environmentId, scope);
         if (!current) return;
-        if (response.commitSeq !== seq) {
+        if (response.commitSeq !== seq || response.branchId !== scope.branchId) {
           fail("Состояние изменилось. Обновите сводку, чтобы сверить лимиты и действия.");
           show(null);
+          if (
+            uncertain &&
+            response.branchId === scope.branchId &&
+            response.commitSeq > seq &&
+            requestedCut.current !== response.commitSeq
+          ) {
+            requestedCut.current = response.commitSeq;
+            refreshPage();
+          }
           return;
         }
+        requestedCut.current = null;
         fail("");
-        show(response);
-      },
-      (error) => {
-        if (current) {
-          show(null);
-          fail(errorText(error));
-        }
-      },
-    );
+        show({ data: response, readId });
+      } catch (error) {
+        if (!current) return;
+        show(null);
+        fail(officeReadError(errorText(error)));
+        // Only retry the read, never the owner's command.
+        if (uncertain && attempts < 5) timer = setTimeout(read, 250 * 2 ** attempts++);
+      }
+    }
+    void read();
     return () => {
       current = false;
+      clearTimeout(timer);
     };
-  }, [scope, environmentId, seq, page.capabilities]);
+  }, [scope, environmentId, seq, page.capabilities, readId, uncertain]);
 
   // One bounded, cut-matched summary read for the whole workspace. Orders outside that
   // page or lacking history have unknown plan state, never an inferred missing plan.
@@ -476,7 +510,7 @@ export function OwnerWorkspace({
   }
 
   async function submit(lookup = false) {
-    if (sending.current || !pending) return;
+    if (sending.current || !pending || (!lookup && !canSubmit)) return;
     sending.current = true;
     busy(true);
     warn("");
@@ -496,7 +530,7 @@ export function OwnerWorkspace({
     sending.current = false;
     if (outcome._tag !== "Success") {
       reconcile(true);
-      warn("Сверьте результат до нового действия. " + errorText(squashAtomCommandFailure(outcome)));
+      checkAgain();
       return;
     }
     const result = outcome.value;
@@ -507,6 +541,7 @@ export function OwnerWorkspace({
           (pending.action === "owner.profile" ? "branch.configure" : pending.action))
     ) {
       reconcile(true);
+      checkAgain();
       warn("Квитанция относится к другому действию.");
       return;
     }
@@ -564,9 +599,13 @@ export function OwnerWorkspace({
   }
   const editing = action !== null && action !== "owner.stage" && !pending;
   const pendingMethod = pending?.action === "owner.profile" ? pending.method : undefined;
+  const requiresReadback =
+    pending?.action === "owner.allowance" ||
+    pending?.action === "owner.fund" ||
+    pending?.action === "owner.stage";
   const outdated =
     pending &&
-    !uncertain &&
+    (!uncertain || requiresReadback) &&
     expected &&
     (expected.branchRevision !== pending.input.expected.branchRevision ||
       expected.policyRevision !== pending.input.expected.policyRevision ||
@@ -580,14 +619,24 @@ export function OwnerWorkspace({
             (method) =>
               sameVersion(method, pendingMethod) && method.action === pendingMethod.action,
           ))));
-  const requiresReadback =
-    pending?.action === "owner.allowance" ||
-    pending?.action === "owner.fund" ||
-    pending?.action === "owner.stage";
-  const savedAllowance =
+  const recovery =
     uncertain && pending?.action === "owner.allowance"
-      ? active?.allowances?.find((entry) => entry.workOrderId === pending.input.workOrderId)
-      : undefined;
+      ? allowanceReadback(pending.input, active)
+      : null;
+  const savedAllowance = recovery === "matches" || recovery === "conflict";
+  const canSubmit =
+    !inFlight &&
+    !!active &&
+    !!expected &&
+    !outdated &&
+    (!recovery || recovery === "retry") &&
+    !(uncertain && pending?.action === "owner.fund" && !active.canFund) &&
+    !(
+      uncertain &&
+      pending?.action === "owner.stage" &&
+      (!active.inputs ||
+        active.inputs.some((item) => item.workOrderId === pending.input.workOrderId))
+    );
   const branchState = page.currentBranch?.executionState;
   const control =
     branchState === "paused"
@@ -741,26 +790,31 @@ export function OwnerWorkspace({
             <summary>Область и параметры</summary>
             <pre>{JSON.stringify(pending.input, null, 2)}</pre>
           </details>
-          {savedAllowance && pending.action === "owner.allowance" && (
+          {uncertain && !savedAllowance && (
+            <p role="alert">
+              Подтверждение изменения не получено. Запрос мог выполниться. До повтора сверьте
+              результат с актуальными данными организации.
+              {recovery === "retry" &&
+                !outdated &&
+                " В свежей сводке полномочий для этого поручения нет. Можно повторить тот же запрос."}
+            </p>
+          )}
+          {savedAllowance && (
             <p role="status">
-              {savedAllowance.units === pending.input.units &&
-              savedAllowance.childUnits === pending.input.childUnits
+              {recovery === "matches"
                 ? "В сводке подтверждены указанные лимиты. Закройте проверку и сверьте профиль поручения."
                 : "Обнаружены другие действующие лимиты. Проверьте профиль поручения до запуска."}
             </p>
           )}
-          {outdated && (
+          {outdated && !savedAllowance && (
             <p role="alert">Состояние изменилось. Вернитесь назад и проверьте актуальные данные.</p>
           )}
           <div className="so-toolbar">
-            <Button
-              disabled={inFlight || !active || !expected || !!outdated || !!savedAllowance}
-              onClick={() => void submit()}
-            >
+            <Button disabled={!canSubmit} onClick={() => void submit()}>
               {inFlight ? "Передаём…" : uncertain ? "Повторить этот запрос" : "Подтвердить"}
             </Button>
             {uncertain && requiresReadback && (
-              <Button variant="outline" disabled={inFlight} onClick={reload}>
+              <Button variant="outline" disabled={inFlight} onClick={checkAgain}>
                 {pending.action === "owner.allowance"
                   ? "Сверить полномочия"
                   : pending.action === "owner.stage"
@@ -775,7 +829,7 @@ export function OwnerWorkspace({
             )}
             <Button
               variant="ghost"
-              disabled={inFlight || (uncertain && !requiresReadback)}
+              disabled={inFlight || (uncertain && (!requiresReadback || !active))}
               onClick={() => {
                 if (
                   pending.action === "owner.stage" ||

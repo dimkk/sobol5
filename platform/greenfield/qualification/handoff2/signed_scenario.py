@@ -190,14 +190,26 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
     http=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
     owner=administrative_token(origin,secret,http)
     def send(op,scope,input_args):
-        return mcp.call(name(op),{"scope":scope,"requestId":request_id(),"expected":branch_expected(read,scope),"args":input_args})
+        payload={"scope":scope,"requestId":request_id(),"expected":branch_expected(read,scope),"args":input_args}
+        reply=mcp.post("tools/call", {"name":name(op),"arguments":payload})
+        result=reply.get("structuredContent")
+        if reply.get("isError") or not isinstance(result,dict) or result.get("error"):
+            fault=result.get("error") if isinstance(result,dict) else None
+            code=fault.get("code") if isinstance(fault,dict) else None
+            safe={"STALE_REVISION","GENERATION_CHANGED","POLICY_CHANGED","FORBIDDEN","MODEL_NOT_ALLOWED",
+                  "BINDING_STALE","BRANCH_NOT_PAUSED","INSUFFICIENT_BUDGET","EXTERNAL_EFFECT_UNRESOLVED",
+                  "SCOPE_MISMATCH","INVALID_ARGUMENT","CRITERIA_CHANGED","ARTIFACT_CHANGED"}
+            args.verified.append({"phase":"reviewer-setup-refused","operation":op,
+                "errorCode":code if isinstance(code,str) and code in safe else None})
+            raise AssertionError("native reviewer setup refused")
+        return result
     store=database.parents[2]/"artifacts.git"
     def run_order(subject):
         local={**scope,"rootId":subject,"extent":"self"}
         if send("scope.pause",local,{"reason":"Bind the independent review attempt"})["status"]!="succeeded":
             raise AssertionError("native reviewer could not enter its explicit pause")
         issued=send("scope.resume",local,{"reason":"Run the original independent review task"})
-        return observe_settlement(database,subject,issued["operationId"],time.monotonic()+150)
+        return observe_settlement(database,subject,issued["operationId"],time.monotonic()+150,require_seal=True)
 
     parent = read("entity.get", scope, arguments={"entityId": order})["data"]["workOrder"]["parentWorkOrderId"]
     keeper = ids["keeper_product"]

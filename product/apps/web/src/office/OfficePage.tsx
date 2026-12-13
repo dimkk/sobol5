@@ -45,7 +45,7 @@ import { ArrowRightIcon, RefreshCwIcon } from "lucide-react";
 import { Entrance } from "./Directory";
 import { ScopeParents } from "./ScopeParents";
 import { OfficeChoice } from "./OfficeChoice";
-import { operationLabels, label } from "./OwnerLabels";
+import { operationLabels, label, officeReadError } from "./OwnerLabels";
 import { OwnerWorkspace } from "./OwnerWorkspace";
 import "./office.css";
 
@@ -240,6 +240,12 @@ function Board({
       coordinate: string;
       tab: (typeof tabs)[number];
     } | null>(null);
+  const [ownerVerification, setOwnerVerification] = useState(false);
+  const onVerification = useCallback((waiting: boolean) => {
+    setOwnerVerification(waiting);
+    if (waiting) setReceipt(null);
+  }, []);
+  const verifying = ownerVerification && tab === "Цели и ресурсы";
   const fallback = useCallback(() => setLost(true), []);
   const [eventPage, setEvents] = useState<{
       coordinate: string;
@@ -417,19 +423,27 @@ function Board({
             ))}
         </nav>
         <div className="so-status">
-          <Badge variant={failure ? "error" : cut === undefined ? "info" : "warning"}>
+          <Badge variant={failure ? "error" : !verifying && cut === undefined ? "info" : "warning"}>
             {failure
               ? "Нет связи"
-              : cut === undefined
-                ? "Live"
-                : playback.playing
-                  ? "Воспроизведение"
-                  : "История"}
+              : verifying
+                ? "Сверка"
+                : cut === undefined
+                  ? "Live"
+                  : playback.playing
+                    ? "Воспроизведение"
+                    : "История"}
           </Badge>
           <span>
             Срез <span data-testid="office-commit">{seq === undefined ? "—" : seq}</span>
           </span>
-          <span>{expected && cut === undefined ? "Управление доступно" : "Только просмотр"}</span>
+          <span>
+            {verifying
+              ? "Требуется проверка данных"
+              : expected && cut === undefined
+                ? "Управление доступно"
+                : "Только просмотр"}
+          </span>
           {cut !== undefined && tab !== "История" && (
             <Button variant="outline" size="sm" onClick={returnLive}>
               Вернуться в Live
@@ -480,7 +494,7 @@ function Board({
         )}
         {failure && (
           <Alert variant="error">
-            <AlertDescription>{failure}</AlertDescription>
+            <AlertDescription>{officeReadError(failure)}</AlertDescription>
           </Alert>
         )}
         {!snapshot && !failure && <p role="status">Чтение состояния…</p>}
@@ -532,6 +546,7 @@ function Board({
                   selected={location.selected}
                   expected={expected}
                   onReceipt={record}
+                  onVerification={onVerification}
                   reload={() => {
                     setReceipt(null);
                     refresh((v) => v + 1);

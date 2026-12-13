@@ -347,7 +347,7 @@ def native_office_actor(args, origin, bootstrap, database, witness, current_scop
         witness.routes.pop(order,None)
     if actor.failure:
         raise actor.failure
-    result=observe_settlement(database,order,activation["operationId"],time.monotonic()+90)
+    result=observe_settlement(database,order,activation["operationId"],time.monotonic()+90,require_seal=True)
     if (result["run"],result["attempt"],result["native_session"],result["provider_session"]) != (
             actor.binding["runId"],actor.binding["attemptId"],actor.binding["nativeSessionId"],actor.binding["providerSessionId"]):
         raise AssertionError("finished advisor execution differs from its captured live authority")

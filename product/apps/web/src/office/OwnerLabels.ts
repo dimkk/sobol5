@@ -123,3 +123,11 @@ export function receiptError(
   }
   return error?.detail;
 }
+
+export function officeReadError(detail: string) {
+  return /interrupted|not connected|disconnected|connection (?:lost|closed)|network error|websocket|timed? ?out|transport/i.test(
+    detail,
+  )
+    ? "Нет связи с организацией. Дождитесь восстановления связи и обновите данные."
+    : detail;
+}

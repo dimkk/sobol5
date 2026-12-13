@@ -484,6 +484,56 @@ def reconcile_receiver(args,origin,secret,owner,http,target,read,record,restored
             "operationId":physical["operationId"],"evidenceRef":verified["evidenceRef"],"uniqueEffects":1}
 
 
+def receiver_progress(args, order, operation, model, model_id, pending, observed, approvals, completed):
+    """Report only fixed numeric S20 milestones. Never emit database values or exception text."""
+    facts = {"phase":"receiver-settlement-progress","scenarioId":"E2E-03","stepId":"S20",
+             "completed":int(completed), "providerPosts":observed[0], "httpPosts":observed[4], "routedCalls":observed[1],
+             "validCapsules":observed[2], "responses":observed[3], "approvals":approvals, "readErrors":0}
+    try:
+        with closing(sqlite3.connect(args.receiver_database.as_uri()+"?mode=ro", uri=True, timeout=0)) as db:
+            db.execute("BEGIN")
+            def collect(sql, *values):
+                try:
+                    query = db.execute(sql, values)
+                    for field, value in zip(query.description, query.fetchone()):
+                        facts[field[0]] = int(value)
+                except sqlite3.Error:
+                    facts["readErrors"] += 1
+            collect("""SELECT count(*) AS activations, count(*) FILTER(WHERE status='preparing') AS preparing,
+                     count(*) FILTER(WHERE status='ready') AS ready, count(*) FILTER(WHERE status='running') AS running,
+                     count(*) FILTER(WHERE status='failed') AS failed, count(*) FILTER(WHERE status='cancelled') AS cancelled
+                     FROM sobol_control_activations WHERE id=?""", operation)
+            collect("""SELECT count(*) AS jobs, count(*) FILTER(WHERE order_id=?) AS exactJobs
+                     FROM sobol_control_native_orders WHERE activation=?""", order, operation)
+            collect("""SELECT count(*) FILTER(WHERE prepared=1) AS prepared, count(*) FILTER(WHERE submitted=1) AS submitted,
+                     count(run) AS runs, count(attempt) AS attempts, count(native_session) AS sessions,
+                     count(*) FILTER(WHERE settled=1) AS settled, count(usage_problem) AS usageProblems,
+                     count(*) FILTER(WHERE model_id=? AND instance='opencode' AND model=?) AS matchingModels,
+                     count(*) FILTER(WHERE tree_oid=?) AS matchingTrees
+                     FROM sobol_control_native_orders WHERE activation=? AND order_id=?""", model_id, model, pending["tree"], operation, order)
+            collect("""SELECT count(*) AS matchingCapsules FROM sobol_control_native_orders
+                     WHERE activation=? AND order_id=? AND json_extract(prompt,'$.workOrderId')=order_id
+                     AND json_extract(prompt,'$.workspaceTree')=? AND json_extract(prompt,'$.reviewInput.oid')=?
+                     AND json_extract(prompt,'$.reviewInput.digest')=? AND instr(prompt,?)>0""",
+                    operation, order, pending["tree"], pending["inputOid"], "sha256:"+pending["inputSha256"],
+                    pending["descriptor"]["operationId"])
+            collect("""SELECT count(*) AS physical, count(c.attempt) AS charges, count(c.settlement) AS settledCharges
+                     FROM sobol_control_native_orders j JOIN sobol_control_native_physical p
+                     ON p.turn_attempt=j.attempt AND p.work_order_id=j.order_id
+                     LEFT JOIN sobol_control_charges c ON c.attempt=p.attempt
+                     WHERE j.activation=? AND j.order_id=?""", operation, order)
+            collect("""SELECT count(r.run_id) AS projectedRuns, count(t.attempt_id) AS projectedAttempts,
+                     count(*) FILTER(WHERE r.status='running') AS runningRuns,
+                     count(*) FILTER(WHERE r.status='completed' AND t.status='completed') AS completedRuns
+                     FROM sobol_control_native_orders j
+                     LEFT JOIN orchestration_v2_projection_runs r ON r.run_id=j.run AND r.thread_id=j.thread
+                     LEFT JOIN orchestration_v2_projection_run_attempts t ON t.attempt_id=j.attempt AND t.run_id=j.run
+                     WHERE j.activation=? AND j.order_id=?""", operation, order)
+    except (sqlite3.Error, OSError, ValueError):
+        facts["readErrors"] += 1
+    args.verified.append(facts)
+
+
 def resume_receiver(args,origin,secret,owner,http,mcp,session_id,scope,seed,read,record,specs,restored_entities):
     import contextlib
     import sqlite3
@@ -534,7 +584,10 @@ def resume_receiver(args,origin,secret,owner,http,mcp,session_id,scope,seed,read
     physical=[]
     command="sha256sum recovery-context.json && cat recovery-context.json"
     wire_inputs = []
+    route_count = 0
     def restored_call(request, ordinal):
+        nonlocal route_count
+        route_count += 1
         from transfer_context import receiver_user_inputs
         wire_inputs.append({"ordinal":ordinal,**receiver_user_inputs(request,order["id"],pending,source)})
         messages=json.dumps(request["messages"],ensure_ascii=False)
@@ -563,6 +616,8 @@ def resume_receiver(args,origin,secret,owner,http,mcp,session_id,scope,seed,read
     try:
         from transfer_surface import product_command
         surface = getattr(args, "transfer_surface", None)
+        before_posts = len(local.request_digests)
+        before_http = len(local.received)
         command_ns=time.monotonic_ns()
         issued, _ = receiver_command(args, "S20", "scope.resume",
             lambda: product_command(surface, "S20", "scope.resume", scope,
@@ -573,9 +628,16 @@ def resume_receiver(args,origin,secret,owner,http,mcp,session_id,scope,seed,read
         def approve(row):
             if physical and not approvals:
                 approve_bounded_command(args,origin,secret,row,command,approvals)
-        completed=observe_settlement(args.receiver_database,order["id"],issued["operationId"],started_ns/1_000_000_000+120,approve)
-        from transfer_context import elapsed_within
-        elapsed_ms=elapsed_within(started_ns,time.monotonic_ns(),120000)
+        completed = None
+        try:
+            completed=observe_settlement(args.receiver_database,order["id"],issued["operationId"],started_ns/1_000_000_000+120,approve)
+            from transfer_context import elapsed_within
+            elapsed_ms=elapsed_within(started_ns,time.monotonic_ns(),120000)
+        finally:
+            observed = (len(local.request_digests)-before_posts, route_count, len(wire_inputs), len(physical),
+                        len(local.received)-before_http)
+            receiver_progress(args, order["id"], issued["operationId"], local.selection, model_id,
+                              pending, observed, len(approvals), completed is not None)
         if len(wire_inputs)!=2:
             raise AssertionError("fresh native result has no complete two-request input observation")
         if len(physical)!=2 or "observedDescriptorSha256" not in physical[-1]:

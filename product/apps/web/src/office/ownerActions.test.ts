@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   allowanceIntent,
+  allowanceReadback,
   verifyAllowance,
   readStagedInput,
   verifyStagedInput,
@@ -11,7 +12,7 @@ import {
   type Account,
 } from "./ownerActions";
 import type { Entity } from "./model";
-import { label, receiptError } from "./OwnerLabels";
+import { label, receiptError, officeReadError } from "./OwnerLabels";
 
 const context = {
   scope: { organizationId: "org", branchId: "main", rootId: null, extent: "subtree" as const },
@@ -170,6 +171,17 @@ it("checks local bounds, exact goal, branch and grant digest before reporting de
     allowances: [reply],
   };
   expect(verifyAllowance(input, reply, board).commitSeq).toBe(15);
+  expect(allowanceReadback(input, null)).toBe("unknown");
+  expect(allowanceReadback(input, board)).toBe("matches");
+  expect(allowanceReadback(input, { ...board, branchId: "other" })).toBe("unknown");
+  expect(allowanceReadback(input, { ...board, allowances: [reply, reply] })).toBe("unknown");
+  expect(
+    allowanceReadback(input, { ...board, allowances: [{ ...reply, profileDigest: "invalid" }] }),
+  ).toBe("unknown");
+  expect(allowanceReadback(input, { ...board, allowances: [{ ...reply, childUnits: 1 }] })).toBe(
+    "conflict",
+  );
+  expect(allowanceReadback(input, { ...board, allowances: [] })).toBe("unknown");
   for (const wrong of [
     { ...reply, childUnits: 1 },
     { ...reply, units: 7 },
@@ -178,4 +190,12 @@ it("checks local bounds, exact goal, branch and grant digest before reporting de
   ])
     expect(() => verifyAllowance(input, reply, { ...board, allowances: [wrong] })).toThrow();
   expect(() => verifyAllowance(input, reply, { ...board, branchId: "other" })).toThrow();
+});
+
+it("explains a disconnected read without showing raw transport details or hiding business errors", () => {
+  for (const reason of ["All fibers interrupted without error", "38c4d41cc5a9 is not connected."]) {
+    expect(officeReadError(reason)).toMatch(/Нет связи с организацией/);
+    expect(officeReadError(reason)).not.toContain(reason);
+  }
+  expect(officeReadError("Получена сводка другой ветви.")).toBe("Получена сводка другой ветви.");
 });

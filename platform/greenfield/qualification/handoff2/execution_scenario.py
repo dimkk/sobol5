@@ -49,9 +49,9 @@ def approve_bounded_command(args, origin, bootstrap, row, command, approved):
     approved.append(rid)
 
 
-def observe_settlement(database, order, activation, until, approval=None):
+def observe_settlement(database, order, activation, until, approval=None, *, require_seal=False):
     query = """
-      SELECT j.thread,j.run,j.attempt,j.native_session,j.provider_session,j.model,j.settled,a.generation+1 AS generation,
+      SELECT j.thread,j.run,j.attempt,j.native_session,j.provider_session,j.model,j.settled,j.sealed_tree,a.generation+1 AS generation,
              c.settlement,r.status AS run_status,t.status AS attempt_status
       FROM sobol_control_native_orders j JOIN sobol_control_activations a ON a.id=j.activation
       LEFT JOIN sobol_control_charges c ON c.attempt=j.attempt
@@ -77,9 +77,22 @@ def observe_settlement(database, order, activation, until, approval=None):
                     next_approval_check = time.monotonic() + 3
                 if row["run_status"] in {"cancelled", "failed"} or row["attempt_status"] in {"cancelled", "failed"}:
                     raise AssertionError("the canonical T3 work order failed following admission")
-                if row["settled"] and row["settlement"] is not None and row["run_status"] == row["attempt_status"] == "completed":
-                    return row
+                # Usage and workspace closure are separate writer transactions.
+                # A following branch mutation must read its expected revision after
+                # attachNativeWorkspace has committed this exact attempt's tree.
+                sealed = row.pop("sealed_tree")
+                if (row["settled"] and row["settlement"] is not None
+                        and row["run_status"] == row["attempt_status"] == "completed"):
+                    if not require_seal:
+                        return row
+                    if sealed is not None:
+                        if (not isinstance(sealed,str) or len(sealed) not in (40,64)
+                                or any(c not in "0123456789abcdef" for c in sealed)):
+                            raise AssertionError("invalid native workspace seal")
+                        return row
             time.sleep(.2)
+    if require_seal:
+        raise TimeoutError("native attempt did not reach completed run, budget settlement and workspace seal")
     raise TimeoutError("native attempt did not reach matching terminal run, attempt and Sobol budget settlement")
 
 

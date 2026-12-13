@@ -14,13 +14,16 @@ from recovery import canonical, digest, flush, publish, require
 from runtime_generation import fingerprints
 from runtime_health import hermes_providers, verifier_bytes
 
-MULTI_PROFILE_PREDECESSOR = "521c395061892b9fa2ed9e64c83d6f8fe985014034fa21dcfc3106c038c65c65"
+MULTI_PROFILE_PREDECESSORS = frozenset({
+    "521c395061892b9fa2ed9e64c83d6f8fe985014034fa21dcfc3106c038c65c65",
+    "b81273357e23ad6e7f1bf2df3d231ee36a60f81436cef1c7f39fd7f2d613828f",
+})
 PREDECESSORS = frozenset({
     "d80baf8127d2aa8e02165692b085e17001ae592a531eb846b494c767c3636cf6",
     "3f387e348781931207de98a678f21892c03d75c69609dcd21b8a96b29208f33b",
     "224e7163fb00b5dc3ffc64832cefea5591cd1243a31484f61846d51497c70d17",
     "0fe9c03516efff5147ebf9df34c73a0253d41ebe670a0064cd37843cbf3a426a",
-    MULTI_PROFILE_PREDECESSOR,
+    *MULTI_PROFILE_PREDECESSORS,
 })
 # Both Linux binaries were built and tested separately. The reviewed pair
 # does not authorize other builds, even if they claim identical source pins.
@@ -91,14 +94,14 @@ def inspect(runtime):
 
 
 def compatible(old, new, previous):
-    multi = previous == MULTI_PROFILE_PREDECESSOR
+    multi = previous in MULTI_PROFILE_PREDECESSORS
     require(old["sources"]["sources"]["opencode"] == new["sources"]["sources"]["opencode"]
             and old["hermesFiles"]["install.py"] == new["hermesFiles"]["install.py"]
             and old.get("verifierSha256") == new.get("verifierSha256")
             and (old["hermesFiles"] == new["hermesFiles"] if multi else "profiles" not in old["hermes"])
             and {**old["hermes"], "shim": new["hermes"]["shim"]} == new["hermes"],
             "installation profile change is unsupported")
-    # The multi-profile predecessor already shipped the reviewed new binary.
+    # Both multi-profile predecessors already shipped the reviewed new binary.
     pins = (NATIVE_TRANSITION[1],) * 2 if multi else NATIVE_TRANSITION
     for record, pin in zip((old, new), pins, strict=True):
         require(record.get("nativeOpenCodeSha256") == pin
