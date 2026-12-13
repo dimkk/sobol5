@@ -21,7 +21,12 @@ import { findProjectByPath } from "@t3tools/client-runtime/state/projects";
 import { projectEnvironment } from "../state/projects";
 import { readProjects, waitForProject } from "../state/entities";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { readStagedInput, type StageIntent, type AllowanceIntent } from "./ownerActions";
+import {
+  readStagedInput,
+  type StageIntent,
+  type AllowanceIntent,
+  type RevocationIntent,
+} from "./ownerActions";
 import type { Call, Scope } from "./model";
 import { pageSignal, type FeedCursor, type Observe } from "./watch";
 import { subscribeDynamic } from "@t3tools/client-runtime/rpc";
@@ -283,6 +288,17 @@ export async function grantAllowance(environmentId: EnvironmentId, input: Allowa
     appAtomRegistry,
     command,
     { environmentId, input: { operation: "owner.allowance", input } },
+    { reportFailure: false },
+  );
+  if (result._tag !== "Success") throw squashAtomCommandFailure(result);
+  return result.value;
+}
+
+export async function revokeAllowance(environmentId: EnvironmentId, input: RevocationIntent) {
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    command,
+    { environmentId, input: { operation: "owner.revoke", input } },
     { reportFailure: false },
   );
   if (result._tag !== "Success") throw squashAtomCommandFailure(result);

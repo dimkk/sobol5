@@ -1,7 +1,8 @@
 .sobol-office {
   --so-edge: var(--border, #c5cbd1);
   --so-muted: var(--muted-foreground, #586571);
-  height: 100dvh;
+  margin-block-start: var(--so-controls, 0px);
+  height: calc(100dvh - var(--so-controls, 0px));
   min-width: 0;
   flex: 1;
   overflow: auto;
@@ -241,9 +242,15 @@
   max-width: 24ch;
   white-space: normal;
 }
+/* The shell's button is fixed. Keep the whole scrolling area below it,
+   including when the sidebar is collapsed on a large display. */
+[data-sidebar-state="collapsed"] .sobol-office,
+[data-sidebar-drag-state="collapsed"] .sobol-office {
+  --so-controls: calc(var(--workspace-controls-top, 0px) + var(--workspace-topbar-height, 52px));
+}
 @media (max-width: 767px) {
-  .sobol-office header {
-    padding-inline-start: 2rem;
+  .sobol-office {
+    --so-controls: calc(var(--workspace-controls-top, 0px) + var(--workspace-topbar-height, 52px));
   }
 }
 

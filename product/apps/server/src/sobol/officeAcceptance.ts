@@ -191,15 +191,15 @@ export function* readDecision(g:Graph,s:Scope,marker:Entity,cut=0) {
   return {data,active};
 }
 type AcceptedResult={artifactKey:string;oid:string;eventId:string};
-export type OfficeReviewState={accepted:Map<string,AcceptedResult>;stale:Set<string>};
+export type OfficeReviewState={accepted:Map<string,AcceptedResult>;rejected:Set<string>;stale:Set<string>};
 
 // The owner decision, work list and feedback must agree at the same cut.
 export function* officeReviewState(g:Graph,cut:number):Program<OfficeReviewState>{
-  const accepted=new Map<string,AcceptedResult>(),stale=new Set<string>();
+  const accepted=new Map<string,AcceptedResult>(),rejected=new Set<string>(),stale=new Set<string>();
   const producers=new Set<string>();
   for(const n of g.nodes.values())if(n.kind==="decision"&&n.parent&&
       n.links.some(l=>l.rel==="native-review"&&!l.external))producers.add(n.parent);
-  if(!producers.size)return {accepted,stale};
+  if(!producers.size)return {accepted,rejected,stale};
   const [branch]=yield* rows("SELECT org FROM sobol_control_branches WHERE branch=?",g.branch);
   const scope:Scope={organizationId:String(branch?.org),branchId:g.branch,rootId:null,extent:"subtree"};
   const visible=new Set(g.nodes.keys());
@@ -209,10 +209,11 @@ export function* officeReviewState(g:Graph,cut:number):Program<OfficeReviewState
     try{
       const review=yield* projectOrderReview(g,scope,order,visible,cut);
       if(review.accepted)accepted.set(key,review.accepted);
+      if(review.acceptanceState==="rejected")rejected.add(key);
       if(review.acceptanceState==="stale"||review.acceptanceState==="unavailable")stale.add(key);
     }catch(error){if(!(error instanceof OfficeFault))throw error;stale.add(key);}
   }
-  return {accepted,stale};
+  return {accepted,rejected,stale};
 }
 export function* acceptanceView(g:Graph,s:Scope,args:Args<"acceptance.get">,cut=0) {
   const marker=selected(g,s,args.acceptanceId,"decision");

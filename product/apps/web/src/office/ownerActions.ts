@@ -294,6 +294,7 @@ export function canGrantAllowance(overview: OwnerOverview, id: string) {
   return (
     overview.allowances !== undefined &&
     !overview.allowances.some((item) => item.workOrderId === id) &&
+    !overview.delegations?.some((item) => item.workOrderId === id) &&
     overview.inputs?.some(
       (item) => item.workOrderId === id && item.path === "goal.md" && !item.managed,
     ) &&
@@ -339,4 +340,43 @@ export function allowanceReadback(input: AllowanceIntent, fresh: OwnerOverview |
   return grant.units === input.units && grant.childUnits === input.childUnits
     ? "matches"
     : "conflict";
+}
+
+export type RevocationIntent = Context & { workOrderId: string };
+export type Grant = NonNullable<OwnerOverview["delegations"]>[number];
+
+export function currentGrant(overview: OwnerOverview | null, id: string) {
+  const matches = overview?.delegations?.filter((g) => g.workOrderId === id);
+  return matches?.length === 1 ? matches[0] : undefined;
+}
+
+export function verifyRevocation(input: RevocationIntent, reply: unknown, overview: OwnerOverview) {
+  const r = reply as {
+    requestId: string;
+    workOrderId: string;
+    closedCount: number;
+    state: string;
+    commitSeq: number;
+  };
+  const item = currentGrant(overview, input.workOrderId);
+  if (
+    !r ||
+    r.requestId !== input.requestId ||
+    r.workOrderId !== input.workOrderId ||
+    r.state !== "closed" ||
+    !Number.isSafeInteger(r.closedCount) ||
+    r.closedCount < 1 ||
+    !Number.isSafeInteger(r.commitSeq) ||
+    r.commitSeq <= 0 ||
+    overview.commitSeq < r.commitSeq ||
+    overview.branchId !== input.scope.branchId ||
+    item?.state !== "closed" ||
+    overview.allowances?.some((a) => a.workOrderId === input.workOrderId) ||
+    overview.inputs?.some(
+      (a) =>
+        a.workOrderId === input.workOrderId && a.advisorExam && a.advisorExam.state !== "closed",
+    )
+  )
+    throw Error("Статус разрешения не подтверждён. Сверьте его с текущей сводкой.");
+  return { commitSeq: r.commitSeq, closedCount: r.closedCount };
 }

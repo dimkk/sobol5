@@ -524,3 +524,68 @@ it("shares Hermes seats, spend, holds and pace while grading each installed effo
     assert.deepEqual(project().work.alternatives.map(x=>x.reason),["unknown-price","unknown-price"]);
   }finally{db.close();}
 });
+
+it("plans each measured producer and review pool once, even when two reviewer profiles share a gateway",()=>{
+  const db=new DatabaseSync(":memory:");
+  try{
+    installMeter(db);
+    const namespace="e".repeat(32),id=(key:string)=>instanceId(namespace,key);
+    const g:Graph={branch,namespace,at:0,imported:null,fences:new Map(),nodes:new Map()};
+    const put=(key:string,kind:string,parent:string|null,fields:Record<string,unknown>={})=>
+      g.nodes.set(key,{key,kind,parent,links:[],refs:[],text:JSON.stringify({officeV1:fields})});
+    put("house","organization",null);
+    put("worker","matryoshka","house",{role:"worker",definitionRef:{id:"developer"}});
+    put("first","order","worker",{priority:"urgent"});put("second","order","worker");
+    g.nodes.set("wallet",{key:"wallet",kind:"budget",parent:"house",state:"funded",refs:[],links:[],
+      text:JSON.stringify({officeBudget:{...account,key:"wallet",subject:"house"}})});
+    const gateway="sobol-hermes",engine="opencode",model="model";
+    const profiles=[engine,gateway,gateway+"-"+"a".repeat(16)].map((instanceId,i)=>({
+      instanceId,model,modelId:nativeSelectionId({instanceId,model}),effort:i===2?"low":"high",
+      harness:i===0?"opencode" as const:"hermes" as const
+    }));
+    const providers=profiles.map(({instanceId},i)=>Schema.decodeUnknownSync(ServerProvider)({
+      instanceId,driver:i===0?"opencode":"acpRegistry",models:[{slug:model,name:"test",isCustom:false,capabilities:null}],
+      version:null,enabled:true,installed:true,status:"ready",auth:{status:"authenticated",type:"api"},
+      checkedAt:new Date(nowMs).toISOString(),
+    }));
+    for(const [i,key] of ["exam","review-a","review-b"].entries()){
+      const {modelId,instanceId,effort}=profiles[i]!;
+      const t="t"+i,thread="h"+i,run="r"+i;
+      db.prepare("INSERT INTO sobol_control_native_orders VALUES (?,?,?,?,?,?,?,'active',?,1)")
+        .run(t,id(key),key,model,modelId,instanceId,run,thread);
+      db.prepare("INSERT INTO orchestration_v2_projection_runs VALUES (?,?,?)")
+        .run(run,thread,JSON.stringify({modelSelection:{instanceId,model,options:[{id:"effort",value:effort}]}}));
+      for(let j=0;j<(i===0?5:1);j++){
+        const post="a"+g.at;
+        for(const action of ["reserve","settle"])
+          db.prepare("INSERT INTO sobol_control_charge_evidence VALUES (?,?,?,?,?,?,?)")
+            .run(post,branch,"wallet",action,JSON.stringify(amount(action==="reserve"?8:4)),++g.at,key);
+        db.prepare("INSERT INTO sobol_control_charges VALUES (?,?,?,?,?)").run(post,branch,nowMs,"wallet","[3,1]");
+        db.prepare("INSERT INTO sobol_control_native_physical VALUES (?,?,?, ?,1,6,2,?,?)").run(post,"logical",t,"session"+i,id(key),model);
+        db.prepare("INSERT INTO sobol_control_native_prices VALUES (?,?,1,1)").run(post,modelId);
+      }
+    }
+    const exam={memberId:id("worker"),modelId:profiles[0]!.modelId,role:"developer",status:"PASS",
+      producerWorkOrderId:id("exam"),reviewerWorkOrderIds:[id("review-a"),id("review-b")]};
+    const evaluate=(produce:number,review:number,catalog=providers,reserveBps=0,reserveSeats=0)=>{
+      const allowances=new Map([[engine,{seats:2,reserveSeats:0,windows:[{hours:1,requests:produce}]}],
+        [gateway,{seats:2,reserveSeats,windows:[{hours:1,requests:review}]}]]);
+      const policy=runOrg(db,null,officeForecastPolicy(g,profiles,[exam],catalog,nowMs,{allowances,reserveBps}));
+      const queue=new Map(["second","first"].map(key=>[id(key),null]));
+      return runOrg(db,null,forecastForOffice(g,1,policy,queue)).goals.map(w=>({
+        decision:w.decision,reason:w.alternatives[0]?.reason,requests:w.alternatives[0]?.high?.requests
+      }));
+    };
+    // Five producer calls plus two reviews already paid. Stress needs another ten plus four.
+    assert.equal(evaluate(40,2)[0]!.reason,"limit");
+    assert.deepEqual(evaluate(15,6)[0],{decision:"continue",reason:null,requests:14});
+    assert.equal(evaluate(14,6)[0]!.reason,"limit");
+    assert.equal(evaluate(40,5)[0]!.reason,"limit");
+    assert.equal(evaluate(40,6,providers,1000)[0]!.reason,"limit");
+    assert.equal(evaluate(40,7,providers,1000)[0]!.reason,null);
+    assert.deepEqual(evaluate(40,9).map(x=>x.reason),[null,"limit"]);
+    assert.deepEqual(evaluate(25,10).map(x=>x.reason),[null,null]);
+    assert.deepEqual(evaluate(40,10,providers,0,1).map(x=>x.reason),[null,"busy"]);
+    assert.equal(evaluate(40,10,providers.slice(0,2))[0]!.decision,"unknown");
+  }finally{db.close();}
+});

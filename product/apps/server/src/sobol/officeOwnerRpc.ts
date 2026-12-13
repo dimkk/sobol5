@@ -1,3 +1,4 @@
+import { revokeDelegation } from "./officeOwnerRevocation.ts";
 import { officeReadTransaction } from "./officeReadTransaction.ts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { grantLocalProducer } from "./officeOwnerAllowance.ts";
@@ -39,6 +40,8 @@ export function ownerRpc(sql:SqlClient.SqlClient,sessionId:string,kind:"query"|"
       const {intent,deadlineMs}=yield* Effect.try(()=>goalIntent(input));
       return yield* officeRequest(sql,{channel:"office",sessionId},"workOrder.create",intent,{ownerGoalDeadlineMs:deadlineMs});
     }
+    if(kind==="mutation"&&operation==="owner.revoke")
+      return yield* sql.withTransaction(execute(sql,revokeDelegation(sessionId,input))).pipe(Effect.tap(()=>Effect.sync(notifyOfficeCommit)));
     if(kind==="mutation"&&operation==="owner.allowance")
       return yield* sql.withTransaction(execute(sql,grantLocalProducer(sessionId,input))).pipe(Effect.tap(()=>Effect.sync(notifyOfficeCommit)));
     if(kind==="mutation"&&operation==="owner.fund")

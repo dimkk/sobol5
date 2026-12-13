@@ -16,6 +16,7 @@ import {officeSchema} from "./officeSchema.ts";
 import {nativeHistorySchema} from "./officeNativeHistory.ts";
 import {officeAcceptanceSchema} from "./officeAcceptanceSchema.ts";
 import {officeReviewState,orderEvidence,resolveArtifactResource,resolveAcceptedResult} from "./officeAcceptance.ts";
+import {officeSignals} from "./officeFeedback.ts";
 import {officeRepairEvidence} from "./officeRepairEvidence.ts";
 import {rows,type Scope} from "./officeAuthority.ts";
 import {historicalOrgGraph,instanceId,parseInstanceId} from "./orgTime.ts";
@@ -194,6 +195,19 @@ for (const {verdict,generated} of cases) test("H2 "+verdict+(generated?" "+gener
         const repair=yield* execute(sql,officeRepairEvidence(graph,"producer","thread"));
         assert.equal(repair?.marker,decision.resultRef.id);assert.equal(repair!.assets[1]!.oid,image.oid);
         assert.equal(repair!.assets[0]!.mediaType,"application/json");assert.equal(JSON.parse(repair!.report).body.decision,"repair");
+        if(!generated){
+          yield* sql.unsafe("CREATE TABLE sobol_control_activations(id TEXT,branch TEXT,status TEXT,generation INTEGER)");
+          yield* sql.unsafe("CREATE TABLE sobol_control_native_orders(thread TEXT,order_id TEXT,order_key TEXT,attempt TEXT,run TEXT,native_session TEXT,settled INTEGER,activation TEXT,repair_marker TEXT)");
+          yield* sql.unsafe("INSERT INTO sobol_control_activations VALUES ('correction','main','running',0)");
+          yield* sql.unsafe("INSERT INTO sobol_control_native_orders VALUES ('thread',?,'producer','attempt','run','native',1,'correction','prior')",[producerId]);
+          const trace={workOrderId:producerId,threadId:"thread",modelId:"profile",runId:"run",
+            attemptId:"attempt",status:"completed",evidence:{id:real.id,digest:real.digest}};
+          const signals=(view:typeof trace)=>execute(sql,officeSignals(graph,decision.commitSeq,[view],[],"ACTIVE"));
+          const repairStatus=(list:{kind:string;status:string}[])=>list.find(s=>s.kind==="repair")?.status;
+          assert.equal(repairStatus(yield* signals(trace)),"rejected");
+          assert.equal(repairStatus(yield* signals({...trace,threadId:"other"})),"awaiting-review");
+          assert.equal(repairStatus(yield* signals({...trace,attemptId:"other"})),"awaiting-review");
+        }
       }else assert.equal(yield* execute(sql,officeRepairEvidence(graph,"producer","thread")),null);
       const frozen={artifactRef,criteriaRef,acceptanceRef:{id:decision.resultRef.id,digest:decision.resultRef.digest}};
       if(verdict==="accepted"){

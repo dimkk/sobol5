@@ -1,3 +1,4 @@
+import { revokeDelegation } from "./officeOwnerRevocation.ts";
 import { advisorExamGrant, localFileActions } from "./officeAdvisorExam.ts";
 import { provisionDelegation } from "./officeDelegation.ts";
 import {officeAccounts as localAccounts} from "./officeBudget.ts";
@@ -326,6 +327,15 @@ test("owner can freeze exact criteria and inspect a retained non-executable revi
     assert.equal(run(localProducerWorkspace(child,"../bad",store)),undefined);
     db.prepare("UPDATE sobol_delegation_grants SET state='closed' WHERE work_order=?").run(child);
     assert.equal(files(child),undefined);
+    const cancel={scope,workOrderId,expected:at(),requestId:randomUUID()};
+    const result=run(revokeDelegation("owner",cancel));
+    assert.deepEqual(result,{requestId:cancel.requestId,commitSeq:overview().commitSeq,workOrderId,state:"closed",closedCount:1});
+    assert.deepEqual(overview().allowances,[]);
+    assert.equal(overview().delegations?.[0]?.state,"closed");
+    assert.throws(()=>run(grantLocalProducer("owner",request)),/unavailable/);
+    assert.throws(()=>run(grantLocalProducer("owner",{...request,requestId:randomUUID(),expected:at()})),/pinned/);
+    assert.deepEqual(run(revokeDelegation("owner",cancel)),result);
+
 
   }finally{db.close();}
 });
@@ -385,7 +395,28 @@ test("advisor exam requires the original assigned goal, a finite direct allowanc
       expected:graph().at,request:randomUUID(),order:key,...fields}));
     assert.throws(()=>invoke("delegation.allocate",{parent:key,order:[...graph().nodes.values()].find(e=>instanceId(root.namespace,e.key)===other)!.key,
       units:1,actions:[]}),/cannot delegate/);
-    invoke("delegation.cancel",{});
+    const request={requestId:randomUUID(),scope,workOrderId,expected:at()};
+    const cancel=(cmd:unknown,session="owner")=>run(revokeDelegation(session,cmd));
+    assert.throws(()=>cancel(request,"paired"),/owner/);
+    assert.throws(()=>cancel({...request,reason:"testing"}),/funded/);
+    assert.throws(()=>cancel({...request,scope:{...scope,rootId:workOrderId}}),/whole/);
+    assert.throws(()=>cancel({...request,scope:{...scope,branchId:randomUUID()}}),/unavailable/);
+    for(const field of ["branchRevision","policyRevision","activationGeneration"])
+      assert.throws(()=>cancel({...request,expected:{...at(),[field]:99}}),/Refresh/);
+    assert.equal(overview().delegations?.[0]?.state,"active");
+    const revoked=cancel(request);
+    assert.deepEqual(revoked,{requestId:request.requestId,commitSeq:overview().commitSeq,workOrderId,state:"closed",closedCount:1});
+    const after=overview();
+    assert.deepEqual(after.delegations,[{workOrderId,parentOrderId:null,units:6,returned:6,
+      state:"closed",descendants:0,running:false,unsettled:false}]);
+    assert.deepEqual(cancel(request),revoked);
+    assert.equal(overview().commitSeq,after.commitSeq);
+    assert.throws(()=>cancel(request,"paired"),/owner/);
+    assert.throws(()=>cancel({...request,workOrderId:other}),/already used/);
+    assert.throws(()=>cancel({...request,expected:at(),requestId:randomUUID()}),/unavailable/);
+    assert.deepEqual(stage(raw),receipt);
+    assert.deepEqual(overview().advisorExamEligible,[]);
+    assert.throws(()=>invoke("delegation.fund",{units:6,actions:localFileActions}),/already enrolled/);
     assert.throws(()=>run(advisorExamGrant(graph(),key,workOrderId,advisorExam)),/unavailable/);
     assert.equal(overview().inputs?.[0]?.advisorExam?.state,"closed");
   }finally{db.close();}

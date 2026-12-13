@@ -1,6 +1,9 @@
+import type { OwnerOverview } from "@t3tools/contracts/sobol-office";
 import { describe, expect, it } from "vite-plus/test";
 import {
   allowanceIntent,
+  verifyRevocation,
+  canGrantAllowance,
   examLimit,
   allowanceReadback,
   verifyAllowance,
@@ -319,4 +322,54 @@ it("verifies the exact exam mandate on the retained goal at a fresh cut", () => 
       }),
     ).toThrow();
   }
+});
+
+it("confirms a revocation only against the requested order, exact receipt and a fresh closed grant", () => {
+  const cmd = { ...context, workOrderId: "exam" };
+  const reply = {
+    workOrderId: "exam",
+    requestId: cmd.requestId,
+    state: "closed",
+    closedCount: 1,
+    commitSeq: 18,
+  };
+  const item = {
+    workOrderId: "exam",
+    parentOrderId: null,
+    units: 5,
+    returned: 3,
+    state: "closed" as const,
+    descendants: 0,
+    running: false,
+    unsettled: true,
+  };
+  const current = { branchId: "main", commitSeq: 19, delegations: [item] } as OwnerOverview;
+  expect(verifyRevocation(cmd, reply, current)).toEqual({ commitSeq: 18, closedCount: 1 });
+  for (const change of [
+    { workOrderId: "other" },
+    { requestId: "other" },
+    { closedCount: 0 },
+    { state: "active" },
+    { commitSeq: 20 },
+  ])
+    expect(() => verifyRevocation(cmd, { ...reply, ...change }, current)).toThrow();
+  for (const view of [
+    { ...current, branchId: "other" },
+    { ...current, delegations: [item, item] },
+    { ...current, delegations: [] },
+    { ...current, delegations: [{ ...item, state: "active" as const }] },
+  ])
+    expect(() => verifyRevocation(cmd, reply, view)).toThrow();
+  expect(
+    canGrantAllowance(
+      {
+        ...current,
+        allowances: [],
+        trace: [],
+        accounts: [{ subjectId: "exam" }],
+        inputs: [{ workOrderId: "exam", path: "goal.md", managed: false }],
+      } as OwnerOverview,
+      "exam",
+    ),
+  ).toBe(false);
 });

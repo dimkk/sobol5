@@ -9,7 +9,7 @@ import { validGoalDeadline } from "./officeGoalInput.ts";
 import { rows, hash, OfficeFault, type Program } from "./officeAuthority.ts";
 import { dispatchAccount, officeAccounts, validAmount } from "./officeBudget.ts";
 import { instanceId, officeEntityModel, type Graph } from "./orgTime.ts";
-import { forecastPortfolio, quotaPool, type PacerUsage, type PacerWork, type PacerPool, type PacerRoute } from "./officePacer.ts";
+import { forecastPortfolio, quotaPool, type PacerUsage, type MeteredPart, type PacerWork, type PacerPool, type PacerRoute } from "./officePacer.ts";
 
 function record(o:unknown):o is Record<string,unknown> {
   return typeof o==="object" && !!o && !Array.isArray(o);
@@ -186,13 +186,14 @@ type Exam = {
   producerWorkOrderId?:string;
   reviewerWorkOrderIds?:readonly string[];
 };
-function estimateEpisode(byGoal:ReadonlyMap<string,PacerUsage[]>,exam:Exam,profile:OwnerProfile):PacerRoute["estimate"] {
+function estimateEpisode(byGoal:ReadonlyMap<string,PacerUsage[]>,exam:Exam,profile:OwnerProfile,
+    poolByModel:ReadonlyMap<string,string>):PacerRoute["estimate"] {
   const producer=exam.producerWorkOrderId,reviewers=exam.reviewerWorkOrderIds;
   if(!producer || !reviewers || reviewers.length<2 ||
      new Set([producer,...reviewers]).size!==reviewers.length+1)return null;
   let inputTokens=0,outputTokens=0,wallTimeMs=0,requests=0;
   let currency:string|undefined,minorUnits=0,priced=true;
-  const metered=new Map<string,{modelId:string;inputTokens:number;outputTokens:number}>();
+  const metered=new Map<string,MeteredPart>();
   for(const id of [producer,...reviewers]){
     const charges=byGoal.get(id);
     if(!charges?.length)return null;
@@ -206,7 +207,13 @@ function estimateEpisode(byGoal:ReadonlyMap<string,PacerUsage[]>,exam:Exam,profi
         if(currency!==c.amount.money.currency)return null;
         minorUnits+=c.amount.money.minorUnits;
       }
-      const part=metered.get(c.modelId)??{modelId:c.modelId,inputTokens:0,outputTokens:0};
+      // Do not transfer a retired reviewer's measured cost to the producer.
+      const poolId=poolByModel.get(c.modelId);
+      if(!poolId)return null;
+      const part=metered.get(c.modelId)??{modelId:c.modelId,poolId,inputTokens:0,outputTokens:0,
+        requests:0,wallTimeMs:0,observedMinorUnits:0};
+      part.requests++;part.wallTimeMs+=c.amount.wallTimeMs;
+      part.observedMinorUnits+=c.amount.money?.minorUnits??0;
       part.inputTokens+=c.inputTokens;part.outputTokens+=c.outputTokens;metered.set(c.modelId,part);
       inputTokens+=c.inputTokens;outputTokens+=c.outputTokens;wallTimeMs+=c.amount.wallTimeMs;requests++;
     }
@@ -276,6 +283,11 @@ export function* officeForecastPolicy(g:Graph,profiles:readonly OwnerProfile[],e
     pools.set(id,pool);
     for(const provider of group)poolFor.set(provider.instanceId,id);
   }
+  const poolByModel=new Map<string,string>();
+  for(const p of profiles){
+    const poolId=poolFor.get(p.instanceId);
+    if(poolId&&catalog.get(p.modelId)?.instanceId===p.instanceId)poolByModel.set(p.modelId,poolId);
+  }
   const routes=new Map<string,PacerRoute>();
   const work:PacerWork[]=[];
   const grades=new Map<string,Exam[]>();
@@ -310,7 +322,7 @@ export function* officeForecastPolicy(g:Graph,profiles:readonly OwnerProfile[],e
         routes.set(routeId,{id:routeId,modelId:p.modelId,harness:p.harness,effort:p.effort,
           poolId:poolId??p.instanceId,qualified,permitted:!!selected,available:!!poolId&&!!selected&&
           selected.instanceId===p.instanceId&&selected.model===p.model,
-          estimate:qualified?estimateEpisode(history,exam,p):null});
+          estimate:qualified?estimateEpisode(history,exam,p,poolByModel):null});
       }
       routeIds.push(routeId);
     }

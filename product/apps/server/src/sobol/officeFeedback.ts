@@ -57,7 +57,7 @@ export function* officeSignals(g:Graph,cut:number,trace:OwnerOverview["trace"],g
   const out:OwnerOverview["signals"]=[];
   const paused=pausedOrgMembers(g);
   const byOrder=new Map(trace.map(t=>[t.workOrderId,t]));
-  const {accepted:done,stale}=reviews??(yield* officeReviewState(g,cut));
+  const {accepted:done,rejected,stale}=reviews??(yield* officeReviewState(g,cut));
   type Node=NonNullable<ReturnType<Graph["nodes"]["get"]>>;
   const associated=new Map<string,Node[]>(),children=new Map<string,Node[]>();
   const add=(m:Map<string,Node[]>,key:string,n:Node)=>{const a=m.get(key)??[];a.push(n);m.set(key,a);};
@@ -140,6 +140,14 @@ export function* officeSignals(g:Graph,cut:number,trace:OwnerOverview["trace"],g
               trace.threadId,result.artifactKey,result.oid,String(r.attempt),id,Number(r.generation),
               String(r.native_session),g.branch,key,g.at)).length;
         }catch(error){if(!(error instanceof OfficeFault))throw error;}
+      }
+      // A repeated rejection addresses only the repair observed at this cut.
+      // An earlier result may even have identical bytes on another thread.
+      if(r.produced && r.settled && rejected.has(key) && trace?.status==="completed" &&
+          trace.threadId===r.thread && trace.runId===r.run && trace.attemptId===r.attempt){
+        out.push({workOrderId:id,kind:"repair",status:"rejected",
+          detail:"Независимая проверка отклонила исправление. Изучите замечание и выберите следующий шаг."});
+        continue;
       }
       const status=accepted?"rechecked":r.produced?"awaiting-review":r.attempt?"started":
         paused.has(key)||r.status==="cancelled"?"held":"queued";

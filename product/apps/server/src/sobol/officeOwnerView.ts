@@ -1,3 +1,4 @@
+import { localDelegations } from "./officeOwnerRevocation.ts";
 import { advisorExamEligible } from "./officeAdvisorExam.ts";
 import { methodChoices } from "./officeMethods.ts";
 import type { Trial } from "./officeQualification.ts";
@@ -109,6 +110,7 @@ export function* ownerOverview(sessionId:string,raw:unknown,providers:readonly S
     "SELECT 1 FROM projection_projects WHERE workspace_root=? AND archived_at IS NULL AND deleted_at IS NULL LIMIT 1",
     workspaceRoot)).length}:{};
   return {branchId:g.branch,commitSeq,canFund,profiles,accounts,goals,windows,trace,signals,exams,methods,
+    delegations:yield* localDelegations(g),
     briefs,inputs,advisorExamEligible:yield* advisorExamEligible(g,branch,briefs,wallets),allowances:yield* localAllowances(g),...workspace,...(yield* automaticProfileView(g,profiles))};
 }
 

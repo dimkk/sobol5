@@ -24,9 +24,13 @@ export type PacerPool = {
 };
 // Estimate the entire episode per work unit, including review, failed attempts,
 // corrections and time. p(accept) converts that episode to cost per accepted unit.
+export type MeteredPart = {
+  modelId:string; poolId:string; inputTokens:number; outputTokens:number;
+  requests:number; wallTimeMs:number; observedMinorUnits:number;
+};
 type Estimate = {
   observedMoney?:Amount["money"];
-  metered?:readonly {modelId:string;inputTokens:number;outputTokens:number}[];
+  metered?:readonly MeteredPart[];
   inputTokens:number; outputTokens:number; wallTimeMs:number; requests:number;
   acceptanceBps:number; uncertaintyBps:number; quotaBps?:number; gpuMs?:number; cpuMs?:number;
 };
@@ -125,29 +129,56 @@ function costs(w:Wallet,route:PacerRoute,remaining:number) {
   if(e.observedMoney!==undefined&&e.observedMoney?.currency!==w.limit.money?.currency)return null;
   // Reprice producer and review calls using the target wallet. Historical
   // payment is a floor for the stress case, never a second invoice.
-  let money=0,input=0,output=0;
-  for(const part of e.metered??[{modelId:route.modelId,inputTokens:e.inputTokens,outputTokens:e.outputTokens}]){
+  const parts=e.metered??[{modelId:route.modelId,poolId:route.poolId,inputTokens:e.inputTokens,
+    outputTokens:e.outputTokens,requests:e.requests,wallTimeMs:e.wallTimeMs,
+    observedMinorUnits:e.observedMoney?.minorUnits??0}];
+  if(!parts.some(p=>p.modelId===route.modelId&&p.poolId===route.poolId))return null;
+  let money=0,input=0,output=0,requests=0,elapsed=0,paid=0;
+  const prices=new Map<MeteredPart,number>();
+  for(const part of parts){
     const rate=w.modelRates?.[part.modelId];
     const inputRate=rate?.inputTokenMinorUnits??w.inputRate,outputRate=rate?.outputTokenMinorUnits??w.outputRate;
-    if(![inputRate,outputRate,part.inputTokens,part.outputTokens].every(count))return null;
-    money+=part.inputTokens*inputRate+part.outputTokens*outputRate;
-    input+=part.inputTokens;output+=part.outputTokens;
+    if(!part.poolId||!part.modelId||!part.requests||![inputRate,outputRate,part.inputTokens,part.outputTokens,
+        part.requests,part.wallTimeMs,part.observedMinorUnits].every(count))return null;
+    const price=part.inputTokens*inputRate+part.outputTokens*outputRate;
+    prices.set(part,price);
+    money+=price;input+=part.inputTokens;output+=part.outputTokens;
+    requests+=part.requests;elapsed+=part.wallTimeMs;paid+=part.observedMinorUnits;
   }
   const observed=e.observedMoney?.minorUnits??money;
-  if(input!==e.inputTokens||output!==e.outputTokens||![money,observed,input+output].every(count))return null;
-  function scale(ratio:number,price:number) {
+  if(input!==e.inputTokens||output!==e.outputTokens||requests!==e.requests||elapsed!==e.wallTimeMs||
+    (e.observedMoney&&paid!==observed)||![money,observed,input+output,paid].every(count))return null;
+  function scale(ratio:number,price:number,usage:Pick<Estimate,"requests"|"inputTokens"|"outputTokens"|"wallTimeMs"|
+    "cpuMs"|"gpuMs"|"quotaBps">) {
     const units=(n:number)=>{
       const numerator=BigInt(n)*BigInt(remaining)*BigInt(ratio);
       return Number((numerator+BigInt(e!.acceptanceBps-1))/BigInt(e!.acceptanceBps));
     };
-    return {requests:units(e!.requests),tokens:units(e!.inputTokens+e!.outputTokens),
-      wallTimeMs:units(e!.wallTimeMs),minorUnits:units(price),
-      cpuMs:e!.cpuMs===undefined?null:units(e!.cpuMs),gpuMs:e!.gpuMs===undefined?null:units(e!.gpuMs),
-      quotaBps:e!.quotaBps===undefined?null:units(e!.quotaBps)};
+    return {requests:units(usage.requests),tokens:units(usage.inputTokens+usage.outputTokens),
+      wallTimeMs:units(usage.wallTimeMs),minorUnits:units(price),
+      cpuMs:usage.cpuMs===undefined?null:units(usage.cpuMs),gpuMs:usage.gpuMs===undefined?null:units(usage.gpuMs),
+      quotaBps:usage.quotaBps===undefined?null:units(usage.quotaBps)};
   }
-  const high=scale(BPS+e.uncertaintyBps,Math.max(money,observed));
+  const high=scale(BPS+e.uncertaintyBps,Math.max(money,observed),e);
   if(!Object.values(high).every(v=>v===null||count(v)))return null;
-  return {low:scale(Math.max(e.acceptanceBps,BPS-e.uncertaintyBps),money),high};
+  // The wallet pays the whole episode once. Provider ceilings apply only to
+  // matching calls. Sum aliases before rounding, never infer a share of an
+  // aggregate subscription quota or accelerator observation.
+  const poolIds=new Set(parts.map(p=>p.poolId));
+  function windowCost(poolId:string,limit:Limit){
+    const selected=parts.filter(p=>p.poolId===poolId&&(!limit.modelIds||limit.modelIds.includes(p.modelId)));
+    if(!selected.length)return undefined;
+    if(selected.length===parts.length)return high[limit.metric];
+    const usage={inputTokens:0,outputTokens:0,requests:0,wallTimeMs:0};
+    let price=0,observed=0;
+    for(const part of selected){
+      usage.inputTokens+=part.inputTokens;usage.outputTokens+=part.outputTokens;
+      usage.requests+=part.requests;usage.wallTimeMs+=part.wallTimeMs;
+      price+=prices.get(part)!;observed+=part.observedMinorUnits;
+    }
+    return scale(BPS+e!.uncertaintyBps,Math.max(price,observed),usage)[limit.metric];
+  }
+  return {low:scale(Math.max(e.acceptanceBps,BPS-e.uncertaintyBps),money,e),high,poolIds,windowCost};
 }
 type Cost = NonNullable<ReturnType<typeof costs>>["high"];
 
@@ -226,14 +257,21 @@ export function forecastPortfolio(input:Proposal,mode:"forecast"|"dispatch"="for
     const lateRank=(ms:number)=>missesDeadline(goal.deadlineMs,nowMs,ms) ? Math.max(ms,1) : 0;
     const pending=unresolved.has(goal.id);
     const resettable=new Set<string>();
+    const allocations=new Map<string,{groups:PacerPool[];windows:{limit:Limit;required:number|null}[]}>();
     const check=(route:PacerRoute)=>{
       const pool=pools.get(route.poolId);
       const cost=w&&remaining?costs(w,route,remaining):null;
-      const limits=pool?.limits.filter(l=>!l.modelIds||l.modelIds.includes(route.modelId))??[];
-      const constraints=limits.map(l=>{
+      const ids=cost?.poolIds??new Set([route.poolId]);
+      const groups=[...ids].flatMap(id=>pools.has(id)?[pools.get(id)!]:[]);
+      const windows=groups.flatMap(group=>group.limits.flatMap(limit=>{
+        const required=cost?cost.windowCost(group.id,limit):
+          (!limit.modelIds||limit.modelIds.includes(route.modelId)?null:undefined);
+        return required===undefined?[]:[{group,limit,required}];
+      }));
+      const constraints=windows.map(({group,limit:l,required})=>{
         const remaining=l.limit-l.used-l.committed-(goal.critical?0:l.reserve)-(allocated.get(l)??0);
-        const depletedAt=depletion(rates.get(pool!)?.get(l),nowMs,remaining);
-        return {id:l.id,metric:l.metric,remaining,resetAt:l.resetAt,depletedAt};
+        const depletedAt=depletion(rates.get(group)?.get(l),nowMs,remaining);
+        return {id:l.id,poolId:group.id,metric:l.metric,required,remaining,resetAt:l.resetAt,depletedAt};
       });
       function reason(){
         if(!route.permitted)return "forbidden";
@@ -243,14 +281,15 @@ export function forecastPortfolio(input:Proposal,mode:"forecast"|"dispatch"="for
         if(!w)return "unfunded";
         if(pending)return "reconcile";
         if(!cost)return "unknown-estimate";
-        if(!pool||pool.telemetryUnknown||![pool.seats,pool.occupied,pool.reserveSeats].every(count) ||
-          (pool.kind==="subscription"&&!limits.some(l=>l.metric==="quotaBps")))return "unknown-telemetry";
+        if(groups.length!==ids.size||groups.some(p=>p.telemetryUnknown||
+          ![p.seats,p.occupied,p.reserveSeats].every(count)||(p.kind==="subscription"&&
+          !windows.some(w=>w.group===p&&w.limit.metric==="quotaBps"))))return "unknown-telemetry";
         if(goal.deadlineMs!=null && (!count(goal.deadlineMs) ||
             (mode==="forecast" && missesDeadline(goal.deadlineMs,nowMs,cost.high.wallTimeMs))))return "deadline";
         const a=headroom.get(w.key)!;
         const assigned=commitments.get(w.key);
-        if(pool.kind==="owner"&&(!a.money||!route.estimate?.observedMoney))return "unknown-price";
-        if(!a.money&&(cost.high.minorUnits>0||pool.kind==="api"))return "unknown-price";
+        if(groups.some(p=>p.kind==="owner")&&(!a.money||!route.estimate?.observedMoney))return "unknown-price";
+        if(!a.money&&(cost.high.minorUnits>0||groups.some(p=>p.kind==="api")))return "unknown-price";
         for(const metric of ["tokens","minorUnits","wallTimeMs"] as const){
           const available=metric==="minorUnits"?a.money?.minorUnits:a[metric];
           const limit=metric==="minorUnits"?w.limit.money?.minorUnits:w.limit[metric];
@@ -260,27 +299,28 @@ export function forecastPortfolio(input:Proposal,mode:"forecast"|"dispatch"="for
         }
         // A stale second window must not look usable just because the first
         // window is exhausted. Validate the entire observation before ranking.
-        for(const l of limits){
+        for(const {limit:l,required} of windows){
           if(![l.limit,l.used,l.committed,l.reserve,l.checkedAt,l.maxAgeMs].every(count) ||
               l.checkedAt>nowMs || nowMs-l.checkedAt>l.maxAgeMs ||
               l.resetAt!==null&&(!count(l.resetAt)||l.resetAt<=nowMs) ||
               l.metric==="minorUnits"&&(!l.currency||l.currency!==a.money?.currency) ||
-              cost.high[l.metric]===null)return "unknown-telemetry";
+              !count(required))return "unknown-telemetry";
         }
-        const blocked=limits.filter((l,i)=>cost.high[l.metric]!>constraints[i]!.remaining);
+        const blocked=windows.filter(({required},i)=>required!>constraints[i]!.remaining);
         if(blocked.length){
           // A reset may clear prior usage, never holds, reserved capacity or
           // commitments to higher-priority goals. Every shortfall must clear.
-          if(blocked.every(l=>l.resetAt!==null &&
+          if(blocked.every(({limit:l,required})=>l.resetAt!==null &&
               (goal.deadlineMs==null || l.resetAt<=goal.deadlineMs-cost.high.wallTimeMs) &&
-              cost.high[l.metric]!<=l.limit-l.committed-(goal.critical?0:l.reserve)-(allocated.get(l)??0)))
+              required!<=l.limit-l.committed-(goal.critical?0:l.reserve)-(allocated.get(l)??0)))
             resettable.add(route.id);
           return "limit";
         }
         for(const {depletedAt:at,resetAt} of constraints){
           if(at!==null && (resetAt===null||at<resetAt) && at-nowMs<cost.high.wallTimeMs)return "pace";
         }
-        if(pool.occupied+(usedSeats.get(pool)??0)>=pool.seats-(goal.critical?0:pool.reserveSeats))return "busy";
+        if(groups.some(p=>p.occupied+(usedSeats.get(p)??0)>=p.seats-(goal.critical?0:p.reserveSeats)))return "busy";
+        allocations.set(route.id,{groups,windows});
         return null;
       }
       return {routeId:route.id,modelId:route.modelId,harness:route.harness,effort:route.effort,
@@ -297,7 +337,7 @@ export function forecastPortfolio(input:Proposal,mode:"forecast"|"dispatch"="for
       !w?"escalate":best?(goal.currentRouteId&&goal.currentRouteId!==best.routeId?"switch":"continue"):
       !alternatives.length||alternatives.some(a=>a.reason?.startsWith("unknown"))?"unknown":
       alternatives.some(a=>a.reason==="busy"||resettable.has(a.routeId))?"wait":"escalate";
-    return {best,alternatives,decision};
+    return {best,alternatives,decision,allocation:best?allocations.get(best.routeId):undefined};
   };
   // Only break equal priority/deadline ties by scarcity. Count independent
   // usable pools, not the number of aliases or unqualified alternatives.
@@ -318,14 +358,13 @@ export function forecastPortfolio(input:Proposal,mode:"forecast"|"dispatch"="for
     priority[b.priority]-priority[a.priority]||
     (a.deadlineMs??Infinity)-(b.deadlineMs??Infinity)||choices(a)-choices(b)||a.id.localeCompare(b.id,"en"));
   const recommendations=ordered.map(goal=>{
-    const {best,alternatives,decision}=assess(goal);
+    const {best,alternatives,decision,allocation}=assess(goal);
     const w=goal.account,remaining=goal.remaining;
-    if(best && w){
-      const pool=pools.get(best.poolId)!;
-      usedSeats.set(pool,(usedSeats.get(pool)??0)+1);
+    if(best && w && allocation){
+      // A shared gateway needs one seat per episode, not one per alias.
+      for(const pool of allocation.groups)usedSeats.set(pool,(usedSeats.get(pool)??0)+1);
       const high=best.high!;
-      for(const l of pool.limits)if(!l.modelIds||l.modelIds.includes(best.modelId))
-        allocated.set(l,(allocated.get(l)??0)+high[l.metric]!);
+      for(const {limit,required} of allocation.windows)allocated.set(limit,(allocated.get(limit)??0)+required!);
       const assigned=commitments.get(w.key);
       commitments.set(w.key,{...high,minorUnits:high.minorUnits+(assigned?.minorUnits??0),
         tokens:high.tokens+(assigned?.tokens??0),wallTimeMs:high.wallTimeMs+(assigned?.wallTimeMs??0)});

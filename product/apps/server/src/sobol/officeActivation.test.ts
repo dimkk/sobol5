@@ -1,3 +1,4 @@
+import { localDelegations, revokeDelegation } from "./officeOwnerRevocation.ts";
 import type { RoutePlan } from "./officeAutomatic.ts";
 import { recoverOfficeCompletions, completionGraceMs } from "./officeContinuation.ts";
 import { EffectOutboxV2 } from "../orchestration-v2/EffectOutbox.ts";
@@ -132,6 +133,83 @@ test("resume checks delegated work before enqueue, including a grant issued befo
     assert.deepEqual(queued.map(row=>row.order_id).sort(),[child,f.work.resultRef.id].sort());
   }finally{f.db.close();}
 });
+test("owner.revoke closes a live D1 subtree without pausing, replay or releasing an unknown charge",async()=>{
+  const dir=mkdtempSync(join(tmpdir(),"sobol-revoke-")),filename=join(dir,"office.sqlite");
+  const f=fixture(true,filename);
+  try{
+    f.db.exec(`INSERT INTO auth_sessions VALUES('paired','paired-client','["orchestration:operate"]','2100-01-01',NULL)`);
+    const scope=f.scope,branch=scope.branchId;
+    const graph=()=>f.tx(historicalOrgGraph(branch));
+    const command=()=>({branch,request:randomUUID(),expected:graph().at});
+    const advisor=f.request("organization.get",{scope,readPoint:{mode:"live"},args:{}}).data.advisorId;
+    const worker=f.request("structure.change",{...f.resume(f.fund()),args:{action:"create_matryoshka",parentId:advisor,
+      name:"Specialist",definitionRef:{id:"research",digest:"sha256:"+"2".repeat(64)}}}).resultRef.id;
+    const child=f.request("workOrder.create",{...f.resume(graph().at),args:{
+      title:"Evidence",description:"Record a measurable result",priority:"high",assigneeId:worker,parentWorkOrderId:null,
+      criteria:{kind:"draft",draft:{items:[{id:"check",description:"Recompute",required:true,
+        verification:{kind:"test",instruction:"Compare."}}]}}}}).resultRef.id;
+    const workOrderId=f.work.resultRef.id,parent=parseInstanceId(workOrderId)!.key,order=parseInstanceId(child)!.key;
+    f.tx(delegationProgram({op:"delegation.fund",...command(),order:parent,units:4,actions:[]}));
+    f.tx(orgProgram({op:"resume",...command(),root:null,scope:"subtree"}));
+    f.tx(delegationProgram({op:"delegation.allocate",...command(),parent,order,units:3,actions:[]}));
+    f.tx(orgProgram({op:"pause",...command(),root:null,scope:"subtree"}));
+    const input=f.resume(graph().at);
+    input.expected.activationGeneration=2;
+    const receipt=f.request("scope.resume",input);
+    assert.equal(receipt.status,"accepted",JSON.stringify(receipt.error));
+    f.db.exec("UPDATE sobol_control_native_orders SET prepared=1");
+    f.tx(releasePreparedActivation(receipt.operationId,catalog));
+    const {turn}=f.job(child);
+    assert.ok(f.tx(admitOfficeNativeTurn(turn)));
+    f.db.prepare("INSERT INTO orchestration_v2_projection_threads VALUES (?,?,NULL,NULL)").run(turn.threadId,turn.providerThreadId);
+    f.db.prepare("INSERT INTO orchestration_v2_projection_runs VALUES (?,?,'running',?)").run(turn.threadId,turn.runId,
+      JSON.stringify({activeAttemptId:turn.attemptId,userMessageId:turn.nativeMessageId}));
+    f.db.prepare("INSERT INTO orchestration_v2_projection_run_attempts VALUES (?,?,?,?,'running')").run(turn.threadId,turn.runId,turn.attemptId,turn.providerThreadId);
+    f.db.prepare("INSERT INTO orchestration_v2_projection_provider_threads VALUES (?,?,'active',NULL,?,?)").run(turn.threadId,turn.providerThreadId,turn.t3ProviderSessionId!,
+      JSON.stringify({providerInstanceId:turn.providerInstanceId,nativeThreadRef:{strength:"strong",nativeId:turn.sessionID}}));
+    const issued=f.tx(issuePhysicalGrant(turn.threadId,turn.attemptId));
+    const call={kind:"office.model.reserve",rootSession:turn.sessionID,sessionID:turn.sessionID,model:turn.model,
+      logicalID:randomUUID(),attemptID:randomUUID(),requestKind:"primary",maxInputTokens:16,maxOutputTokens:8,
+      maxWallMs:10_000,bodyDigest:"c".repeat(64),turnAttempt:turn.attemptId,endpoint:"http://127.0.0.1:4387/v1/chat/completions"};
+    const send=(b:Record<string,unknown>)=>f.tx(physicalAdmission(issued.bearer,b)).allowed;
+    assert.equal(send(call),true);
+    const read=()=>f.tx(localDelegations(graph()));
+    const before=read();
+    assert.ok(before.every(g=>g.running && g.unsettled && g.state==="active"));
+    assert.equal(before.find(g=>g.workOrderId===workOrderId)?.descendants,1);
+    const request={scope,workOrderId,requestId:randomUUID(),
+      expected:{branchRevision:graph().at,policyRevision:1,activationGeneration:3}};
+    const charges=()=>f.db.prepare("SELECT * FROM sobol_control_charges").all();
+    const held=charges();
+    assert.equal(held[0]!.settlement,null);
+    assert.equal(sobolOperation("owner.revoke"),undefined);
+    await Effect.runPromise(Effect.gen(function*(){
+      const sql=yield* SqlClient.SqlClient;
+      const submit=(session:string)=>dispatchOfficeRpc(sql,session,"mutation",{operation:"owner.revoke",input:request});
+      assert.equal(yield* Effect.flip(submit("paired")),"FORBIDDEN");
+      const revoked=yield* submit("owner");
+      assert.deepEqual(revoked,{requestId:request.requestId,commitSeq:f.db.prepare("SELECT seq FROM sobol_control_commits WHERE request=?").get(request.requestId)!.seq,workOrderId,state:"closed",closedCount:2});
+      assert.deepEqual(yield* submit("owner"),revoked);
+    }).pipe(Effect.provide(NodeSqlite.layer({filename}))));
+    assert.deepEqual(charges(),held);
+    assert.equal(graph().fences.size,0);
+    assert.equal(graph().at,request.expected.branchRevision+2);
+    assert.ok(read().every(g=>g.state==="closed" && g.unsettled && g.descendants===0));
+    assert.equal(read().find(g=>g.workOrderId===workOrderId)?.returned,3);
+    assert.equal(read().find(g=>g.workOrderId===child)?.returned,2);
+    assert.equal(f.tx(checkDelegatedOrder(branch,order,child)),false);
+    assert.equal(f.tx(checkDelegatedOrder(branch,parent,workOrderId)),false);
+    assert.equal(f.tx(nativeOfficeActor(turn.threadId,turn.providerInstanceId,turn.mcpCredentialId!)),undefined);
+    assert.equal(send({...call,attemptID:randomUUID()}),false);
+    assert.equal(send({...call,kind:"office.model.settle",inputTokens:4,outputTokens:1}),true);
+    assert.equal(charges().length,1);
+    assert.equal(charges()[0]!.settlement,"[4,1]");
+    assert.ok(read().every(g=>g.state==="closed"&&!g.unsettled));
+    assert.throws(()=>f.tx(delegationProgram({op:"delegation.allocate",...command(),parent,order,units:1,actions:[]})),/already enrolled/);
+    assert.deepEqual(f.tx(revokeDelegation("owner",request)),{requestId:request.requestId,commitSeq:f.db.prepare("SELECT seq FROM sobol_control_commits WHERE request=?").get(request.requestId)!.seq,workOrderId,state:"closed",closedCount:2});
+  }finally{f.db.close();rmSync(dir,{recursive:true,force:true});}
+});
+
 test("owner.goal binds a deadline to the original order, writer receipt, history and native brief",async()=>{
   const dir=mkdtempSync(join(tmpdir(),"sobol-goal-")),filename=join(dir,"office.sqlite");
   const f=fixture(false,filename);
@@ -704,7 +782,7 @@ test("one next-order wake only when terminal usage reconciles, provider settleme
     const trace=[{workOrderId,threadId:turn.threadId,modelId:observation.modelId,runId:turn.runId,
       attemptId:turn.attemptId,status:observation.state,evidence:observation.evidence}];
     const continuation=(mode:"OFF"|"FLAG_ONLY"|"ACTIVE",accepted=false)=>f.tx(officeSignals(graph,cut,trace,[],mode,
-      accepted?{accepted:new Map([[key,{artifactKey:"reviewed",oid:"held",eventId:"accepted"}]]),stale:new Set()}:undefined))
+      accepted?{accepted:new Map([[key,{artifactKey:"reviewed",oid:"held",eventId:"accepted"}]]),rejected:new Set(),stale:new Set()}:undefined))
       .filter(s=>s.kind==="continuation").map(s=>[s.workOrderId,s.status]);
     const expectedFlag=!aggregate && arrival!=="paused"?[[workOrderId,"flagged"]]:[];
     assert.deepEqual(continuation("FLAG_ONLY"),expectedFlag);

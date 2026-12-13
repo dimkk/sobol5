@@ -30,6 +30,7 @@ import {
   createTimedGoal,
   fundOrganization,
   grantAllowance,
+  revokeAllowance,
   stageGoal,
   ownerOverview,
   setOwnerProfile,
@@ -50,6 +51,10 @@ import {
   allowanceReadback,
   canGrantAllowance,
   allowanceIntent,
+  currentGrant,
+  verifyRevocation,
+  type RevocationIntent,
+  type Grant,
   type AllowanceIntent,
   type StageIntent,
   type Account,
@@ -109,6 +114,7 @@ type Pending = { summary: string } & (
   | { action: "budget.allocate"; input: SobolInput<"budget.allocate"> }
   | { action: "owner.stage"; input: StageIntent; brief: Brief }
   | { action: "owner.allowance"; input: AllowanceIntent }
+  | { action: "owner.revoke"; input: RevocationIntent; grant: Grant }
   | { action: "owner.profile"; input: OwnerProfileIntent; method?: ProfileMethod }
 );
 function reviewAllowance(input: AllowanceIntent): Pending {
@@ -633,7 +639,22 @@ export function OwnerWorkspace({
     });
   }
 
+  function reviewRevocation(grant: Grant, title: string) {
+    if (!expected || action || !active || grant.state === "closed") return;
+    begin("owner.revoke");
+    review({
+      action: "owner.revoke",
+      grant,
+      input: { scope, expected, requestId: uuidV4Unsafe(), workOrderId: grant.workOrderId },
+      summary: "Отозвать разрешение для цели «" + title + "»?",
+    });
+  }
+
   async function send(intent: Pending) {
+    if (intent.action === "owner.revoke") {
+      const reply = await revokeAllowance(environmentId, intent.input);
+      return verifyRevocation(intent.input, reply, await ownerOverview(environmentId, scope));
+    }
     if (intent.action === "owner.allowance") {
       const reply = await grantAllowance(environmentId, intent.input);
       const overview = await ownerOverview(environmentId, scope);
@@ -734,13 +755,15 @@ export function OwnerWorkspace({
       "Подтверждено на срезе " +
         result.commitSeq +
         ". " +
-        ("profileDigest" in result
-          ? "Полномочия делегирования сохранены и сверены. Работа остаётся на паузе."
-          : "managed" in result
-            ? pending.action === "owner.stage" && pending.input.advisorExam
-              ? "Задание, лимит и срок экзамена сверены. Исполнение остаётся на паузе."
-              : "Файл goal.md сохранён и сверен. Исполнение остаётся на паузе."
-            : pending.summary),
+        ("closedCount" in result
+          ? "Разрешение отозвано. Закрыто разрешений — " + result.closedCount + "."
+          : "profileDigest" in result
+            ? "Полномочия делегирования сохранены и сверены. Работа остаётся на паузе."
+            : "managed" in result
+              ? pending.action === "owner.stage" && pending.input.advisorExam
+                ? "Задание, лимит и срок экзамена сверены. Исполнение остаётся на паузе."
+                : "Файл goal.md сохранён и сверен. Исполнение остаётся на паузе."
+              : pending.summary),
     );
   }
 
@@ -757,7 +780,13 @@ export function OwnerWorkspace({
   const pendingMethod = pending?.action === "owner.profile" ? pending.method : undefined;
   const manualProfile =
     pending?.action === "owner.profile" && !pendingMethod && !pending.input.args.automatic;
+  const closing =
+    pending?.action === "owner.revoke"
+      ? currentGrant(active, pending.input.workOrderId)
+      : undefined;
+  const alreadyClosed = pending?.action === "owner.revoke" && closing?.state === "closed";
   const requiresReadback =
+    pending?.action === "owner.revoke" ||
     pending?.action === "owner.allowance" ||
     pending?.action === "owner.fund" ||
     pending?.action === "owner.stage";
@@ -795,6 +824,11 @@ export function OwnerWorkspace({
     !!expected &&
     !outdated &&
     (!recovery || recovery === "retry") &&
+    (pending?.action !== "owner.revoke" ||
+      (!!closing &&
+        !alreadyClosed &&
+        closing.descendants === pending.grant.descendants &&
+        closing.state === pending.grant.state)) &&
     !(
       pending?.action === "owner.stage" &&
       pending.input.advisorExam &&
@@ -937,6 +971,27 @@ export function OwnerWorkspace({
           ) : (
             <p>{pending.summary}</p>
           )}
+          {pending.action === "owner.revoke" && (
+            <>
+              <p>
+                Лимит попыток — {pending.grant.units}. Дочерних разрешений к закрытию —{" "}
+                {pending.grant.descendants}.
+              </p>
+              <p>
+                Новые действия по этим разрешениям станут недоступны. Вернуть разрешение для этого
+                поручения нельзя. Задание и история сохранятся.
+              </p>
+              <p>
+                Отзыв не отменяет отправленные запросы. Зарезервированные средства останутся на
+                счёте до сверки расходов.
+              </p>
+              {pending.grant.running && <p>Исполнение уже началось.</p>}
+              {pending.grant.unsettled && <p>Есть неподтверждённые расходы или результаты.</p>}
+              {alreadyClosed && (
+                <p role="status">В текущей сводке разрешение закрыто. Повторный отзыв не нужен.</p>
+              )}
+            </>
+          )}
           {pendingMethod && (
             <>
               <p>{pendingMethod.description}</p>
@@ -1003,7 +1058,7 @@ export function OwnerWorkspace({
             <summary>Область и параметры</summary>
             <pre>{JSON.stringify(pending.input, null, 2)}</pre>
           </details>
-          {uncertain && !savedAllowance && (
+          {uncertain && !savedAllowance && !alreadyClosed && (
             <p role="alert">
               Подтверждение изменения не получено. Запрос мог выполниться. До повтора сверьте
               результат с актуальными данными организации.
@@ -1019,7 +1074,7 @@ export function OwnerWorkspace({
                 : "Обнаружены другие действующие лимиты. Проверьте профиль поручения до запуска."}
             </p>
           )}
-          {outdated && !savedAllowance && (
+          {outdated && !savedAllowance && !alreadyClosed && (
             <p role="alert">
               {uncertain && !active
                 ? "Состояние изменилось. Дождитесь свежей сводки или запустите сверку ещё раз."
@@ -1032,7 +1087,7 @@ export function OwnerWorkspace({
             </Button>
             {uncertain && requiresReadback && (
               <Button variant="outline" disabled={inFlight} onClick={checkAgain}>
-                {pending.action === "owner.allowance"
+                {pending.action === "owner.allowance" || pending.action === "owner.revoke"
                   ? "Сверить полномочия"
                   : pending.action === "owner.stage"
                     ? "Сверить задание"
@@ -1050,6 +1105,7 @@ export function OwnerWorkspace({
               onClick={() => {
                 if (
                   pending.action === "owner.stage" ||
+                  pending.action === "owner.revoke" ||
                   (uncertain && pending.action === "owner.allowance")
                 )
                   choose(null);
@@ -1059,7 +1115,7 @@ export function OwnerWorkspace({
                 warn("");
               }}
             >
-              {savedAllowance ? "Закрыть проверку" : "Назад"}
+              {savedAllowance || alreadyClosed ? "Закрыть проверку" : "Назад"}
             </Button>
           </div>
         </section>
@@ -1462,6 +1518,7 @@ export function OwnerWorkspace({
               const brief = active.briefs?.find((item) => item.workOrderId === goal.id);
               const inputs = active.inputs?.filter((item) => item.workOrderId === goal.id);
               const paused = pausedGoal(goal.id);
+              const grant = currentGrant(active, goal.id);
               const allowance = active.allowances?.find((item) => item.workOrderId === goal.id);
               const canPrepare =
                 paused &&
@@ -1576,6 +1633,33 @@ export function OwnerWorkspace({
                         бюджет».
                       </p>
                     )}
+                  {grant && (
+                    <div className="grid justify-items-start gap-1">
+                      {!inputs?.some((i) => i.advisorExam) && (
+                        <p>
+                          {grant.state === "closed"
+                            ? "Разрешение закрыто"
+                            : grant.state === "expired"
+                              ? "Срок разрешения истёк"
+                              : "Разрешение действует"}{" "}
+                          · лимит попыток — {grant.units}
+                        </p>
+                      )}
+                      {grant.running && <p>Идёт выполнение ранее начатой работы.</p>}
+                      {grant.unsettled && <p>Требуется сверка расходов или результатов.</p>}
+                      {!action && expected && grant.state !== "closed" && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            reviewRevocation(grant, brief?.title ?? accountName(goal.id))
+                          }
+                        >
+                          Отозвать разрешение
+                        </Button>
+                      )}
+                    </div>
+                  )}
                   {allowance ? (
                     <details>
                       <summary>

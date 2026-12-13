@@ -26,6 +26,8 @@ export type OwnerOverview = {
   branchId: string;
   commitSeq: number;
   canFund: boolean;
+  delegations?: {workOrderId:string; parentOrderId:string|null; units:number; returned:number;
+    state:"active"|"closed"|"expired"; descendants:number; running:boolean; unsettled:boolean}[];
   allowances?: {workOrderId: string; units: number; childUnits: number; profileDigest: string}[];
   workspaceRoot?: string;
   projectReady?: boolean;
