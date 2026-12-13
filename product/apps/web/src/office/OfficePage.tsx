@@ -53,6 +53,24 @@ const Space = lazy(() => import("./Space"));
 type Open = (organization: string | undefined, location: Location) => void;
 type Props = { organization: string | undefined; location: Location; open: Open };
 type EventRow = Extract<SobolOutput<"events.read">, { data: unknown }>["data"]["events"][number];
+const eventLabel: Record<EventRow["type"], string> = {
+  "entity.changed": "Обновлены данные организации",
+  "workOrder.changed": "Изменено поручение",
+  "plan.changed": "Изменён план",
+  "dependency.changed": "Изменены зависимости",
+  "scope.paused": "Работа приостановлена",
+  "scope.resumed": "Работа возобновлена",
+  "checkpoint.created": "Сохранена контрольная точка",
+  "branch.created": "Создана ветвь",
+  "branch.configured": "Изменены настройки ветви",
+  "budget.changed": "Изменён бюджет",
+  "artifact.published": "Опубликован результат",
+  "acceptance.requested": "Запрошена приёмка",
+  "acceptance.recorded": "Записано решение по приёмке",
+  "operation.changed": "Обновлена операция",
+  "native.observed": "Получены сведения из среды исполнения",
+  "coverage.changed": "Обновлены сведения о полноте данных",
+};
 function Detail({
   environmentId,
   entity,
@@ -878,15 +896,26 @@ function Board({
                       >
                         {e.commitSeq}
                       </button>{" "}
-                      {e.type} · {e.subjectId}
+                      {eventLabel[e.type]}
+                      {e.subjectId &&
+                        byId.get(e.subjectId)?.title &&
+                        " · " + byId.get(e.subjectId)?.title}
                       {e.recordedAt && " · Зафиксировано " + e.recordedAt}
                       {e.sourceOccurredAt
                         ? " · Время источника " + e.sourceOccurredAt
                         : " · Время источника неизвестно"}
+                      <details>
+                        <summary>Реквизиты события</summary>
+                        <small>
+                          {e.type}
+                          {e.subjectId && " · " + e.subjectId}
+                        </small>
+                      </details>
                     </li>
                   ))}
                 </ol>
                 <Fork
+                  historical={cut !== undefined}
                   nativeFork={page.capabilities.nativeFork === "available"}
                   call={call}
                   scope={scope}
@@ -939,6 +968,7 @@ function Board({
                   </table>
                 </div>
                 <Fork
+                  historical={cut !== undefined}
                   nativeFork={page.capabilities.nativeFork === "available"}
                   call={call}
                   scope={scope}

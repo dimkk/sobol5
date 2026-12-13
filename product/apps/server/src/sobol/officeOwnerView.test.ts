@@ -124,6 +124,14 @@ test("profile change binds one paused member, retains earlier reads and rejects 
     assert.deepEqual(submit(input),receipt);
     assert.equal(officeEntityModel(first,key),undefined);
     assert.equal(officeEntityModel(graph(),key),nativeSelectionId(a));
+    const fake={entityId,modelId:nativeSelectionId(a),strategyRef:{id:"adopt",digest:"sha256:"+"f".repeat(64)}};
+    const procedure=(args:object)=>profileIntent({scope,expected:expected(4),requestId:randomUUID(),args});
+    assert.throws(()=>procedure({...fake,grade:"PASS"}));
+    assert.throws(()=>procedure({...fake,strategyRef:{...fake.strategyRef,text:"untrusted"}}));
+    assert.equal(submit(procedure(fake)).error?.code,"EVIDENCE_INVALID");
+    assert.equal(submit(procedure({...fake,strategyRef:{...fake.strategyRef,id:"revert"}})).error?.code,"EVIDENCE_INVALID");
+    assert.equal(submit(procedure({...fake,modelId:nativeSelectionId(b)})).error?.code,"INVALID_ARGUMENT");
+    assert.equal(graph().at,4);
     assert.equal(submit(request(3,nativeSelectionId(b))).error?.code,"STALE_REVISION");
     db.prepare("INSERT INTO sobol_control_charges VALUES('unknown',?,'a','{}',0,NULL)").run(scope.branchId);
     assert.equal(submit(request(4,nativeSelectionId(b))).error?.code,"EXTERNAL_EFFECT_UNRESOLVED");

@@ -1,3 +1,5 @@
+import { methodChoices } from "./officeMethods.ts";
+import type { Trial } from "./officeQualification.ts";
 import { localAllowances } from "./officeOwnerAllowance.ts";
 import { goalBriefs, inputReadback } from "./officeGoalInput.ts";
 import type { ServerProvider } from "@t3tools/contracts";
@@ -77,7 +79,9 @@ export function* ownerOverview(sessionId:string,raw:unknown,providers:readonly S
   const canFund=!accounts.length && branch.base===null && branch.imported===null &&
     [...g.fences.values()].some(f=>f.root===null&&f.scope==="subtree") && !(yield* hostFenceReason(g.branch));
   const profiles=ownerProfiles(providers,hermes);
-  const exams=yield* qualifiedOfficeProfiles(g,profiles,nowMs);
+  const passed:Trial[]=[];
+  const exams=yield* qualifiedOfficeProfiles(g,profiles,nowMs,passed);
+  const methods=methodChoices(g,passed,nowMs).map(x=>x.choice);
   const policy=yield* officeForecastPolicy(g,profiles,exams,providers,nowMs);
   const {goals,windows,reviews}=yield* forecastForOffice(g,commitSeq,policy);
   const observations=yield* orderObservationsAt(g.branch,commitSeq);
@@ -98,7 +102,7 @@ export function* ownerOverview(sessionId:string,raw:unknown,providers:readonly S
   const workspace=workspaceRoot?{workspaceRoot,projectReady:!!(yield* rows(
     "SELECT 1 FROM projection_projects WHERE workspace_root=? AND archived_at IS NULL AND deleted_at IS NULL LIMIT 1",
     workspaceRoot)).length}:{};
-  return {branchId:g.branch,commitSeq,canFund,profiles,accounts,goals,windows,trace,signals,exams,
+  return {branchId:g.branch,commitSeq,canFund,profiles,accounts,goals,windows,trace,signals,exams,methods,
     briefs:goalBriefs(g),inputs,allowances:yield* localAllowances(g),...workspace};
 }
 

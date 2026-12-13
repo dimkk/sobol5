@@ -57,6 +57,7 @@ export function* editOffice(op:SobolOperation,input:unknown,g:Graph,scope:Scope,
       entity={...module,links:[...byRel(module,"guardian"),{rel:"guardian",to:guardian.key}]};
     }else if(a.action==="assign_role"){
       const member=selected(g,scope,a.entityId,"matryoshka");
+      if(metadata(member).procedure && metadata(member).role!==a.role)fail("INVALID_ARGUMENT","Revert the installed procedure before changing the role.");
       if(a.role==="advisor" || metadata(member).role==="advisor")fail("FORBIDDEN","Changing the installation advisor requires owner provisioning.");
       entity={...member,text:content({...metadata(member),role:a.role})};
     }else if(a.action==="move"){

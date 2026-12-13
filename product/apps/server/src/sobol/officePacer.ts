@@ -203,6 +203,7 @@ export function forecastPortfolio(input:Proposal) {
   const recommendations=ordered.map(goal=>{
     const w=goal.account,remaining=goal.remaining;
     const pending=usage?.some(u=>u.goalId===goal.id&&u.pending);
+    const resettable=new Set<string>();
     const check=(route:PacerRoute)=>{
       const pool=pools.get(route.poolId);
       const cost=w&&remaining?costs(w,route,remaining):null;
@@ -222,7 +223,6 @@ export function forecastPortfolio(input:Proposal) {
         if(!cost)return "unknown-estimate";
         if(!pool||pool.telemetryUnknown||![pool.seats,pool.occupied,pool.reserveSeats].every(count) ||
           (pool.kind==="subscription"&&!limits.some(l=>l.metric==="quotaBps")))return "unknown-telemetry";
-        if(pool.occupied+(usedSeats.get(pool)??0)>=pool.seats-(goal.critical?0:pool.reserveSeats))return "busy";
         if(goal.deadlineMs!=null && (!count(goal.deadlineMs)||cost.high.wallTimeMs>goal.deadlineMs-nowMs))return "deadline";
         const a=headroom.get(w.key)!;
         const assigned=commitments.get(w.key);
@@ -234,17 +234,29 @@ export function forecastPortfolio(input:Proposal) {
           const protectedUnits=goal.critical?0:Number((BigInt(limit)*BigInt(reserve)+9999n)/10000n);
           if(cost.high[metric]>available-(assigned?.[metric]??0)-protectedUnits)return "budget";
         }
-        for(const [i,l] of limits.entries()){
-          const need=cost.high[l.metric];
+        // A stale second window must not look usable just because the first
+        // window is exhausted. Validate the entire observation before ranking.
+        for(const l of limits){
           if(![l.limit,l.used,l.committed,l.reserve,l.checkedAt,l.maxAgeMs].every(count) ||
               l.checkedAt>nowMs || nowMs-l.checkedAt>l.maxAgeMs ||
               l.resetAt!==null&&(!count(l.resetAt)||l.resetAt<=nowMs) ||
               l.metric==="minorUnits"&&(!l.currency||l.currency!==a.money?.currency) ||
-              need===null)return "unknown-telemetry";
-          if(need>constraints[i]!.remaining)return "limit";
-          const at=constraints[i]!.depletedAt;
-          if(at!==null && (l.resetAt===null||at<l.resetAt) && at-nowMs<cost.high.wallTimeMs)return "pace";
+              cost.high[l.metric]===null)return "unknown-telemetry";
         }
+        const blocked=limits.filter((l,i)=>cost.high[l.metric]!>constraints[i]!.remaining);
+        if(blocked.length){
+          // A reset may clear prior usage, never holds, reserved capacity or
+          // commitments to higher-priority goals. Every shortfall must clear.
+          if(blocked.every(l=>l.resetAt!==null &&
+              (goal.deadlineMs==null || l.resetAt<=goal.deadlineMs-cost.high.wallTimeMs) &&
+              cost.high[l.metric]!<=l.limit-l.committed-(goal.critical?0:l.reserve)-(allocated.get(l)??0)))
+            resettable.add(route.id);
+          return "limit";
+        }
+        for(const {depletedAt:at,resetAt} of constraints){
+          if(at!==null && (resetAt===null||at<resetAt) && at-nowMs<cost.high.wallTimeMs)return "pace";
+        }
+        if(pool.occupied+(usedSeats.get(pool)??0)>=pool.seats-(goal.critical?0:pool.reserveSeats))return "busy";
         return null;
       }
       return {routeId:route.id,modelId:route.modelId,harness:route.harness,effort:route.effort,
@@ -259,8 +271,7 @@ export function forecastPortfolio(input:Proposal) {
     const decision:OwnerOverview["goals"][number]["decision"]=remaining===0&&!pending?"complete":pending?"wait":
       !w?"escalate":best?(goal.currentRouteId&&goal.currentRouteId!==best.routeId?"switch":"continue"):
       !alternatives.length||alternatives.some(a=>a.reason?.startsWith("unknown"))?"unknown":
-      alternatives.some(a=>a.reason==="busy"||a.reason==="limit"&&a.constraints.some(
-        c=>c.resetAt!==null&&(!goal.deadlineMs||c.resetAt+a.high!.wallTimeMs<=goal.deadlineMs)))?"wait":"escalate";
+      alternatives.some(a=>a.reason==="busy"||resettable.has(a.routeId))?"wait":"escalate";
     if(best && w){
       const pool=pools.get(best.poolId)!;
       usedSeats.set(pool,(usedSeats.get(pool)??0)+1);

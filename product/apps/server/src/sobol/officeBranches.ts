@@ -1,8 +1,9 @@
+import { requireOfficeHostQuiescence } from "./officeHostAuthority.ts";
 import { randomUUID } from "node:crypto";
 import { parseSobolInput } from "@t3tools/contracts/sobol-office";
 import { checkRestoreObjects } from "./orgRestoreObjects.ts";
 import type { SobolInput, SobolOutput } from "@t3tools/contracts/sobol-office";
-import { historicalOrgGraph, orgProgram, retainHistoricalOfficePoint, type Graph, type OrgRow } from "./orgTime.ts";
+import { historicalOrgGraph, instanceId, orgProgram, retainHistoricalOfficePoint, type Graph, type OrgRow } from "./orgTime.ts";
 import { OfficeFault, identify, authorize, contains, fail, hash, keyOf, rows, type Actor, type Program, type Scope, type OfficeCaller } from "./officeAuthority.ts";
 
 type Descriptor = Extract<SobolOutput<"checkpoints.list">, {data: unknown}>["data"]["items"][number];
@@ -85,14 +86,46 @@ export function* visibleBranches(actor: Actor, scope: Scope, current: OrgRow, cu
 // The verifier passes these roots from the host's immutable Git store.
 // This set is never decoded from a public request.
 type GitRef = {kind:string; oid:string};
-type FrozenEntity = {key:string; kind:string; state?:string; parent:string|null; refs:GitRef[]};
+type FrozenEntity = {text?:string;origin?:string;key:string; kind:string; state?:string; parent:string|null; refs:GitRef[]};
 const refKey = (ref:GitRef) => ref.kind + "/" + ref.oid;
 
+// A prior publication witnesses a single cut. A matching branch revision alone
+// cannot establish the state of native sessions or effects at another time.
+function* retainedOfficeSnapshot(scope:Scope,root:string|null,positioned:SourceCut){
+  const [entry]=yield* rows(`SELECT p.* FROM sobol_control_points p
+    JOIN sobol_control_commits c ON p.publication_id=c.operation_id AND c.branch=p.branch
+    WHERE p.branch=? AND p.root IS ? AND p.extent=? AND p.source_seq=? AND p.source_rev=?
+      AND c.operation='checkpoint.create' AND c.event_type='checkpoint.created'
+      AND json_extract(c.receipt,'$.resultRef.id')=p.id AND json_extract(c.receipt,'$.resultRef.digest')=p.digest
+      AND c.seq>p.source_seq ORDER BY c.seq LIMIT 1`,
+    scope.branchId,root,scope.extent,positioned.commitSeq,positioned.branchRevision);
+  if(!entry)return;
+  const descriptor=JSON.parse(String(entry.descriptor)) as Descriptor;
+  const nativeDigest=String(entry.native_digest);
+  const expected="sha256:"+hash({nativeDigest,scope,positioned,closure:descriptor.closure,
+    label:entry.label,continuation:"portable"});
+  if(descriptor.id!==entry.id || descriptor.digest!==expected || entry.digest!==expected ||
+      hash(descriptor.scope)!==hash(scope) || hash(descriptor.readPoint)!==hash(positioned) ||
+      descriptor.completeness!=="complete" || !descriptor.continuations.includes("portable"))
+    fail("CHECKPOINT_INCOMPLETE","The retained checkpoint does not match the requested historical position.");
+  // Export replays the immutable stream and authenticates the snapshot digest.
+  const snapshot=yield* orgProgram({op:"export",checkpoint:nativeDigest});
+  if(snapshot.source!==scope.branchId || snapshot.at!==positioned.branchRevision ||
+      snapshot.root!==root || snapshot.scope!==scope.extent || snapshot.digest!==nativeDigest)
+    fail("CHECKPOINT_INCOMPLETE","The retained snapshot has a different scope.");
+  return snapshot;
+}
+
 export function* checkpointRoots(actor:Actor, scope:Scope, request:PointInput, branch:OrgRow, live:Graph) {
-  const {graph} = yield* graphAtCut(scope, request.args.fromReadPoint, live);
+  const {graph,positioned,head} = yield* graphAtCut(scope, request.args.fromReadPoint, live);
   yield* authorize(actor, branch, scope, "sobol:checkpoint:create", graph);
   const root = keyOf(graph,scope.rootId);
   const refs = new Map<string,GitRef>();
+  const witness=positioned.commitSeq===head?undefined:yield* retainedOfficeSnapshot(scope,root,positioned);
+  if(witness){
+    for(const entity of witness.entities as FrozenEntity[])for(const ref of entity.refs)refs.set(refKey(ref),ref);
+    return [...refs.values()];
+  }
   for (const entity of graph.nodes.values()) {
     if (!contains(graph,root,entity.key) || (scope.extent==="self" && root!==entity.key)) continue;
     for (const ref of entity.refs) refs.set(refKey(ref), ref);
@@ -100,13 +133,34 @@ export function* checkpointRoots(actor:Actor, scope:Scope, request:PointInput, b
   return [...refs.values()];
 }
 
-export function requirePortable(entities: FrozenEntity[], verified: ReadonlySet<string>) {
+// A whole-host archive may preserve a witnessed, uncertain invocation for
+// reconciliation. It is never a grant to repeat it or fork the operation.
+function retainedInvocation(entity:FrozenEntity,namespace:string,entities:FrozenEntity[]) {
+  if(entity.state!=="unknown" || !entity.parent || !entity.text ||
+      !entities.some(e=>e.key===entity.parent && e.kind==="order"))return false;
+  try {
+    const data=JSON.parse(entity.text);
+    return data.format==="sobol.native-tool-effect.v1" &&
+      data.workOrderId===instanceId(namespace,entity.parent) &&
+      entity.origin===instanceId(namespace,entity.key) &&
+      [data.threadId,data.runId,data.attemptId,data.operationId,data.providerThreadId,data.turnItemId]
+        .every(value=>typeof value==="string" && value.length>0) &&
+      Number.isSafeInteger(data.generation) && data.generation>0 &&
+      /^sha256:[0-9a-f]{64}$/.test(data.actionDigest) &&
+      entity.key==="n."+hash(["external",namespace,entity.parent,data.attemptId,data.turnItemId]).slice(0,38);
+  }catch{return false;}
+}
+
+export function requirePortable(entities: FrozenEntity[], verified: ReadonlySet<string>,archiveNamespace?:string) {
+  let unresolved=false;
   for (const entity of entities) {
     if (entity.refs.some(ref => !verified.has(refKey(ref)))) {
       fail("ASSET_CLOSURE_INCOMPLETE", "A referenced Git object has no verified content closure.");
     }
     if (entity.kind === "effect" && !["settled","cancelled","historical"].includes(entity.state ?? "")) {
-      fail("EXTERNAL_EFFECT_UNRESOLVED", "Reconcile the external outcome before a continuation.");
+      if(!archiveNamespace || !retainedInvocation(entity,archiveNamespace,entities))
+        fail("EXTERNAL_EFFECT_UNRESOLVED", "Reconcile the external outcome before a continuation.");
+      unresolved=true;
     }
     if (entity.kind === "workspace" && (entity.state === "unsealed" ||
         entity.refs.filter(ref => ref.kind === "workspace-tree").length !== 1)) {
@@ -119,6 +173,7 @@ export function requirePortable(entities: FrozenEntity[], verified: ReadonlySet<
       fail("CHECKPOINT_INCOMPLETE", "The input digest has no retained artifact bytes.");
     }
   }
+  return unresolved;
 }
 
 export function* createOfficePoint(actor:Actor, request:PointInput, branch:OrgRow, live:Graph,
@@ -132,26 +187,30 @@ export function* createOfficePoint(actor:Actor, request:PointInput, branch:OrgRo
   const root = keyOf(graph,scope.rootId);
   // Existing orgProgram sampling is valid only at the current cut. A past cut
   // retains only the facts already published in that revision of the stream.
-  const point = positioned.commitSeq === head
+  const witness=positioned.commitSeq===head?undefined:yield* retainedOfficeSnapshot(scope,root,positioned);
+  const point = witness ? {checkpoint:witness.digest,nativeCoverage:witness.nativeCoverage}
+    : positioned.commitSeq === head
     ? yield* orgProgram({op:"checkpoint",branch:scope.branchId,root,scope:scope.extent,
         expected:live.at,request:"office.checkpoint."+operationId})
     : yield* retainHistoricalOfficePoint(graph,root,scope.extent);
   const nativeDigest = String(point.checkpoint);
-  const snapshot = yield* orgProgram({op:"export",checkpoint:nativeDigest});
+  const snapshot = witness ?? (yield* orgProgram({op:"export",checkpoint:nativeDigest}));
   const entities = snapshot.entities as FrozenEntity[];
   if (scope.extent === "self" && entities.some(entity => entity.key !== root)) {
     fail("SCOPE_MISMATCH","This point includes dependent entities. Select the explicit subtree.");
   }
-  if (positioned.commitSeq !== head && entities.some(e => ["session","lease","workspace","effect"].includes(e.kind))) {
+  if (!witness && positioned.commitSeq !== head && entities.some(e => ["session","lease","workspace","effect"].includes(e.kind))) {
     fail("CHECKPOINT_INCOMPLETE","This historical cut has no witnessed quiet runtime and workspace boundary.");
   }
-  requirePortable(entities,verified);
+  const wholeHost=root===null && scope.extent==="subtree" && positioned.commitSeq===head;
+  const unresolved=requirePortable(entities,verified,wholeHost?graph.namespace:undefined);
+  if(unresolved)yield* requireOfficeHostQuiescence(graph);
   const id = randomUUID();
   const closure:Descriptor["closure"] = {domain:"complete",context:"complete",workspace:"complete",
-    assets:"complete",runtime:point.nativeCoverage==="observed"?"partial":"unavailable",externalEffects:"reconciled"};
+    assets:"complete",runtime:point.nativeCoverage==="observed"?"partial":"unavailable",externalEffects:unresolved?"unresolved":"reconciled"};
   const digest = "sha256:"+hash({nativeDigest,scope,positioned,closure,label:args.label,continuation:args.continuation});
   const descriptor:Descriptor = {id,digest,scope,readPoint:positioned,createdAt:recordedAt,
-    continuations:["portable"],completeness:"complete",closure,blockingReasons:[]};
+    continuations:["portable"],completeness:"complete",closure,blockingReasons:unresolved?["EXTERNAL_EFFECT_UNRESOLVED"]:[]};
   yield* rows(`INSERT INTO sobol_control_points(id,branch,root,extent,source_seq,source_rev,native_digest,digest,label,descriptor,publication_id)
     VALUES(?,?,?,?,?,?,?,?,?,?,?)`, id,scope.branchId,root,scope.extent,positioned.commitSeq,positioned.branchRevision,
     nativeDigest,digest,args.label,JSON.stringify(descriptor),operationId);

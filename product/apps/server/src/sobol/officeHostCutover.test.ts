@@ -92,6 +92,25 @@ for(const unknown of [false,true]) test(unknown ? "a drained source retains its 
     }
     command(a,branch,"pause",{expected:unknown?3:2,scope:"subtree",root:null});
     call(a,publishNative(branch));
+    if(unknown){
+      const checkpoint=()=>call(a,officeProgram({channel:"office",sessionId:"owner"},"checkpoint.create",{
+        scope:local,requestId:randomUUID(),expected:stamp(a,local),args:{label:"Drain before transfer",continuation:"portable",
+          closureRequired:true,fromReadPoint:{mode:"at",branchId:branch,
+            commitSeq:a.prepare("SELECT MAX(seq) seq FROM sobol_control_commits").get()!.seq}}})) as
+            {status:string;resultRef?:{id:string;digest:string};error?:{code:string}};
+      a.exec("UPDATE sobol_control_native_orders SET settled=0");
+      assert.equal(checkpoint().error?.code,"EXTERNAL_EFFECT_UNRESOLVED");
+      a.exec("UPDATE sobol_control_native_orders SET settled=1");
+      const issued=checkpoint();
+      assert.equal(issued.status,"succeeded",JSON.stringify(issued));
+      const saved=a.prepare("SELECT descriptor FROM sobol_control_points WHERE id=?").get(issued.resultRef!.id)!;
+      assert.equal(JSON.parse(String(saved.descriptor)).closure.externalEffects,"unresolved");
+      const fork=call(a,officeProgram({channel:"office",sessionId:"owner"},"branch.fork",{
+        scope:local,requestId:randomUUID(),expected:stamp(a,local),args:{
+          checkpointRef:{id:issued.resultRef!.id,digest:issued.resultRef!.digest},
+          name:"Cannot repeat",initialState:"paused",continuation:"portable"}})) as {error?:{code:string}};
+      assert.equal(fork.error?.code,"EXTERNAL_EFFECT_UNRESOLVED");
+    }
     const targetRequest={op:"cutover.target",requestId:randomUUID()};
     const target=invoke(b,targetRequest);assert.deepEqual(invoke(b,targetRequest),target);
     assert.throws(()=>invoke(b,{op:"cutover.target",requestId:randomUUID()},"paired"),/Installation owner/);

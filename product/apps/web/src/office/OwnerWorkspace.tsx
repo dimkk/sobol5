@@ -63,13 +63,44 @@ type Props = {
   loadMore: () => void;
   reviewOperation: (operation: "structure.change" | "scope.resume" | "scope.pause") => void;
 };
+type ProfileMethod = NonNullable<OwnerOverview["methods"]>[number];
+type MethodCheck = { method: ProfileMethod; commitSeq: number; modelId: string };
+function sameVersion(a: ProfileMethod, b: ProfileMethod) {
+  return a.memberId === b.memberId && a.digest === b.digest && a.parent === b.parent;
+}
+function methodAction(method: ProfileMethod) {
+  return (
+    (method.action === "adopt" ? "Применить процедуру" : "Откатить процедуру") +
+    " «" +
+    method.title +
+    "»"
+  );
+}
+function methodStatus(
+  check: MethodCheck,
+  active: OwnerOverview | null,
+  modelId: string | null | undefined,
+) {
+  const { method, commitSeq } = check;
+  if (!active || active.commitSeq < commitSeq)
+    return "Сверяем версию процедуры с данными организации…";
+  const canRevert = active.methods?.some((m) => m.action === "revert" && sameVersion(m, method));
+  if (modelId !== check.modelId || canRevert !== (method.action === "adopt"))
+    return "Изменение записано, но текущую версию процедуры подтвердить не удалось. Обновите сводку и проверьте профиль.";
+  return (
+    (method.action === "adopt" ? "Применение проверено" : "Откат проверен") +
+    " на срезе " +
+    active.commitSeq +
+    ". Перед запуском проверьте допуск к роли."
+  );
+}
 type Pending = { summary: string } & (
   | { action: "workOrder.create"; input: SobolInput<"workOrder.create"> }
   | { action: "owner.fund"; input: FirstFunding }
   | { action: "budget.allocate"; input: SobolInput<"budget.allocate"> }
   | { action: "owner.stage"; input: StageIntent; brief: Brief }
   | { action: "owner.allowance"; input: AllowanceIntent }
-  | { action: "owner.profile"; input: OwnerProfileIntent }
+  | { action: "owner.profile"; input: OwnerProfileIntent; method?: ProfileMethod }
 );
 const allowanceLimits =
   "Разрешается читать только goal.md и по одному разу записать результат в results/result.txt и исправление в results/corrected.txt. Перезапись исключена. Платные вызовы не разрешены. Потребуется независимая приёмка.";
@@ -126,6 +157,7 @@ export function OwnerWorkspace({
   const [overview, show] = useState<OwnerOverview | null>(null);
   const [failure, fail] = useState("");
   const [notice, notify] = useState("");
+  const [methodCheck, checkMethod] = useState<MethodCheck | null>(null);
   const [formError, warn] = useState("");
   const [pending, review] = useState<Pending | null>(null);
   const [inFlight, busy] = useState(false);
@@ -164,6 +196,8 @@ export function OwnerWorkspace({
   const profiles =
     active?.profiles.filter((p) => page.capabilities.allowedModelIds.includes(p.modelId)) ?? [];
   const profile = profiles.find((p) => p.modelId === profileId);
+  const methods = active?.methods?.filter((item) => item.memberId === member?.id) ?? [];
+  const currentProfile = profiles.find((p) => p.modelId === member?.modelId);
   const exams =
     active && member && profile
       ? active.exams.filter((e) => e.memberId === member.id && e.modelId === profile.modelId)
@@ -370,6 +404,40 @@ export function OwnerWorkspace({
     }
   }
 
+  function prepareMethod(method: ProfileMethod) {
+    if (
+      !expected ||
+      action !== "owner.profile" ||
+      pending ||
+      !currentProfile ||
+      member?.executionState !== "paused" ||
+      !methods.includes(method)
+    )
+      return;
+    warn("");
+    review({
+      action,
+      method,
+      input: {
+        scope,
+        expected,
+        requestId: uuidV4Unsafe(),
+        args: {
+          entityId: member.id,
+          modelId: currentProfile.modelId,
+          strategyRef: { id: method.action, digest: method.digest },
+        },
+      },
+      summary:
+        methodAction(method) +
+        " для экземпляра «" +
+        destination(member) +
+        "». Модель сохранится — " +
+        profileName(currentProfile.modelId) +
+        ".",
+    });
+  }
+
   function prepareBrief(brief: Brief) {
     if (
       !active ||
@@ -466,6 +534,14 @@ export function OwnerWorkspace({
     choose(null);
     setTokens("");
     setMinutes("");
+    if (pending.action === "owner.profile" && pending.method) {
+      checkMethod({
+        method: pending.method,
+        commitSeq: result.commitSeq,
+        modelId: pending.input.args.modelId,
+      });
+      return;
+    }
     notify(
       "Подтверждено на срезе " +
         result.commitSeq +
@@ -480,19 +556,30 @@ export function OwnerWorkspace({
 
   function begin(next: Pending["action"] | null) {
     choose(next);
+    checkMethod(null);
     warn("");
     notify("");
     setTokens("");
     setMinutes("");
   }
   const editing = action !== null && action !== "owner.stage" && !pending;
+  const pendingMethod = pending?.action === "owner.profile" ? pending.method : undefined;
   const outdated =
     pending &&
     !uncertain &&
     expected &&
     (expected.branchRevision !== pending.input.expected.branchRevision ||
       expected.policyRevision !== pending.input.expected.policyRevision ||
-      expected.activationGeneration !== pending.input.expected.activationGeneration);
+      expected.activationGeneration !== pending.input.expected.activationGeneration ||
+      (active &&
+        pending.action === "owner.profile" &&
+        pendingMethod &&
+        (member?.executionState !== "paused" ||
+          currentProfile?.modelId !== pending.input.args.modelId ||
+          !methods.some(
+            (method) =>
+              sameVersion(method, pendingMethod) && method.action === pendingMethod.action,
+          ))));
   const requiresReadback =
     pending?.action === "owner.allowance" ||
     pending?.action === "owner.fund" ||
@@ -557,6 +644,12 @@ export function OwnerWorkspace({
         !active && <p role="status">Сверяем обязательства и доступные средства…</p>
       )}
       {notice && <p role="status">{notice}</p>}
+      {methodCheck && (
+        <p role="status">
+          Процедура «{methodCheck.method.title}» · {byId.get(methodCheck.method.memberId)?.title}.{" "}
+          {methodStatus(methodCheck, active, byId.get(methodCheck.method.memberId)?.modelId)}
+        </p>
+      )}
       {active && expected && !action && ownerActions}
       {active?.projectReady && <p>Проект T3 подключён.</p>}
       {active?.projectReady === false &&
@@ -603,10 +696,22 @@ export function OwnerWorkspace({
           <h3>Проверьте изменение</h3>
           <p>{pending.summary}</p>
           {pending.action === "owner.allowance" && <p>{allowanceLimits}</p>}
-          {(pending.action === "owner.profile" || pending.action === "owner.fund") && (
-            <p>{trialNotice}</p>
+          {pendingMethod && (
+            <>
+              <p>{pendingMethod.description}</p>
+              <p>
+                {pendingMethod.action === "revert"
+                  ? "Вернётся исходная версия процедуры."
+                  : "Процедура будет применена только к этому экземпляру."}{" "}
+                Остальные матрёшки сохранят свои настройки. Работа останется на паузе. Перед
+                запуском проверьте допуск к роли заново.
+              </p>
+            </>
           )}
+          {((pending.action === "owner.profile" && !pendingMethod) ||
+            pending.action === "owner.fund") && <p>{trialNotice}</p>}
           {pending.action === "owner.profile" &&
+            !pendingMethod &&
             !exams.some((e) => e.status === "PASS" && e.role === member?.role) && (
               <p className="font-medium">
                 Действующий допуск к этой роли не подтверждён. Вы назначаете профиль для пробы.
@@ -792,6 +897,37 @@ export function OwnerWorkspace({
                 <p>
                   Смена возможна только на паузе. Приостановите нужную область через «Управление».
                 </p>
+              )}
+              {methods.length > 0 && (
+                <fieldset className="grid gap-3">
+                  <legend>Проверенные процедуры</legend>
+                  <p>Процедура меняется отдельно от модели и только для выбранной матрёшки.</p>
+                  {!currentProfile && <p>Нужен доступ к текущей модели этого экземпляра.</p>}
+                  {methods.map((method) => (
+                    <div
+                      className="grid min-w-0 gap-1 wrap-anywhere"
+                      key={[method.action, method.digest, method.parent].join("/")}
+                    >
+                      <Button
+                        type="button"
+                        className="h-auto max-w-full justify-self-start whitespace-normal text-left"
+                        variant="outline"
+                        disabled={
+                          !expected || !currentProfile || member?.executionState !== "paused"
+                        }
+                        onClick={() => prepareMethod(method)}
+                      >
+                        {methodAction(method)}
+                      </Button>
+                      <p>{method.description}</p>
+                      <details>
+                        <summary>Версии процедуры</summary>
+                        <small>Проверенная версия · {method.digest}</small>
+                        <small>Исходная версия · {method.parent}</small>
+                      </details>
+                    </div>
+                  ))}
+                </fieldset>
               )}
               {!profiles.length ? (
                 <p>Нет доступных профилей. Проверьте конфигурацию среды и разрешённые модели T3.</p>

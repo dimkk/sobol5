@@ -166,7 +166,7 @@ export function evaluateQualification(profile: QualificationProfile, exam: Quali
   }
 }
 
-function definition(member: Entity) {
+export function qualificationDefinition(member: Entity) {
   const d = member.text?.startsWith('{"officeV1":') ? JSON.parse(member.text).officeV1 : null;
   if (member.kind!=="matryoshka" || member.state==="inactive" || !isRecord(d) || d.inactive ||
       !isRecord(d.definitionRef) || !nonempty(d.definitionRef.id) || !nonempty(d.definitionRef.digest)) return;
@@ -228,12 +228,12 @@ function installedKeys() {
 // Run only inside the authorized owner read transaction. Current definitions,
 // active profile settings, the signed subject, observed provider dispatch,
 // tool outcomes and two independent reviewer identities must all agree.
-export function* qualifiedOfficeProfiles(g: Graph, profiles: readonly OwnerProfile[], nowMs: number):
+export function* qualifiedOfficeProfiles(g: Graph, profiles: readonly OwnerProfile[], nowMs: number, passed?:Trial[]):
     Program<ProfileStatus[]> {
   if (!profiles.length) return [];
-  const members = new Map<string,{entity:Entity; ref:NonNullable<ReturnType<typeof definition>>}>();
+  const members = new Map<string,{entity:Entity; ref:NonNullable<ReturnType<typeof qualificationDefinition>>}>();
   for (const entity of g.nodes.values()) {
-    const ref=definition(entity);
+    const ref=qualificationDefinition(entity);
     if (ref) members.set(instanceId(g.namespace,entity.key),{entity,ref});
   }
   const result=new Map<string,ProfileStatus>();
@@ -274,7 +274,7 @@ export function* qualifiedOfficeProfiles(g: Graph, profiles: readonly OwnerProfi
     const attempt:Attempt=attempts.get(id)??{exam,profile:expected,reviews:[],trusted:new Map(),
       modelId:route.modelId,sequence:Number(row.sequence),valid:true};
     attempts.set(id,attempt);
-    const reviewer=byOrigin.get(String(row.reviewer_identity)), reviewerRole=reviewer && definition(reviewer)?.role;
+    const reviewer=byOrigin.get(String(row.reviewer_identity)), reviewerRole=reviewer && qualificationDefinition(reviewer)?.role;
     const order=g.nodes.get(cmd.order);
     if (!order || order.kind!=="order" || instanceId(g.namespace,order.key)!==proof.workOrderId ||
         reviewWorker(g,order)?.key!==member.entity.key || !reviewer || !reviewer.origin ||
@@ -288,10 +288,13 @@ export function* qualifiedOfficeProfiles(g: Graph, profiles: readonly OwnerProfi
     attempt.trusted.set(reviewer.origin,reviewerRole);
     attempt.reviews.push({identity:reviewer.origin,record,recordedAtMs:Date.parse(recordedAt)});
   }
+  const latest=new Map<string,Trial>();
   const usage=attempts.size ? yield* readPacerUsage(g.branch,g.at) : null;
   for (const attempt of [...attempts.values()].sort((a,b)=>a.sequence-b.sequence)) {
     const {exam,profile,reviews,trusted,modelId}=attempt;
-    const entry=result.get(key(profile.instanceId,modelId))!;
+    const memberRoute=key(profile.instanceId,modelId);
+    latest.delete(memberRoute);
+    const entry=result.get(memberRoute)!;
     result.set(key(profile.instanceId,modelId),{memberId:entry.memberId,role:entry.role,modelId,status:"INVALID"});
     if (!attempt.valid || !usage) continue;
     const p=exam.producer;
@@ -306,6 +309,23 @@ export function* qualifiedOfficeProfiles(g: Graph, profiles: readonly OwnerProfi
         !physical.some(u=>u.sessionId===p.nativeSessionId)) continue;
     const observations=yield* observedActions(exam,String(job.provider_thread));
     const grade=evaluateQualification(profile,exam,reviews,trusted,nowMs,observations,keys);
+    if (passed && exam.skillDigest && !exam.regradeOf) {
+      // A trainer may already have adopted the method. Its signed trial still
+      // verifies the parent method but cannot qualify the revised profile.
+      let trialGrade=grade;
+      if(!grade.qualified && grade.reason==="binding" && profile.definitionDigest!==exam.profile.definitionDigest){
+        const member=members.get(profile.instanceId)!.entity;
+        const release=JSON.parse(member.text!).officeV1.procedure?.release;
+        if(release?.parent===exam.profile.definitionDigest && release.method===exam.skillDigest &&
+            Array.isArray(release.tests) && release.tests.includes(grade.examDigest)){
+          try{
+            if(selectSkillVersion(profile.definitionDigest,release,"revert")===release.parent)
+              trialGrade=evaluateQualification({...profile,definitionDigest:release.parent},exam,reviews,trusted,nowMs,observations,keys);
+          }catch{ /* A stale descriptor cannot preserve a trial. */ }
+        }
+      }
+      if(trialGrade.qualified)latest.set(memberRoute,{exam,grade:trialGrade});
+    }
     if (grade.status!=="INVALID") {
       const reviewerWorkOrderIds=reviews.flatMap(({record})=>{
         const {proof}=fact(record);
@@ -319,13 +339,14 @@ export function* qualifiedOfficeProfiles(g: Graph, profiles: readonly OwnerProfi
       });
     }
   }
+  if(passed)for(const trial of latest.values())passed.push(trial);
   return [...result.values()];
 }
 
 // A release contains hashes only. Importing it never imports an identity, grant,
 // exam result, wallet, transcript or local memory. Adoption changes the exact
 // definition profile, so any previous qualification must be checked anew.
-type Trial = { exam: QualificationExam; grade: QualificationDecision };
+export type Trial = { exam: QualificationExam; grade: QualificationDecision };
 export function releaseSkill(source: Trial, validation: Trial, nowMs: number) {
   const {exam:a}=source, {exam:b}=validation;
   const eligible = ({exam,grade}:Trial) => grade.qualified && grade.status==="PASS" &&

@@ -782,3 +782,166 @@ it("shows native execution state alongside its local label at a worker's desk, i
   expect(table.innerText).toContain("running");
   expect(table.innerText).not.toContain("idle");
 });
+
+const procedure = {
+  memberId: "advisor",
+  action: "adopt" as const,
+  title: "Сверка подписей с источником",
+  description: "Проверять подпись по оригиналу фотографии и фиксировать расхождения.",
+  digest: "sha256:" + "d".repeat(64),
+  parent: "sha256:" + "f".repeat(64),
+};
+
+function methodFixture() {
+  const { props, overview } = setup();
+  const entity = props.page.snapshot.data.entities[0]!;
+  const board = (commitSeq: number, methods: OwnerOverview["methods"], modelId = "a") => {
+    const expected = { ...props.expected, branchRevision: commitSeq - 9 };
+    const page = {
+      ...props.page,
+      snapshot: {
+        ...props.page.snapshot,
+        readPoint: {
+          ...props.page.snapshot.readPoint,
+          commitSeq,
+          branchRevision: expected.branchRevision,
+        },
+        data: { ...props.page.snapshot.data, entities: [{ ...entity, modelId }] },
+      },
+      liveExpected: expected,
+      observedThrough: commitSeq,
+      capabilities: { ...props.page.capabilities },
+    };
+    vi.mocked(ownerOverview).mockResolvedValue({
+      ...overview,
+      commitSeq,
+      ...(methods && { methods }),
+    });
+    return <OwnerWorkspace {...props} page={page} expected={expected} />;
+  };
+  vi.mocked(setOwnerProfile).mockImplementation(async (_env, input) => {
+    const branchRevision = input.expected.branchRevision + 1;
+    const commitSeq = branchRevision + 9;
+    return {
+      schemaVersion: "sobol.office-mcp.v1",
+      status: "succeeded",
+      requestId: input.requestId,
+      operationId: "bc588cb3-62c1-4968-ba42-6624eb9d8b14",
+      intentDigest: "sha256:" + "a".repeat(64),
+      audit: {
+        channel: "office",
+        operation: "branch.configure",
+        actorRef: null,
+        causationRequestId: null,
+        expected: input.expected,
+        actual: null,
+        recordedAt: null,
+      },
+      error: null,
+      nextAction: null,
+      phase: "paused",
+      branchRevision,
+      commitSeq,
+      resultRef: {
+        scope: { ...input.scope, rootId: input.args.entityId },
+        kind: "branch",
+        id: input.scope.branchId,
+        commitSeq,
+        branchRevision,
+        digest: procedure.digest,
+      },
+    };
+  });
+  return { board, props };
+}
+
+it("adopts and reverts a reviewed procedure for one paused instance without switching its model", async () => {
+  const { board, props } = methodFixture();
+  const other = { ...procedure, memberId: "second", title: "Чужая процедура" };
+  const undo = { ...procedure, action: "revert" as const };
+  await using view = await render(board(13, [procedure, other]));
+  const profile = view.getByRole("button", { name: "Профиль исполнения" });
+  const adopt = view.getByRole("button", { name: /Применить процедуру/ });
+  const confirm = view.getByRole("button", { name: "Подтвердить", exact: true });
+  await profile.click();
+  await expect.element(adopt).toBeVisible();
+  expect(view.container.innerText).not.toContain("Чужая процедура");
+  expect(view.getByRole("textbox").elements()).toHaveLength(0);
+  expect(adopt.element().closest("fieldset")!.querySelector("input,textarea")).toBeNull();
+  // A separate draft for a model change must never leak into a procedure command.
+  await view.getByRole("combobox", { name: "Среда, модель и уровень рассуждения" }).click();
+  await browser.getByRole("option", { name: /Hermes Agent/ }).click();
+  await adopt.click();
+  const summary = () => view.container.querySelector<HTMLElement>("section.so-confirm")!.innerText;
+  expect(summary()).toContain("Применить процедуру «" + procedure.title + "»");
+  expect(summary()).toContain(procedure.description);
+  expect(summary()).toContain("Советник");
+  expect(summary()).toContain("OpenCode · Runtime A");
+  expect(summary()).not.toContain("Runtime B");
+  expect(summary()).not.toContain("Вы назначаете профиль для пробы");
+  await view.getByRole("button", { name: "Назад" }).click();
+  expect(setOwnerProfile).not.toHaveBeenCalled();
+  await adopt.click();
+  await confirm.click();
+  expect(props.onReceipt).toHaveBeenCalledTimes(1);
+  expect(setOwnerProfile).toHaveBeenCalledWith(props.environmentId, {
+    scope: props.scope,
+    expected: props.expected,
+    requestId: expect.any(String),
+    args: {
+      entityId: "advisor",
+      modelId: "a",
+      strategyRef: { id: "adopt", digest: procedure.digest },
+    },
+  });
+  await expect.element(view.getByText(/Сверяем версию процедуры/)).toBeVisible();
+  await view.rerender(board(14, [undo, other]));
+  await expect.element(view.getByText(/Применение проверено на срезе 14/)).toBeVisible();
+  await profile.click();
+  await view.getByRole("button", { name: /Откатить процедуру/ }).click();
+  expect(summary()).toContain("Откатить процедуру «" + procedure.title + "»");
+  expect(summary()).toContain("Вернётся исходная версия");
+  expect(setOwnerProfile).toHaveBeenCalledTimes(1);
+  await confirm.click();
+  expect(props.onReceipt).toHaveBeenCalledTimes(2);
+  expect(setOwnerProfile).toHaveBeenLastCalledWith(props.environmentId, {
+    scope: props.scope,
+    expected: { ...props.expected, branchRevision: 5 },
+    requestId: expect.any(String),
+    args: {
+      entityId: "advisor",
+      modelId: "a",
+      strategyRef: { id: "revert", digest: procedure.digest },
+    },
+  });
+  await view.rerender(board(15, []));
+  await expect.element(view.getByText(/Откат проверен на срезе 15/)).toBeVisible();
+  await profile.click();
+  await expect.element(view.getByText("Проверенные процедуры")).not.toBeInTheDocument();
+});
+
+it("blocks a stale procedure and does not infer a skill change from another member or parent", async () => {
+  const { board } = methodFixture();
+  await using view = await render(board(13, [procedure]));
+  await view.getByRole("button", { name: "Профиль исполнения" }).click();
+  await view.getByRole("button", { name: /Применить процедуру/ }).click();
+  const confirm = view.getByRole("button", { name: "Подтвердить", exact: true });
+  await view.rerender(board(13, []));
+  await expect.element(confirm).toBeDisabled();
+  expect(setOwnerProfile).not.toHaveBeenCalled();
+  await view.getByRole("button", { name: "Назад" }).click();
+  await view.rerender(board(14, [procedure]));
+  await view.getByRole("button", { name: /Применить процедуру/ }).click();
+  await confirm.click();
+  const undo = { ...procedure, action: "revert" as const };
+  await view.rerender(
+    board(15, [
+      { ...undo, memberId: "another" },
+      { ...undo, parent: "sha256:" + "0".repeat(64) },
+    ]),
+  );
+  await expect
+    .element(view.getByText(/текущую версию процедуры подтвердить не удалось/))
+    .toBeVisible();
+  expect(setOwnerProfile).toHaveBeenCalledTimes(1);
+});

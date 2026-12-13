@@ -30,6 +30,7 @@ const continuations = { portable: "Переносимое продолжение
 export function Fork({
   scope,
   snapshot,
+  historical,
   expected,
   ops,
   nativeFork,
@@ -39,6 +40,7 @@ export function Fork({
 }: {
   scope: Scope;
   snapshot: Snapshot;
+  historical: boolean;
   expected: Expected | null;
   ops: readonly SobolOperation[];
   nativeFork: boolean;
@@ -90,6 +92,33 @@ export function Fork({
   const [continuation, setContinuation] = useState<"native" | "portable">("portable");
   const modes = point?.continuations.filter((c) => c !== "native" || nativeFork) ?? [];
   const mode = modes.includes(continuation) ? continuation : modes[0];
+  // Only recommend a retained point in this exact scope. The server alone
+  // decides whether a new point or a continuation can be authorized.
+  const suggested =
+    historical && canList && expected && ops.includes("branch.fork")
+      ? points
+          .filter(
+            (p) =>
+              p.scope.organizationId === scope.organizationId &&
+              p.scope.branchId === scope.branchId &&
+              p.scope.rootId === scope.rootId &&
+              p.scope.extent === scope.extent &&
+              p.readPoint.branchId === scope.branchId &&
+              (p.readPoint.commitSeq !== seq ||
+                p.readPoint.branchRevision === snapshot.readPoint.branchRevision) &&
+              p.completeness === "complete" &&
+              !p.blockingReasons.length &&
+              p.continuations.includes("portable"),
+          )
+          .sort(
+            (a, b) => Math.abs(a.readPoint.commitSeq - seq) - Math.abs(b.readPoint.commitSeq - seq),
+          )[0]
+      : undefined;
+  function selectPoint(nextId: string) {
+    setId(nextId);
+    move("choose");
+    setCreated(null);
+  }
   function completed(r: Receipt) {
     if (r.status === "succeeded") {
       if (r.resultRef?.kind === "checkpoint") {
@@ -135,7 +164,14 @@ export function Fork({
               </option>
             </select>
           </label>
-          <p>Метка контрольной точки поможет узнать её при создании ветви.</p>
+          {historical && (
+            <p>
+              Для контрольной точки с рабочей средой нужны сведения о сохранённых файлах и о том,
+              что на момент среза {seq} не было активных операций. Просмотр истории доступен и без
+              них.
+            </p>
+          )}
+          <p>После сохранения найдите точку по номеру среза и времени создания.</p>
           <Action
             receiptInParent
             key={["cp", seq, continuation].join("/")}
@@ -155,16 +191,26 @@ export function Fork({
       )}
       {canList && (
         <>
+          {suggested && suggested.id !== id && phase !== "fork" && (
+            <div className="so-toolbar">
+              <span>
+                {suggested.readPoint.commitSeq === seq
+                  ? "Для этого среза уже есть сохранённая точка."
+                  : "Ближайшая из показанных точек этой области относится к другой версии. Если выбрать её, ветвь начнётся с той версии."}
+              </span>
+              <button
+                onClick={() => {
+                  setContinuation("portable");
+                  selectPoint(suggested.id);
+                }}
+              >
+                Выбрать точку среза {suggested.readPoint.commitSeq}
+              </button>
+            </div>
+          )}
           <label>
             Сохранённая точка
-            <select
-              value={id}
-              onChange={(e) => {
-                setId(e.target.value);
-                move("choose");
-                setCreated(null);
-              }}
-            >
+            <select value={id} onChange={(e) => selectPoint(e.target.value)}>
               <option value="">Выберите точку</option>
               {points.map((p) => (
                 <option key={p.id} value={p.id}>
@@ -204,6 +250,12 @@ export function Fork({
             Состояние на срезе {point.readPoint.commitSeq} ·{" "}
             {coverageLabels[point.completeness] ?? point.completeness}
           </p>
+          {historical && point.readPoint.commitSeq !== seq && (
+            <p>
+              Вы просматриваете срез {seq}. Для новой ветви выбран другой срез —{" "}
+              {point.readPoint.commitSeq}.
+            </p>
+          )}
           <details>
             <summary>Состав и контрольная сумма</summary>
             <dl>

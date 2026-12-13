@@ -45,7 +45,10 @@ export async function verifyTransfer(plan:TransferPlan):Promise<TransferProof> {
     const snapshot=parsedSnapshot(JSON.parse(await readFile(file,"utf8")));
     if (!receipt.officeOrigin || snapshot.digest!==receipt.checkpointDigest) throw new Error("checkpoint mismatch");
     await checkRestoreObjects({op:"restore",snapshot});
-    requirePortable(snapshot.entities,new Set(snapshot.entities.flatMap(e=>e.refs.map(r=>r.kind+"/"+r.oid))));
+    // Restored scopes are fenced and pending outcomes become reconciliation
+    // obligations. A partial snapshot can never import a pending operation.
+    requirePortable(snapshot.entities,new Set(snapshot.entities.flatMap(e=>e.refs.map(r=>r.kind+"/"+r.oid))),
+      snapshot.root===null && snapshot.scope==="subtree"?snapshot.sourceId:undefined);
     return {kind:"restore",digest,scope:plan.scope,origin:receipt.officeOrigin,snapshot};
   } catch (error) {
     if (error instanceof OfficeFault) return {kind:"denied",code:error.code,detail:error.message};

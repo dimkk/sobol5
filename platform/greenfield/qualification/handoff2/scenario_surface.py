@@ -61,10 +61,16 @@ class ScenarioSurface:
         self.observations = []
 
     def prepare(self, step_id, operation, scope):
-        """Provision a narrow receiver grant before constructing the expected revision."""
-        self._step(step_id, operation)
-        if self.variant == "mcp" and self.grant_mcp and scope is not None:
-            self.grant_mcp(scope, [self.catalog[operation]["neededPermission"]])
+        self.prepare_group(scope, [(step_id, operation)])
+
+    def prepare_group(self, scope, steps):
+        """Validate every step and request each capability once in a single scope."""
+        permissions = set()
+        for step_id, operation in steps:
+            self._step(step_id, operation)
+            permissions.add(self.catalog[operation]["neededPermission"])
+        if self.variant == "mcp" and self.grant_mcp and scope is not None and permissions:
+            self.grant_mcp(scope, sorted(permissions))
 
     def _step(self, step_id, operation):
         step = self.steps.get(step_id)

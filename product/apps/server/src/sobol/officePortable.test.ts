@@ -13,7 +13,7 @@ import {officeSchema} from "./officeSchema.ts";
 import {officeBranchSchema} from "./officeBranchSchema.ts";
 import {nativeHistorySchema} from "./officeNativeHistory.ts";
 import {orgSchema} from "./orgSchema.ts";
-import {orgTransaction,runOrg} from "./orgTime.ts";
+import {instanceId,historicalOrgGraph,recordNativeExternalEffect,orgTransaction,runOrg} from "./orgTime.ts";
 import {officeProgram} from "./officeProgram.ts";
 import {officeClosurePlan,verifyOfficeRoots} from "./officeBranches.ts";
 import {planTransfer,type TransferProof} from "./officePortable.ts";
@@ -50,7 +50,7 @@ function host(directory:string) {
   return {db,git,store,call};
 }
 
-test("exported closure moves to a separately authorized store and restores exactly one fenced branch",async()=>{
+for(const uncertain of [false,true])test("exported closure moves to a separately authorized store and restores exactly one fenced branch, pending effect "+uncertain,async()=>{
   const root=mkdtempSync(join(tmpdir(),"sobol-transfer-"));
   const keys=["SOBOL_OFFICE_PORTABLE","SOBOL_OFFICE_MANIFEST_DIR","SOBOL_ORG_GIT_DIR"];
   const previous=new Map(keys.map(k=>[k,process.env[k]]));
@@ -68,7 +68,15 @@ test("exported closure moves to a separately authorized store and restores exact
     const active=native("resume",src.branchRevision,{root:null,scope:"subtree"});
     const savedAsset=native("put",Number(active.at),{entity:{key:"source-asset",kind:"artifact",parent:scope.organizationId,
       state:"input",refs:[{kind:"blob",oid}],links:[]}});
-    native("pause",Number(savedAsset.at),{root:null,scope:"subtree"});
+    if(uncertain){
+      native("put",Number(savedAsset.at),{entity:{key:"lost-reply",kind:"order",parent:scope.organizationId,links:[],refs:[]}});
+      const g=runOrg(source.db,null,historicalOrgGraph(scope.branchId));
+      runOrg(source.db,null,recordNativeExternalEffect(g,"lost-reply",{format:"sobol.native-tool-effect.v1",
+        workOrderId:instanceId(g.namespace,"lost-reply"),operationId:randomUUID(),actionDigest:"sha256:"+"b".repeat(64),
+        generation:1,threadId:"actor",runId:"run",attemptId:"attempt",providerThreadId:"provider",
+        turnItemId:"action",nativeItemId:null}));
+    }
+    native("pause",Number(savedAsset.at)+(uncertain?2:0),{root:null,scope:"subtree"});
     const snap=await source.call("organization.get",{scope,readPoint:{mode:"live"},args:{}});
     assert.ok("data" in snap);
     const listed=await source.call("branches.list",{scope,readPoint:{mode:"live"},args:{}});
@@ -124,9 +132,59 @@ test("exported closure moves to a separately authorized store and restores exact
     assert.ok("data" in replay);
     assert.equal(replay.data.entities.length,snap.data.entities.length);
     assert.ok(replay.data.entities.every(e=>e.executionState==="paused"));
+    const restoredGraph=runOrg(target.db,null,historicalOrgGraph(child.resultRef.scope.branchId));
+    assert.deepEqual([...restoredGraph.nodes.values()].filter(e=>e.kind==="effect").map(e=>e.state),uncertain?["reconcile"]:[]);
     assert.ok(replay.data.entities.every(e=>snap.data.entities.some(s=>s.originId===e.originId && s.id!==e.id)));
   } finally {
     source.db.close();target.db.close();rmSync(root,{recursive:true,force:true});
     for (const [key,value] of previous) {if(value===undefined)delete process.env[key];else process.env[key]=value;}
+  }
+});
+
+test("historical workspaces reuse only the exact published cut and recheck all Git objects",async()=>{
+  const root=mkdtempSync(join(tmpdir(),"sobol-witness-"));
+  const keys=["SOBOL_OFFICE_PORTABLE","SOBOL_OFFICE_MANIFEST_DIR","SOBOL_ORG_GIT_DIR"];
+  const previous=new Map(keys.map(k=>[k,process.env[k]]));
+  const source=host(join(root,"source"));
+  try{
+    const org=await source.call("organization.create",{requestId:randomUUID(),expected:{policyRevision:1},
+      args:{name:"History",initialState:"paused",advisorDefinitionRef:{id:"advisor",digest:"sha256:"+"a".repeat(64)}}});
+    assert.ok(org.resultRef);
+    const scope=org.resultRef.scope;
+    const git=(op:string,input:string)=>execFileSync("git",["--git-dir",source.git,...op.split(" ")],
+      {input,encoding:"utf8"}).trim();
+    const blob=git("hash-object -w --stdin","retained work");
+    const tree=git("mktree","100644 blob "+blob+"\tresult.txt\n");
+    const native=(op:string,expected:number,more:Record<string,unknown>)=>orgTransaction(source.db,{
+      op,branch:scope.branchId,request:randomUUID(),expected,...more});
+    const active=native("resume",org.branchRevision,{root:null,scope:"subtree"});
+    const saved=native("put",Number(active.at),{entity:{key:"sealed",kind:"workspace",parent:scope.organizationId,
+      refs:[{kind:"workspace-tree",oid:tree}],links:[]}});
+    native("pause",Number(saved.at),{root:null,scope:"subtree"});
+    const snap=await source.call("organization.get",{scope,readPoint:{mode:"live"},args:{}});
+    assert.ok("data" in snap);
+    const listed=await source.call("branches.list",{scope,readPoint:{mode:"live"},args:{}});
+    assert.ok("data" in listed);
+    const branch=listed.data.items.find(item=>item.id===scope.branchId)!;
+    const expected={branchRevision:snap.readPoint.branchRevision,policyRevision:branch.policyRevision,activationGeneration:branch.activationGeneration};
+    const save=(commitSeq:number,label:string)=>source.call("checkpoint.create",{scope,expected,requestId:randomUUID(),
+      args:{fromReadPoint:{mode:"at",branchId:scope.branchId,commitSeq},label,continuation:"portable",closureRequired:true}});
+    const first=await save(snap.readPoint.commitSeq,"Live witness");
+    assert.equal(first.status,"succeeded");assert.ok(first.resultRef?.id);
+    const exact=await save(snap.readPoint.commitSeq,"Exact replay");
+    assert.equal(exact.status,"succeeded");assert.ok(exact.resultRef?.id);
+    assert.notEqual(first.resultRef.id,exact.resultRef.id);
+    const retained=source.db.prepare("SELECT source_seq,native_digest FROM sobol_control_points ORDER BY rowid").all();
+    assert.equal(retained.length,2);
+    assert.deepEqual(retained[0],retained[1]);
+    // The publication itself is a later cut at the very same branch revision.
+    const adjacent=await save(first.commitSeq,"Different cut");
+    assert.equal(adjacent.error?.code,"CHECKPOINT_INCOMPLETE");
+    rmSync(join(source.git,"objects",blob.slice(0,2),blob.slice(2)));
+    assert.equal((await save(snap.readPoint.commitSeq,"Lost blob")).error?.code,"ASSET_CLOSURE_INCOMPLETE");
+    assert.equal(source.db.prepare("SELECT COUNT(*) n FROM sobol_control_points").get()?.n,2);
+  }finally{
+    source.db.close();rmSync(root,{recursive:true,force:true});
+    for(const [key,value] of previous){if(value===undefined)delete process.env[key];else process.env[key]=value;}
   }
 });

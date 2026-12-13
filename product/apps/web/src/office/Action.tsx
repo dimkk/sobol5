@@ -48,10 +48,27 @@ export function ReceiptView({ receipt: r }: { receipt: Receipt }) {
           )}
         </dl>
       </details>
-      {r.error && (
-        <p>
-          {r.error.code} · {r.error.detail}
-        </p>
+      {r.audit.operation === "checkpoint.create" && r.error?.code === "CHECKPOINT_INCOMPLETE" ? (
+        <>
+          <p>
+            Контрольная точка не создана. Для продолжения работы не хватает проверенных данных о
+            состоянии этого среза. Текущие файлы и сессии не заменяют исторические.
+          </p>
+          <p>
+            Проверьте список «Сохранённая точка» в разделе «Ветви». Если нужна текущая версия,
+            откройте Live и проверьте номер среза перед созданием новой точки.
+          </p>
+          <details>
+            <summary>Причина отказа · {r.error.code}</summary>
+            <p>{r.error.detail}</p>
+          </details>
+        </>
+      ) : (
+        r.error && (
+          <p>
+            {r.error.code} · {r.error.detail}
+          </p>
+        )
       )}
       {r.nextAction && <p>{r.nextAction.detail}</p>}
     </section>

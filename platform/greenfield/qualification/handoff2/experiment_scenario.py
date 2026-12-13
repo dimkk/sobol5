@@ -342,8 +342,9 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
         strategy=target_by_origin[strategy_origin]
         rights=sorted({by_op[k]["neededPermission"] for k in ("branch.configure","scope.resume","budget.allocate","compare","organization.get","operation.get","branches.list","resources.get")}|{"sobol:model:select:"+selections[1]})
         actor.grant(child,rights)
-        surface.prepare("S15","scope.pause",child)
-        surface.prepare("S17","scope.resume",child)
+        # S15/S17 share sobol:control. Reissuing the same grant cannot
+        # advance the policy revision, so provision the two steps together.
+        surface.prepare_group(child,[("S15","scope.pause"),("S17","scope.resume")])
         configured=actor.call("branch.configure",envelope(child,{"targetBranchId":child["branchId"],"modelId":selections[1],
                                          "strategyRef":{"id":strategy["id"],"digest":"sha256:"+defined["digest"].removeprefix("sha256:")}}))
         if configured["status"]!="succeeded":

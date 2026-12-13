@@ -1,3 +1,6 @@
+import { orgSchema } from "./orgSchema.ts";
+import { historicalOrgGraph, orgTransaction, writeOfficeDefinition } from "./orgTime.ts";
+import { methodCatalog, methodChoices, reviseMethod, orderProcedure } from "./officeMethods.ts";
 import assert from "node:assert/strict";
 import { generateKeyPairSync, sign } from "node:crypto";
 import { test } from "node:test";
@@ -146,6 +149,7 @@ test("only the exact settled native attempt, two signed records and observed act
     put("member","matryoshka","house","developer");
     put("order","order","member");
     const exam=examAt(id("house"));
+    exam.skillDigest=methodCatalog()[0]!.digest;
     exam.profile.instanceId=id("member");
     exam.producer={...witness("producer"),workOrderId:id("order")};
     const {model,providerInstanceId:instanceIdValue,effort,harness,contextDigest,toolsDigest,immunity}=exam.profile;
@@ -207,7 +211,24 @@ test("only the exact settled native attempt, two signed records and observed act
     }
     assert.equal(read().producerWorkOrderId,p.workOrderId);
     assert.equal(read().reviewerWorkOrderIds?.length,2);
+    const trials=()=>{
+      const verified:import("./officeQualification.ts").Trial[]=[];
+      runOrg(db,null,qualifiedOfficeProfiles(graph,[profile],100,verified));
+      return verified;
+    };
+    const accepted=trials();
+    assert.equal(accepted.length,1);
+    const other={...examAt("second"),skillDigest:exam.skillDigest};
+    const pair=[...accepted,{exam:other,grade:assess(other)}];
+    const approved=methodChoices(graph,pair,100).find(x=>x.choice.memberId===id("member"))!;
+    const original=graph.nodes.get("member")!;
+    graph.nodes.set("member",reviseMethod(graph,original,{id:"adopt",digest:approved.choice.digest},pair,100));
+    assert.equal(read().status,"INVALID","old grade cannot grant a route to the new definition");
+    assert.equal(trials()[0]?.grade.examDigest,accepted[0]!.grade.examDigest,"parent trial remains independently verifiable");
+    assert.equal(orderProcedure(graph,graph.nodes.get("order")!)?.version,approved.choice.digest);
+    graph.nodes.set("member",original);
     db.exec("UPDATE orchestration_v2_projection_turn_items SET provider_turn_id='not-this-attempt'");
+    assert.deepEqual(trials(),[]);
     assert.equal(read().status,"INVALID");
     db.exec("UPDATE orchestration_v2_projection_turn_items SET provider_turn_id='turn'; UPDATE sobol_control_native_orders SET settled=0");
     assert.equal(read().status,"INVALID");
@@ -217,4 +238,64 @@ test("only the exact settled native attempt, two signed records and observed act
     db.close();rmSync(tmp,{recursive:true,force:true});
     if(prior===undefined)delete process.env.SOBOL_VERIFIER_PUBLIC_KEY;else process.env.SOBOL_VERIFIER_PUBLIC_KEY=prior;
   }
+});
+
+test("two signed trials project a portable procedure with a precise per-instance rollback",()=>{
+  const method=methodCatalog()[0]!;
+  const trial=(house:string,skillDigest:string=method.digest)=>{
+    const exam={...examAt(house),skillDigest};
+    return {exam,grade:assess(exam)};
+  };
+  const graph:Graph={branch:"main",namespace:"e".repeat(32),nodes:new Map(),at:8,fences:new Map(),imported:null};
+  const source=trial("alpha"),validation=trial("beta");
+  const member={kind:"matryoshka",key:"receiver",parent:"third",links:[],refs:[],text:JSON.stringify({officeV1:{
+    title:"Independent",role:"worker",definitionRef:{id:"developer",digest:"sha256:"+source.exam.profile.definitionDigest}}})};
+  const order={key:"work",kind:"order",parent:member.key,links:[],refs:[]};
+  graph.nodes.set(member.key,member);
+  graph.nodes.set(order.key,order);
+  assert.equal(orderProcedure(graph,order),undefined);
+  assert.deepEqual(methodChoices(graph,[source,source],100),[]);
+  assert.deepEqual(methodChoices(graph,[source,validation],1000),[]);
+  const arbitrary=shaBytes("private instruction");
+  assert.deepEqual(methodChoices(graph,[trial("alpha",arbitrary),trial("beta",arbitrary)],100),[]);
+  const passed=[source,validation],choices=methodChoices(graph,passed,100);
+  assert.equal(choices.length,1);
+  const {choice}=choices[0]!;
+  assert.equal(choice.memberId,instanceId(graph.namespace,member.key));
+  const ref={id:"adopt" as const,digest:choice.digest};
+  assert.throws(()=>reviseMethod(graph,member,ref,[],100),/qualification/);
+  const updated=reviseMethod(graph,member,ref,passed,100);
+  assert.equal(updated.key,member.key);assert.equal(updated.parent,member.parent);
+  assert.ok(!updated.text.includes("alpha")&&!updated.text.includes("beta"));
+  graph.nodes.set(member.key,updated);
+  assert.deepEqual(orderProcedure(graph,order),{version:choice.digest,instruction:method.description});
+  assert.equal(methodChoices(graph,[],2000)[0]!.choice.action,"revert");
+  assert.throws(()=>reviseMethod(graph,updated,ref,passed,100),/qualification/);
+  const fork={...graph,namespace:"a".repeat(32),branch:"independent",nodes:new Map(graph.nodes)};
+  assert.notEqual(methodChoices(fork,[],2000)[0]!.choice.memberId,choice.memberId);
+  fork.nodes.set(member.key,reviseMethod(fork,updated,{...ref,id:"revert"},[],2000));
+  assert.deepEqual(fork.nodes.get(member.key),member);
+  assert.equal(orderProcedure(fork,order),undefined);
+  assert.equal(orderProcedure(graph,order)?.version,choice.digest);
+  const db=new DatabaseSync(":memory:");
+  try{
+    for(const ddl of orgSchema)db.exec(ddl);
+    const command=(op:string,fields:Record<string,unknown>)=>orgTransaction(db,{op,branch:"main",...fields});
+    command("init",{});
+    const house={key:"third",kind:"organization",parent:null,links:[],refs:[]};
+    for(const [expected,entity] of [house,member,order].entries())
+      command("put",{request:"put-"+expected,expected,entity});
+    command("pause",{request:"stop",expected:3,scope:"subtree",root:null});
+    const view=(at?:number)=>runOrg(db,null,historicalOrgGraph("main",at));
+    const before=view();
+    const update=reviseMethod(before,before.nodes.get(member.key)!,ref,passed,100);
+    const written=runOrg(db,null,writeOfficeDefinition(before,update));
+    const during=view();
+    assert.equal(orderProcedure(during,order)?.version,choice.digest);
+    const restored=reviseMethod(during,during.nodes.get(member.key)!,{...ref,id:"revert"},[],2000);
+    runOrg(db,null,writeOfficeDefinition(during,restored));
+    assert.deepEqual(view().nodes.get(member.key),before.nodes.get(member.key));
+    assert.equal(orderProcedure(view(written.at),order)?.version,choice.digest);
+    assert.equal(orderProcedure(view(),order),undefined);
+  }finally{db.close();}
 });

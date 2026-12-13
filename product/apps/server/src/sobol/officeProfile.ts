@@ -1,29 +1,34 @@
+import type { OwnerProfile } from "@t3tools/contracts/sobol-office";
+import { qualifiedOfficeProfiles, type Trial } from "./officeQualification.ts";
+import { reviseMethod } from "./officeMethods.ts";
 import { parseSobolInput, type OwnerProfileIntent, type SobolInput } from "@t3tools/contracts/sobol-office";
 import { contains, fail, keyOf, rows, type Actor, type Scope } from "./officeAuthority.ts";
 import { type ModelCatalog, permittedModelIds } from "./officeModels.ts";
 import { assertOfficeHostCanRun } from "./officeHostAuthority.ts";
-import { saveOfficeProfile, type Graph, type OrgRow } from "./orgTime.ts";
+import { officeEntityModel, writeOfficeDefinition, saveOfficeProfile, type Graph, type OrgRow } from "./orgTime.ts";
 import { isRecord } from "./intent.ts";
 
 // Translate an owner action into a scoped configuration intent. The entity ID is
 // part of canonical intent hashing, so a retry cannot reassign another member.
 export function profileIntent(raw:unknown) {
   if (!isRecord(raw) || Object.keys(raw).sort().join()!=="args,expected,requestId,scope" ||
-      !isRecord(raw.args) || Object.keys(raw.args).sort().join()!=="entityId,modelId" ||
+      !isRecord(raw.args) || !["entityId,modelId","entityId,modelId,strategyRef"].includes(Object.keys(raw.args).sort().join()) ||
+      ("strategyRef" in raw.args && (!isRecord(raw.args.strategyRef) ||
+        (raw.args.strategyRef.id!=="adopt" && raw.args.strategyRef.id!=="revert"))) ||
       typeof raw.args.entityId!=="string" || typeof raw.args.modelId!=="string" ||
       !isRecord(raw.scope) || raw.scope.rootId!==null || raw.scope.extent!=="subtree")
     fail("INVALID_ARGUMENT","Choose one member in the live organization.");
   const v=raw as OwnerProfileIntent;
   return parseSobolInput("branch.configure",{
     requestId:v.requestId, expected:v.expected, scope:{...v.scope,rootId:v.args.entityId},
-    args:{targetBranchId:v.scope.branchId,modelId:v.args.modelId},
+    args:{targetBranchId:v.scope.branchId,modelId:v.args.modelId,...(v.args.strategyRef?{strategyRef:v.args.strategyRef}:{})},
   });
 }
 
 export function* configureOfficeProfile(actor:Actor, branch:OrgRow, scope:Scope, g:Graph,
-    args:SobolInput<"branch.configure">["args"], catalog:ModelCatalog) {
+    args:SobolInput<"branch.configure">["args"], catalog:ModelCatalog, profiles:readonly OwnerProfile[]=[]) {
   if (!actor.owner || actor.principal!==branch.creator || !scope.rootId || scope.extent!=="subtree" ||
-      args.targetBranchId!==scope.branchId || !args.modelId || args.strategyRef)
+      args.targetBranchId!==scope.branchId || !args.modelId)
     fail("FORBIDDEN","Owner and one member are required.");
   yield* assertOfficeHostCanRun(g.branch);
   const target=keyOf(g,scope.rootId)!;
@@ -41,6 +46,19 @@ export function* configureOfficeProfile(actor:Actor, branch:OrgRow, scope:Scope,
     g.branch,g.branch);
   if(unresolved || [...g.nodes.values()].some(e=>e.kind==="effect" && ["unknown","reconcile"].includes(e.state??"")))
     fail("EXTERNAL_EFFECT_UNRESOLVED","Reconcile prior work and charges before switching.");
+  if(args.strategyRef){
+    const ref=args.strategyRef;
+    if((ref.id!=="adopt" && ref.id!=="revert") || officeEntityModel(g,target)!==args.modelId)
+      fail("INVALID_ARGUMENT","Choose a procedure for the unchanged member profile.");
+    const passed:Trial[]=[];
+    const now=Date.now();
+    // Never accept grades, methods, house IDs or test results from the caller.
+    if(ref.id==="adopt")yield* qualifiedOfficeProfiles(g,profiles,now,passed);
+    const revised=reviseMethod(g,member,{id:ref.id,digest:ref.digest},passed,now);
+    const change=yield* writeOfficeDefinition(g,revised);
+    return {scope,rev:change.at,kind:"branch",id:g.branch,key:target,
+      digest:"sha256:"+change.digest,event:"branch.configured",phase:"paused" as const};
+  }
   const point=yield* saveOfficeProfile(g,target,args.modelId);
   return {scope,rev:point.at,kind:"branch",id:g.branch,key:target,
     digest:"sha256:"+point.digest,event:"branch.configured",phase:"paused" as const};

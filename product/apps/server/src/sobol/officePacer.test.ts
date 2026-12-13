@@ -82,6 +82,50 @@ describe("resource proposals",()=>{
     assert.equal(first({goals:[{...goal,remaining:0}]}).decision,"complete");
     assert.equal(first({goals:[{...goal,remaining:Number.MAX_SAFE_INTEGER}]}).routeId,null);
   });
+  it("does not infer capacity from missing history or a stale secondary window in either order",()=>{
+    const full={...observation,used:470};
+    const stale={...observation,id:"stale",metric:"requests" as const,checkedAt:nowMs-10001};
+    for(const limits of [[full,stale],[stale,full]]){
+      const policy={routes:[left],pools:[{...base,limits}]};
+      const missing=plan({...policy,usage:null});
+      assert.equal(missing.goals[0]!.alternatives[0]!.reason,"unknown-history");
+      assert.ok(missing.windows.every(w=>w.pending===null && w.requests===null && w.inputTokens===null));
+      const result=first(policy);
+      assert.equal(result.routeId,null);
+      assert.equal(result.decision,"unknown");
+      assert.equal(result.alternatives[0]!.reason,"unknown-telemetry");
+    }
+  });
+  it("only waits for the exhausted windows of competing goals when a reset can actually help",()=>{
+    const firstGoal={...goal,id:"urgent",priority:"urgent" as const};
+    const second={...goal,houseId:"another",deadlineMs:nowMs+30000};
+    const tokens={...observation,used:0,reserve:0,limit:100,resetAt:null};
+    const spare={...observation,id:"other",metric:"requests" as const,resetAt:nowMs+500};
+    const assess=(limits:PacerPool["limits"])=>plan({goals:[second,firstGoal],routes:[left],pools:[{...base,limits}]}).goals;
+    for(const limits of [[tokens],[tokens,spare],[spare,tokens]]){
+      const decisions=assess(limits);
+      assert.deepEqual(decisions.map(g=>[g.id,g.decision,g.routeId]),[["urgent","continue","left"],["work","escalate",null]]);
+      assert.equal(decisions[1]!.alternatives[0]!.constraints.find(c=>c.id===tokens.id)?.remaining,40);
+    }
+    const due={...tokens,limit:160,used:60,resetAt:nowMs+10000};
+    assert.equal(assess([due,spare])[1]!.decision,"wait");
+    assert.equal(assess([{...due,resetAt:nowMs+20000},spare])[1]!.decision,"escalate");
+    assert.equal(assess([{...tokens,resetAt:nowMs+10000}])[1]!.decision,"escalate");
+    const requests={...spare,used:496,reserve:0,resetAt:null};
+    assert.equal(assess([due,requests])[1]!.decision,"escalate");
+    assert.equal(assess([due,{...requests,resetAt:nowMs+10000}])[1]!.decision,"wait");
+  });
+  it("does not wait for a seat when the budget or deadline already rules the route out",()=>{
+    const busy={...base,occupied:base.seats};
+    const decision=(g:Input["goals"][number])=>first({goals:[g],routes:[left],pools:[busy]});
+    for(const [g,reason] of [[{...goal,deadlineMs:nowMs+100},"deadline"],
+      [{...goal,account:{...account,limit:amount(80)}},"budget"]] as const){
+      const result=decision(g);
+      assert.equal(result.decision,"escalate");
+      assert.equal(result.alternatives[0]!.reason,reason);
+    }
+    assert.equal(decision(goal).decision,"wait");
+  });
   it("uses daily and weekly percentages as separate quotas, with no reset until fresh proof",()=>{
     const provider=(usedPercent:number,stamp=nowMs)=>quotaPool(base,{
       checkedAt:new Date(stamp).toISOString(),windows:[

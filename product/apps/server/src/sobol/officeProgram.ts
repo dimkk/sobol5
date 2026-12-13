@@ -64,7 +64,7 @@ function* mutate(op:SobolOperation,intent:Intent,g:Graph,scope:Scope,actor:Actor
   if(op==="acceptance.request")return yield* requestAcceptance(g,scope,intent.args as SobolInput<"acceptance.request">["args"],actor);
   if(op==="acceptance.record")return yield* recordAcceptance(actor,g,scope,intent.args as SobolInput<"acceptance.record">["args"]);
   if(op==="branch.configure" && scope.rootId && actor.owner && evidence.ownerProfile)
-    return yield* configureOfficeProfile(actor,branch,scope,g,intent.args as SobolInput<"branch.configure">["args"],catalog);
+    return yield* configureOfficeProfile(actor,branch,scope,g,intent.args as SobolInput<"branch.configure">["args"],catalog,evidence.profiles);
   if(op==="branch.configure")return yield* configureOfficeBranch(actor,branch,scope,g,intent.args as SobolInput<"branch.configure">["args"],catalog);
   if(op==="decision.record")return yield* recordOfficeDecision(g,scope,intent.args as SobolInput<"decision.record">["args"]);
   if(editOperations.has(op))return yield* editOffice(op,intent.args,g,scope,evidence);

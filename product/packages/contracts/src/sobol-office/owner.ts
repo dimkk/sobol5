@@ -10,7 +10,7 @@ export type OwnerProfileIntent = {
   scope: Scope;
   requestId: string;
   expected: Expected;
-  args: { entityId: string; modelId: string };
+  args: { entityId: string; modelId: string; strategyRef?: {id:"adopt"|"revert";digest:string} };
 };
 export type OwnerProfile = {
   modelId: string;
@@ -22,6 +22,7 @@ export type OwnerProfile = {
 };
 type Range = { tokens: number; wallTimeMs: number; minorUnits: number | null };
 export type OwnerOverview = {
+  methods?: { memberId:string; action:"adopt"|"revert"; title:string; description:string; digest:string; parent:string }[];
   branchId: string;
   commitSeq: number;
   canFund: boolean;

@@ -17,6 +17,7 @@ from runtime_health import managed_hermes, verifier_bytes
 PREDECESSORS = frozenset({
     "d80baf8127d2aa8e02165692b085e17001ae592a531eb846b494c767c3636cf6",
     "3f387e348781931207de98a678f21892c03d75c69609dcd21b8a96b29208f33b",
+    "224e7163fb00b5dc3ffc64832cefea5591cd1243a31484f61846d51497c70d17",
 })
 
 

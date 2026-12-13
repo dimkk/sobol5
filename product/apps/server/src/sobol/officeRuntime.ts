@@ -48,12 +48,13 @@ export function officeRequest(sql:SqlClient.SqlClient, caller:OfficeCaller, oper
     const outbox = yield* Effect.withFiber(f => Effect.succeed(Context.getOrUndefined(f.context,EffectOutboxV2)));
     return yield* sql.withTransaction(Effect.gen(function*(){
       const catalog=nativeSelectionCatalog(providers);
+      const profiles=ownerProfile?ownerProfiles(providers,localHarness()):[];
       if(ownerProfile){
-        const eligible=new Set(ownerProfiles(providers,localHarness()).map(p=>p.modelId));
+        const eligible=new Set(profiles.map(p=>p.modelId));
         for(const key of catalog.keys())if(!eligible.has(key))catalog.delete(key);
       }
       const result = yield* execute(sql, officeProgram(caller,operation,input,catalog,verified,proof,cwd,{
-        ownerProfile,repair:officeRepairEvidence,plan:officePlanAt,review:officeReviewerContext,
+        ownerProfile,profiles,repair:officeRepairEvidence,plan:officePlanAt,review:officeReviewerContext,
         preferred:g=>preferredRoutes(g,providers,Date.now()),
       }));
       if(operation==="scope.resume" && result && typeof result==="object" && "status" in result && result.status==="accepted"
