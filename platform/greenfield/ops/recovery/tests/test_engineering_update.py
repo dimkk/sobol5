@@ -22,6 +22,7 @@ class PinnedTransitions(unittest.TestCase):
             "521c395061892b9fa2ed9e64c83d6f8fe985014034fa21dcfc3106c038c65c65",
             "b81273357e23ad6e7f1bf2df3d231ee36a60f81436cef1c7f39fd7f2d613828f",
             "7a99875f17e431e257ac7c33983c69cc170c4f212d60480600d105b281b9c2fb",
+            "f284951b8c34c9dfacad8fa30b173889622f04f6ef94786ea87ae5bdf91b08d6",
         })
         self.assertLessEqual(update.MULTI_PROFILE_PREDECESSORS, update.PREDECESSORS)
 

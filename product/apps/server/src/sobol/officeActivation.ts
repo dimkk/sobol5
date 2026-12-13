@@ -11,6 +11,7 @@ import { nativeDispatched, historicalOrgGraph, instanceId, officeConfiguration, 
 import { contains, fail, hash, identify, keyOf, rows, type Actor, type OfficeCaller, type Program, type Scope } from "./officeAuthority.ts";
 import { nativeSelectionId } from "./nativeModelSelection.ts";
 import { permittedModelIds, type ModelCatalog } from "./officeModels.ts";
+import { checkDelegatedOrder } from "./delegation.ts";
 import { officeBudgetReady } from "./officeBudget.ts";
 
 type Entity=NonNullable<ReturnType<Graph["nodes"]["get"]>>;
@@ -129,6 +130,10 @@ export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{request
         && content.criteriaRef.revision===fields.criteriaRef.revision && content.draft && "sha256:"+hash(content.draft)===fields.criteriaRef.digest;
     });
     if(!criterion)fail("CRITERIA_CHANGED","No matching retained acceptance criteria are available.");
+    // D1 can verify an existing grant on a paused branch. Recheck at physical
+    // admission too, since a grant can expire after this transaction commits.
+    if(!(yield* checkDelegatedOrder(g.branch,e.key,physical)))
+      fail("FORBIDDEN","A current allocation from the parent work order is required.");
     const review=context.review?yield* context.review(g,e.key):null;
     const projection=context.plan?.(g,e);
     const plan=projection?.planVersion!=null?{revision:projection.planVersion,steps:projection.steps,
@@ -198,6 +203,12 @@ export function* recordActivation(a:OrgRow,status:"ready"|"running"|"failed"|"ca
   const state = yield* rows("UPDATE sobol_control_activations SET status=?,reason=? WHERE id=? AND status!=? AND status NOT IN ('failed','cancelled') RETURNING id",
     status,reason??null,String(a.id),status);
   if (!state.length) return;
+  if(a.status==="ready" && (status==="failed" || status==="cancelled")){
+    // Publish unstarted work at the same writer boundary as the final receipt.
+    // Admitted turns keep their own observations until physical reconciliation.
+    const pending=yield* rows("SELECT thread FROM sobol_control_native_orders WHERE activation=? AND attempt IS NULL AND run IS NULL ORDER BY thread",String(a.id));
+    for(const job of pending)yield* observeNativeOrder(String(job.thread),status==="failed"?"failed":"paused");
+  }
   const [base]=yield* rows("SELECT * FROM sobol_control_commits WHERE operation_id=?",String(a.id));
   if (!base?.receipt) throw new Error("Missing activation intent receipt");
   const [branch]=yield* rows("SELECT generation FROM sobol_control_branches WHERE branch=?",String(a.branch));

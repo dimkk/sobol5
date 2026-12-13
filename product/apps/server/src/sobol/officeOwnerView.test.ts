@@ -1,3 +1,4 @@
+import {officeAccounts as localAccounts} from "./officeBudget.ts";
 import { delegationSchema } from "./delegation.ts";
 import { grantLocalProducer, localProducerWorkspace } from "./officeOwnerAllowance.ts";
 import { officeDelegationSchema } from "./officeDelegationSchema.ts";
@@ -73,6 +74,30 @@ test("owner discovery, non-monetary opening balance and retries share the native
     const next=overview();
     assert.ok(next.commitSeq>read.commitSeq);
     assert.deepEqual(next.accounts,read.accounts);
+    assert.equal(db.prepare("SELECT count(*) n FROM sobol_control_charges").get()?.n,0);
+  }finally{db.close();}
+});
+
+test("explicit local XTS estimates bind two exact rates and never create a spendable external wallet",()=>{
+  const {db,run,scope,overview}=world();
+  try{
+    const amount={tokens:2000,wallTimeMs:6000,money:{currency:"XTS",minorUnits:7000}};
+    const command={scope,expected:expected(3),requestId:randomUUID(),amount,
+      tariff:{inputTokenMinorUnits:1,outputTokenMinorUnits:2}};
+    assert.throws(()=>run(firstFunding("paired",command)),/owner/);
+    for(const cost of [0,-1,0.5,Number.MAX_SAFE_INTEGER,"1"])
+      assert.throws(()=>run(firstFunding("owner",{...command,tariff:{...command.tariff,inputTokenMinorUnits:cost}})),/non-monetary/);
+    for(const money of [null,{currency:"USD",minorUnits:1},{currency:"XTS",minorUnits:0}])
+      assert.throws(()=>run(firstFunding("owner",{...command,amount:{...amount,money}})));
+    assert.equal(overview().canFund,true);
+    const saved=run(firstFunding("owner",command));
+    assert.deepEqual(run(firstFunding("owner",command)),saved);
+    assert.throws(()=>run(firstFunding("owner",{...command,tariff:{...command.tariff,outputTokenMinorUnits:1}})),/already used/);
+    assert.deepEqual(overview().accounts[0]?.limit,amount);
+    const [account]=localAccounts(run(historicalOrgGraph(scope.branchId)));
+    assert.equal(account?.loopbackOnly,true);
+    assert.equal(account?.inputRate,1);
+    assert.equal(account?.outputRate,2);
     assert.equal(db.prepare("SELECT count(*) n FROM sobol_control_charges").get()?.n,0);
   }finally{db.close();}
 });

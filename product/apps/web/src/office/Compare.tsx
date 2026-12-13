@@ -32,6 +32,179 @@ const dimensions: Record<string, string> = {
   performance: "Эффективность",
 };
 type Route = { from: string; to: string };
+type Data = Comparison["data"];
+type Metrics = Data["commonAncestorMetrics"];
+type Entity = Snapshot["data"]["entities"][number];
+type Caption = { name: string; status: Entity["executionState"] };
+type Reading = Pick<
+  Data,
+  | "commonAncestorReadPoint"
+  | "commonAncestorMetrics"
+  | "leftIncrementalMetrics"
+  | "rightIncrementalMetrics"
+  | "leftContext"
+  | "rightContext"
+  | "comparability"
+>;
+const coverage = {
+  complete: "Полные данные",
+  partial: "Частичные данные",
+  unavailable: "Данных нет",
+};
+const comparable = {
+  equivalent: "Сравнивать можно",
+  qualified: "Сравнение с оговорками",
+  not_comparable: "Условия несопоставимы",
+  unknown: "Для вывода недостаточно данных",
+};
+const criteria = {
+  workload: "Состав работы",
+  criteria: "Критерии приёмки",
+  model: "Модель",
+  runtime: "Среда исполнения",
+  strategy: "Стратегия",
+  provenance: "Происхождение",
+};
+const relation = { equal: "Совпадает", different: "Различается", unknown: "Нет данных" };
+const number = new Intl.NumberFormat("ru-RU");
+const value = (n: number | null, unit = "") =>
+  n === null ? "Нет данных" : number.format(n) + unit;
+const money = (amount: Metrics["spent"]) =>
+  amount === null ? "Нет данных" : value(amount.minorUnits, " мин. ед. " + amount.currency);
+
+function Measurements({
+  metrics: m,
+  context,
+}: {
+  metrics: Metrics;
+  context?: Data["leftContext"];
+}) {
+  return (
+    <>
+      <small>
+        {coverage[m.coverage]}
+        {m.coverage !== "unavailable" &&
+          " · по срез " + m.measuredThroughCommitSeq + " включительно"}
+      </small>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-2">
+        <dt>Потрачено</dt>
+        <dd>{money(m.spent)}</dd>
+        <dt>В резерве</dt>
+        <dd>{money(m.reserved)}</dd>
+        <dt>Токены</dt>
+        <dd>{value(m.tokens)}</dd>
+        <dt>Время</dt>
+        <dd>{value(m.elapsedMs, " мс")}</dd>
+      </dl>
+      {context && <small>Условия работы · {coverage[context.coverage]}</small>}
+    </>
+  );
+}
+
+export function ComparisonDetails({ data }: { data: Reading }) {
+  const { comparability } = data;
+  return (
+    <details>
+      <summary>Сопоставимость ресурсов и контекста</summary>
+      <p>
+        {data.commonAncestorReadPoint
+          ? "Приращение показывает, что изменилось после общего среза " +
+            data.commonAncestorReadPoint.commitSeq +
+            "."
+          : "Определить приращение нельзя. Нет сведений об общем срезе."}
+      </p>
+      <div className="grid gap-4 lg:grid-cols-3">
+        <div>
+          <h3>Общий предок</h3>
+          <Measurements metrics={data.commonAncestorMetrics} />
+        </div>
+        <div>
+          <h3>Назначение · приращение</h3>
+          <Measurements metrics={data.leftIncrementalMetrics} context={data.leftContext} />
+        </div>
+        <div>
+          <h3>Источник · приращение</h3>
+          <Measurements metrics={data.rightIncrementalMetrics} context={data.rightContext} />
+        </div>
+      </div>
+      <h3>Ограничения сравнения</h3>
+      <p>{comparable[comparability.status]}</p>
+      <ul>
+        {comparability.reasons.map((reason, i) => (
+          <li key={i}>
+            {criteria[reason.dimension]} · {relation[reason.relation]}
+          </li>
+        ))}
+      </ul>
+      <details>
+        <summary>Исходные показатели и реквизиты сравнения</summary>
+        <Facts
+          value={{
+            commonAncestorReadPoint: data.commonAncestorReadPoint,
+            commonAncestorMetrics: data.commonAncestorMetrics,
+            leftIncrementalMetrics: data.leftIncrementalMetrics,
+            leftContext: data.leftContext,
+            rightIncrementalMetrics: data.rightIncrementalMetrics,
+            rightContext: data.rightContext,
+            comparability,
+          }}
+        />
+      </details>
+    </details>
+  );
+}
+
+export function comparisonNames(items: readonly Entity[]): Map<string, Caption> {
+  const titles = distinctTitles(items);
+  const byId = new Map(items.map((e) => [e.id, e]));
+  return new Map(
+    items.map((item) => {
+      const parent = byId.get(item.parentId ?? "");
+      let name = titles.get(item.id) ?? item.title;
+      if (item.kind === "criteria" || item.kind === "acceptance" || item.kind === "decision")
+        name =
+          label(item.kind) +
+          " · " +
+          (parent?.kind === "order" ? titles.get(parent.id) : shortRef(item.id));
+      if ((item.kind === "budget" || item.kind === "workspace") && item.title === item.kind)
+        name = label(item.kind) + " · " + (parent ? titles.get(parent.id) : shortRef(item.id));
+      return [item.id, { name, status: item.executionState }];
+    }),
+  );
+}
+
+function entityName(items: Map<string, Caption>, id: string | null) {
+  if (id === null) return "—";
+  const item = items.get(id);
+  return item ? item.name + " · " + label(item.status) : "Объект " + shortRef(id);
+}
+
+export function changeLabels(
+  row: Data["items"][number],
+  left: Map<string, Caption>,
+  right: Map<string, Caption>,
+) {
+  const before = row.leftId ? left.get(row.leftId) : undefined;
+  const after = row.rightId ? right.get(row.rightId) : undefined;
+  const sameStatus =
+    row.change === "changed" &&
+    before &&
+    after &&
+    before.status === after.status &&
+    before.status !== "unavailable" &&
+    before.status !== "unknown" &&
+    row.dimensions.includes("state");
+  const names = row.dimensions
+    .filter((d) => d !== "state" || !sameStatus)
+    .map((d) => dimensions[d] ?? d)
+    .join(" · ");
+  return sameStatus
+    ? [names, "Статус выполнения совпадает. Отличаются внутреннее состояние или условия запуска."]
+        .filter(Boolean)
+        .join(". ")
+    : names;
+}
+
 export function Compare({
   call,
   scope,
@@ -66,8 +239,8 @@ export function Compare({
       orders: readonly Work[];
       route: Route;
       orderNames: Map<string, string>;
-      left: Map<string, string>;
-      right: Map<string, string>;
+      left: Map<string, Caption>;
+      right: Map<string, Caption>;
     } | null>(null),
     [error, fail] = useState(""),
     [busy, setBusy] = useState(false);
@@ -167,23 +340,6 @@ export function Compare({
       )
         throw Error("Сменился срез сравнения. Сравните ветви заново.");
       const orderNames = distinctTitles(orders);
-      const names = (items: Snapshot["data"]["entities"]) => {
-        const titles = distinctTitles(items);
-        const byId = new Map(items.map((e) => [e.id, e]));
-        return new Map(
-          items.map((item) => {
-            const parent = byId.get(item.parentId ?? "");
-            const name =
-              item.kind === "criteria" || item.kind === "acceptance" || item.kind === "decision"
-                ? label(item.kind) +
-                  (parent?.kind === "order"
-                    ? " · " + titles.get(parent.id)
-                    : " · " + shortRef(item.id))
-                : (titles.get(item.id) ?? item.title);
-            return [item.id, name + " · " + label(item.executionState)];
-          }),
-        );
-      };
       show({
         out: comparison,
         source: right,
@@ -192,8 +348,8 @@ export function Compare({
         orderNames,
         // Names come from the same authorized cuts as the comparison. Unlisted
         // entities retain their short reference instead of a guessed name.
-        left: names(snapshot.data.entities),
-        right: names(otherHead.data.entities),
+        left: comparisonNames(snapshot.data.entities),
+        right: comparisonNames(otherHead.data.entities),
       });
     } catch (e) {
       fail(e instanceof Error ? e.message : String(e));
@@ -262,19 +418,11 @@ export function Compare({
               <tbody>
                 {result.out.data.items.map((row) => (
                   <tr key={JSON.stringify([row.originId, row.leftId, row.rightId])}>
-                    <td>
-                      {row.leftId
-                        ? (result.left.get(row.leftId) ?? "Объект " + shortRef(row.leftId))
-                        : "—"}
-                    </td>
-                    <td>
-                      {row.rightId
-                        ? (result.right.get(row.rightId) ?? "Объект " + shortRef(row.rightId))
-                        : "—"}
-                    </td>
+                    <td>{entityName(result.left, row.leftId)}</td>
+                    <td>{entityName(result.right, row.rightId)}</td>
                     <td>
                       {difference[row.change]}
-                      <small>{row.dimensions.map((d) => dimensions[d] ?? d).join(" · ")}</small>
+                      <small>{changeLabels(row, result.left, result.right)}</small>
                     </td>
                     <td>
                       <details>
@@ -298,19 +446,7 @@ export function Compare({
               </tbody>
             </table>
           </div>
-          <details>
-            <summary>Сопоставимость ресурсов и контекста</summary>
-            <h3>Общий предок</h3>
-            <Facts value={result.out.data.commonAncestorMetrics} />
-            <h3>Назначение · приращение</h3>
-            <Facts value={result.out.data.leftIncrementalMetrics} />
-            <Facts value={result.out.data.leftContext} />
-            <h3>Источник · приращение</h3>
-            <Facts value={result.out.data.rightIncrementalMetrics} />
-            <Facts value={result.out.data.rightContext} />
-            <h3>Ограничения сравнения</h3>
-            <Facts value={result.out.data.comparability} />
-          </details>
+          <ComparisonDetails data={result.out.data} />
           {result.out.page.hasMore && (
             <p>Показана первая страница. Остальные страницы доступны в разделе запросов.</p>
           )}

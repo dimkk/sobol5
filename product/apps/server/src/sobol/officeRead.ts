@@ -1,3 +1,4 @@
+import {effectPermit} from "./officeEffectPermit.ts";
 import {officePlanAt} from "./officePlans.ts";
 import {orderObservationsAt,type OrderObservation} from "./officeOrderHistory.ts";
 import {activationReceipt} from "./officeActivation.ts";
@@ -11,7 +12,7 @@ import {createHmac,randomBytes,randomUUID,timingSafeEqual} from "node:crypto";
 import {sobolOperations,sobolOperation,type SobolOperation,type SobolInput,type SobolOutput} from "@t3tools/contracts/sobol-office";
 import {visibleBranches,visiblePoints} from "./officeBranches.ts";
 import {historicalOrgGraph,instanceId,officeEntityModel,pausedOrgMembers,type Graph,type OrgRow} from "./orgTime.ts";
-import {authorize,contains,fail,hash,keyOf,OfficeFault,rows,type Actor,type Program,type Scope} from "./officeAuthority.ts";
+import {authorize,contains,fail,hash,keyOf,OfficeFault,rows,type Actor,type Program,type Scope,type OfficeCaller} from "./officeAuthority.ts";
 
 export const available=new Set<SobolOperation>([
   ...editOperations, "budget.allocate", "budget.adjust", "resources.get", "plan.get", "dependencies.list",
@@ -91,7 +92,7 @@ function* orderSummary(g:Graph,e:Entity,visible:Set<string>,scope:Scope,observat
     parentWorkOrderId:parent?.kind==="order"?instanceId(g.namespace,parent.key):null,status:item.executionState,priority:f.priority??"normal",criteriaRef,
     planRef,...evidence};
 }
-export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:OrgRow,live:Graph,policy:number,catalog:ModelCatalog=new Map()):Program<unknown>{
+export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:OrgRow,live:Graph,policy:number,catalog:ModelCatalog=new Map(),delivery?:OfficeCaller):Program<unknown>{
   const {scope,readPoint,args}=req;
   if(readPoint.mode!=="live"&&readPoint.branchId!==scope.branchId)fail("READ_POINT_MISMATCH","Read point belongs to another branch.");
   const ctx=hash([epoch,actor.principal,actor.epoch,policy,op,scope,readPoint,args,req.page?.limit??50]);
@@ -108,7 +109,9 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
   if(!point)fail("HISTORY_TIME_UNAVAILABLE","There is no observed state at that time.");
   if(readPoint.mode==="live"&&!cursor&&live.at!==point.rev)fail("RESNAPSHOT_REQUIRED","Native state advanced outside retained control positions.");
   const g=point.rev===live.at?live:yield* historicalOrgGraph(scope.branchId,Number(point.rev));
-  yield* authorize(actor,branch,scope,sobolOperation(op)!.neededPermission,g);
+  const permission=sobolOperation(op)!.neededPermission;
+  if(!(delivery && op==="operation.get" && (yield* effectPermit(actor,delivery,branch,g,op,req,permission))))
+    yield* authorize(actor,branch,scope,permission,g);
   const root=keyOf(g,scope.rootId);
   const selected=[...g.nodes.values()].filter(e=>scope.extent==="self"?root===e.key:contains(g,root,e.key))
     .sort((a,b)=>a.key<b.key?-1:a.key>b.key?1:0);

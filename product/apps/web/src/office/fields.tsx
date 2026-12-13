@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { Textarea } from "../components/ui/textarea";
 import { sobolOperation, sobolTools, type SobolOperation } from "@t3tools/contracts/sobol-office";
 export type Value = string | number | boolean | null | Value[] | { [name: string]: Value };
 type Schema = {
@@ -207,6 +208,22 @@ export function Fields({
         <legend>{pretty(name)}</legend>
         {Object.entries(s.properties ?? {}).map(([k, p]) => {
           const present = Object.hasOwn(obj, k);
+          if (present && schema.$ref === "#/$defs/PlanStep" && (k === "text" || k === "verify")) {
+            return (
+              <label key={k}>
+                {pretty(k)}
+                <Textarea
+                  className="w-full min-w-0"
+                  rows={2}
+                  required={!!p.minLength}
+                  minLength={p.minLength}
+                  maxLength={p.maxLength}
+                  value={String(obj[k] ?? "")}
+                  onChange={(event) => change({ ...obj, [k]: event.target.value })}
+                />
+              </label>
+            );
+          }
           return (
             <div key={k}>
               {!s.required?.includes(k) && (

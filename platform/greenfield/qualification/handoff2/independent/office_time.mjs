@@ -4,6 +4,17 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
+// HTML serializes datetime-local in its shortest exact form. Playwright checks
+// that string before dispatching input. Never round, offset or change the instant.
+async function fillUtc(input, stamp) {
+  assert.match(stamp, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+  const local = stamp.slice(0, -1).replace(/0+$/, "").replace(/\.$/, "").replace(/:00$/, "");
+  assert.equal(new Date(local + "Z").toISOString(), stamp);
+  await input.fill(local);
+  const actual = await input.inputValue();
+  assert.equal(actual, local);
+  assert.equal(new Date(actual + "Z").toISOString(), stamp);
+}
 const [dependencies, executablePath, directory] = process.argv.slice(2);
 const { origin, bootstrap, scope, missingTime, recordedAt, cut } = JSON.parse(readFileSync(0, "utf8"));
 assert.equal(new URL(origin).hostname, "127.0.0.1");
@@ -79,11 +90,11 @@ try {
   const input = history.getByLabel("Время фиксации (UTC)",{exact:true});
   assert.equal(await input.count(),1,"Installed Office has no UTC timestamp control");
   const submit = history.getByRole("button",{name:"Найти срез по времени",exact:true});
-  await input.fill(missingTime.slice(0,-1));
+  await fillUtc(input, missingTime);
   await submit.click();
   await history.getByRole("alert").filter({hasText:"HISTORY_TIME_UNAVAILABLE"}).waitFor();
   await capture("missing");
-  await input.fill(recordedAt.slice(0,-1));
+  await fillUtc(input, recordedAt);
   await submit.click();
   await page.waitForURL(u => u.searchParams.get("cut") === String(cut));
   await page.waitForFunction(n=>document.querySelector('[data-testid="office-commit"]')?.textContent===String(n),cut);

@@ -227,6 +227,34 @@ it("does not offer stale budget controls or show cross-cut budget data", async (
     .not.toBeInTheDocument();
 });
 
+it("quotes a local test ceiling separately from external spending", async () => {
+  const { props } = setup();
+  await using view = await render(<OwnerWorkspace {...props} />);
+  await view.getByRole("button", { name: "Задать первый бюджет" }).click();
+  await view.getByRole("checkbox", { name: "Задать расчётный тариф XTS" }).click();
+  for (const [name, amount] of [
+    ["Токены", "500"],
+    ["Время в минутах", "10"],
+    ["Лимит XTS", "900"],
+    ["XTS за входной токен", "1"],
+    ["XTS за выходной токен", "2"],
+  ] as const)
+    await view.getByRole("spinbutton", { name, exact: true }).fill(amount);
+  await view.getByRole("button", { name: "Проверить изменение" }).click();
+  await expect.element(view.getByText(/Входной токен — 1, выходной — 2/)).toBeVisible();
+  expect(fundOrganization).not.toHaveBeenCalled();
+  await view.getByRole("button", { name: "Подтвердить" }).click();
+  await expect.element(view.getByText(/Подтверждено на срезе 14/)).toBeVisible();
+  expect(fundOrganization).toHaveBeenCalledTimes(1);
+  expect(fundOrganization).toHaveBeenCalledWith(
+    props.environmentId,
+    expect.objectContaining({
+      amount: { tokens: 500, wallTimeMs: 600000, money: { currency: "XTS", minorUnits: 900 } },
+      tariff: { inputTokenMinorUnits: 1, outputTokenMinorUnits: 2 },
+    }),
+  );
+});
+
 it("requires confirmation and sends exactly one reviewed local opening allowance", async () => {
   const { props } = setup();
   await using view = await render(<OwnerWorkspace {...props} />);
@@ -1069,6 +1097,9 @@ it("reviews automatic selection on a paused qualified member and preserves the e
   await view.getByRole("button", { name: "Профиль исполнения" }).click();
   await view.getByRole("button", { name: "Включить автоматический выбор" }).click();
   await expect.element(view.getByText(/Без подходящего профиля/)).toBeVisible();
+  expect(view.container.innerText).not.toMatch(
+    /Вы назначаете профиль для пробы|пробный запуск через loopback/,
+  );
   expect(setOwnerProfile).not.toHaveBeenCalled();
   await view.getByRole("button", { name: "Подтвердить" }).click();
   expect(setOwnerProfile).toHaveBeenCalledWith(props.environmentId, {
@@ -1097,6 +1128,7 @@ it("shows automatic readback and reviews a manual return without carrying an exa
   await browser.getByRole("option", { name: /Hermes Agent/ }).click();
   await view.getByRole("button", { name: "Проверить изменение" }).click();
   await expect.element(view.getByText(/Автоматический выбор будет выключен/)).toBeVisible();
+  expect(view.container.innerText).toContain("Вы назначаете профиль для пробы");
   await view.getByRole("button", { name: "Подтвердить" }).click();
   expect(setOwnerProfile).toHaveBeenCalledWith(props.environmentId, {
     requestId: expect.any(String),

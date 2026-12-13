@@ -78,7 +78,7 @@ def grade_result(args, origin, secret, owner, http, database, witness, scope, or
         return observe_settlement(database, subject, activation["operationId"], time.monotonic()+120, require_seal=True)
     return review_frozen_result(args, origin, secret, owner, http, database, witness, scope, order, slot, reviewer,
         input_bytes, criteria, stage, settled, artifact, plan, "accepted", read, write, run_reviewer,
-        expected_instance={"a":witness.instance_id, "b":witness.alternate_instance_id}[slot])
+        expected_instance={"a":witness.instance_id, "b":witness.alternate_instance_id}[slot], fence_order_only=True)
 
 
 def compare_and_transfer(args, origin, secret, actor, mcp, tools, main, child, left, right, read, write):

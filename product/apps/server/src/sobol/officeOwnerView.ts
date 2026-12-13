@@ -8,7 +8,7 @@ import { sobolTools, parseSobolInput, type OwnerDirectory, type OwnerOverview, t
 import { isRecord } from "./intent.ts";
 import { isHermesInstance, nativeSelectionCatalog, openCodeProductTree, openCodeManagedTools } from "./nativeModelSelection.ts";
 import { authorize, fail, hash, identify, rows, type Program } from "./officeAuthority.ts";
-import { officeAccounts, openOfficeBudget } from "./officeBudget.ts";
+import { officeAccounts, openOfficeBudget, validAmount } from "./officeBudget.ts";
 import { hostFenceReason } from "./officeHostGuard.ts";
 import { publishNative } from "./officeNativeHistory.ts";
 import { orderObservationsAt } from "./officeOrderHistory.ts";
@@ -113,12 +113,25 @@ export function* firstFunding(sessionId:string,raw:unknown) {
   yield* installationOwner(sessionId);
   if(!isRecord(raw)||Object.keys(raw).sort().join()!=="amount,expected,requestId,scope,tariff" ||
       !isRecord(raw.scope)||raw.scope.rootId!==null||typeof raw.scope.branchId!=="string"||
-      !isRecord(raw.amount)||raw.amount.money!==null||!(Number(raw.amount.tokens)>0)||
+      !validAmount(raw.amount)||!(Number(raw.amount.tokens)>0)||
       !(Number(raw.amount.wallTimeMs)>0)||!isRecord(raw.tariff)||
       Object.keys(raw.tariff).sort().join()!=="inputTokenMinorUnits,outputTokenMinorUnits"||
-      raw.tariff.inputTokenMinorUnits!==0||raw.tariff.outputTokenMinorUnits!==0||
+
       typeof raw.requestId!=="string")
     fail("INVALID_ARGUMENT","A limited non-monetary opening envelope is required.");
+  const {amount,tariff}=raw;
+  // XTS is only a scenario counter. It cannot authorize a monetary opening
+  // balance or change the local-only provider constraint on this wallet.
+  if(amount.money===null){
+    if(tariff.inputTokenMinorUnits!==0 || tariff.outputTokenMinorUnits!==0)
+      fail("INVALID_ARGUMENT","Unpriced local limits require zero rates.");
+  }else{
+    const rates=[tariff.inputTokenMinorUnits,tariff.outputTokenMinorUnits];
+    if(amount.money.currency!=="XTS" || amount.money.minorUnits<=0 ||
+       !rates.every(v=>typeof v==="number" && Number.isSafeInteger(v) && v>0 &&
+         Number.isSafeInteger(v*Number(amount.tokens))))
+      fail("INVALID_ARGUMENT","Only a non-monetary local XTS estimate with two exact rates is allowed.");
+  }
   const branch=raw.scope.branchId;
   yield* rows("UPDATE sobol_control_authority SET policy=policy WHERE singleton=1");
   if(yield* hostFenceReason(branch))fail("BINDING_STALE","Inactive installation.");

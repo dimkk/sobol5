@@ -91,3 +91,70 @@ class ReceiverBudget(unittest.TestCase):
             receiver_command(self.args,"S20","scope.resume",call)
         call.assert_called_once()
         self.assertEqual(self.args.verified[-1]["errorCode"],"MODEL_NOT_ALLOWED")
+
+    def test_receiver_s18_owner_approves_one_input_then_only_mcp_records_it(self):
+        import hashlib
+        import os
+        import sqlite3
+        import tempfile
+        from handoff_host import canonical
+        from transfer_surface import connect
+        session="synthetic-mcp"
+        actor="session:"+hashlib.sha256(canonical(session)).hexdigest()
+        self.args.runtime_sha256="a"*64
+        self.args.generation=1
+        self.args.scenario_variant="mcp"
+        catalog=json.loads((Path(__file__).resolve().parents[1]/"contracts/mcp-tool-catalog.v1.json").read_bytes())
+        order=[]
+        def approve(origin,owner,http,cmd):
+            self.assertEqual(cmd["op"],"control.approveEffectDecision")
+            self.assertEqual(cmd["targetSessionId"],session)
+            payload=cmd["input"]
+            order.append(("approve",payload))
+            digest="sha256:"+hashlib.sha256(canonical({"operation":"decision.record",
+                "schemaVersion":"sobol.office-mcp.v1",**payload})).hexdigest()
+            return dict(request=payload["requestId"],recipient=actor,digest=digest,operation=None,revoked=0,live=1)
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ,SOBOL_E2E03_SURFACE="mcp"), \
+             patch("scenario_surface.machine",return_value={}), patch("office_mcp_scenario.administrative_token"), \
+             patch("office_mcp_scenario.owner_command",side_effect=approve) as owner, \
+             patch("office_mcp_scenario.change_grant") as grant, patch("rendezvous.owner_rpc") as substitute:
+            root=Path(directory)
+            dbpath=root/"t3/userdata/statev2.sqlite"
+            dbpath.parent.mkdir(parents=True)
+            def invoke(method,cmd):
+                self.assertEqual((method,cmd["name"]),("tools/call","sobol_decision_record"))
+                payload=cmd["arguments"]
+                self.assertEqual(order,[("approve",payload)])
+                order.append(("mcp",payload))
+                digest="sha256:"+hashlib.sha256(canonical({"operation":"decision.record",
+                    "schemaVersion":"sobol.office-mcp.v1",**payload})).hexdigest()
+                result=dict(requestId=payload["requestId"],operationId="op",commitSeq=7,status="succeeded",
+                            intentDigest=digest,audit={"channel":"mcp","actorRef":actor})
+                db=sqlite3.connect(dbpath)
+                try:
+                    db.execute("CREATE TABLE sobol_control_commits(seq,request,operation_id,operation,receipt)")
+                    db.execute("INSERT INTO sobol_control_commits VALUES(?,?,?,?,?)",
+                               (7,payload["requestId"],"op","decision.record",json.dumps(result)))
+                    db.commit()
+                finally:
+                    db.close()
+                return {"structuredContent":result}
+            mcp=Mock()
+            mcp.post.side_effect=invoke
+            surface=connect(self.args,"http://127.0.0.1","fixture",root,mcp,session,
+                            catalog["operations"],role="receiver")
+            fallback=Mock()
+            receipt,payload=product_command(surface,"S18","decision.record",self.target,
+                {"decision":"approved"},lambda:{"policyRevision":4},fallback)
+            self.assertEqual(surface.observations[-1]["durableReceipt"],receipt)
+            self.assertEqual(order,[("approve",payload),("mcp",payload)])
+            self.assertEqual(receipt["audit"]["actorRef"],actor)
+            self.assertEqual(owner.call_count,1)
+            owner.return_value={}
+            owner.side_effect=HTTPError("private",409,"private",None,None)
+            with self.assertRaises(HTTPError):
+                product_command(surface,"S18","decision.record",self.target,{},lambda:{},fallback)
+            mcp.post.assert_called_once()
+            grant.assert_not_called()
+            substitute.assert_not_called()
+            fallback.assert_not_called()

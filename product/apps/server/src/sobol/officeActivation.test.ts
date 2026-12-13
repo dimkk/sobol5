@@ -32,12 +32,12 @@ import { officeHostSchema } from "./officeHostSchema.ts";
 import { commitStageInput, parseStageInput } from "./officeInputProgram.ts";
 import { officePhysicalPriceSchema } from "./officePhysicalPriceSchema.ts";
 import { officePhysicalSchema } from "./officePhysicalSchema.ts";
-import { delegationSchema } from "./delegation.ts";
+import { delegationSchema, delegationProgram, checkDelegatedOrder } from "./delegation.ts";
 import { admitNativePhysical, issuePhysicalGrant, physicalAdmission } from "./officePhysicalAdmission.ts";
 import { chargeOfficeAttempt, openOfficeBudget } from "./officeBudget.ts";
 import { officeProgram } from "./officeProgram.ts";
 import { recordNativeOrderWorkspace, historicalOrgGraph, instanceId, parseInstanceId, orgProgram, orgAdmissionProgram, runOrg } from "./orgTime.ts";
-import { readActivation, releasePreparedActivation } from "./officeActivation.ts";
+import { failPendingActivation, readActivation, releasePreparedActivation } from "./officeActivation.ts";
 import { officeSignals } from "./officeFeedback.ts";
 import { orderObservationsAt } from "./officeOrderHistory.ts";
 import { admitOfficeNativeTurn, nativeOfficeActor, nativeOfficePhysicalActor, nativeOwnerProvisioningActor, settleOfficeNativeUsage, attachNativeWorkspace } from "./officeNativeAdmission.ts";
@@ -94,6 +94,43 @@ function fixture(assignCanonicalAdvisor=false,filename=":memory:",models=catalog
   }
   return {db,tx,request,scope,work,resume,fund,job};
 }
+test("resume checks delegated work before enqueue, including a grant issued before the current pause",()=>{
+  const f=fixture(true);
+  try{
+    f.fund();
+    const branch=f.scope.branchId,head=()=>f.tx(historicalOrgGraph(branch)).at;
+    const advisor=f.request("organization.get",{scope:f.scope,readPoint:{mode:"live"},args:{}}).data.advisorId;
+    const worker=f.request("structure.change",{...f.resume(head()),args:{action:"create_matryoshka",parentId:advisor,
+      name:"Research",definitionRef:{id:"research",digest:"sha256:"+"2".repeat(64)}}}).resultRef.id;
+    const child=f.request("workOrder.create",{...f.resume(head()),args:{
+      title:"Evaluate",description:"Check the output",priority:"normal",assigneeId:worker,parentWorkOrderId:null,
+      criteria:{kind:"draft",draft:{items:[{id:"proof",description:"Record findings",required:true,
+        verification:{kind:"test",instruction:"Compare the expected output."}}]}}}}).resultRef.id;
+    const parent=parseInstanceId(f.work.resultRef.id)!.key,order=parseInstanceId(child)!.key;
+    const command=()=>({branch,request:randomUUID(),expected:head()});
+    // Ordinary first starts require no synthetic grant.
+    assert.equal(f.tx(checkDelegatedOrder(branch,order,child)),true);
+    f.tx(delegationProgram({op:"delegation.fund",...command(),order:parent,units:3,actions:[]}));
+    const input=f.resume(head()),refused=f.request("scope.resume",input);
+    assert.equal(refused.status,"rejected");
+    assert.equal(refused.error.code,"FORBIDDEN");
+    assert.equal(refused.error.detail,"A current allocation from the parent work order is required.");
+    assert.equal(f.db.prepare("SELECT COUNT(*) n FROM sobol_control_activations").get()?.n,0);
+    assert.equal(f.db.prepare("SELECT COUNT(*) n FROM sobol_control_native_orders").get()?.n,0);
+    f.tx(orgProgram({op:"resume",...command(),root:null,scope:"subtree"}));
+    f.tx(delegationProgram({op:"delegation.allocate",...command(),parent,order,units:1,actions:[]}));
+    f.tx(orgProgram({op:"pause",...command(),root:null,scope:"subtree"}));
+    assert.equal(f.tx(checkDelegatedOrder(branch,order,child)),true);
+    assert.deepEqual(f.request("scope.resume",input),refused);
+    const next=f.resume(head());
+    next.expected.activationGeneration=Number(f.db.prepare("SELECT generation FROM sobol_control_branches WHERE branch=?").get(branch)!.generation);
+    const accepted=f.request("scope.resume",next);
+    assert.equal(accepted.status,"accepted",JSON.stringify(accepted.error));
+    assert.deepEqual(f.request("scope.resume",next),accepted);
+    const queued=f.db.prepare("SELECT order_id FROM sobol_control_native_orders WHERE activation=?").all(accepted.operationId);
+    assert.deepEqual(queued.map(row=>row.order_id).sort(),[child,f.work.resultRef.id].sort());
+  }finally{f.db.close();}
+});
 test("owner.goal binds a deadline to the original order, writer receipt, history and native brief",async()=>{
   const dir=mkdtempSync(join(tmpdir(),"sobol-goal-")),filename=join(dir,"office.sqlite");
   const f=fixture(false,filename);
@@ -409,6 +446,48 @@ test("native identity, grant, physical reservation, receipt and terminal usage s
     assert.equal(retryWith(fresh()).status,"rejected");
     assert.equal(f.db.prepare("SELECT COUNT(*) n FROM sobol_control_native_orders WHERE repair_marker=?").get(qualified.marker)?.n,1);
     assert.equal(f.db.prepare("SELECT COUNT(*) n FROM sobol_control_charges").get()?.n,2);
+  }finally{f.db.close();}
+});
+
+for(const outcome of ["refused","cancelled","partial"] as const)
+test("trace closes only unstarted work when a ready activation stops: "+outcome,()=>{
+  const f=fixture();
+  try{
+    const sibling=f.request("workOrder.create",{...f.resume(f.fund()),args:{
+      title:"Second",description:"Separate assignment",priority:"normal",assigneeId:null,parentWorkOrderId:null,
+      criteria:{kind:"draft",draft:{items:[{id:"check",description:"Report",verification:{kind:"test",instruction:"Read."},required:true}]}}}});
+    const input=f.resume(sibling.branchRevision),accepted=f.request("scope.resume",input);
+    assert.equal(accepted.status,"accepted");
+    f.db.exec("UPDATE sobol_control_native_orders SET prepared=1");
+    f.tx(releasePreparedActivation(accepted.operationId,catalog));
+    const issued=f.request("scope.resume",input);
+    const states=(cut:number)=>f.tx(orderObservationsAt(f.scope.branchId,cut));
+    assert.equal(issued.phase,"ready");
+    const original=states(issued.commitSeq);
+    assert.equal(original.size,2);
+    assert.ok([...original.values()].every(o=>o.state==="ready"));
+    const {row,turn}=f.job(f.work.resultRef.id);
+    if(outcome==="partial")f.tx(admitOfficeNativeTurn(turn));
+    const activation=f.db.prepare("SELECT * FROM sobol_control_activations WHERE id=?").get(accepted.operationId)!;
+    assert.equal(activation.status,"ready");
+    if(outcome==="cancelled"){
+      const pause=f.resume(f.tx(historicalOrgGraph(f.scope.branchId)).at);
+      pause.expected.activationGeneration=Number(f.db.prepare("SELECT generation FROM sobol_control_branches WHERE branch=?").get(f.scope.branchId)!.generation);
+      assert.equal(f.request("scope.pause",pause).status,"succeeded");
+    }else f.tx(failPendingActivation(activation,"TEMPORARILY_UNAVAILABLE"));
+    const receipt=f.request("scope.resume",input),latest=states(receipt.commitSeq);
+    assert.equal(receipt.status,outcome==="partial"?"unknown":"failed");
+    assert.equal(latest.size,2);
+    for(const [key,previous] of original){
+      const current=latest.get(key)!;
+      assert.equal(current.thread,previous.thread);
+      const started=outcome==="partial" && current.thread===row.thread;
+      assert.equal(current.state,started?"running":outcome==="cancelled"?"paused":"failed");
+      assert.ok(current.seq>previous.seq && current.seq<receipt.commitSeq);
+    }
+    assert.deepEqual(states(issued.commitSeq),original);
+    assert.deepEqual(f.request("scope.resume",input),receipt);
+    assert.deepEqual(states(Number.MAX_SAFE_INTEGER),latest);
   }finally{f.db.close();}
 });
 

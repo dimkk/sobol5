@@ -401,7 +401,9 @@ function AutomationMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mess
             className={cn("px-3 pb-3", !ctx.findActive && "max-h-96 overflow-auto")}
             data-thread-find-text="true"
           >
-            <UserMessageBody text={text} skills={ctx.skills} markdownCwd={ctx.markdownCwd} />
+            {officeBrief(text, ctx.markdownCwd, ctx.threadRef?.threadId) ?? (
+              <UserMessageBody text={text} skills={ctx.skills} markdownCwd={ctx.markdownCwd} />
+            )}
           </div>
         ) : null}
       </div>
@@ -1262,7 +1264,11 @@ const COLLAPSED_USER_MESSAGE_FADE_HEIGHT_REM = 1.75;
 
 const COLLAPSED_USER_MESSAGE_FADE_MASK = `linear-gradient(to bottom, black calc(100% - ${COLLAPSED_USER_MESSAGE_FADE_HEIGHT_REM}rem), transparent)`;
 
-const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(props: {
+function officeBrief(text: string, cwd: string | undefined, thread: string | undefined) {
+  return import.meta.env.VITE_SOBOL_OFFICE === "1" ? workMessage({ text, cwd, thread }) : null;
+}
+
+export const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(props: {
   text: string;
   renderContextReference: (reference: ChatMarkdownContextReference) => ReactNode;
   skills: ReadonlyArray<ServerProviderSkill>;
@@ -1273,8 +1279,12 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
   const revealForFind = () => setExpanded(true);
   const revealRef = findRevealRef(revealForFind);
   const hasVisibleBody = props.text.trim().length > 0;
+  // Sobol has its own disclosure. A second fold would hide the focused
+  // summary and clip the payload when the user opens it with Enter.
+  const ctx = use(TimelineRowCtx);
+  const brief = officeBrief(props.text, props.markdownCwd, ctx.threadRef?.threadId);
   const { ref: contentRef, tallEnough: canCollapse } = useTallEnoughToFold(
-    props.collapsible !== false && hasVisibleBody,
+    props.collapsible !== false && hasVisibleBody && !brief,
   );
   const isCollapsed = canCollapse && !expanded;
   const showCollapseControl = canCollapse;
@@ -1301,12 +1311,14 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
           }
         >
           <div ref={contentRef}>
-            <UserMessageBody
-              text={props.text}
-              renderContextReference={props.renderContextReference}
-              skills={props.skills}
-              markdownCwd={props.markdownCwd}
-            />
+            {brief ?? (
+              <UserMessageBody
+                text={props.text}
+                renderContextReference={props.renderContextReference}
+                skills={props.skills}
+                markdownCwd={props.markdownCwd}
+              />
+            )}
           </div>
         </div>
       ) : null}
@@ -1342,14 +1354,6 @@ const UserMessageBody = memo(function UserMessageBody(props: {
   const ctx = use(TimelineRowCtx);
   if (props.text.length === 0) {
     return null;
-  }
-  if (import.meta.env.VITE_SOBOL_OFFICE === "1") {
-    const brief = workMessage({
-      text: props.text,
-      cwd: props.markdownCwd,
-      thread: ctx.threadRef?.threadId,
-    });
-    if (brief) return brief;
   }
   return (
     <ChatMarkdown

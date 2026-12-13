@@ -10,6 +10,7 @@ import {
   localDeadline,
   deadlineLabel,
   limits,
+  opening,
   remaining,
   type Account,
 } from "./ownerActions";
@@ -67,6 +68,16 @@ describe("owner commands", () => {
       expect(() => localDeadline(raw)).toThrow("Проверьте дату");
     }
   });
+  it("explains a missing allocation only for the matching resume refusal", () => {
+    const error = {
+      code: "FORBIDDEN",
+      detail: "A current allocation from the parent work order is required.",
+    };
+    expect(receiptError("scope.resume", error)).toContain("из родительского поручения");
+    expect(receiptError("scope.pause", error)).toBe(error.detail);
+    expect(receiptError("scope.resume", { ...error, detail: "Other" })).toBe("Other");
+    expect(receiptError("scope.resume", { ...error, code: "OTHER" })).toBe(error.detail);
+  });
   it("explains unresolved work when switching profiles without hiding other errors", () => {
     const error = {
       code: "EXTERNAL_EFFECT_UNRESOLVED",
@@ -89,6 +100,36 @@ describe("owner commands", () => {
     });
     expect(() => goalRequest(context, { ...draft, assigneeId: "source" }, [member])).toThrow();
     expect(() => goalRequest(context, { ...draft, criterion: "   " }, [member])).toThrow();
+  });
+  it("keeps both test rates exact and reserves only uncommitted XTS", () => {
+    const rate = { units: "300", input: "1", output: "2" };
+    const quoted = opening("300", "30", rate);
+    expect(quoted.amount.money).toEqual({ currency: "XTS", minorUnits: 300 });
+    expect(opening("300", "30").amount.money).toBeNull();
+    for (const bad of ["0", "-1", "1.3", "", String(Number.MAX_SAFE_INTEGER)])
+      expect(() => opening("300", "30", { ...rate, input: bad })).toThrow();
+    const money = (minorUnits: number) => ({ currency: "XTS", minorUnits });
+    const counter = {
+      ...source,
+      limit: { ...source.limit, money: money(300) },
+      reserved: { ...source.reserved, money: money(25) },
+      spent: { ...source.spent, money: money(75) },
+    };
+    expect(allocate(context, counter, "task", "300", "30", "200").args.amount.money).toEqual(
+      money(200),
+    );
+    for (const units of ["201", "1.5", "0", undefined])
+      expect(() => allocate(context, counter, "task", "300", "30", units)).toThrow();
+    expect(() =>
+      allocate(
+        context,
+        { ...counter, limit: { ...counter.limit, money: { currency: "USD", minorUnits: 300 } } },
+        "task",
+        "300",
+        "30",
+        "5",
+      ),
+    ).toThrow();
   });
   it("does not commit spent, held, unknown or mixed-currency amounts twice", () => {
     expect(remaining(source)).toEqual(limits("300", "30"));

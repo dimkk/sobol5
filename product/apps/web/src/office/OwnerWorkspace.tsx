@@ -41,7 +41,7 @@ import {
   goalRequest,
   deadlineLabel,
   localDeadline,
-  limits,
+  opening,
   remaining,
   verifyStagedInput,
   verifyAllowance,
@@ -63,6 +63,8 @@ type Props = {
   expected: Expected | null;
   onReceipt: (receipt: Receipt) => void;
   onVerification?: (unconfirmed: boolean) => void;
+  restoreAllowance?: AllowanceIntent | null;
+  onAllowance?: (input: AllowanceIntent | null) => void;
   inspect: (id: string) => void;
   reload: () => void;
   loadMore: () => void;
@@ -107,6 +109,18 @@ type Pending = { summary: string } & (
   | { action: "owner.allowance"; input: AllowanceIntent }
   | { action: "owner.profile"; input: OwnerProfileIntent; method?: ProfileMethod }
 );
+function reviewAllowance(input: AllowanceIntent): Pending {
+  return {
+    action: "owner.allowance",
+    input,
+    summary:
+      "Всего попыток с учётом родительского поручения — " +
+      input.units +
+      ". На каждое дочернее поручение — " +
+      input.childUnits +
+      " из общего лимита.",
+  };
+}
 const allowanceLimits =
   "Разрешается читать только goal.md и по одному разу записать результат в results/result.txt и исправление в results/corrected.txt. Перезапись исключена. Платные вызовы не разрешены. Потребуется независимая приёмка.";
 const forecast = {
@@ -146,6 +160,31 @@ const runtime = (harness: string) =>
   harness === "hermes" ? "Hermes Agent" : harness === "opencode" ? "OpenCode" : harness;
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+// The page and all its data must disappear when the stream is invalidated.
+// While re-authorizing, show only the state of the owner's last submission.
+export function AllowanceWaiting({ reload }: { reload: () => void }) {
+  return (
+    <section className="so-owner">
+      <section className="so-confirm" aria-label="Сверка полномочий">
+        <h3>Проверяем сохранение полномочий</h3>
+        <p role="alert">
+          Подтверждение изменения не получено. Запрос мог выполниться. Дождитесь свежей сводки или
+          запустите сверку ещё раз.
+        </p>
+        <div className="so-toolbar">
+          <Button disabled>Повторить этот запрос</Button>
+          <Button variant="outline" onClick={reload}>
+            Сверить полномочия
+          </Button>
+          <Button variant="ghost" disabled>
+            Назад
+          </Button>
+        </div>
+      </section>
+    </section>
+  );
+}
+
 export function OwnerWorkspace({
   environmentId,
   scope,
@@ -155,6 +194,8 @@ export function OwnerWorkspace({
   expected,
   onReceipt,
   onVerification,
+  restoreAllowance,
+  onAllowance,
   inspect,
   reload,
   loadMore,
@@ -167,14 +208,20 @@ export function OwnerWorkspace({
   const [notice, notify] = useState("");
   const [methodCheck, checkMethod] = useState<MethodCheck | null>(null);
   const [formError, warn] = useState("");
-  const [pending, review] = useState<Pending | null>(null);
+  const [pending, review] = useState<Pending | null>(() =>
+    restoreAllowance ? reviewAllowance(restoreAllowance) : null,
+  );
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [inFlight, busy] = useState(false);
   const sending = useRef(false);
   const reviewRegion = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (pending) reviewRegion.current?.focus();
-  }, [pending]);
-  const [uncertain, reconcile] = useState(false);
+  const [uncertain, reconcile] = useState(!!restoreAllowance);
   const verifying = uncertain || !!failure;
   useEffect(() => {
     onVerification?.(verifying);
@@ -187,7 +234,9 @@ export function OwnerWorkspace({
     fail("");
     reread((id) => id + 1);
   }
-  const [action, choose] = useState<Pending["action"] | null>(null);
+  const [action, choose] = useState<Pending["action"] | null>(
+    restoreAllowance ? "owner.allowance" : null,
+  );
   const [memberId, setMember] = useState(() =>
     page.snapshot.data.entities.some((e) => e.id === selected && e.kind === "matryoshka")
       ? selected
@@ -196,9 +245,19 @@ export function OwnerWorkspace({
   const [profileId, setProfile] = useState("");
   const [sourceId, setSource] = useState("");
   const [targetId, setTarget] = useState("");
-  const [allowanceId, setAllowanceId] = useState("");
+  const [allowanceId, setAllowanceId] = useState(restoreAllowance?.workOrderId ?? "");
   const [units, setUnits] = useState("");
   const [childUnits, setChildUnits] = useState("");
+  const [priced, setPriced] = useState(false);
+  const [xts, setXts] = useState("");
+  const [inRate, setInRate] = useState("");
+  const [outRate, setOutRate] = useState("");
+  function resetEstimate() {
+    setPriced(false);
+    setXts("");
+    setInRate("");
+    setOutRate("");
+  }
   const [tokens, setTokens] = useState("");
   const [minutes, setMinutes] = useState("");
   const [title, setTitle] = useState("");
@@ -214,6 +273,10 @@ export function OwnerWorkspace({
   const operations = page.capabilities.availableOperations;
   const active =
     overview?.commitSeq === seq && overview.branchId === scope.branchId ? overview : null;
+  const waitingForAllowance = pending?.action === "owner.allowance" && uncertain && !active;
+  useEffect(() => {
+    if (pending && !waitingForAllowance) reviewRegion.current?.focus();
+  }, [pending, waitingForAllowance]);
   const profiles =
     active?.profiles.filter((p) => page.capabilities.allowedModelIds.includes(p.modelId)) ?? [];
   const profile = profiles.find((p) => p.modelId === profileId);
@@ -231,7 +294,10 @@ export function OwnerWorkspace({
       : [];
   const sources =
     active?.accounts.filter(
-      (a) => !a.limit.money && a.limit.tokens !== null && a.limit.wallTimeMs !== null,
+      (a) =>
+        (!a.limit.money || a.limit.money.currency === "XTS") &&
+        a.limit.tokens !== null &&
+        a.limit.wallTimeMs !== null,
     ) ?? [];
   const source = sourceId
     ? sources.find((a) => a.id === sourceId)
@@ -365,18 +431,7 @@ export function OwnerWorkspace({
           Number(units),
           Number(childUnits),
         );
-        review({
-          action,
-          input,
-          summary:
-            "Разрешить локальное делегирование для цели «" +
-            allowanceTitle +
-            "». Всего попыток с учётом родительского поручения — " +
-            input.units +
-            ". На каждое дочернее поручение — " +
-            input.childUnits +
-            " из общего лимита.",
-        });
+        review(reviewAllowance(input));
       } else if (action === "workOrder.create" && member && operations.includes(action)) {
         const deadlineMs = localDeadline(deadline);
         const input = goalRequest(
@@ -395,23 +450,36 @@ export function OwnerWorkspace({
             ". Бюджет можно выделить отдельно.",
         });
       } else if (action === "owner.fund" && active.canFund) {
-        const amount = limits(tokens, minutes);
+        const { amount, tariff } = opening(
+          tokens,
+          minutes,
+          priced ? { units: xts, input: inRate, output: outRate } : undefined,
+        );
         review({
           action,
           input: {
             ...context,
             amount,
-            tariff: { inputTokenMinorUnits: 0, outputTokenMinorUnits: 0 },
+            tariff,
           },
           summary:
             "Первый локальный лимит организации — " +
             value(amount.tokens) +
             " токенов на " +
             minutes +
-            " мин. Денежный бюджет не выделяется.",
+            " мин. Денежный бюджет не выделяется." +
+            (amount.money
+              ? " Лимит в расчётных единицах XTS — " +
+                value(amount.money.minorUnits) +
+                ". Входной токен — " +
+                tariff.inputTokenMinorUnits +
+                ", выходной — " +
+                tariff.outputTokenMinorUnits +
+                ". Тариф общий для всех профилей."
+              : ""),
         });
       } else if (action === "budget.allocate" && source && target && operations.includes(action)) {
-        const input = allocate(context, source, target.id, tokens, minutes);
+        const input = allocate(context, source, target.id, tokens, minutes, xts);
         review({
           action,
           input,
@@ -562,6 +630,7 @@ export function OwnerWorkspace({
     sending.current = true;
     busy(true);
     warn("");
+    if (pending.action === "owner.allowance") onAllowance?.(pending.input);
     const { requestId } = pending.input;
     const outcome = await settlePromise(async () => {
       if (!lookup) return send(pending);
@@ -574,6 +643,7 @@ export function OwnerWorkspace({
       );
       return response.data.receipt;
     });
+    if (!mounted.current && pending.action === "owner.allowance") return;
     busy(false);
     sending.current = false;
     if (outcome._tag !== "Success") {
@@ -593,6 +663,7 @@ export function OwnerWorkspace({
       warn("Квитанция относится к другому действию.");
       return;
     }
+    if (pending.action === "owner.allowance") onAllowance?.(null);
     review(null);
     reconcile(false);
     if ("status" in result) {
@@ -618,6 +689,7 @@ export function OwnerWorkspace({
     choose(null);
     setTokens("");
     setMinutes("");
+    resetEstimate();
     if (pending.action === "owner.profile" && pending.method) {
       checkMethod({
         method: pending.method,
@@ -645,9 +717,12 @@ export function OwnerWorkspace({
     notify("");
     setTokens("");
     setMinutes("");
+    resetEstimate();
   }
   const editing = action !== null && action !== "owner.stage" && !pending;
   const pendingMethod = pending?.action === "owner.profile" ? pending.method : undefined;
+  const manualProfile =
+    pending?.action === "owner.profile" && !pendingMethod && !pending.input.args.automatic;
   const requiresReadback =
     pending?.action === "owner.allowance" ||
     pending?.action === "owner.fund" ||
@@ -730,6 +805,18 @@ export function OwnerWorkspace({
       )}
     </div>
   );
+  if (waitingForAllowance) {
+    return (
+      <>
+        {failure && (
+          <Alert variant="error">
+            <AlertDescription>{failure}</AlertDescription>
+          </Alert>
+        )}
+        <AllowanceWaiting reload={checkAgain} />
+      </>
+    );
+  }
   return (
     <section className="so-owner grid min-w-0 gap-4">
       <div>
@@ -799,8 +886,17 @@ export function OwnerWorkspace({
           aria-label="Подтверждение изменения"
         >
           <h3>Проверьте изменение</h3>
-          <p>{pending.summary}</p>
-          {pending.action === "owner.allowance" && <p>{allowanceLimits}</p>}
+          {pending.action === "owner.allowance" ? (
+            <>
+              <p>
+                Разрешить локальное делегирование
+                {allowanceTitle ? " для цели «" + allowanceTitle + "»" : ""}. {pending.summary}
+              </p>
+              <p>{allowanceLimits}</p>
+            </>
+          ) : (
+            <p>{pending.summary}</p>
+          )}
           {pendingMethod && (
             <>
               <p>{pendingMethod.description}</p>
@@ -813,15 +909,12 @@ export function OwnerWorkspace({
               </p>
             </>
           )}
-          {((pending.action === "owner.profile" && !pendingMethod) ||
-            pending.action === "owner.fund") && <p>{trialNotice}</p>}
-          {pending.action === "owner.profile" &&
-            !pendingMethod &&
-            !exams.some((e) => e.status === "PASS" && e.role === member?.role) && (
-              <p className="font-medium">
-                Действующий допуск к этой роли не подтверждён. Вы назначаете профиль для пробы.
-              </p>
-            )}
+          {(manualProfile || pending.action === "owner.fund") && <p>{trialNotice}</p>}
+          {manualProfile && !exams.some((e) => e.status === "PASS" && e.role === member?.role) && (
+            <p className="font-medium">
+              Действующий допуск к этой роли не подтверждён. Вы назначаете профиль для пробы.
+            </p>
+          )}
           {pending.action === "owner.stage" && (
             <>
               <GoalBrief brief={pending.brief} />
@@ -907,6 +1000,7 @@ export function OwnerWorkspace({
                   (uncertain && pending.action === "owner.allowance")
                 )
                   choose(null);
+                if (pending.action === "owner.allowance") onAllowance?.(null);
                 review(null);
                 reconcile(false);
                 warn("");
@@ -1042,7 +1136,9 @@ export function OwnerWorkspace({
                   <legend>Выбор при запуске</legend>
                   <p>
                     Соболь сопоставит срок, стоимость работы и оставшийся ресурс. Если сведений не
-                    хватает, автоматический запуск недоступен. Нужны результаты экзамена, измеренная стоимость по тарифу и доступная квота. Обычное пополнение токенов не задаёт тариф.
+                    хватает, автоматический запуск недоступен. Нужны результаты экзамена, измеренная
+                    стоимость по тарифу и доступная квота. Обычное пополнение токенов не задаёт
+                    тариф.
                   </p>
                   <Button
                     type="button"
@@ -1137,7 +1233,11 @@ export function OwnerWorkspace({
               <OfficeChoice
                 name="Источник"
                 value={source?.id ?? ""}
-                onChange={setSource}
+                onChange={(id) => {
+                  setSource(id);
+                  setXts("");
+                  setTarget("");
+                }}
                 options={[
                   { value: "", label: "Выберите счёт" },
                   ...sources.map((a) => ({
@@ -1183,6 +1283,66 @@ export function OwnerWorkspace({
                   onChange={(e) => setMinutes(e.target.value)}
                 />
               </label>
+              {action === "owner.fund" && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={priced}
+                    onChange={(e) => {
+                      if (e.target.checked) setPriced(true);
+                      else resetEstimate();
+                    }}
+                  />
+                  Задать расчётный тариф XTS
+                </label>
+              )}
+              {(action === "owner.fund" ? priced : source?.limit.money?.currency === "XTS") && (
+                <>
+                  <p>
+                    Тестовые единицы XTS позволяют сравнить стоимость попыток. Это условная оценка.
+                    Она не отражает счёт поставщика и не разрешает внешние вызовы.
+                  </p>
+                  <label>
+                    Лимит XTS
+                    <Input
+                      type="number"
+                      min={1}
+                      required
+                      value={xts}
+                      onChange={(e) => setXts(e.target.value)}
+                    />
+                  </label>
+                  {action === "owner.fund" ? (
+                    <>
+                      <label>
+                        XTS за входной токен
+                        <Input
+                          type="number"
+                          min={1}
+                          required
+                          value={inRate}
+                          onChange={(e) => setInRate(e.target.value)}
+                        />
+                      </label>
+                      <label>
+                        XTS за выходной токен
+                        <Input
+                          type="number"
+                          min={1}
+                          required
+                          value={outRate}
+                          onChange={(e) => setOutRate(e.target.value)}
+                        />
+                      </label>
+                      <p>
+                        Тариф задаётся при открытии счёта и сохраняется при распределении бюджета.
+                      </p>
+                    </>
+                  ) : (
+                    <p>К выделенным единицам применяется тариф исходного счёта.</p>
+                  )}
+                </>
+              )}
             </>
           )}
           <div className="so-toolbar">

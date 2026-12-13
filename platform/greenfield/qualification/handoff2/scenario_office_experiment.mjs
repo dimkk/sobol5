@@ -6,7 +6,9 @@ const field=(parent,name)=>parent.getByLabel(name,{exact:true});
 
 async function nullableId(parent,name,value) {
   const block=group(parent,name);
-  await field(block,"Вариант").selectOption({label:value===null?"Не задано":"Id"});
+  const target=name==="Куда поместить результат";
+  const label=target?(value===null?"Вся организация":"Указать получателя"):(value===null?"Не задано":"Id");
+  await field(block,"Вариант").selectOption({label});
   if (value!==null) await field(block,name).fill(value);
 }
 async function fixedSide(container,name,side) {
@@ -76,13 +78,13 @@ export async function experimentOfficeCommand({page,operation,payload,openBoard,
   await button("Управление").click();
   await page.getByLabel("Операция",{exact:true}).selectOption(operation);
   const form=page.locator("form").filter({has:button("Проверить команду")});
-  await fixedSide(form,"source",args.source);
-  for (const [label,ref] of [["Версия результата",args.artifactRef],["acceptanceRef",args.acceptanceRef],["Версия критериев",args.criteriaRef]]) {
+  await fixedSide(form,"Источник результата",args.source);
+  for (const [label,ref] of [["Версия результата",args.artifactRef],["Решение о приёмке",args.acceptanceRef],["Версия критериев",args.criteriaRef]]) {
     const block=group(form,label);
     await field(block,"Идентификатор").fill(ref.id);
     await field(block,"SHA-256").fill(ref.digest);
     if (ref.revision!==undefined) await field(block,"Ревизия").fill(String(ref.revision));
   }
-  await nullableId(form,"targetParentId",args.targetParentId);
+  await nullableId(form,"Куда поместить результат",args.targetParentId);
   return stage();
 }

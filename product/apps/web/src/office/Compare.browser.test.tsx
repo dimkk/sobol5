@@ -1,3 +1,5 @@
+import "../index.css";
+import "./office.css";
 import { expect, it, vi } from "vite-plus/test";
 import {
   parseSobolOutput,
@@ -5,7 +7,7 @@ import {
   type SobolInput,
 } from "@t3tools/contracts/sobol-office";
 import { render } from "../../test/render";
-import { AcceptedTransfer } from "./Compare";
+import { AcceptedTransfer, ComparisonDetails, comparisonNames, changeLabels } from "./Compare";
 import { EntityTable } from "./EntityTable";
 import { useState } from "react";
 import { ReceiptView } from "./Action";
@@ -279,7 +281,9 @@ for (const valid of [true, false])
         await ui.getByRole("button", { name: "Проверить решение" }).click();
         await expect
           .element(ui.getByRole("alert"))
-          .toHaveTextContent("Отпечаток отличается от записи в журнале. Выберите решение повторно.");
+          .toHaveTextContent(
+            "Отпечаток отличается от записи в журнале. Выберите решение повторно.",
+          );
         expect(commands).not.toHaveBeenCalled();
         await ui.getByRole("textbox", { name: "Отпечаток решения" }).fill(decisionDigest);
       }
@@ -479,4 +483,176 @@ it("keeps a manual review usable when the event journal is not available", async
   await expect.element(ui.getByText(/Отпечаток введён вручную/)).toBeVisible();
   await expect.element(ui.getByRole("button", { name: "Проверить команду" })).toBeVisible();
   expect(receive).not.toHaveBeenCalled();
+});
+
+it("separates unavailable prices from zero and retains exact comparison evidence", async () => {
+  const zero = {
+    spent: null,
+    reserved: null,
+    tokens: 0,
+    elapsedMs: 0,
+    coverage: "partial" as const,
+    measuredThroughCommitSeq: 9,
+  };
+  const local = {
+    ...zero,
+    spent: { currency: "XTS", minorUnits: 594 },
+    reserved: { currency: "XTS", minorUnits: 0 },
+    tokens: 483,
+    elapsedMs: 19,
+    measuredThroughCommitSeq: 11,
+  };
+  const context = {
+    workloadRef: version,
+    criteriaRef: null,
+    modelRef: null,
+    runtimeRef: null,
+    strategyRef: null,
+    coverage: "partial" as const,
+  };
+  const opposite = {
+    ...zero,
+    tokens: null,
+    elapsedMs: null,
+    coverage: "unavailable" as const,
+    measuredThroughCommitSeq: 0,
+  };
+  const data = {
+    commonAncestorReadPoint: { branchId: "home", commitSeq: 9, branchRevision: 1 },
+    commonAncestorMetrics: zero,
+    leftIncrementalMetrics: local,
+    rightIncrementalMetrics: opposite,
+    leftContext: context,
+    rightContext: context,
+    comparability: {
+      status: "unknown" as const,
+      reasons: [
+        {
+          dimension: "workload" as const,
+          relation: "equal" as const,
+          detail: "Workloads match.",
+          evidenceRefs: [version],
+        },
+        {
+          dimension: "criteria" as const,
+          relation: "unknown" as const,
+          detail: "No evidence.",
+          evidenceRefs: [],
+        },
+      ],
+    },
+  };
+  await using ui = await render(<ComparisonDetails data={data} />);
+  await ui.getByText("Сопоставимость ресурсов и контекста").click();
+  const visible = ui.container.innerText;
+  expect(visible).toContain("Приращение показывает, что изменилось после общего среза 9.");
+  expect(visible).toContain("Частичные данные · по срез 9 включительно");
+  expect(visible).toContain("Состав работы · Совпадает");
+  expect(visible).toContain("Критерии приёмки · Нет данных");
+  expect(visible).toContain("Для вывода недостаточно данных");
+  expect(visible).not.toContain("по срез 0");
+  for (const word of [
+    "elapsedMs",
+    "partial",
+    "reserved",
+    "measuredThroughCommitSeq",
+    "Workloads match.",
+    version.digest,
+  ])
+    expect(visible).not.toContain(word);
+  const values = Array.from(ui.container.querySelectorAll("details > div > div > dl"), (el) =>
+    Array.from(el.querySelectorAll("dd"), (cell) => cell.innerText),
+  );
+  expect(values).toEqual([
+    ["Нет данных", "Нет данных", "0", "0 мс"],
+    ["594 мин. ед. XTS", "0 мин. ед. XTS", "483", "19 мс"],
+    ["Нет данных", "Нет данных", "Нет данных", "Нет данных"],
+  ]);
+  await ui.getByText("Исходные показатели и реквизиты сравнения").click();
+  for (const word of [
+    "elapsedMs",
+    "partial",
+    "reserved",
+    "measuredThroughCommitSeq",
+    "Workloads match.",
+    version.digest,
+  ])
+    expect(ui.container.innerText).toContain(word);
+});
+
+it("explains same visible status without attributing an unproven cause or guessing a parent", () => {
+  const home = {
+    id: "home",
+    originId: "a",
+    parentId: null,
+    kind: "organization" as const,
+    title: "Редакция",
+    role: null,
+    executionState: "paused" as const,
+    modelId: null,
+    runtimeId: null,
+    stateEvidenceRef: null,
+    nativeSessionId: null,
+    activeWorkOrderId: null,
+  };
+  const account = {
+    ...home,
+    originId: "b",
+    parentId: "home",
+    kind: "budget" as const,
+    id: "wallet",
+    title: "budget",
+  };
+  const pair = comparisonNames([home, account]);
+  const missing = comparisonNames([account]);
+  expect(pair.get("wallet")?.name).toBe("Бюджет · Редакция");
+  expect(missing.get("wallet")?.name).toBe("Бюджет · wallet");
+  const row = {
+    change: "changed" as const,
+    dimensions: ["state", "results"],
+    originId: "b",
+    leftId: "wallet",
+    rightId: "wallet",
+  };
+  expect(changeLabels(row, pair, pair)).toBe(
+    "Результаты. Статус выполнения совпадает. Отличаются внутреннее состояние или условия запуска.",
+  );
+  const changed = comparisonNames([{ ...account, executionState: "running" }]);
+  expect(changeLabels(row, pair, changed)).toBe("Состояние · Результаты");
+  expect(changeLabels(row, pair, new Map())).toBe("Состояние · Результаты");
+  for (const status of ["unknown", "unavailable"] as const) {
+    const hidden = comparisonNames([{ ...account, executionState: status }]);
+    expect(changeLabels(row, hidden, hidden)).toBe("Состояние · Результаты");
+  }
+  expect(changeLabels({ ...row, dimensions: ["cost"] }, pair, pair)).toBe("Расходы");
+});
+
+it("keeps the state heading together on desktop and compact tables", async () => {
+  const entity = {
+    id: "long",
+    originId: "a",
+    parentId: null,
+    kind: "order" as const,
+    title: "Длинное название задания ".repeat(20),
+    role: null,
+    executionState: "paused" as const,
+    modelId: null,
+    runtimeId: null,
+    stateEvidenceRef: null,
+    nativeSessionId: null,
+    activeWorkOrderId: null,
+  };
+  await using ui = await render(
+    <div className="sobol-office" style={{ width: 720 }}>
+      <EntityTable tableRows={[entity]} level={1} selected={undefined} setSelected={() => {}} />
+    </div>,
+  );
+  const heading = ui.getByRole("columnheader", { name: "Состояние" }).element();
+  const range = document.createRange();
+  range.selectNodeContents(heading);
+  for (const width of ["720px", "1440px", "390px"]) {
+    ui.container.querySelector<HTMLElement>(".sobol-office")!.style.width = width;
+    expect(getComputedStyle(heading).whiteSpace).toBe("nowrap");
+    expect(range.getClientRects()).toHaveLength(1);
+  }
 });

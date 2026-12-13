@@ -46,7 +46,8 @@ import { Entrance } from "./Directory";
 import { ScopeParents } from "./ScopeParents";
 import { OfficeChoice } from "./OfficeChoice";
 import { operationLabels, label, officeReadError } from "./OwnerLabels";
-import { OwnerWorkspace } from "./OwnerWorkspace";
+import { AllowanceWaiting, OwnerWorkspace } from "./OwnerWorkspace";
+import type { AllowanceIntent } from "./ownerActions";
 import "./office.css";
 
 const Space = lazy(() => import("./Space"));
@@ -245,7 +246,32 @@ function Board({
     setOwnerVerification(waiting);
     if (waiting) setReceipt(null);
   }, []);
-  const verifying = ownerVerification && tab === "Цели и ресурсы";
+  // Board is already scoped to environment, organization, branch, root and operator.
+  // Carry only the submitted intent over a stream interruption, never its old projection.
+  const [submitted, remember] = useState<{ authority: string; input: AllowanceIntent } | null>(
+    null,
+  );
+  const authority = JSON.stringify([
+    coordinate,
+    page?.capabilities.serverEpoch,
+    page?.capabilities.bindingEpoch,
+    page?.capabilities.grantEpoch,
+    page?.capabilities.policyRevision,
+    page?.liveExpected?.policyRevision,
+    page?.liveExpected?.activationGeneration,
+  ]);
+  const retainsAuthority =
+    !!page?.liveExpected &&
+    canOperate &&
+    page.capabilities.availableOperations.includes("organization.create") &&
+    submitted?.authority === authority;
+  useEffect(() => {
+    if (submitted && (location.cut !== undefined || (page && !retainsAuthority))) remember(null);
+  }, [submitted, location.cut, page, retainsAuthority]);
+  const verifying =
+    tab === "Цели и ресурсы" &&
+    (ownerVerification ||
+      (submitted !== null && location.cut === undefined && (!page || retainsAuthority)));
   const fallback = useCallback(() => setLost(true), []);
   const [eventPage, setEvents] = useState<{
       coordinate: string;
@@ -498,6 +524,9 @@ function Board({
           </Alert>
         )}
         {!snapshot && !failure && <p role="status">Чтение состояния…</p>}
+        {!page && verifying && submitted && cut === undefined && (
+          <AllowanceWaiting reload={() => refresh((v) => v + 1)} />
+        )}
         {page && snapshot && (
           <>
             {snapshot.coverage.gaps.length > 0 && (
@@ -533,12 +562,12 @@ function Board({
                 </section>
               ) : (
                 <OwnerWorkspace
-                  key={[
-                    environmentId,
-                    branch,
-                    page.capabilities.bindingEpoch,
-                    page.capabilities.grantEpoch,
-                  ].join("/")}
+                  key={authority}
+                  restoreAllowance={retainsAuthority && submitted ? submitted.input : null}
+                  onAllowance={(input) => {
+                    if (input) setReceipt(null);
+                    remember(input ? { authority, input } : null);
+                  }}
                   environmentId={environmentId}
                   scope={scope}
                   page={page}
@@ -1139,7 +1168,7 @@ function Board({
               (cut === undefined ||
                 receipt.value.audit.operation === "checkpoint.create" ||
                 receipt.value.audit.operation === "branch.fork") && (
-                <ReceiptView key={receipt.value.requestId} receipt={receipt.value} />
+                <ReceiptView key={receipt.value.requestId} receipt={receipt.value} call={call} />
               )}
           </>
         )}

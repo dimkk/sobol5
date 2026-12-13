@@ -1,3 +1,4 @@
+import {provisionEffectPermit} from "./officeEffectPermit.ts";
 import {provisionBootstrap} from "./officeBootstrapPermit.ts";
 import { stageOfficeInput } from "./officeStageInput.ts";
 import * as Context from "effect/Context";
@@ -67,7 +68,7 @@ export const layer = HttpRouter.add(
         HttpIncomingMessage.MaxBodySize,
         ByteSize.bytes(limit),
       ),
-      Effect.flatMap((body) =>
+      Effect.flatMap((body) => Effect.gen(function*(){ return yield* (
         isRecord(body) && body.op==="control.importAssets"
           ? importInstallationAssets(sql,sessionId,body)
           : isRecord(body) && body.op==="control.stageInput"
@@ -76,6 +77,8 @@ export const layer = HttpRouter.add(
           ? sql.withTransaction(execute(sql,ownerCutover(sessionId,body)))
           : isRecord(body) && body.op==="control.delegationProfile"
           ? sql.withTransaction(execute(sql,provisionDelegation(sessionId,body)))
+          : isRecord(body) && (body.op==="control.approveEffectDecision" || body.op==="control.revokeEffectDecision")
+          ? sql.withTransaction(execute(sql,provisionEffectPermit(sessionId,body)))
           : isRecord(body) && (body.op==="control.approveBootstrap" || body.op==="control.revokeBootstrap")
           ? sql.withTransaction(execute(sql,provisionBootstrap(sessionId,body)))
           : isRecord(body) && body.op==="control.fund"
@@ -92,8 +95,8 @@ export const layer = HttpRouter.add(
           ? submitReview(sql, body)
           : Effect.tryPromise(() => checkRestoreObjects(body)).pipe(
           Effect.andThen(organizationCommand(sql, body)),
-        ),
-      ),
+        )
+      )})),
       Effect.map((value) => reply(200, value)),
       Effect.catch(error => {
         const cause=error instanceof OfficeFault ? error :

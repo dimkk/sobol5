@@ -118,6 +118,13 @@ export function receiptError(
   operation: SobolOperation | null,
   error: { code: string; detail: string } | null,
 ) {
+  if (
+    operation === "scope.resume" &&
+    error?.code === "FORBIDDEN" &&
+    error.detail === "A current allocation from the parent work order is required."
+  ) {
+    return "У поручения нет действующих полномочий. Назначьте его из родительского поручения и выделите ему часть разрешённых попыток. Затем повторите запуск.";
+  }
   if (operation === "branch.configure" && error?.code === "EXTERNAL_EFFECT_UNRESOLVED") {
     return "Смена профиля или процедуры заблокирована. Откройте «Цели и ресурсы» и проверьте незавершённые запуски и списания по ветви. После сверки обновите данные.";
   }

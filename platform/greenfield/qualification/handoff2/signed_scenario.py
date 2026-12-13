@@ -77,7 +77,7 @@ def blob(git_dir,bytes_,expected=None):
     return subprocess.check_output(["git","--git-dir",git_dir,"hash-object","-w","--stdin"],input=bytes_).decode().strip()
 
 
-def finalize_signed_review(args, origin, bootstrap, owner, http, database, witness, scope, reviewer_id, record_args, read, *, expected_instance="opencode"):
+def finalize_signed_review(args, origin, bootstrap, owner, http, database, witness, scope, reviewer_id, record_args, read, *, expected_instance="opencode", fence_order_only=False):
     from advisor_scenario import native_office_actor
     from rendezvous import owner_rpc
     def command(operation, target, arguments):
@@ -92,7 +92,11 @@ def finalize_signed_review(args, origin, bootstrap, owner, http, database, witne
         "parentWorkOrderId": record_args["reviewWorkOrderId"], "assigneeId": reviewer_id, "priority": "normal",
         "criteria": {"kind": "ref", "ref": record_args["criteriaRef"]}})["resultRef"]["id"]
     local = {**scope, "rootId": finalizer, "extent": "subtree"}
-    command("scope.pause", local, {"reason": "Pin the already signed finalization tuple before dispatch"})
+    # The finalizer owns only this newly created order. In a concurrent
+    # experiment, pause and resume exactly that leaf. A subtree fence would
+    # deliberately invalidate the still-live advisor's original authority.
+    fence = {**local, "extent": "self"} if fence_order_only else local
+    command("scope.pause", fence, {"reason": "Pin the already signed finalization tuple before dispatch"})
     name = "sobol-review-finalization.json"
     document = canonical({"format": "sobol.review-finalization.v1", "args": record_args})
     stage = {"op": "control.stageInput", "scope": local, "expected": branch_expected(read, local), "requestId": request_id(),
@@ -104,7 +108,7 @@ def finalize_signed_review(args, origin, bootstrap, owner, http, database, witne
     owner_command(origin, owner, http, {"op":"delegation.fund", "branch": scope["branchId"], "request": request_id(),
                   "expected": branch_expected(read, scope)["branchRevision"], "order": instance_key(finalizer), "units": 4, "actions": []})
     assignment = {"scope": scope, "workOrderId": finalizer,
-                  "start": lambda: command("scope.resume", local, {"reason": "Publish this signed review with the existing reviewer budget"})}
+                  "start": lambda: command("scope.resume", fence, {"reason": "Publish this signed review with the existing reviewer budget"})}
     with native_office_actor(args, origin, bootstrap, database, witness, scope, "review-finalizer", assignment=assignment,
                              expected_instance=expected_instance) as actor:
         actor.grant(local, ["sobol:acceptance:record"])
@@ -125,7 +129,7 @@ def finalize_signed_review(args, origin, bootstrap, owner, http, database, witne
 
 def review_frozen_result(args, origin, bootstrap, owner, http, database, witness, scope, order,
                          slot, reviewer_id, input_bytes, criteria_draft, stage, producer,
-                         physical, issued_plan, expected, read, send, run_order, request_review=None, *, expected_instance="opencode"):
+                         physical, issued_plan, expected, read, send, run_order, request_review=None, *, expected_instance="opencode", fence_order_only=False):
     """Bind a native reviewer to the independent host's grade of one sealed Git result."""
     store=database.parents[2]/"artifacts.git"
     criteria=read("entity.get",scope,arguments={"entityId":order})["data"]["workOrder"]["criteriaRef"]
@@ -170,7 +174,7 @@ def review_frozen_result(args, origin, bootstrap, owner, http, database, witness
         raise AssertionError("native review writer changed the independently signed proof")
     decision,finalization=finalize_signed_review(args,origin,bootstrap,owner,http,database,witness,scope,reviewer_id,
         {**request,"reviewWorkOrderId":review_order,"signedEvidenceRef":ref,"verdict":"accepted" if expected=="accepted" else "rejected"},read,
-        expected_instance=expected_instance)
+        expected_instance=expected_instance, fence_order_only=fence_order_only)
     resolved=read("acceptance.get",scope,arguments={"acceptanceId":decision["resultRef"]["id"]})["data"]["decision"]
     if resolved["mode"]!="independent" or resolved["independence"]!="verified":
         raise AssertionError("Office could not recover the independent signed decision")

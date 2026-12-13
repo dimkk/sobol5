@@ -40,6 +40,21 @@ def connect(args, origin, bootstrap, state, mcp, session_id, specs, *, role):
                          "control.grant", missing)
     surface = ScenarioSurface(args, origin, bootstrap, database, mcp, specs, owner_call,
                               grant_mcp=grant, scenario_id="E2E-03", role=role)
+    def approve_effect(input):
+        from office_mcp_scenario import owner_command
+        if role!="receiver" or variant!="mcp":
+            raise AssertionError("Only the receiving MCP session can deliver this decision")
+        owner=administrative_token(origin,bootstrap,http)
+        permit=owner_command(origin,owner,http,{"op":"control.approveEffectDecision",
+            "targetSessionId":session_id,"input":input})
+        principal="session:"+hashlib.sha256(canonical(session_id)).hexdigest()
+        digest="sha256:"+hashlib.sha256(canonical({"schemaVersion":"sobol.office-mcp.v1",
+            "operation":"decision.record",**input})).hexdigest()
+        if (permit["request"]!=input["requestId"] or permit["recipient"]!=principal or
+                permit["digest"]!=digest or permit["revoked"] or not permit["live"] or permit["operation"]):
+            raise AssertionError("Owner did not countersign this exact witnessed reconciliation")
+        return principal,digest
+    surface.approve_effect=approve_effect
     return surface
 
 
@@ -51,12 +66,22 @@ def receipt_query(surface, query, *, reconnected=None):
 
 
 def product_command(surface, step, operation, scope, arguments, expected, default, *, expected_error=None):
-    if surface:
+    # The paused receiver cannot receive a branch grant. Only this signed
+    # decision is approved, and it still traverses the exact real variant.
+    settlement=(surface and surface.variant=="mcp" and step=="S18" and operation=="decision.record"
+                and surface.scenario_id=="E2E-03")
+    if surface and not settlement:
         surface.prepare(step, operation, scope)
     from office_mcp_scenario import request_id
     payload = {"requestId":request_id(), "scope":scope, "expected":expected(), "args":arguments}
     if surface:
+        if settlement:
+            surface._step(step,operation)
+            principal,digest=surface.approve_effect(payload)
         result = surface.invoke(step, operation, payload, expected_error=expected_error)
+        if settlement and (result.get("requestId")!=payload["requestId"] or result.get("intentDigest")!=digest
+                           or result["audit"]["channel"]!="mcp" or result["audit"]["actorRef"]!=principal):
+            raise AssertionError("Receiver did not deliver the approved decision as the bound MCP client")
         observed = surface.observations[-1]
         actual_id = result.get("requestId") or (observed.get("physical") or {}).get("uiRequestId") or payload["requestId"]
         # Persist the observed public envelope and result bytes in the receiver

@@ -193,8 +193,12 @@ export type FirstFunding = {
   scope: Scope;
   requestId: string;
   expected: OwnerProfileIntent["expected"];
-  amount: { money: null; tokens: number; wallTimeMs: number };
-  tariff: { inputTokenMinorUnits: 0; outputTokenMinorUnits: 0 };
+  amount: {
+    money: null | { currency: "XTS"; minorUnits: number };
+    tokens: number;
+    wallTimeMs: number;
+  };
+  tariff: { inputTokenMinorUnits: number; outputTokenMinorUnits: number };
 };
 
 export async function fundOrganization(environmentId: EnvironmentId, input: FirstFunding) {

@@ -1,3 +1,5 @@
+import { bootstrapPermitSchema } from "./officeBootstrapPermit.ts";
+import { provisionEffectPermit } from "./officeEffectPermit.ts";
 import assert from "node:assert/strict";
 // File-backed SQLite and the independent key in this test must outlive the simulated restart.
 // @effect-diagnostics-next-line nodeBuiltinImport:off
@@ -33,7 +35,7 @@ const call=<T>(db:DatabaseSync, program:Generator<OrgQuery,T,OrgRow[]>)=>{
 function install(path:string) {
   const db=new DatabaseSync(path);
   db.exec("PRAGMA foreign_keys=ON");
-  for(const query of [...orgSchema,...officeSchema,...officeBranchSchema,...nativeHistorySchema,...officeRestoreSchema,...officeHostSchema,...officeBudgetSchema])db.exec(query);
+  for(const query of [...orgSchema,...officeSchema,...officeBranchSchema,...nativeHistorySchema,...officeRestoreSchema,...officeHostSchema,...officeBudgetSchema,...bootstrapPermitSchema])db.exec(query);
   db.exec(`CREATE TABLE auth_sessions(session_id TEXT,subject TEXT,scopes TEXT,expires_at TEXT,revoked_at TEXT);
     INSERT INTO auth_sessions VALUES ('owner','desktop-bootstrap','["access:write"]','2100-01-01',NULL),
       ('paired','paired-client','["access:write"]','2100-01-01',NULL)`);
@@ -56,7 +58,8 @@ function appendControl(db:DatabaseSync,branch:string,rev:number,op:string) {
   return operation;
 }
 
-for(const unknown of [false,true]) test(unknown ? "a drained source retains its uncertain outcome while a restarted receiver awaits evidence" : "receiver-bound retirement survives restart; a second clean host and old source cannot consume it",()=>{
+for(const execution of ["clean","unknown","mcp"]) test(execution==="mcp" ? "one signed restore decision can be delivered over MCP without any pre-cutover grants" : execution==="unknown" ? "a drained source retains its uncertain outcome while a restarted receiver awaits evidence" : "receiver-bound retirement survives restart; a second clean host and old source cannot consume it",()=>{
+  const unknown=execution!=="clean";
   const dir=mkdtempSync(join(tmpdir(),"sobol-cutover-")),sourcePath=join(dir,"a.sqlite"),targetPath=join(dir,"b.sqlite");
   let a=install(sourcePath),b=install(targetPath);const c=install(join(dir,"c.sqlite"));
   try {
@@ -202,11 +205,77 @@ for(const unknown of [false,true]) test(unknown ? "a drained source retains its 
           rationale:"Reconciled against the independent external ledger.",deferUntil:null};
         const request={scope:dest,requestId:randomUUID(),expected:stamp(b,dest),args};
         const settle=(input:unknown)=>JSON.parse(JSON.stringify(call(b,officeProgram({channel:"office",sessionId:"owner"},"decision.record",input))));
-        const result=settle(request);
-        assert.equal(result.status,"succeeded",JSON.stringify(result));assert.deepEqual(settle(request),result);
+        if(execution==="mcp"){
+          b.exec(`INSERT INTO auth_sessions VALUES
+            ('receiver','mcp-client','["orchestration:operate"]','2100-01-01',NULL),
+            ('other','mcp-client','["orchestration:operate"]','2100-01-01',NULL),
+            ('read','mcp-client','["orchestration:read"]','2100-01-01',NULL)`);
+          const delivery=(input:unknown,sessionId="receiver",channel:"office"|"mcp"="mcp")=>
+            JSON.parse(JSON.stringify(call(b,officeProgram({channel,sessionId},"decision.record",input))));
+          const countersign=(input:unknown,session="owner",targetSessionId="receiver",op="control.approveEffectDecision")=>
+            call(b,provisionEffectPermit(session,{op,input,targetSessionId}));
+          const getters=(requestId:string,sessionId="receiver")=>JSON.parse(JSON.stringify(call(b,
+            officeProgram({channel:"mcp",sessionId},"operation.get",{scope:dest,args:{requestId},readPoint:{mode:"live"}}))));
+          const noGrants=()=>assert.equal(b.prepare("SELECT count(*) AS n FROM sobol_control_grants WHERE branch=?").get(dest.branchId)!.n,0);
+          const noRead=()=>assert.throws(()=>call(b,officeProgram({channel:"mcp",sessionId:"receiver"},"resources.get",
+            {scope:dest,args:{},readPoint:{mode:"live"}})),/Permission/);
+          const generic=()=>call(b,provisionProgram("owner",{op:"control.grant",target:{sessionId:"receiver"},scope:dest,
+            requestId:randomUUID(),expected:{policyRevision:stamp(b,dest).policyRevision},
+            permissions:["sobol:read","sobol:decision:record"]}));
+          assert.throws(generic,/restore-not-activated/);
+          assert.throws(()=>delivery(request),/approval/);
+          assert.throws(()=>countersign(request,"paired"),/approval/);
+          assert.throws(()=>countersign(request,"owner","read"),/approval/);
+          assert.throws(()=>countersign({...request,args:{...args,decision:"rejected"}}),/approval/);
+          assert.throws(()=>countersign({...request,args:{...args,evidenceRefs:[]}}),/approval/);
+          assert.throws(()=>countersign({...request,args:{...args,evidenceRefs:[{...receipt.evidenceRef,digest:"sha256:"+"0".repeat(64)}]}}),/approval/);
+          assert.throws(()=>countersign({...request,args:{...args,decisionRequestId:"other"}}));
+          assert.throws(()=>countersign({...request,expected:{...request.expected,policyRevision:99}}),/coordinates/);
+          const revoked={...request,requestId:randomUUID()};
+          countersign(revoked);
+          countersign(revoked,"owner","receiver","control.revokeEffectDecision");
+          assert.throws(()=>delivery(revoked),/approval/);
+          const approval=countersign(request);
+          assert.deepEqual(countersign(request),approval);
+          assert.throws(()=>countersign(request,"owner","other"),/different/);
+          assert.throws(()=>getters(request.requestId),/approval/);
+          b.exec("UPDATE auth_sessions SET revoked_at='2025-01-01' WHERE session_id='receiver'");
+          assert.throws(()=>delivery(request),/expired or revoked/);
+          b.exec("UPDATE auth_sessions SET revoked_at=NULL WHERE session_id='receiver'");
+          assert.throws(()=>delivery(request,"other"),/approval/);
+          assert.throws(()=>delivery({...request,scope:{...request.scope,extent:"self",rootId:incoming}}),/approval/);
+          assert.throws(()=>delivery({...request,expected:{...request.expected,activationGeneration:99}}),/Different intent/);
+          assert.throws(()=>delivery({...request,args:{...args,decision:"rejected"}}),/Different intent/);
+          assert.throws(()=>delivery(request,"receiver","office"),/Permission/);
+          assert.throws(()=>delivery({...request,requestId:randomUUID()}),/approval/);
+          assert.throws(()=>delivery({...request,args:{...args,rationale:"Not the approved text."}}),/Different intent/);
+          writeFileSync(publicPath,otherPem);
+          assert.throws(()=>delivery(request),/independently signed/);
+          writeFileSync(publicPath,otherPem+signingPem);
+          noRead();noGrants();assert.throws(generic,/restore-not-activated/);
+          assert.throws(activate,/Witnessed reconciliation/);
+          const result=delivery(request);
+          assert.equal(result.status,"succeeded");
+          assert.equal(result.audit.channel,"mcp");
+          assert.equal(result.audit.actorRef,"session:"+hash("receiver"));
+          assert.deepEqual(delivery(request),result);
+          assert.deepEqual(getters(request.requestId).data.receipt,result);
+          assert.throws(()=>getters(randomUUID()),/approval/);
+          assert.throws(()=>call(b,officeProgram({channel:"mcp",sessionId:"receiver"},"operation.get",
+            {scope:dest,args:{operationId:result.operationId},readPoint:{mode:"live"}})),/approval/);
+          assert.throws(()=>getters(request.requestId,"other"),/approval/);
+          noRead();noGrants();assert.throws(generic,/restore-not-activated/);
+          assert.equal(status(b,dest).phase,"restore-awaiting-cutover");
+          assert.equal(runOrg(b,null,orgAdmissionProgram(incoming)).reason,"restore-not-activated");
+        }else{
+          const result=settle(request);
+          assert.equal(result.status,"succeeded",JSON.stringify(result));assert.deepEqual(settle(request),result);
+        }
         assert.equal(graph().nodes.get(key)!.state,"settled");
         assert.equal(graph().nodes.get(key)!.origin,retained.origin);
         assert.equal(activate().phase,"paused");
+        if(execution==="mcp")assert.throws(()=>call(b,officeProgram({channel:"mcp",sessionId:"receiver"},
+          "decision.record",request)),/Permission/);
         assert.equal(runOrg(b,null,orgAdmissionProgram(incoming)).reason,"paused");
         assert.equal(runOrg(a,null,orgAdmissionProgram(job)).reason,"source-retired");
         assert.equal([...graph().nodes.values()].filter(e=>e.kind==="effect").length,1);

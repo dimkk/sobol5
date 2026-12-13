@@ -22,11 +22,11 @@ export function EntityTable({
   return (
     <div className="overflow-x-auto">
       <table>
-        <thead>
+        <thead className="whitespace-nowrap">
           <tr>
-            <th>Сущность</th>
-            <th>Роль</th>
-            <th>Состояние</th>
+            <th scope="col">Сущность</th>
+            <th scope="col">Роль</th>
+            <th scope="col">Состояние</th>
           </tr>
         </thead>
         <tbody>

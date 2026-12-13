@@ -1,3 +1,4 @@
+import {effectPermit} from "./officeEffectPermit.ts";
 import {configureOfficeProfile} from "./officeProfile.ts";
 import {validGoalDeadline} from "./officeGoalInput.ts";
 import {retainedAdvisorDefinition} from "./officeAdvisorDefinition.ts";
@@ -138,9 +139,11 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
   const g=scope?yield* historicalOrgGraph(scope.branchId):null;
   let resume:ResumeAuthority|undefined;
   const permit=op==="organization.create"?yield* bootstrapPermit(actor,caller,parsed):null;
+  const settlement=scope && branch && g && (op==="decision.record"||op==="operation.get") ?
+    yield* effectPermit(actor,caller,branch,g,op,parsed,spec.neededPermission):null;
   if(scope&&branch&&g){
     if(op==="scope.resume")resume=yield* authorizeResume(actor,branch,scope,g);
-    else yield* authorize(actor,branch,scope,spec.neededPermission,g);
+    else if(!settlement)yield* authorize(actor,branch,scope,spec.neededPermission,g);
   }
   else if(op!=="organization.create"||(!permit&&!actor.owner))fail("FORBIDDEN","Installation owner is required.");
   if(evidence.ownerProfile && (!actor.owner || caller.channel!=="office" || op!=="branch.configure" || !scope?.rootId))fail("FORBIDDEN","Installation owner required.");
@@ -154,7 +157,7 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
   if(actor.workOrder && scope && g)yield* checkAdvisorOperation(actor,g,scope,op,parsed);
   if(spec.kind==="query"){
     let out;
-    try{out=yield* officeRead(actor,op,parsed as unknown as ReadInput,branch!,g!,policy,catalog);}
+    try{out=yield* officeRead(actor,op,parsed as unknown as ReadInput,branch!,g!,policy,catalog,settlement?caller:undefined);}
     catch(e){if(!(e instanceof OfficeFault))throw e;out={schemaVersion,error:errorDetail(e),nextAction:null};}
     return validated(op,out);
   }
@@ -212,6 +215,12 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
     resultRef:{kind:result!.kind,id:result!.id,scope:target,commitSeq:seq,branchRevision:rev,digest:result!.digest}};
   const response=validated(op,out);
   yield* rows("UPDATE sobol_control_commits SET receipt=? WHERE seq=?",JSON.stringify(response),seq);
+  if(settlement){
+    const bound=yield* rows(`UPDATE sobol_control_bootstrap_permits SET operation=?
+      WHERE request=? AND recipient=? AND digest=? AND operation IS NULL AND revoked=0 AND expires_at>unixepoch() RETURNING request`,
+      operationId,settlement,actor.principal,digest);
+    if(!bound.length)fail("FORBIDDEN","No current approval for this exact settlement.");
+  }
   if(permit && !fault){
     const bound=yield* rows("UPDATE sobol_control_bootstrap_permits SET operation=? WHERE request=? AND operation IS NULL RETURNING request",
       operationId,intent.requestId);

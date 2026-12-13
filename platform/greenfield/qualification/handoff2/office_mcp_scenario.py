@@ -104,7 +104,7 @@ _PUBLIC_OPERATIONS = frozenset("""
     checkpoint.create branch.fork branch.configure budget.allocate budget.adjust state.export
     state.restore result.transfer acceptance.request acceptance.record decision.record
     organization.create control.grant control.revoke control.fund control.stageInput
-    control.importAssets control.effectEvidence control.delegationProfile control.approveBootstrap
+    control.importAssets control.effectEvidence control.delegationProfile control.approveBootstrap control.approveEffectDecision control.revokeEffectDecision
     cutover.status cutover.target cutover.activate cutover.retire delegation.fund delegation.inspect
     review.submit review.reattest
 """.split())

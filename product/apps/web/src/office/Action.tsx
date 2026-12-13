@@ -12,7 +12,85 @@ import { Fields, argsSchema, initial, pretty, shortRef, type Value } from "./fie
 import { OrganizationFields, type OrganizationDraft, usesPreset } from "./OrganizationFields";
 import { HouseFields } from "./HouseFields";
 import { checked, type Entity, type Call, type Scope, type Expected, type Receipt } from "./model";
-export function ReceiptView({ receipt: r }: { receipt: Receipt }) {
+function PublicationCheck({ receipt, call }: { receipt: Receipt; call: Call }) {
+  const [busy, setBusy] = useState(false);
+  const [verified, setVerified] = useState<{ bytes: number; producer: string } | null>(null);
+  const [failure, setFailure] = useState("");
+  const ref = receipt.resultRef;
+  if (
+    receipt.audit.operation !== "result.transfer" ||
+    receipt.status !== "succeeded" ||
+    ref?.kind !== "publication" ||
+    !ref.digest ||
+    ref.commitSeq !== receipt.commitSeq
+  )
+    return null;
+  const { scope, id, digest, commitSeq, branchRevision } = ref;
+  async function readTarget() {
+    if (busy || !digest) return;
+    setBusy(true);
+    setFailure("");
+    setVerified(null);
+    try {
+      const result = checked(
+        await call("artifact.get", {
+          scope,
+          readPoint: { mode: "at", branchId: scope.branchId, commitSeq },
+          args: { artifactRef: { id, digest } },
+        }),
+      );
+      const item = result.data.artifact;
+      if (
+        result.readPoint.branchId !== scope.branchId ||
+        result.readPoint.commitSeq !== commitSeq ||
+        result.readPoint.branchRevision !== branchRevision ||
+        item.id !== id ||
+        item.digest !== digest ||
+        item.availability !== "available" ||
+        !item.producerWorkOrderId ||
+        item.acceptanceIds.length !== 0
+      ) {
+        setFailure(
+          "Сведения в ветви назначения расходятся с квитанцией. Проверьте срез и версию результата.",
+        );
+        return;
+      }
+      setVerified({ bytes: item.sizeBytes, producer: item.producerWorkOrderId });
+    } catch {
+      setFailure(
+        "Не удалось прочитать версию в ветви назначения. Проверьте право чтения и повторите проверку.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="mt-3 space-y-2 wrap-anywhere">
+      <Button type="button" variant="outline" disabled={busy} onClick={() => void readTarget()}>
+        {busy ? "Сверяем версию…" : "Проверить результат в ветви назначения"}
+      </Button>
+      {failure && <p role="alert">{failure}</p>}
+      {verified && (
+        <>
+          <p>
+            Версия подтверждена на срезе {commitSeq}. Размер в байтах —{" "}
+            {verified.bytes.toLocaleString("ru-RU")}.
+          </p>
+          <p>
+            Решение о приёмке осталось в исходной ветви. Здесь результат требует отдельной проверки.
+          </p>
+          <details>
+            <summary>Происхождение и версия результата</summary>
+            <p>Исходное поручение · {verified.producer}</p>
+            <p>Ветвь назначения · {scope.branchId}</p>
+            <p>Отпечаток результата · {digest}</p>
+          </details>
+        </>
+      )}
+    </div>
+  );
+}
+export function ReceiptView({ receipt: r, call }: { receipt: Receipt; call?: Call }) {
   return (
     <section role="status" aria-label="Квитанция" className="so-receipt">
       <h3 aria-label={"Квитанция · " + r.status} aria-description={label(r.status)}>
@@ -70,6 +148,7 @@ export function ReceiptView({ receipt: r }: { receipt: Receipt }) {
           </p>
         )
       )}
+      {call && <PublicationCheck key={r.requestId} receipt={r} call={call} />}
       {r.nextAction && <p>{r.nextAction.detail}</p>}
     </section>
   );
@@ -349,7 +428,9 @@ export function Action({
       {receipt && op === "organization.create" && receipt.status === "succeeded" && (
         <p className="my-3 font-medium">Организация «{submittedTitle}» создана на паузе.</p>
       )}
-      {receipt && !receiptInParent && <ReceiptView key={receipt.requestId} receipt={receipt} />}
+      {receipt && !receiptInParent && (
+        <ReceiptView key={receipt.requestId} receipt={receipt} call={call} />
+      )}
     </section>
   );
 }

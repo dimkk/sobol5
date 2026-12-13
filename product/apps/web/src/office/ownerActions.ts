@@ -116,19 +116,57 @@ export function limits(tokens: string, minutes: string) {
   return { tokens: Number(tokens), wallTimeMs, money: null };
 }
 
+function positiveUnits(value: string) {
+  if (!/^[1-9][0-9]*$/.test(value) || !Number.isSafeInteger(Number(value)))
+    throw Error("Задайте положительное целое число расчётных единиц XTS.");
+  return Number(value);
+}
+export function opening(
+  tokens: string,
+  minutes: string,
+  estimate?: { units: string; input: string; output: string },
+) {
+  const base = limits(tokens, minutes);
+  if (!estimate)
+    return { amount: base, tariff: { inputTokenMinorUnits: 0, outputTokenMinorUnits: 0 } };
+  const inputTokenMinorUnits = positiveUnits(estimate.input);
+  const outputTokenMinorUnits = positiveUnits(estimate.output);
+  if (!Number.isSafeInteger(Math.max(inputTokenMinorUnits, outputTokenMinorUnits) * base.tokens))
+    throw Error("Сумма по тарифу слишком велика для точного учёта.");
+  return {
+    amount: {
+      ...base,
+      money: { currency: "XTS" as const, minorUnits: positiveUnits(estimate.units) },
+    },
+    tariff: { inputTokenMinorUnits, outputTokenMinorUnits },
+  };
+}
+
 export function allocate(
   context: Context,
   source: Account,
   targetId: string,
   tokens: string,
   minutes: string,
+  units?: string,
 ) {
-  const amount = limits(tokens, minutes);
   const left = remaining(source);
+  const money =
+    source.limit.money?.currency === "XTS"
+      ? { currency: "XTS", minorUnits: positiveUnits(units ?? "") }
+      : null;
+  if (
+    source.limit.money &&
+    (!money ||
+      !left.money ||
+      left.money.currency !== money.currency ||
+      left.money.minorUnits < money.minorUnits)
+  )
+    throw Error("Проверьте остаток расчётных единиц XTS.");
+  const amount = { ...limits(tokens, minutes), money };
   if (
     !targetId ||
     source.subjectId === targetId ||
-    source.limit.money ||
     left.tokens === null ||
     left.wallTimeMs === null ||
     amount.tokens > left.tokens ||
