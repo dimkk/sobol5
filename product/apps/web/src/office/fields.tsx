@@ -109,6 +109,27 @@ const labels: Record<string, string> = {
   evidenceRef: "Подтверждение",
   criteriaRef: "Версия критериев",
   artifactRef: "Версия результата",
+  acceptanceRef: "Решение о приёмке",
+  source: "Источник результата",
+  targetParentId: "Куда поместить результат",
+  groupBy: "Группировать по",
+};
+export const shortRef = (id: string) => (id.length > 12 ? "…" + id.slice(-10) : id);
+export function distinctTitles(rows: readonly { id: string; title: string }[]) {
+  const counts = new Map<string, number>();
+  for (const { title } of rows) counts.set(title, (counts.get(title) ?? 0) + 1);
+  return new Map(
+    rows.map(({ id, title }) => [
+      id,
+      counts.get(title) === 1 ? title : title + " · " + shortRef(id),
+    ]),
+  );
+}
+const grouping: Record<string, string> = {
+  organization: "Организации",
+  module: "Дому",
+  matryoshka: "Матрёшке",
+  workOrder: "Поручению",
 };
 export const pretty = (s: string) => labels[s] ?? s;
 function matches(s: Schema, v: Value, defs: Defs): boolean {
@@ -163,8 +184,11 @@ export function Fields({
               <option key={i} value={i}>
                 {String(
                   Object.values(t.properties ?? {}).find((p) => p.const !== undefined)?.const ??
-                    v.$ref?.split("/").pop() ??
-                    (t.type === "null" ? "Не задано" : t.type),
+                    (name === "targetParentId"
+                      ? t.type === "null"
+                        ? "Вся организация"
+                        : "Указать получателя"
+                      : (v.$ref?.split("/").pop() ?? (t.type === "null" ? "Не задано" : t.type))),
                 )}
               </option>
             );
@@ -197,7 +221,7 @@ export function Fields({
                       change(next);
                     }}
                   />{" "}
-                  Указать {pretty(k)}
+                  {k === "groupBy" ? "Сгруппировать результаты" : "Указать " + pretty(k)}
                 </label>
               )}
               {present && (
@@ -273,7 +297,9 @@ export function Fields({
         {pretty(name)}
         <select value={String(value)} onChange={(e) => change(e.target.value)}>
           {s.enum.map((v) => (
-            <option key={String(v)}>{String(v)}</option>
+            <option key={String(v)} value={String(v)}>
+              {name === "groupBy" ? (grouping[String(v)] ?? String(v)) : String(v)}
+            </option>
           ))}
         </select>
       </label>

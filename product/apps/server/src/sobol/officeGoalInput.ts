@@ -8,6 +8,19 @@ type Brief = NonNullable<OwnerOverview["briefs"]>[number];
 type Entry = NonNullable<ReturnType<Graph["nodes"]["get"]>>;
 const fields=(node:Entry) => node.text?.startsWith('{"officeV1":') ? JSON.parse(node.text).officeV1 : null;
 
+// Milliseconds from the Unix epoch, within the UTC range supported by Date.
+// An overdue goal remains authorized until its owner changes that authority.
+export function validGoalDeadline(value:unknown):value is number {
+  return typeof value==="number" && Number.isSafeInteger(value) && value>0 && value<=8_640_000_000_000_000;
+}
+
+export function goalIntent(raw:unknown) {
+  if(!isRecord(raw) || !Object.hasOwn(raw,"deadlineMs") || !validGoalDeadline(raw.deadlineMs))
+    fail("INVALID_ARGUMENT","Choose a valid UTC deadline for the goal.");
+  const {deadlineMs,...intent}=raw;
+  return {deadlineMs,intent:parseSobolInput("workOrder.create",intent)};
+}
+
 // Use the retained order, never text or paths provided by the caller.
 export function goalBriefs(g:Graph):Brief[] {
   const versions=new Map<string,unknown[]>();
@@ -31,7 +44,8 @@ export function goalBriefs(g:Graph):Brief[] {
       return [{description:item.description,verification}];
     });
     if(criteria.length===items.length)briefs.push({workOrderId:instanceId(g.namespace,node.key),
-      title:order.title,description:order.description,criteria});
+      title:order.title,description:order.description,criteria,
+      ...(validGoalDeadline(order.deadlineMs)?{deadlineMs:order.deadlineMs}:{})});
   }
   return briefs;
 }
@@ -67,7 +81,8 @@ export function* goalInput(sessionId:string,raw:unknown){
   const [bound]=yield* rows("SELECT classes FROM sobol_control_delegate_bounds WHERE work=?",brief.workOrderId);
   const managed=bound&&JSON.parse(String(bound.classes)).includes("produce");
   const path="goal.md";
-  const text=["# "+brief.title,brief.description,...brief.criteria.map((item,i)=>
+  const deadline=brief.deadlineMs===undefined?[]:["Срок цели (UTC) — "+new Date(brief.deadlineMs).toISOString()];
+  const text=["# "+brief.title,brief.description,...deadline,...brief.criteria.map((item,i)=>
     "## "+String(i+1)+". "+item.description+"\n\n"+item.verification)].join("\n\n")+"\n";
   if(Buffer.byteLength(text)>262144)fail("INVALID_ARGUMENT","The original goal exceeds the review input limit.");
   return {op:"control.stageInput",scope,expected:raw.expected,requestId:raw.requestId,

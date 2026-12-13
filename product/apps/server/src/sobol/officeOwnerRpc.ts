@@ -1,6 +1,6 @@
 import { grantLocalProducer } from "./officeOwnerAllowance.ts";
 import { ServerConfig } from "../config.ts";
-import { goalInput } from "./officeGoalInput.ts";
+import { goalInput, goalIntent } from "./officeGoalInput.ts";
 import { stageOfficeInput } from "./officeStageInput.ts";
 import { localHarness } from "./officeRouting.ts";
 import * as Context from "effect/Context";
@@ -11,7 +11,7 @@ import { execute } from "./orgRuntime.ts";
 import { officeRequest } from "./officeRuntime.ts";
 import { notifyOfficeCommit } from "./officeSignal.ts";
 import { firstFunding, ownerList, ownerOverview } from "./officeOwnerView.ts";
-import { profileIntent } from "./officeProfile.ts";
+import { ownerProfileAction } from "./officeProfile.ts";
 
 export function ownerRpc(sql:SqlClient.SqlClient,sessionId:string,kind:"query"|"mutation",
     payload:{readonly operation:string;readonly input:unknown}) {
@@ -30,8 +30,12 @@ export function ownerRpc(sql:SqlClient.SqlClient,sessionId:string,kind:"query"|"
       return yield* stageOfficeInput(sql,sessionId,command);
     }
     if(kind==="mutation"&&operation==="owner.profile"){
-      const intent=yield* Effect.try(()=>profileIntent(input));
-      return yield* officeRequest(sql,{channel:"office",sessionId},"branch.configure",intent,true);
+      const {intent,automatic}=yield* Effect.try(()=>ownerProfileAction(input));
+      return yield* officeRequest(sql,{channel:"office",sessionId},"branch.configure",intent,{ownerProfile:true,automatic});
+    }
+    if(kind==="mutation"&&operation==="owner.goal"){
+      const {intent,deadlineMs}=yield* Effect.try(()=>goalIntent(input));
+      return yield* officeRequest(sql,{channel:"office",sessionId},"workOrder.create",intent,{ownerGoalDeadlineMs:deadlineMs});
     }
     if(kind==="mutation"&&operation==="owner.allowance")
       return yield* sql.withTransaction(execute(sql,grantLocalProducer(sessionId,input))).pipe(Effect.tap(()=>Effect.sync(notifyOfficeCommit)));

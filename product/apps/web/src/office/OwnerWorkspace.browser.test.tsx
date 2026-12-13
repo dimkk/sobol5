@@ -17,6 +17,7 @@ import {
   ownerOverview,
   grantAllowance,
   stageGoal,
+  createTimedGoal,
   setOwnerProfile,
   fundOrganization,
 } from "./native";
@@ -28,6 +29,7 @@ vi.mock("./native", () => ({
   registerOfficeProject: vi.fn(),
   grantAllowance: vi.fn(),
   stageGoal: vi.fn(),
+  createTimedGoal: vi.fn(),
   ownerOverview: vi.fn(),
   setOwnerProfile: vi.fn(),
   fundOrganization: vi.fn(),
@@ -1025,4 +1027,81 @@ it("blocks a stale procedure and does not infer a skill change from another memb
     .element(view.getByText(/текущую версию процедуры подтвердить не удалось/))
     .toBeVisible();
   expect(setOwnerProfile).toHaveBeenCalledTimes(1);
+});
+it("reviews a local deadline and submits it once on the same work order", async () => {
+  const { props } = setup();
+  vi.mocked(createTimedGoal).mockReset().mockRejectedValue(Error("connection interrupted"));
+  await using view = await render(<OwnerWorkspace {...props} />);
+  await view.getByRole("button", { name: "Задать цель" }).click();
+  await view.getByRole("textbox", { name: "Цель", exact: true }).fill("Сверить поставку");
+  await view.getByRole("textbox", { name: "Какой результат нужен" }).fill("Готовый архив");
+  await view.getByRole("textbox", { name: "Критерий приёмки" }).fill("Открывается");
+  await view.getByRole("textbox", { name: "Как проверить результат" }).fill("Распаковать");
+  await browser.getByLabelText("Срок цели (необязательно)").fill("2032-02-29T11:42");
+  await view.getByRole("button", { name: "Проверить изменение" }).click();
+  expect(createTimedGoal).not.toHaveBeenCalled();
+  await expect.element(view.getByText(/^29.02.2032.*11:42/)).toBeVisible();
+  await view.getByRole("button", { name: "Подтвердить" }).click();
+  expect(createTimedGoal).toHaveBeenCalledTimes(1);
+  expect(createTimedGoal).toHaveBeenCalledWith(
+    props.environmentId,
+    expect.objectContaining({
+      deadlineMs: new Date(2032, 1, 29, 11, 42).getTime(),
+      scope: props.scope,
+      expected: props.expected,
+      args: expect.objectContaining({ title: "Сверить поставку", assigneeId: "advisor" }),
+    }),
+  );
+  expect(props.call).not.toHaveBeenCalled();
+});
+
+it("reviews automatic selection on a paused qualified member and preserves the exact appointment", async () => {
+  const { props, overview } = setup();
+  const member = props.page.snapshot.data.entities[0]!;
+  props.page.snapshot.data.entities = [{ ...member, modelId: "a" }];
+  vi.mocked(ownerOverview).mockResolvedValue({
+    ...overview,
+    automaticEligible: [member.id],
+    automaticMembers: [],
+    exams: [{ memberId: member.id, role: "advisor", modelId: "a", status: "PASS" }],
+  });
+  await using view = await render(<OwnerWorkspace {...props} />);
+  await view.getByRole("button", { name: "Профиль исполнения" }).click();
+  await view.getByRole("button", { name: "Включить автоматический выбор" }).click();
+  await expect.element(view.getByText(/Без подходящего профиля/)).toBeVisible();
+  expect(setOwnerProfile).not.toHaveBeenCalled();
+  await view.getByRole("button", { name: "Подтвердить" }).click();
+  expect(setOwnerProfile).toHaveBeenCalledWith(props.environmentId, {
+    requestId: expect.any(String),
+    scope: props.scope,
+    expected: props.expected,
+    args: { entityId: member.id, modelId: "a", automatic: true },
+  });
+  expect(props.call).not.toHaveBeenCalled();
+});
+
+it("shows automatic readback and reviews a manual return without carrying an exam over", async () => {
+  const { props, overview } = setup();
+  vi.mocked(ownerOverview).mockResolvedValue({
+    ...overview,
+    automaticEligible: [],
+    automaticMembers: ["advisor"],
+  });
+  await using view = await render(<OwnerWorkspace {...props} />);
+  await view.getByRole("button", { name: "Профиль исполнения" }).click();
+  await expect.element(view.getByText(/Автоматический выбор включён/)).toBeVisible();
+  await expect
+    .element(view.getByRole("button", { name: "Включить автоматический выбор" }))
+    .not.toBeInTheDocument();
+  await view.getByRole("combobox", { name: "Среда, модель и уровень рассуждения" }).click();
+  await browser.getByRole("option", { name: /Hermes Agent/ }).click();
+  await view.getByRole("button", { name: "Проверить изменение" }).click();
+  await expect.element(view.getByText(/Автоматический выбор будет выключен/)).toBeVisible();
+  await view.getByRole("button", { name: "Подтвердить" }).click();
+  expect(setOwnerProfile).toHaveBeenCalledWith(props.environmentId, {
+    requestId: expect.any(String),
+    scope: props.scope,
+    expected: props.expected,
+    args: { entityId: "advisor", modelId: "b" },
+  });
 });

@@ -1,3 +1,4 @@
+import { workMessage } from "../../office/WorkMessage";
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
@@ -1341,6 +1342,14 @@ const UserMessageBody = memo(function UserMessageBody(props: {
   const ctx = use(TimelineRowCtx);
   if (props.text.length === 0) {
     return null;
+  }
+  if (import.meta.env.VITE_SOBOL_OFFICE === "1") {
+    const brief = workMessage({
+      text: props.text,
+      cwd: props.markdownCwd,
+      thread: ctx.threadRef?.threadId,
+    });
+    if (brief) return brief;
   }
   return (
     <ChatMarkdown

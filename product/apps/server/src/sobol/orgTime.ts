@@ -1002,16 +1002,16 @@ export function* saveOfficeConfiguration(g: Graph, modelId?: string, strategy?: 
 const profileKey = (g: Graph, key: string) =>
   "n." + digest(["sobol.office.profile.v1", g.namespace, key]).slice(0, 38);
 
-export function* saveOfficeProfile(g: Graph, key: string, model: string) {
+export function* saveOfficeProfile(g: Graph, key: string, model: string, automatic=false) {
   if (g.nodes.get(key)?.kind !== "matryoshka" || !fenced(g, key) || !/^t3\.[a-f0-9]{64}$/.test(model))
     fail("invalid member profile");
   return yield* save(g, {
     key: profileKey(g,key), kind: "decision", parent: key, links: [], refs: [],
-    text: canonical({ format: "sobol.office.profile.v1", model }),
+    text: canonical({ format: "sobol.office.profile.v1", model, ...(automatic ? {automatic:true} : {}) }),
   }, false, true);
 }
 
-export function officeEntityModel(g: Graph, key: string) {
+export function officeMemberProfile(g: Graph, key: string) {
   let member = g.nodes.get(key);
   while (member && member.kind !== "matryoshka" && member.parent !== null)
     member = g.nodes.get(member.parent);
@@ -1019,10 +1019,19 @@ export function officeEntityModel(g: Graph, key: string) {
     const decision = g.nodes.get(profileKey(g, member.key));
     if (decision?.kind === "decision" && decision.parent === member.key && decision.text) {
       const body = obj(JSON.parse(decision.text));
-      if (body.format === "sobol.office.profile.v1") return word(body.model,256);
+      if (body.format === "sobol.office.profile.v1")
+        return {memberKey:member.key,modelId:word(body.model,256),automatic:body.automatic===true};
     }
   }
+}
+
+export function inheritedOfficeModel(g: Graph, key: string) {
   return officeConfiguration(g)?.modelId ?? effectiveModel(g.nodes, key);
+}
+
+export function officeEntityModel(g: Graph, key: string) {
+  const profile=officeMemberProfile(g,key);
+  return profile && !profile.automatic ? profile.modelId : inheritedOfficeModel(g,key);
 }
 
 // A paused organization can receive new drafts without admitting runtime effects.
@@ -1929,6 +1938,7 @@ export function* recordOrgDecisionProgram(
 }
 export type OrgAdmission = {
   strategy?: OfficeStrategy;
+  automatic?: true;
   tracked: boolean;
   allowed: boolean;
   branch?: string;
@@ -2013,6 +2023,7 @@ export function* orgAdmissionProgram(id: string): Program<OrgAdmission> {
     branch,
     key,
     ...(model ? { model } : {}),
+    ...(officeMemberProfile(g,key)?.automatic ? {automatic:true as const} : {}),
     ...(strategy ? { strategy } : {}),
   };
 }

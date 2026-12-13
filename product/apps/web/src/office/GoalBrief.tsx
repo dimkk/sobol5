@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { OwnerOverview } from "@t3tools/contracts/sobol-office";
 import type { Scope } from "./model";
+import { deadlineLabel } from "./ownerActions";
 import { ownerOverview } from "./native";
 
 export type Brief = NonNullable<OwnerOverview["briefs"]>[number];
@@ -11,6 +12,12 @@ export function GoalBrief({ brief }: { brief: Brief }) {
     <dl className="whitespace-pre-wrap wrap-anywhere">
       <dt>Какой результат нужен</dt>
       <dd>{brief.description || "Не указано"}</dd>
+      {brief.deadlineMs !== undefined && (
+        <>
+          <dt>Срок цели</dt>
+          <dd>{deadlineLabel(brief.deadlineMs)}</dd>
+        </>
+      )}
       {!brief.criteria.length && (
         <>
           <dt>Критерии приёмки</dt>

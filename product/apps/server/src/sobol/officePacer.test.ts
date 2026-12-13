@@ -3,9 +3,10 @@ import { chmodSync,mkdtempSync,rmSync,writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ownerProfiles } from "./officeOwnerView.ts";
+import { automaticChoice } from "./officeRouting.ts";
 import { constrainProvider, type ResourcePolicy } from "./officePacerPolicy.ts";
 import { describe,it } from "node:test";
-import { forecastPortfolio, quotaPool, type PacerUsage, type PacerPool, type PacerRoute } from "./officePacer.ts";
+import { forecastPortfolio, missesDeadline, quotaPool, type PacerUsage, type PacerPool, type PacerRoute } from "./officePacer.ts";
 import { DatabaseSync } from "node:sqlite";
 import * as Schema from "effect/Schema";
 import { ServerProvider } from "@t3tools/contracts";
@@ -126,6 +127,30 @@ describe("resource proposals",()=>{
       assert.equal(result.alternatives[0]!.reason,reason);
     }
     assert.equal(decision(goal).decision,"wait");
+  });
+  it("reports a missed target while dispatch still obeys every resource constraint",()=>{
+    const late={...goal,deadlineMs:nowMs-1};
+    assert.equal(missesDeadline(late.deadlineMs,nowMs,0),true);
+    assert.equal(missesDeadline(nowMs,nowMs,0),false);
+    const unknown=first({goals:[late],routes:[{...left,estimate:{...left.estimate,wallTimeMs:0}}]});
+    assert.equal(unknown.decision,"unknown");
+    assert.equal(unknown.alternatives[0]?.reason,"unknown-estimate");
+    const fast={...right,estimate:{...right.estimate,wallTimeMs:1000}};
+    const input={branch,nowMs,goals:[late],routes:[left,fast],pools:[base,local],usage:[]};
+    const forecast=forecastPortfolio(input).goals[0]!;
+    assert.equal(forecast.decision,"escalate");
+    assert.deepEqual(forecast.alternatives.map(a=>a.reason),["deadline","deadline"]);
+    const dispatch=(patch:Partial<Input>={})=>forecastPortfolio({...input,...patch},"dispatch").goals[0]!;
+    assert.equal(dispatch().routeId,fast.id);
+    assert.equal(dispatch({goals:[{...goal,deadlineMs:nowMs+1200}]}).routeId,fast.id);
+    assert.equal(dispatch({goals:[{...goal,deadlineMs:nowMs+30000}]}).routeId,left.id);
+    assert.equal(dispatch({routes:[left,{...fast,permitted:false}]}).routeId,left.id);
+    assert.equal(dispatch({routes:[{...fast,qualified:false}]}).routeId,null);
+    assert.equal(dispatch({pools:[{...base,occupied:2},{...local,occupied:2}]}).routeId,null);
+    assert.equal(dispatch({usage:null}).routeId,null);
+    assert.equal(dispatch({goals:[{...late,account:{...account,limit:amount(80)}}]}).routeId,null);
+    assert.equal(dispatch({goals:[{...late,remaining:0}]}).decision,"complete");
+    assert.deepEqual(account.reserved,amount(30));
   });
   it("uses daily and weekly percentages as separate quotas, with no reset until fresh proof",()=>{
     const provider=(usedPercent:number,stamp=nowMs)=>quotaPool(base,{
@@ -249,6 +274,18 @@ it("binds a recommendation to the exact runtime, member and measured independent
     const plan=forecast();
     const assigned=plan.goals.find(x=>x.id===id("first"))!;
     assert.equal(assigned.decision,"continue");
+    const current={...exam,status:"PASS" as const,examDigest:"a".repeat(64),expiresAtMs:nowMs+60000};
+    const verified=runOrg(db,null,officeForecastPolicy(g,[p],[current],[provider],nowMs));
+    const route=verified.routes!.find(r=>r.id===assigned.routeId)!;
+    assert.deepEqual(automaticChoice(id("worker"),route,[current],nowMs),
+      {memberId:id("worker"),modelId:p.modelId,examDigest:current.examDigest,expiresAtMs:current.expiresAtMs});
+    assert.equal(automaticChoice(id("other"),route,[current],nowMs),null);
+    assert.equal(automaticChoice(id("worker"),route,[current],current.expiresAtMs),null);
+    assert.equal(automaticChoice(id("worker"),route,[{...current,status:"REGRADED"}],nowMs),null);
+    assert.equal(automaticChoice(id("worker"),route,[current,current],nowMs),null);
+    for(const patch of [{qualified:false},{permitted:false},{available:false},{estimate:null},
+      {estimate:{...route.estimate!,observedMoney:null}}])
+      assert.equal(automaticChoice(id("worker"),{...route,...patch},[current],nowMs),null);
     const dir=mkdtempSync(join(tmpdir(),"pacer-owner-"));
     const old=process.env.SOBOL_PACER_POLICY;
     try{

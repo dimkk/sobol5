@@ -1,6 +1,6 @@
 """Installed H2 historical research and bounded parallel-branch experiment (seed 8017)."""
 import base64
-from contextlib import closing
+from contextlib import closing, contextmanager
 import hashlib
 import json
 import re
@@ -39,6 +39,58 @@ def configure_experiment_child(surface, actor, child, rights, envelope, settings
     if intent["expected"]["policyRevision"] != issued["policyRevision"]:
         raise AssertionError("advisor policy changed before configuring the experiment")
     return actor.call("branch.configure", intent)
+
+
+@contextmanager
+def experiment_resume_selection(variant, study, child, settings, configuration, capabilities, change, record):
+    """S17 is an owner operation. S10's native advisor grant belongs to a different principal."""
+    ref = configuration["resultRef"]
+    model = settings["modelId"]
+    intent = {"schemaVersion":"sobol.office-mcp.v1", "operation":"branch.configure", "scope":child,
+              "requestId":configuration["requestId"], "expected":configuration["audit"]["expected"], "args":settings}
+    if (variant not in ("api", "office", "mcp") or study["organizationId"] != child["organizationId"]
+            or study["branchId"] == child["branchId"] or child["rootId"] is not None
+            or child["extent"] != "subtree" or ref["scope"] != child or ref["id"] != child["branchId"]
+            or settings["targetBranchId"] != child["branchId"]
+            or configuration["intentDigest"] != "sha256:"+hashlib.sha256(canonical(intent)).hexdigest()
+            or configuration["status"] != "succeeded" or configuration["audit"]["operation"] != "branch.configure"
+            or configuration["audit"]["channel"] != "mcp" or not configuration["audit"]["actorRef"].startswith("native:")
+            or not re.fullmatch(r"t3\.[0-9a-f]{64}", model)):
+        raise AssertionError("S17 requires the configured experimental child and its registered profile")
+    client = variant == "mcp"
+    def observe(scope):
+        response = capabilities(scope)
+        if response["readPoint"]["branchId"] != scope["branchId"]:
+            raise AssertionError("capabilities returned another branch")
+        return response["data"]
+    source, before = observe(study), observe(child)
+    if ("scope.resume" not in before["availableOperations"] or source["policyRevision"] != before["policyRevision"]
+            or (client and before["allowedModelIds"] != [])
+            or (not client and model not in before["allowedModelIds"])):
+        raise AssertionError("unexpected authority before the experiment continuation")
+    permission = "sobol:model:select:" + model
+    witness = {"phase":"experiment-resume-profile", "scenarioId":"E2E-02", "stepId":"S17",
+               "surface":variant, "scope":child, "profile":model, "configuration":configuration["operationId"], "intent":intent,
+               "before":before, "sourceBefore":source}
+    if client:
+        witness["grant"] = change("control.grant", child, before["policyRevision"], [permission])
+    try:
+        active = witness["active"] = observe(child)
+        if (active["availableOperations"] != before["availableOperations"]
+                or active["allowedModelIds"] != ([model] if client else before["allowedModelIds"])
+                or (client and active["policyRevision"] != witness["grant"]["policyRevision"])):
+            raise AssertionError("S17 selection exceeded the preconfigured experimental profile")
+        yield
+    finally:
+        if client:
+            witness["revoke"] = change("control.revoke", child, witness["grant"]["policyRevision"], [permission])
+        after = witness["after"] = observe(child)
+        other = witness["sourceAfter"] = observe(study)
+        if (any(after[k] != before[k] or other[k] != source[k]
+                for k in ("allowedModelIds", "availableOperations", "bindingEpoch", "serverEpoch"))
+                or (client and after["policyRevision"] != witness["revoke"]["policyRevision"])):
+            raise AssertionError("the temporary experiment selection changed another permission")
+        record(witness)
 
 
 def exercise_experiment(args,origin,secret,session_id,mcp,database,witness,standard,specs,*,installation,providers):
@@ -359,9 +411,9 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
             raise AssertionError("The continuation lost its branch-local research worker")
         strategy=target_by_origin[strategy_origin]
         rights=sorted({by_op[k]["neededPermission"] for k in ("branch.configure","scope.resume","budget.allocate","compare","organization.get","operation.get","branches.list","resources.get")}|{"sobol:model:select:"+selections[1]})
-        configured=configure_experiment_child(surface,actor,child,rights,envelope,
-            {"targetBranchId":child["branchId"],"modelId":selections[1],
-             "strategyRef":{"id":strategy["id"],"digest":"sha256:"+defined["digest"].removeprefix("sha256:")}})
+        settings={"targetBranchId":child["branchId"],"modelId":selections[1],
+                  "strategyRef":{"id":strategy["id"],"digest":"sha256:"+defined["digest"].removeprefix("sha256:")}}
+        configured=configure_experiment_child(surface,actor,child,rights,envelope,settings)
         if configured["status"]!="succeeded":
             raise AssertionError("the advisor could not configure its fresh authorized experiment")
         args.verified.append({"phase":"advisor-configures-fresh-fork","scenarioId":"E2E-02","stepId":"S10","surface":"mcp_native",
@@ -464,9 +516,17 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
             "files":[{"path":"app.mjs","executable":False,"contentBase64":base64.b64encode(source_bytes).decode()}]})
         child_plan=read("plan.get",child,arguments={"workOrderId":follow})["data"]
         resumed_wire=PhysicalRequestWitness(database,follow,witness,[])
-        next_job,child_artifact=build_result(args,origin,secret,database,witness,child,follow,child_plan,
-            lambda:variant_write("S17","scope.resume",child,{"reason":"Complete the pre-funded pending research with its remaining amount"}),
-            read,source_bytes,"b",resumed_wire)
+        def resume_capabilities(region):
+            if surface.variant=="mcp":
+                return mcp.call(by_op["capabilities.get"]["mcpName"],query(region))
+            return read("capabilities.get",region)
+        def change_selection(op,region,revision,permissions):
+            return change_grant(origin,owner,http,session_id,region,revision,op,permissions)
+        with experiment_resume_selection(surface.variant,study,child,settings,configured,
+                                         resume_capabilities,change_selection,args.verified.append):
+            next_job,child_artifact=build_result(args,origin,secret,database,witness,child,follow,child_plan,
+                lambda:variant_write("S17","scope.resume",child,{"reason":"Complete the pre-funded pending research with its remaining amount"}),
+                read,source_bytes,"b",resumed_wire)
         if next_job["thread"] in (race["source"]["thread"],race["child"]["thread"]) or next_job["model"]!=witness.alternate_selection:
             raise AssertionError("continued experiment reused an old session or the wrong model")
         wire_prices={"main":main_wire.verify(fixture,expected_instance=primary_instance),

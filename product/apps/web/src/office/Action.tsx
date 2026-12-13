@@ -8,7 +8,7 @@ import {
 } from "@t3tools/contracts/sobol-office";
 import { Button } from "../components/ui/button";
 import { operationLabels, label, consequences, receiptError } from "./OwnerLabels";
-import { Fields, argsSchema, initial, pretty, type Value } from "./fields";
+import { Fields, argsSchema, initial, pretty, shortRef, type Value } from "./fields";
 import { OrganizationFields, type OrganizationDraft, usesPreset } from "./OrganizationFields";
 import { HouseFields } from "./HouseFields";
 import { checked, type Entity, type Call, type Scope, type Expected, type Receipt } from "./model";
@@ -80,6 +80,7 @@ export function Action({
   expected,
   call,
   defaults,
+  transfer,
   locked,
   houseMembers,
   setup,
@@ -92,6 +93,7 @@ export function Action({
   expected: Expected | { policyRevision: number };
   call: Call;
   defaults?: Record<string, Value> | undefined;
+  transfer?: { from: string; to: string; title: string; file: string };
   locked?: Record<string, Value> | undefined;
   houseMembers?: readonly Entity[] | undefined;
   setup?: OwnerDirectory;
@@ -267,19 +269,59 @@ export function Action({
                 : "Указанная вами ревизия политики — " + pending.expected.policyRevision + "."}
             </p>
           )}
+          {transfer &&
+            pending.args &&
+            "artifactRef" in pending.args &&
+            "acceptanceRef" in pending.args &&
+            "targetParentId" in pending.args &&
+            "source" in pending.args && (
+              <>
+                <p>
+                  Поручение «{transfer.title}» · {transfer.file} · версия{" "}
+                  {pending.args.artifactRef.digest.slice(7, 19)}
+                </p>
+                <p>
+                  Из «{transfer.from}» (срез {pending.args.source.readPoint.commitSeq}) в «
+                  {transfer.to}».
+                </p>
+                <p>
+                  Решение о приёмке {shortRef(pending.args.acceptanceRef.id)} ·{" "}
+                  {pending.args.targetParentId
+                    ? "Получатель " + shortRef(pending.args.targetParentId)
+                    : "Вся организация"}
+                </p>
+              </>
+            )}
           <p>
             {scope
               ? [
-                  scope.organizationId,
-                  scope.branchId,
-                  scope.rootId ?? "Вся организация",
-                  scope.extent,
-                ].join(" / ")
-              : "Новая организация"}
+                  scope.rootId ? "Объект " + shortRef(scope.rootId) : "Вся организация",
+                  scope.extent === "subtree" ? "с дочерними домами" : "только выбранный объект",
+                  "ветвь " + shortRef(scope.branchId),
+                ].join(" · ")
+              : "Создание организации"}
           </p>
-          <p className="text-xs wrap-anywhere text-muted-foreground">
-            Ожидаемое состояние · {JSON.stringify(pending.expected)}
+          <p className="text-sm text-muted-foreground">
+            {"branchRevision" in pending.expected &&
+              "Версия ветви " + pending.expected.branchRevision + " · "}
+            Ревизия политики {pending.expected.policyRevision}
           </p>
+          <details>
+            <summary>Реквизиты команды</summary>
+            <p className="wrap-anywhere">
+              {scope
+                ? [
+                    scope.organizationId,
+                    scope.branchId,
+                    scope.rootId ?? "Вся организация",
+                    scope.extent,
+                  ].join(" / ")
+                : "Новая организация"}
+            </p>
+            <p className="text-xs wrap-anywhere text-muted-foreground">
+              Ожидаемое состояние · {JSON.stringify(pending.expected)}
+            </p>
+          </details>
           <details>
             <summary>Параметры</summary>
             <small>Код операции · {op}</small>

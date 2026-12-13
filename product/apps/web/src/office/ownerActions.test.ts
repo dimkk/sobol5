@@ -7,6 +7,8 @@ import {
   verifyStagedInput,
   allocate,
   goalRequest,
+  localDeadline,
+  deadlineLabel,
   limits,
   remaining,
   type Account,
@@ -49,6 +51,22 @@ const source: Account = {
   reserved: limits("100", "5"),
 };
 describe("owner commands", () => {
+  it("preserves the local minute and rejects normalized or non-local inputs", () => {
+    expect(localDeadline("")).toBeUndefined();
+    const instant = new Date(2032, 1, 29, 11, 42).getTime();
+    expect(localDeadline("2032-02-29T11:42")).toBe(instant);
+    expect(deadlineLabel(instant)).toContain("11:42");
+    expect(deadlineLabel(instant)).toContain("2032");
+    for (const raw of [
+      "2031-02-29T10:01",
+      "2030-01-02T24:00",
+      "2031-01-02T10:12Z",
+      "invalid",
+      "1969-01-01T10:12",
+    ]) {
+      expect(() => localDeadline(raw)).toThrow("Проверьте дату");
+    }
+  });
   it("explains unresolved work when switching profiles without hiding other errors", () => {
     const error = {
       code: "EXTERNAL_EFFECT_UNRESOLVED",

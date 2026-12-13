@@ -27,6 +27,7 @@ import { OfficeChoice } from "./OfficeChoice";
 import { label, officeReadError, receiptError, trialNotice } from "./OwnerLabels";
 import { checked, type Call, type Expected, type Receipt, type Scope } from "./model";
 import {
+  createTimedGoal,
   fundOrganization,
   grantAllowance,
   stageGoal,
@@ -38,6 +39,8 @@ import { indexOffice } from "./organization";
 import {
   allocate,
   goalRequest,
+  deadlineLabel,
+  localDeadline,
   limits,
   remaining,
   verifyStagedInput,
@@ -97,7 +100,7 @@ function methodStatus(
   );
 }
 type Pending = { summary: string } & (
-  | { action: "workOrder.create"; input: SobolInput<"workOrder.create"> }
+  | { action: "workOrder.create"; input: SobolInput<"workOrder.create"> & { deadlineMs?: number } }
   | { action: "owner.fund"; input: FirstFunding }
   | { action: "budget.allocate"; input: SobolInput<"budget.allocate"> }
   | { action: "owner.stage"; input: StageIntent; brief: Brief }
@@ -201,6 +204,7 @@ export function OwnerWorkspace({
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [criterion, setCriterion] = useState("");
+  const [deadline, setDeadline] = useState("");
   const [verification, setVerification] = useState("");
   const seq = page.snapshot.readPoint.commitSeq;
   const { entities } = page.snapshot.data;
@@ -215,6 +219,12 @@ export function OwnerWorkspace({
   const profile = profiles.find((p) => p.modelId === profileId);
   const methods = active?.methods?.filter((item) => item.memberId === member?.id) ?? [];
   const currentProfile = profiles.find((p) => p.modelId === member?.modelId);
+  const isAutomatic = !!member && active?.automaticMembers?.includes(member.id) === true;
+  const canAutomate =
+    !!member &&
+    !isAutomatic &&
+    !!currentProfile &&
+    active?.automaticEligible?.includes(member.id) === true;
   const exams =
     active && member && profile
       ? active.exams.filter((e) => e.memberId === member.id && e.modelId === profile.modelId)
@@ -368,6 +378,7 @@ export function OwnerWorkspace({
             " из общего лимита.",
         });
       } else if (action === "workOrder.create" && member && operations.includes(action)) {
+        const deadlineMs = localDeadline(deadline);
         const input = goalRequest(
           context,
           { title, description, criterion, verification, assigneeId: member.id },
@@ -375,7 +386,7 @@ export function OwnerWorkspace({
         );
         review({
           action,
-          input,
+          input: deadlineMs === undefined ? input : { ...input, deadlineMs },
           summary:
             "Поставить цель «" +
             title +
@@ -423,6 +434,7 @@ export function OwnerWorkspace({
           action,
           input: { ...context, args: { entityId: member.id, modelId: profile.modelId } },
           summary:
+            (isAutomatic ? "Автоматический выбор будет выключен. " : "") +
             destination(member) +
             " получит профиль " +
             runtime(profile.harness) +
@@ -472,6 +484,36 @@ export function OwnerWorkspace({
     });
   }
 
+  function prepareAutomatic() {
+    if (
+      !active ||
+      !expected ||
+      action !== "owner.profile" ||
+      pending ||
+      !member ||
+      !canAutomate ||
+      !currentProfile ||
+      member.executionState !== "paused"
+    )
+      return;
+    warn("");
+    review({
+      action,
+      input: {
+        scope,
+        expected,
+        requestId: uuidV4Unsafe(),
+        args: { entityId: member.id, modelId: currentProfile.modelId, automatic: true },
+      },
+      summary:
+        "Включить автоматический выбор для «" +
+        destination(member) +
+        "». Вместо закреплённого профиля " +
+        profileName(currentProfile.modelId) +
+        " при следующем запуске будут сравниваться доступные профили с подтверждённым допуском. Без подходящего профиля работа останется на паузе. Бюджет и полномочия не изменятся.",
+    });
+  }
+
   function prepareBrief(brief: Brief) {
     if (
       !active ||
@@ -505,6 +547,12 @@ export function OwnerWorkspace({
     }
     if (intent.action === "owner.fund") return fundOrganization(environmentId, intent.input);
     if (intent.action === "owner.profile") return setOwnerProfile(environmentId, intent.input);
+    if (intent.action === "workOrder.create" && intent.input.deadlineMs !== undefined) {
+      return createTimedGoal(environmentId, {
+        ...intent.input,
+        deadlineMs: intent.input.deadlineMs,
+      });
+    }
     if (intent.action === "budget.allocate") return call(intent.action, intent.input);
     return call(intent.action, intent.input);
   }
@@ -563,6 +611,7 @@ export function OwnerWorkspace({
         setDescription("");
         setCriterion("");
         setVerification("");
+        setDeadline("");
         setTarget(result.resultRef?.id ?? "");
       }
     } else reload();
@@ -610,6 +659,13 @@ export function OwnerWorkspace({
     (expected.branchRevision !== pending.input.expected.branchRevision ||
       expected.policyRevision !== pending.input.expected.policyRevision ||
       expected.activationGeneration !== pending.input.expected.activationGeneration ||
+      (active &&
+        pending.action === "owner.profile" &&
+        pending.input.args.automatic &&
+        (!canAutomate ||
+          member?.executionState !== "paused" ||
+          member.id !== pending.input.args.entityId ||
+          currentProfile?.modelId !== pending.input.args.modelId)) ||
       (active &&
         pending.action === "owner.profile" &&
         pendingMethod &&
@@ -784,6 +840,17 @@ export function OwnerWorkspace({
               <dd>{criterion}</dd>
               <dt>Как проверить</dt>
               <dd>{verification}</dd>
+              <dt>Срок цели</dt>
+              <dd>
+                {pending.input.deadlineMs === undefined
+                  ? "Не задан"
+                  : deadlineLabel(pending.input.deadlineMs)}
+              </dd>
+              {pending.input.deadlineMs !== undefined && pending.input.deadlineMs <= Date.now() && (
+                <dd role="status">
+                  Указанный срок уже прошёл. Измените его или подтвердите просроченную цель.
+                </dd>
+              )}
             </dl>
           )}
           <details>
@@ -807,7 +874,11 @@ export function OwnerWorkspace({
             </p>
           )}
           {outdated && !savedAllowance && (
-            <p role="alert">Состояние изменилось. Вернитесь назад и проверьте актуальные данные.</p>
+            <p role="alert">
+              {uncertain && !active
+                ? "Состояние изменилось. Дождитесь свежей сводки или запустите сверку ещё раз."
+                : "Состояние изменилось. Вернитесь назад и проверьте актуальные данные."}
+            </p>
           )}
           <div className="so-toolbar">
             <Button disabled={!canSubmit} onClick={() => void submit()}>
@@ -927,6 +998,19 @@ export function OwnerWorkspace({
                   onChange={(e) => setVerification(e.target.value)}
                 />
               </label>
+              <label>
+                Срок цели (необязательно)
+                <Input
+                  type="datetime-local"
+                  aria-describedby="sobol-goal-zone"
+                  value={deadline}
+                  onChange={(e) => setDeadline(e.target.value)}
+                />
+              </label>
+              <p id="sobol-goal-zone" className="text-sm text-muted-foreground">
+                Часовой пояс устройства · {Intl.DateTimeFormat().resolvedOptions().timeZone}. Срок
+                учитывается в прогнозе. Он не останавливает работу автоматически.
+              </p>
             </>
           )}
           {(action === "owner.profile" || action === "workOrder.create") && (
@@ -942,10 +1026,34 @@ export function OwnerWorkspace({
           )}
           {action === "owner.profile" && (
             <>
-              {member && (
-                <p>
-                  Текущая модель · {member.modelId ? profileName(member.modelId) : "Нет данных"}
-                </p>
+              {member &&
+                (isAutomatic ? (
+                  <p>
+                    Автоматический выбор включён. Для новых поручений сравниваются только профили с
+                    действующим допуском. Чтобы снова закрепить профиль, выберите его ниже.
+                  </p>
+                ) : (
+                  <p>
+                    Текущая модель · {member.modelId ? profileName(member.modelId) : "Нет данных"}
+                  </p>
+                ))}
+              {canAutomate && member?.executionState === "paused" && (
+                <fieldset className="grid gap-2">
+                  <legend>Выбор при запуске</legend>
+                  <p>
+                    Соболь сопоставит срок, стоимость работы и оставшийся ресурс. Если сведений не
+                    хватает, автоматический запуск недоступен. Нужны результаты экзамена, измеренная стоимость по тарифу и доступная квота. Обычное пополнение токенов не задаёт тариф.
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-auto justify-self-start whitespace-normal"
+                    disabled={!expected}
+                    onClick={prepareAutomatic}
+                  >
+                    Включить автоматический выбор
+                  </Button>
+                </fieldset>
               )}
               {member?.executionState !== "paused" && (
                 <p>
@@ -1266,9 +1374,10 @@ export function OwnerWorkspace({
                   )}
                   <p>
                     Осталось шагов · {value(goal.remaining)} · Срок ·{" "}
-                    {goal.deadlineMs === null
-                      ? "Нет данных"
-                      : new Date(goal.deadlineMs).toLocaleString("ru-RU")}
+                    {goal.deadlineMs === null ? "Нет данных" : deadlineLabel(goal.deadlineMs)}
+                    {goal.deadlineMs !== null &&
+                      goal.deadlineMs <= Date.now() &&
+                      goal.remaining !== 0 && <strong> · Срок прошёл</strong>}
                   </p>
 
                   {goal.alternatives.map((route) => (

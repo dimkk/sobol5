@@ -4,7 +4,11 @@ import { forecastForOffice, readPacerUsage } from "./officePacerUsage.ts";
 import { officeUsageSchema } from "./officeUsageSchema.ts";
 import { normalizeClaudeTurnTokenUsage } from "../provider/ClaudeTurnTokenUsage.ts";
 import { provisionProgram } from "./officeProvision.ts";
-import { sobolOperation } from "@t3tools/contracts/sobol-office";
+import { sobolOperation, type Receipt } from "@t3tools/contracts/sobol-office";
+import { dispatchOfficeRpc } from "./officeIngress.ts";
+import { ownerProfileAction } from "./officeProfile.ts";
+import { goalBriefs, goalInput } from "./officeGoalInput.ts";
+import { officeDelegationSchema } from "./officeDelegationSchema.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -90,6 +94,122 @@ function fixture(assignCanonicalAdvisor=false,filename=":memory:",models=catalog
   }
   return {db,tx,request,scope,work,resume,fund,job};
 }
+test("owner.goal binds a deadline to the original order, writer receipt, history and native brief",async()=>{
+  const dir=mkdtempSync(join(tmpdir(),"sobol-goal-")),filename=join(dir,"office.sqlite");
+  const f=fixture(false,filename);
+  try{
+    for(const ddl of [...officeDelegationSchema,...officeBranchSchema])f.db.exec(ddl);
+    f.db.exec(`INSERT INTO auth_sessions VALUES('paired','paired-client','["orchestration:operate"]','2100-01-01',NULL)`);
+    const funded=f.fund(), deadlineMs=Date.parse("2025-01-01T04:05:06.789Z");
+    const graph=(rev?:number)=>f.tx(historicalOrgGraph(f.scope.branchId,rev));
+    const draft={...f.resume(funded),args:{title:"Timed work",description:"Inspect records",priority:"high",
+      assigneeId:null,parentWorkOrderId:null,criteria:{kind:"draft",draft:{items:[
+        {id:"ok",description:"No duplicates",verification:{kind:"test",instruction:"Count records."},required:true}]}}}};
+    const timed={...draft,deadlineMs};
+    assert.equal(sobolOperation("owner.goal"),undefined);
+    assert.throws(()=>f.tx(officeProgram({channel:"mcp",sessionId:"owner"},"workOrder.create",draft,
+      catalog,new Set(),undefined,{ownerGoalDeadlineMs:deadlineMs})),/owner/);
+    const receipt=await Effect.runPromise(Effect.gen(function*(){
+      const sql=yield* SqlClient.SqlClient;
+      const submit=(input:unknown,operation="owner.goal",session="owner")=>
+        dispatchOfficeRpc(sql,session,"mutation",{operation,input});
+      for(const value of [0,-1,1.5,null,"2025-01-01",8_640_000_000_000_001,Number.MAX_SAFE_INTEGER+1])
+        assert.equal(yield* Effect.flip(submit({...draft,deadlineMs:value})),"INVALID_ARGUMENT");
+      assert.equal(yield* Effect.flip(submit(draft)),"INVALID_ARGUMENT");
+      assert.equal(yield* Effect.flip(submit({...timed,budgetId:"external"})),"INVALID_ARGUMENT");
+      assert.equal(yield* Effect.flip(submit({...timed,args:{...draft.args,deadlineMs}})),"INVALID_ARGUMENT");
+      assert.equal(yield* Effect.flip(submit(timed,"workOrder.create")),"INVALID_ARGUMENT");
+      assert.equal(yield* Effect.flip(submit(timed,"owner.goal","paired")),"FORBIDDEN");
+      const saved=(yield* submit(timed)) as Receipt;
+      assert.equal(saved.status,"succeeded");
+      assert.deepEqual(yield* submit(timed),saved);
+      assert.equal(((yield* submit({...timed,deadlineMs:deadlineMs+1})) as Receipt).error?.code,"IDEMPOTENCY_CONFLICT");
+      assert.equal(((yield* submit(draft,"workOrder.create")) as Receipt).error?.code,"IDEMPOTENCY_CONFLICT");
+      assert.equal(((yield* submit({...timed,requestId:randomUUID()})) as Receipt).error?.code,"STALE_REVISION");
+      return saved;
+    }).pipe(Effect.provide(NodeSqlite.layer({filename}))));
+    const workOrderId=receipt.resultRef!.id;
+    assert.equal(receipt.branchRevision,funded+2);
+    assert.equal(graph().at,receipt.branchRevision);
+    assert.equal(goalBriefs(graph(funded)).length,1);
+    assert.equal(goalBriefs(graph()).length,2);
+    const brief=goalBriefs(graph()).find(b=>b.workOrderId===workOrderId)!;
+    assert.equal(brief.deadlineMs,deadlineMs);
+    assert.equal(brief.description,draft.args.description);
+    const input=f.tx(goalInput("owner",{scope:f.scope,workOrderId,
+      requestId:randomUUID(),expected:f.resume(receipt.branchRevision).expected}));
+    assert.match(Buffer.from(input.files[0]!.contentBase64,"base64").toString(),/2025-01-01T04:05:06\.789Z/);
+    const view=f.tx(forecastForOffice(graph(),receipt.commitSeq,{work:[
+      {id:workOrderId,deadlineMs:1,remaining:1,routeIds:[]},
+      {id:f.work.resultRef.id,deadlineMs:1,remaining:1,routeIds:[]}]}));
+    assert.equal(view.goals.find(g=>g.id===workOrderId)?.deadlineMs,deadlineMs);
+    assert.equal(view.goals.find(g=>g.id===f.work.resultRef.id)?.deadlineMs,null);
+    assert.equal(view.accounts.length,1);
+    assert.equal(view.accounts[0]?.available.tokens,500);
+    const point=f.request("checkpoint.create",{...f.resume(receipt.branchRevision),args:{
+      fromReadPoint:{mode:"at",branchId:f.scope.branchId,commitSeq:receipt.commitSeq},
+      continuation:"portable",label:"Timed goal",closureRequired:true}});
+    assert.equal(point.status,"succeeded");
+    const fork=f.request("branch.fork",{...f.resume(graph().at),args:{
+      checkpointRef:{id:point.resultRef.id,digest:point.resultRef.digest},
+      initialState:"paused",continuation:"portable",name:"Restored"}});
+    assert.equal(fork.status,"succeeded");
+    const child=f.tx(historicalOrgGraph(fork.resultRef.scope.branchId));
+    const inherited=goalBriefs(child).find(b=>b.title===draft.args.title)!;
+    assert.equal(inherited.deadlineMs,deadlineMs);
+    assert.notEqual(inherited.workOrderId,workOrderId);
+    const result=f.request("scope.resume",f.resume(graph().at));
+    assert.equal(result.status,"accepted");
+    assert.equal(JSON.parse(String(f.job(workOrderId).row.prompt)).deadlineMs,deadlineMs);
+    assert.equal("deadlineMs" in JSON.parse(String(f.job(f.work.resultRef.id).row.prompt)),false);
+    assert.equal(f.db.prepare("SELECT COUNT(*) AS n FROM sobol_control_charges").get()?.n,0);
+  }finally{f.db.close();rmSync(dir,{recursive:true,force:true});}
+});
+test("an explicitly automatic order fails closed on missing, stale or substituted recommendations",()=>{
+  const second={instanceId:"other-instance",model:"local-catalog/alternate"};
+  const secondId=nativeSelectionId(second),both=new Map(catalog).set(secondId,second);
+  const f=fixture(true,":memory:",both);
+  try{
+    const graph=()=>f.tx(historicalOrgGraph(f.scope.branchId));
+    const memberId=f.request("organization.get",{scope:f.scope,readPoint:{mode:"live"},args:{}}).data.advisorId;
+    f.fund();
+    for(const mode of [{},{automatic:true}]){
+      const {intent,automatic}=ownerProfileAction({...f.resume(graph().at),
+        args:{entityId:memberId,modelId:nativeSelectionId(selection),...mode}});
+      assert.equal(f.request("branch.configure",intent,{ownerProfile:true,automatic}).status,"succeeded");
+    }
+    // The trusted callback is supplied by the Office writer, never by RPC.
+    const order=f.work.resultRef.id as string;
+    const pick={modelId:secondId,memberId,expiresAtMs:Date.now()+60000,examDigest:"a".repeat(64)};
+    const preferred=(candidate:typeof pick|string|null)=>function*(){return new Map([[order,candidate]]);};
+    const resume=()=>f.resume(graph().at);
+    assert.equal(f.request("scope.resume",resume()).error.code,"MODEL_NOT_ALLOWED");
+    for(const unavailable of [null,secondId,{...pick,expiresAtMs:1},{...pick,memberId:"someone-else"},
+      {...pick,modelId:"absent"}]){
+      assert.equal(f.request("scope.resume",resume(),{preferred:preferred(unavailable)}).error.code,"MODEL_NOT_ALLOWED");
+    }
+    assert.equal(f.db.prepare("SELECT count(*) n FROM sobol_control_native_orders").get()?.n,0);
+    const receipt=f.request("scope.resume",resume(),{preferred:preferred(pick)});
+    assert.equal(receipt.status,"accepted");
+    const {row,turn}=f.job(order);
+    assert.equal(row.model_id,secondId);
+    assert.equal(String(row.prompt).includes(pick.examDigest),false);
+    f.db.exec("UPDATE sobol_control_native_orders SET prepared=1");
+    for(const unavailable of [null,secondId,{...pick,examDigest:"b".repeat(64)},{...pick,expiresAtMs:1}]){
+      assert.throws(()=>f.tx(releasePreparedActivation(receipt.operationId,both,undefined,undefined,preferred(unavailable))),
+        /automatic route|current, measured/);
+    }
+    f.tx(releasePreparedActivation(receipt.operationId,both,undefined,undefined,preferred(pick)));
+    assert.throws(()=>f.tx(admitOfficeNativeTurn(turn)),/no current issued/);
+    const selected={...turn,model:second.model,providerInstanceId:second.instanceId};
+    f.db.exec("UPDATE sobol_control_native_orders SET prompt=json_set(prompt,'$.automaticRoute.expiresAtMs',1)");
+    assert.throws(()=>f.tx(admitOfficeNativeTurn(selected)),/expired/);
+    f.db.prepare("UPDATE sobol_control_native_orders SET prompt=?").run(String(row.prompt));
+    assert.equal(f.tx(admitOfficeNativeTurn(selected)),true);
+    assert.equal(f.db.prepare("SELECT count(*) n FROM sobol_control_charges").get()?.n,0);
+  }finally{f.db.close();}
+});
+
 test("drafts and a missing budget never dispatch; a revoked launch cannot survive pause/retry",()=>{
   const f=fixture();
   try{

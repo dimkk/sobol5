@@ -2,6 +2,7 @@ import { methodChoices } from "./officeMethods.ts";
 import type { Trial } from "./officeQualification.ts";
 import { localAllowances } from "./officeOwnerAllowance.ts";
 import { goalBriefs, inputReadback } from "./officeGoalInput.ts";
+import { automaticProfileView } from "./officeProfile.ts";
 import type { ServerProvider } from "@t3tools/contracts";
 import { sobolTools, parseSobolInput, type OwnerDirectory, type OwnerOverview, type OwnerProfile } from "@t3tools/contracts/sobol-office";
 import { isRecord } from "./intent.ts";
@@ -105,7 +106,7 @@ export function* ownerOverview(sessionId:string,raw:unknown,providers:readonly S
     "SELECT 1 FROM projection_projects WHERE workspace_root=? AND archived_at IS NULL AND deleted_at IS NULL LIMIT 1",
     workspaceRoot)).length}:{};
   return {branchId:g.branch,commitSeq,canFund,profiles,accounts,goals,windows,trace,signals,exams,methods,
-    briefs:goalBriefs(g),inputs,allowances:yield* localAllowances(g),...workspace};
+    briefs:goalBriefs(g),inputs,allowances:yield* localAllowances(g),...workspace,...(yield* automaticProfileView(g,profiles))};
 }
 
 export function* firstFunding(sessionId:string,raw:unknown) {

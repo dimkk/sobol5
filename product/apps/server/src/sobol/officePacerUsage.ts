@@ -4,6 +4,7 @@ import { isHermesInstance, nativeSelectionCatalog, nativeSelectionId } from "./n
 import { officeReviewState } from "./officeAcceptance.ts";
 import { constrainProvider, readResourcePolicy, type ResourcePolicy } from "./officePacerPolicy.ts";
 import { reviewWorker } from "./officeReviewerIdentity.ts";
+import { validGoalDeadline } from "./officeGoalInput.ts";
 import { rows, hash, OfficeFault, type Program } from "./officeAuthority.ts";
 import { dispatchAccount, officeAccounts, validAmount } from "./officeBudget.ts";
 import { instanceId, officeEntityModel, type Graph } from "./orgTime.ts";
@@ -144,7 +145,7 @@ export type OfficePacerPolicy = {
 
 // Called inside the authenticated owner facade on its authorized branch graph.
 // Never infer completion from an ended run or an arbitrary number of plan items.
-export function* forecastForOffice(g:Graph,commitSeq:number,policy:OfficePacerPolicy={}){
+export function* forecastForOffice(g:Graph,commitSeq:number,policy:OfficePacerPolicy={},mode:"forecast"|"dispatch"="forecast"){
   const usage=policy.measured?.branch===g.branch && policy.measured.revision===g.at?policy.measured.usage:
     yield* readPacerUsage(g.branch,g.at);
   const reviews=yield* officeReviewState(g,commitSeq);
@@ -163,13 +164,14 @@ export function* forecastForOffice(g:Graph,commitSeq:number,policy:OfficePacerPo
     while(parent&&parent.kind!=="organization")parent=parent.parent===null?null:g.nodes.get(parent.parent);
     const authored:unknown=node.text?.startsWith('{"officeV1":')?JSON.parse(node.text).officeV1:null;
     const priority=record(authored)?authored.priority:null;
+    const deadlineMs=record(authored)&&validGoalDeadline(authored.deadlineMs)?authored.deadlineMs:null;
     const goal=work.get(id)??{id,remaining:null,routeIds:[]};
     const remaining=reviews.accepted.has(node.key)?0:goal.remaining===0?null:goal.remaining;
-    goals.push({...goal,remaining,houseId:parent?instanceId(g.namespace,parent.key):null,account,
+    goals.push({...goal,remaining,deadlineMs,houseId:parent?instanceId(g.namespace,parent.key):null,account,
       priority:priority==="urgent"||priority==="high"||priority==="low"?priority:"normal" as const});
   }
   return {...forecastPortfolio({branch:g.branch,nowMs:policy.nowMs??Date.now(),accounts,goals,usage,
-    routes:policy.routes??[],pools:policy.pools??[],reserveBps:policy.reserveBps??0}),commitSeq,reviews};
+    routes:policy.routes??[],pools:policy.pools??[],reserveBps:policy.reserveBps??0},mode),commitSeq,reviews};
 }
 
 type Exam = {

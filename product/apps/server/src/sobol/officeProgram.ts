@@ -1,4 +1,5 @@
 import {configureOfficeProfile} from "./officeProfile.ts";
+import {validGoalDeadline} from "./officeGoalInput.ts";
 import {retainedAdvisorDefinition} from "./officeAdvisorDefinition.ts";
 import {bootstrapPermit} from "./officeBootstrapPermit.ts";
 import {requestAcceptance,recordAcceptance} from "./officeAcceptance.ts";
@@ -64,7 +65,7 @@ function* mutate(op:SobolOperation,intent:Intent,g:Graph,scope:Scope,actor:Actor
   if(op==="acceptance.request")return yield* requestAcceptance(g,scope,intent.args as SobolInput<"acceptance.request">["args"],actor);
   if(op==="acceptance.record")return yield* recordAcceptance(actor,g,scope,intent.args as SobolInput<"acceptance.record">["args"]);
   if(op==="branch.configure" && scope.rootId && actor.owner && evidence.ownerProfile)
-    return yield* configureOfficeProfile(actor,branch,scope,g,intent.args as SobolInput<"branch.configure">["args"],catalog,evidence.profiles);
+    return yield* configureOfficeProfile(actor,branch,scope,g,intent.args as SobolInput<"branch.configure">["args"],catalog,evidence.profiles,evidence.automatic);
   if(op==="branch.configure")return yield* configureOfficeBranch(actor,branch,scope,g,intent.args as SobolInput<"branch.configure">["args"],catalog);
   if(op==="decision.record")return yield* recordOfficeDecision(g,scope,intent.args as SobolInput<"decision.record">["args"]);
   if(editOperations.has(op))return yield* editOffice(op,intent.args,g,scope,evidence);
@@ -102,7 +103,8 @@ function* mutate(op:SobolOperation,intent:Intent,g:Graph,scope:Scope,actor:Actor
     }
     const result=yield* authorOfficeDraft(g,{key:order,kind:"order",parent,links:[...(assignee?[{rel:"assigned",to:assignee}]:[]),...(parentOrder?[{rel:"parent-order",to:parentOrder}]:[])],refs:[],
       text:JSON.stringify({officeV1:{title:args.title,description:args.description,priority:args.priority,
-        assigneeId:args.assigneeId,parentWorkOrderId:args.parentWorkOrderId,criteriaRef}})});
+        assigneeId:args.assigneeId,parentWorkOrderId:args.parentWorkOrderId,criteriaRef,
+        ...(evidence.ownerGoalDeadlineMs===undefined?{}:{deadlineMs:evidence.ownerGoalDeadlineMs})}})});
     let rev=result.at;
     if(args.criteria.kind==="draft"){
       const next=yield* historicalOrgGraph(g.branch,rev);
@@ -142,6 +144,13 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
   }
   else if(op!=="organization.create"||(!permit&&!actor.owner))fail("FORBIDDEN","Installation owner is required.");
   if(evidence.ownerProfile && (!actor.owner || caller.channel!=="office" || op!=="branch.configure" || !scope?.rootId))fail("FORBIDDEN","Installation owner required.");
+  if(evidence.automatic && !evidence.ownerProfile)fail("FORBIDDEN","Automatic routing requires an owner profile change.");
+  const deadlineMs=evidence.ownerGoalDeadlineMs;
+  if(deadlineMs!==undefined){
+    if(!actor.owner || actor.principal!==branch?.creator || caller.channel!=="office" || op!=="workOrder.create")
+      fail("FORBIDDEN","Only the installation owner may create a timed goal.");
+    if(!validGoalDeadline(deadlineMs))fail("INVALID_ARGUMENT","Invalid goal deadline.");
+  }
   if(actor.workOrder && scope && g)yield* checkAdvisorOperation(actor,g,scope,op,parsed);
   if(spec.kind==="query"){
     let out;
@@ -149,7 +158,8 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
     catch(e){if(!(e instanceof OfficeFault))throw e;out={schemaVersion,error:errorDetail(e),nextAction:null};}
     return validated(op,out);
   }
-  const digest="sha256:"+createHash("sha256").update(evidence.ownerProfile?"owner.profile:":"").update(canonicalSobolIntent(op,parsed)).digest("hex");
+  const prefix=deadlineMs!==undefined?`owner.goal:${deadlineMs}:`:evidence.automatic?"owner.profile:automatic:":evidence.ownerProfile?"owner.profile:":"";
+  const digest="sha256:"+createHash("sha256").update(prefix).update(canonicalSobolIntent(op,parsed)).digest("hex");
   const [prior]=permit?.operation
     ? yield* rows("SELECT receipt,digest FROM sobol_control_commits WHERE operation_id=?",String(permit.operation))
     : yield* rows("SELECT receipt,digest FROM sobol_control_commits WHERE principal=? AND request=?",actor.principal,intent.requestId);

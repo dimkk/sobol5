@@ -77,7 +77,7 @@ def blob(git_dir,bytes_,expected=None):
     return subprocess.check_output(["git","--git-dir",git_dir,"hash-object","-w","--stdin"],input=bytes_).decode().strip()
 
 
-def finalize_signed_review(args, origin, bootstrap, owner, http, database, witness, scope, reviewer_id, record_args, read):
+def finalize_signed_review(args, origin, bootstrap, owner, http, database, witness, scope, reviewer_id, record_args, read, *, expected_instance="opencode"):
     from advisor_scenario import native_office_actor
     from rendezvous import owner_rpc
     def command(operation, target, arguments):
@@ -105,7 +105,8 @@ def finalize_signed_review(args, origin, bootstrap, owner, http, database, witne
                   "expected": branch_expected(read, scope)["branchRevision"], "order": instance_key(finalizer), "units": 4, "actions": []})
     assignment = {"scope": scope, "workOrderId": finalizer,
                   "start": lambda: command("scope.resume", local, {"reason": "Publish this signed review with the existing reviewer budget"})}
-    with native_office_actor(args, origin, bootstrap, database, witness, scope, "review-finalizer", assignment=assignment) as actor:
+    with native_office_actor(args, origin, bootstrap, database, witness, scope, "review-finalizer", assignment=assignment,
+                             expected_instance=expected_instance) as actor:
         actor.grant(local, ["sobol:acceptance:record"])
         payload = {"scope": local, "expected": branch_expected(read, local), "requestId": request_id(), "args": record_args}
         payload, recorded, rejected = actor.call_sealed_review(payload)
@@ -124,7 +125,7 @@ def finalize_signed_review(args, origin, bootstrap, owner, http, database, witne
 
 def review_frozen_result(args, origin, bootstrap, owner, http, database, witness, scope, order,
                          slot, reviewer_id, input_bytes, criteria_draft, stage, producer,
-                         physical, issued_plan, expected, read, send, run_order, request_review=None):
+                         physical, issued_plan, expected, read, send, run_order, request_review=None, *, expected_instance="opencode"):
     """Bind a native reviewer to the independent host's grade of one sealed Git result."""
     store=database.parents[2]/"artifacts.git"
     criteria=read("entity.get",scope,arguments={"entityId":order})["data"]["workOrder"]["criteriaRef"]
@@ -168,7 +169,8 @@ def review_frozen_result(args, origin, bootstrap, owner, http, database, witness
     if native["receiptRef"]!=ref["digest"] or native["decision"]!=expected:
         raise AssertionError("native review writer changed the independently signed proof")
     decision,finalization=finalize_signed_review(args,origin,bootstrap,owner,http,database,witness,scope,reviewer_id,
-        {**request,"reviewWorkOrderId":review_order,"signedEvidenceRef":ref,"verdict":"accepted" if expected=="accepted" else "rejected"},read)
+        {**request,"reviewWorkOrderId":review_order,"signedEvidenceRef":ref,"verdict":"accepted" if expected=="accepted" else "rejected"},read,
+        expected_instance=expected_instance)
     resolved=read("acceptance.get",scope,arguments={"acceptanceId":decision["resultRef"]["id"]})["data"]["decision"]
     if resolved["mode"]!="independent" or resolved["independence"]!="verified":
         raise AssertionError("Office could not recover the independent signed decision")
@@ -412,15 +414,16 @@ def repair_and_review(args,origin,secret,database,mcp,name,read,witness,scope,or
     def generation():
         return branch_expected(owner_read,scope)["activationGeneration"]
     def stimulus():
-        # A new unassigned order and its criteria always change the summary
-        # on page one, even if both generated keys sort onto a later page.
+        # Change the page-one summary even when the new key sorts later.
+        # This observer shares the subsequent cold-transfer donor. An extra
+        # draft order here would be real pending work at whole-branch resume.
         before=branch_expected(owner_read,scope)
-        receipt=owner_write("workOrder.create",scope,{
-            "title":"Directed resource observation","description":"An independent, unassigned observation draft.",
-            "priority":"normal","assigneeId":None,"parentWorkOrderId":None,
-            "criteria":{"kind":"draft","draft":{"items":[{"id":"observe","required":True,
-                "description":"An authorized observer can resolve the independent commit.",
-                "verification":{"kind":"test","instruction":"Check the live and fixed reads."}}]}}})
+        receipt=owner_write("structure.change",scope,{
+            "action":"create_module","name":"Directed resource observation",
+            "parentId":ids["org"],"guardianId":ids["advisor"]})
+        if (receipt.get("status")!="succeeded" or receipt["audit"]["operation"]!="structure.change"
+                or not receipt["resultRef"]["id"]):
+            raise AssertionError("independent owner did not commit the observer module")
         after=branch_expected(owner_read,scope)
         if (before["activationGeneration"]!=after["activationGeneration"] or
                 before["policyRevision"]!=after["policyRevision"] or after["branchRevision"]<=before["branchRevision"]):

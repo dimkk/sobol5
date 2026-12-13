@@ -22,6 +22,7 @@ import { OfficeFault, rows, type Program } from "./officeAuthority.ts";
 import { readActivation, releasePreparedActivation, failPendingActivation } from "./officeActivation.ts";
 import { isHermesInstance, nativeSelectionCatalog } from "./nativeModelSelection.ts";
 import { notifyOfficeCommit } from "./officeSignal.ts";
+import { preferredRoutes } from "./officeRouting.ts";
 
 export class OfficeActivationWorker extends Context.Service<OfficeActivationWorker,{
   recover:(outbox:EffectOutboxV2Shape,now:number)=>Effect.Effect<void,unknown>;
@@ -33,7 +34,8 @@ export const activationWorkerLayer=Layer.effect(OfficeActivationWorker,Effect.ge
   const config=yield* ServerConfig;
   const sql=yield* SqlClient.SqlClient, launch=yield* ThreadLaunchService, orchestrator=yield* OrchestratorV2, registry=yield* ProviderRegistry;
   const tx=<T>(g:Program<T>)=>sql.withTransaction(execute(sql,g));
-  const lookup=(id:string)=>Effect.flatMap(registry.getProviders,providers=>tx(readActivation(id,nativeSelectionCatalog(providers),officeRepairEvidence,officeReviewerContext)));
+  const lookup=(id:string)=>Effect.flatMap(registry.getProviders,providers=>tx(readActivation(id,nativeSelectionCatalog(providers),
+    officeRepairEvidence,officeReviewerContext,g=>preferredRoutes(g,providers,Date.now()))));
   const process=Effect.fn("sobol.activateNativeOrders")(function*(id:string) {
     const current=yield* lookup(id);
     if(!current)return;
@@ -64,8 +66,9 @@ export const activationWorkerLayer=Layer.effect(OfficeActivationWorker,Effect.ge
           runtimeMode:"approval-required",interactionMode:"default",createdBy:"user",creationSource:"server"});
         yield* sql`UPDATE sobol_control_native_orders SET prepared=1 WHERE thread=${String(j.thread)}`;
       }
-      const catalog=nativeSelectionCatalog(yield* registry.getProviders);
-      yield* tx(releasePreparedActivation(id,catalog,officeRepairEvidence,officeReviewerContext));
+      const providers=yield* registry.getProviders;
+      yield* tx(releasePreparedActivation(id,nativeSelectionCatalog(providers),officeRepairEvidence,
+        officeReviewerContext,g=>preferredRoutes(g,providers,Date.now())));
       yield* Effect.sync(notifyOfficeCommit);
     }
     // Preparation may have pinned the reviewer workspace and updated its

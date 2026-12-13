@@ -12,6 +12,7 @@ import { activationScope, type ActivationEvidence, assertReviewerCurrent, assert
 import { authorize, fail, identify, OfficeFault, rows, type Actor, type Program } from "./officeAuthority.ts";
 import { chargeOfficeAttempt } from "./officeBudget.ts";
 import { nativeSelectionId } from "./nativeModelSelection.ts";
+import { queuedAutomatic } from "./officeAutomatic.ts";
 import type { SobolTurn } from "./intent.ts";
 
 const tableInstalled = function*(): Program<boolean> {
@@ -35,6 +36,8 @@ export function* admitOfficeNativeTurn(turn:SobolTurn,repairEvidence?:Activation
   yield* assertRepairCurrent(g,job,repairEvidence);
   yield* assertReviewerCurrent(g,job,reviewer);
   const authority=yield* assertActivationAuthority(a,g);
+  if(queuedAutomatic(g,job) && (!authority.actor.owner || authority.resume.marker))
+    fail("MODEL_NOT_ALLOWED","The automatic choice has no active owner authority.");
   const member=yield* orgAdmissionProgram(String(job.order_id));
   if (!member.allowed || member.key!==job.order_key || (member.model && member.model!==job.model_id) ||
       Number(authority.branch.generation)!==Number(a.generation)+1)

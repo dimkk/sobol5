@@ -17,6 +17,7 @@ from runtime_health import hermes_providers, verifier_bytes
 MULTI_PROFILE_PREDECESSORS = frozenset({
     "521c395061892b9fa2ed9e64c83d6f8fe985014034fa21dcfc3106c038c65c65",
     "b81273357e23ad6e7f1bf2df3d231ee36a60f81436cef1c7f39fd7f2d613828f",
+    "7a99875f17e431e257ac7c33983c69cc170c4f212d60480600d105b281b9c2fb",
 })
 PREDECESSORS = frozenset({
     "d80baf8127d2aa8e02165692b085e17001ae592a531eb846b494c767c3636cf6",
@@ -101,7 +102,7 @@ def compatible(old, new, previous):
             and (old["hermesFiles"] == new["hermesFiles"] if multi else "profiles" not in old["hermes"])
             and {**old["hermes"], "shim": new["hermes"]["shim"]} == new["hermes"],
             "installation profile change is unsupported")
-    # Both multi-profile predecessors already shipped the reviewed new binary.
+    # The multi-profile predecessors already shipped the reviewed new binary.
     pins = (NATIVE_TRANSITION[1],) * 2 if multi else NATIVE_TRANSITION
     for record, pin in zip((old, new), pins, strict=True):
         require(record.get("nativeOpenCodeSha256") == pin

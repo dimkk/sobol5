@@ -18,7 +18,11 @@ from runtime_generation import fingerprints
 
 class PinnedTransitions(unittest.TestCase):
     def test_multi_profile_installers_are_explicitly_supported(self):
-        self.assertEqual(len(update.MULTI_PROFILE_PREDECESSORS), 2)
+        self.assertSetEqual(update.MULTI_PROFILE_PREDECESSORS, {
+            "521c395061892b9fa2ed9e64c83d6f8fe985014034fa21dcfc3106c038c65c65",
+            "b81273357e23ad6e7f1bf2df3d231ee36a60f81436cef1c7f39fd7f2d613828f",
+            "7a99875f17e431e257ac7c33983c69cc170c4f212d60480600d105b281b9c2fb",
+        })
         self.assertLessEqual(update.MULTI_PROFILE_PREDECESSORS, update.PREDECESSORS)
 
 

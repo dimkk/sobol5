@@ -10,7 +10,7 @@ export type OwnerProfileIntent = {
   scope: Scope;
   requestId: string;
   expected: Expected;
-  args: { entityId: string; modelId: string; strategyRef?: {id:"adopt"|"revert";digest:string} };
+  args: { entityId: string; modelId: string; automatic?: true; strategyRef?: {id:"adopt"|"revert";digest:string} };
 };
 export type OwnerProfile = {
   modelId: string;
@@ -29,9 +29,11 @@ export type OwnerOverview = {
   allowances?: {workOrderId: string; units: number; childUnits: number; profileDigest: string}[];
   workspaceRoot?: string;
   projectReady?: boolean;
-  briefs?: {workOrderId: string; title: string; description: string; criteria: {description: string; verification: string}[]}[];
+  briefs?: {workOrderId: string; title: string; description: string; deadlineMs?: number; criteria: {description: string; verification: string}[]}[];
   inputs?: {workOrderId: string; path: string; digest: string; managed: boolean}[];
   profiles: OwnerProfile[];
+  automaticEligible?: string[];
+  automaticMembers?: string[];
   accounts: { id: string; subjectId: string; revision: number; limit: ResourceAmount;
     spent: ResourceAmount; reserved: ResourceAmount }[];
   goals: { id: string; remaining: number | null; deadlineMs: number | null;

@@ -177,7 +177,11 @@ function depletion(limit:Limit,poolUsage:readonly PacerUsage[]|null,nowMs:number
   return count(at)?at:null;
 }
 
-export function forecastPortfolio(input:Proposal) {
+export function missesDeadline(deadlineMs:number|null|undefined,nowMs:number,elapsedMs:number) {
+  return deadlineMs!=null && elapsedMs>deadlineMs-nowMs;
+}
+
+export function forecastPortfolio(input:Proposal,mode:"forecast"|"dispatch"="forecast") {
   const {nowMs,branch,goals}=input;
   const reserve=input.reserveBps??0;
   if(!count(nowMs)||!count(reserve)||reserve>BPS)throw new Error("Invalid policy cut.");
@@ -213,6 +217,10 @@ export function forecastPortfolio(input:Proposal) {
     (a.deadlineMs??Infinity)-(b.deadlineMs??Infinity)||a.id.localeCompare(b.id,"en"));
   const recommendations=ordered.map(goal=>{
     const w=goal.account,remaining=goal.remaining;
+    // The owner needs a visible missed target. At dispatch, still evaluate
+    // every resource constraint and prefer an on-time route, then the fastest
+    // permitted late route. Never turn a deadline into a revocation.
+    const lateRank=(ms:number)=>missesDeadline(goal.deadlineMs,nowMs,ms) ? Math.max(ms,1) : 0;
     const pending=usage?.some(u=>u.goalId===goal.id&&u.pending);
     const resettable=new Set<string>();
     const check=(route:PacerRoute)=>{
@@ -234,7 +242,8 @@ export function forecastPortfolio(input:Proposal) {
         if(!cost)return "unknown-estimate";
         if(!pool||pool.telemetryUnknown||![pool.seats,pool.occupied,pool.reserveSeats].every(count) ||
           (pool.kind==="subscription"&&!limits.some(l=>l.metric==="quotaBps")))return "unknown-telemetry";
-        if(goal.deadlineMs!=null && (!count(goal.deadlineMs)||cost.high.wallTimeMs>goal.deadlineMs-nowMs))return "deadline";
+        if(goal.deadlineMs!=null && (!count(goal.deadlineMs) ||
+            (mode==="forecast" && missesDeadline(goal.deadlineMs,nowMs,cost.high.wallTimeMs))))return "deadline";
         const a=headroom.get(w.key)!;
         const assigned=commitments.get(w.key);
         if(pool.kind==="owner"&&(!a.money||!route.estimate?.observedMoney))return "unknown-price";
@@ -277,6 +286,7 @@ export function forecastPortfolio(input:Proposal) {
     };
     const alternatives=[...new Set(goal.routeIds)].flatMap(id=>routes.has(id)?[check(routes.get(id)!)]:[]);
     const best=alternatives.filter(a=>a.reason===null).sort((a,b)=>
+      lateRank(a.high!.wallTimeMs)-lateRank(b.high!.wallTimeMs) ||
       a.high!.minorUnits-b.high!.minorUnits || a.high!.wallTimeMs-b.high!.wallTimeMs ||
       b.acceptanceBps!-a.acceptanceBps! || a.high!.tokens-b.high!.tokens ||
       a.routeId.localeCompare(b.routeId,"en"))[0];

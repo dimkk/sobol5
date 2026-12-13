@@ -11,6 +11,11 @@ from urllib.parse import urlsplit
 VARIANTS = ("api", "mcp", "office")
 WORLD_SCHEMA = "sobol.h2.scenario-variant-world.v1"
 OP_SCHEMA = "sobol.h2.scenario-variant-operation.v1"
+# Keep the receiver's expectations independent of the installed UI. The
+# accepted status set is checked against the exact durable receipt below.
+RECEIPT_STATUS = {"succeeded":"Выполнено", "accepted":"Запрос принят", "running":"В работе"}
+RECEIPT_PHASE = {"preparing":"Подготовка", "ready":"Готов к запуску", "running":"В работе",
+                 "paused":"На паузе", "reconciling":"Сверка результата"}
 
 
 class Incomplete(ValueError):
@@ -64,9 +69,11 @@ def validate_operation(row, world, step):
         visible = ui.get("renderedReceipt", "")
         require(visible and ui["renderedSha256"] == hashlib.sha256(visible.encode()).hexdigest(), "rendered DOM bytes or hash differs")
         fields = re.split(r"\s+", visible.strip())
-        expected_fields = ["Операция",result["operationId"],"Запрос",req["requestId"],"Фиксация",str(result["commitSeq"])]
-        if result["phase"]:
-            expected_fields.extend(["Фаза",result["phase"]])
+        expected_fields = ["Статус", *RECEIPT_STATUS[result["status"]].split(),
+                           "Операция",result["operationId"],"Запрос",req["requestId"],"Фиксация",str(result["commitSeq"])]
+        if result["phase"] is not None:
+            require(result["phase"] in RECEIPT_PHASE, "unrecognized operation phase")
+            expected_fields.extend(["Фаза", *RECEIPT_PHASE[result["phase"]].split()])
         expected_fields.extend(["Канал",audit["channel"],"Отпечаток",result["intentDigest"]])
         if result["resultRef"]:
             expected_fields.extend(["Результат",result["resultRef"]["id"]])

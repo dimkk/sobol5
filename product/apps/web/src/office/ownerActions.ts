@@ -15,6 +15,35 @@ export type GoalDraft = {
 };
 type Context = { scope: Scope; expected: Expected; requestId: string };
 
+// The local wall time is interpreted once at review. Retries reuse this exact instant.
+export function localDeadline(value: string) {
+  if (value === "") return undefined;
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value);
+  const date = new Date(value);
+  const parts = [
+    date.getFullYear(),
+    date.getMonth() + 1,
+    date.getDate(),
+    date.getHours(),
+    date.getMinutes(),
+  ];
+  if (!match || !(date.getTime() > 0) || parts.some((v, i) => v !== Number(match[i + 1]))) {
+    throw Error("Проверьте дату и время в вашем часовом поясе.");
+  }
+  return date.getTime();
+}
+
+export function deadlineLabel(ms: number) {
+  return new Date(ms).toLocaleString("ru-RU", {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZoneName: "shortOffset",
+  });
+}
+
 export function goalRequest(context: Context, draft: GoalDraft, members: readonly Entity[]) {
   if (
     context.scope.extent !== "subtree" ||

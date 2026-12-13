@@ -73,7 +73,11 @@ def resource_value(value):
     return None
 
 
-def locate_binding(args, origin, bootstrap, read, scope, order):
+def locate_binding(args, origin, bootstrap, read, scope, order, *, expected_instance="opencode"):
+    # Pin this before observing runtime state. A sibling's active thread is
+    # never evidence for this actor, including on an alternate model branch.
+    if expected_instance not in ("opencode", "opencode_alt"):
+        raise ValueError("unexpected fixture provider instance")
     until = time.monotonic() + 40
     while time.monotonic() < until:
         entity = read("entity.get", scope, arguments={"entityId": order})["data"]["entity"]
@@ -84,7 +88,7 @@ def locate_binding(args, origin, bootstrap, read, scope, order):
         record = public_rpc(args, origin, bootstrap, "orchestration.getThreadProjection", {"threadId": thread_id})
         providers = [p for p in record["providerThreads"] if p["id"] == record["thread"].get("activeProviderThreadId")
                      and p["appThreadId"] == thread_id and p["status"] == "active" and p["ownerNodeId"] is None
-                     and p["providerInstanceId"] == "opencode" and p["providerSessionId"]
+                     and p["providerInstanceId"] == expected_instance and p["providerSessionId"]
                      and (p["nativeThreadRef"] or {}).get("strength") == "strong"
                      and (p["nativeThreadRef"] or {}).get("nativeId") == native_id]
         if len(providers) != 1:
@@ -97,7 +101,7 @@ def locate_binding(args, origin, bootstrap, read, scope, order):
         if len(running) != 1:
             time.sleep(.2)
             continue
-        return {"threadId": thread_id, "providerInstanceId": "opencode", "providerSessionId": provider["providerSessionId"],
+        return {"threadId": thread_id, "providerInstanceId": expected_instance, "providerSessionId": provider["providerSessionId"],
                 "nativeSessionId": native_id, "runId": running[0][0], "attemptId": running[0][1], "originId": entity["originId"]}
     raise TimeoutError("owner-visible running native turn did not acquire one strong provider binding")
 

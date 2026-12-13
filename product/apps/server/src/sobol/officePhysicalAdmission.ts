@@ -15,6 +15,7 @@ import { finishMeasuredInterruption } from "./officeInterruptedUsage.ts";
 import { nativeOfficePhysicalActor, nextNativeOrder, settleOfficeNativeUsage, type NativeWake } from "./officeNativeAdmission.ts";
 import { notifyOfficeCommit } from "./officeSignal.ts";
 import { execute } from "./orgRuntime.ts";
+import { automaticReceipt, queuedAutomatic } from "./officeAutomatic.ts";
 
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 const denied = { allowed: false } as const;
@@ -58,6 +59,10 @@ export function* physicalAdmission(bearer: string, body: Record<string, unknown>
   if (!job || (job.wall_ceiling!==null && maxWallMs>Number(job.wall_ceiling))) return denied;
   const receipt = { allowed: true as const, attemptID, logicalID, bodyDigest, turnAttempt, workOrderId:String(job.order_id), generation: Number(job.generation) };
   if (body.kind === "office.model.reserve") {
+    // A long-running agent may ask for another inference after its exam expires.
+    // Outstanding reservations still have to settle at their original prices.
+    if(automaticReceipt(job)!==undefined)
+      queuedAutomatic(yield* historicalOrgGraph(String(job.branch)),job);
     // The local first-run envelope never authorizes a remote model, including
     // after a child allocation or a switch to another provider instance.
     if(!["127.0.0.1","[::1]"].includes(new URL(endpoint).hostname)){

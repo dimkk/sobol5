@@ -100,10 +100,13 @@ try {
     const scope=payload.scope;
     const visibleScope=scope?[scope.organizationId,scope.branchId,scope.rootId??"Вся организация",scope.extent].join(" / "):"Новая организация";
     phase="staged-scope-"+operation;
+    const details=confirmation.getByText("Реквизиты команды",{exact:true});
+    await details.click();
     await confirmation.getByText(visibleScope,{exact:true}).waitFor();
     phase="staged-expectation-"+operation;
     const expected=await confirmation.getByText(/^Ожидаемое состояние ·/).innerText();
     assert.deepEqual(JSON.parse(expected.replace(/^Ожидаемое состояние · /,"")),payload.expected);
+    await details.click();
     phase="staged-arguments-"+operation;
     await confirmation.getByText("Параметры",{exact:true}).click();
     assert.deepEqual(JSON.parse(await confirmation.locator("pre").innerText()),payload.args);

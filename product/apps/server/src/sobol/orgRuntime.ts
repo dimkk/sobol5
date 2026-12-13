@@ -116,7 +116,9 @@ export function activeModel(
     }
     const gate = yield* execute(sql, orgAdmissionProgram(order));
     const configured = gate.model ?? fixtureModel;
-    if (!gate.tracked || !gate.allowed)
+    // Explicit automatic selection is admitted by the qualified Office queue.
+    // Legacy direct bindings have no corresponding per-order forecast.
+    if (!gate.tracked || !gate.allowed || gate.automatic)
       return yield* Effect.fail("organization_execution_fenced");
     const grant = worker ? yield* Effect.try(() => providerGrant(worker.providerInstanceId)) : undefined;
     let model: string;

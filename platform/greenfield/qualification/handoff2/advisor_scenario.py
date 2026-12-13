@@ -269,7 +269,7 @@ class NativeOfficeActor:
 
 
 @contextlib.contextmanager
-def native_office_actor(args, origin, bootstrap, database, witness, current_scope, role="advisor", *, assignment=None, physical_witness=None):
+def native_office_actor(args, origin, bootstrap, database, witness, current_scope, role="advisor", *, assignment=None, physical_witness=None, expected_instance="opencode"):
     """Open a paid native order or use assignment={scope,workOrderId,start}; start returns its activation receipt.
 
     Grants are always resolved by the installed owner service. A string role
@@ -325,7 +325,7 @@ def native_office_actor(args, origin, bootstrap, database, witness, current_scop
             raise TimeoutError("the funded advisor did not reach its actual T3 model")
         if actor.failure:
             raise actor.failure
-        actor.binding = locate_binding(args,origin,bootstrap,read,scope,order)
+        actor.binding = locate_binding(args,origin,bootstrap,read,scope,order,expected_instance=expected_instance)
         def provision(op, target_scope, rights):
             revision = read("capabilities.get",scope)["data"]["policyRevision"]
             id_ = request_id()

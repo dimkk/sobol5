@@ -1,5 +1,6 @@
 import type { Entity } from "./model";
 import { label } from "./OwnerLabels";
+import { shortRef, distinctTitles } from "./fields";
 
 export function EntityTable({
   tableRows,
@@ -12,6 +13,12 @@ export function EntityTable({
   selected: string | undefined;
   setSelected: (id: string) => void;
 }) {
+  const orders = distinctTitles(tableRows.filter((e) => e.kind === "order"));
+  function context(row: Entity) {
+    if (row.kind !== "criteria") return undefined;
+    const parent = orders.get(row.parentId ?? "");
+    return "Критерии · " + (parent ?? shortRef(row.id));
+  }
   return (
     <div className="overflow-x-auto">
       <table>
@@ -26,8 +33,14 @@ export function EntityTable({
           {tableRows.map((e) => (
             <tr key={e.id} aria-selected={selected === e.id}>
               <td>
-                <button onClick={() => setSelected(e.id)}>{e.title}</button>
-                <small className="so-identifier" title={e.id}>
+                {e.kind === "criteria" && <span className="block text-sm">{context(e)}</span>}
+                <button
+                  aria-label={e.kind === "criteria" ? e.title + " · " + context(e) : undefined}
+                  onClick={() => setSelected(e.id)}
+                >
+                  {e.title}
+                </button>
+                <small className="so-identifier text-left" dir="rtl" title={e.id}>
                   {e.id}
                 </small>
               </td>

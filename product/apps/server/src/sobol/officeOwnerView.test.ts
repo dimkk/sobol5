@@ -14,9 +14,11 @@ import { officeActivationSchema } from "./officeActivationSchema.ts";
 import { officeBudgetSchema } from "./officeBudgetSchema.ts";
 import { nativeHistorySchema } from "./officeNativeHistory.ts";
 import { officeUsageSchema } from "./officeUsageSchema.ts";
-import { instanceId, runOrg, historicalOrgGraph, officeEntityModel, orgProgram, type OrgQuery, type OrgRow } from "./orgTime.ts";
+import { instanceId, runOrg, historicalOrgGraph, officeEntityModel, orgProgram, saveOfficeConfiguration, type OrgQuery, type OrgRow } from "./orgTime.ts";
 import { officeProgram } from "./officeProgram.ts";
-import { configureOfficeProfile, profileIntent } from "./officeProfile.ts";
+import { configureOfficeProfile, ownerProfileAction, profileIntent } from "./officeProfile.ts";
+import { ServerProvider } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { nativeSelectionId } from "./nativeModelSelection.ts";
 import { firstFunding, ownerList, ownerOverview } from "./officeOwnerView.ts";
 import { correctionAdvice, diagnose, feedbackRules } from "./officeFeedback.ts";
@@ -142,6 +144,61 @@ test("profile change binds one paused member, retains earlier reads and rejects 
     assert.equal(overview().trace.length,0);
     assert.equal(graph().namespace,first.namespace);
     assert.equal(graph().fences.size,1);
+  }finally{db.close();}
+});
+
+test("owner automatic mode replaces only an exact paused pin and has its own replay identity",()=>{
+  const {db,run,scope}=world();
+  try{
+    const graph=()=>run(historicalOrgGraph(scope.branchId));
+    const worker=[...graph().nodes.values()].find(e=>e.kind==="matryoshka")!;
+    const entityId=instanceId(graph().namespace,worker.key);
+    const a={instanceId:"opencode",model:"first"},b={...a,model:"second"};
+    const modelId=nativeSelectionId(a),alt=nativeSelectionId(b);
+    const catalog=new Map([[modelId,a],[alt,b]]);
+    const provider=Schema.decodeUnknownSync(ServerProvider)({
+      instanceId:a.instanceId,driver:"opencode",models:[a,b].map(x=>({slug:x.model,name:x.model,isCustom:false,capabilities:null})),
+      version:null,enabled:true,installed:true,status:"ready",auth:{status:"authenticated",type:"api"},
+      checkedAt:new Date().toISOString(),
+    });
+    const view=()=>run(ownerOverview("owner",{scope},[provider],Date.now()));
+    const input=(extra:object={})=>({scope,requestId:randomUUID(),expected:expected(graph().at),args:{entityId,modelId,...extra}});
+    const submit=(raw:unknown,sessionId="owner")=>{
+      const {intent,automatic}=ownerProfileAction(raw);
+      return run(officeProgram({...owner,sessionId},"branch.configure",intent,catalog,new Set(),undefined,
+        {ownerProfile:true,automatic})) as Receipt;
+    };
+    for(const automatic of [null,false,"true",1])assert.throws(()=>ownerProfileAction(input({automatic})));
+    assert.throws(()=>ownerProfileAction(input({automatic:true,strategyRef:{id:"adopt",digest:"sha256:"+"a".repeat(64)}})));
+    assert.throws(()=>ownerProfileAction(input({automatic:true,grade:"PASS"})));
+    assert.equal(submit(input({automatic:true})).error?.code,"MODEL_NOT_ALLOWED");
+    const manual=submit(input());
+    assert.equal(manual.status,"succeeded");
+    assert.deepEqual(view().automaticEligible,[entityId]);
+    assert.deepEqual(view().automaticMembers,[]);
+    assert.equal(submit(input({automatic:true,modelId:alt})).error?.code,"MODEL_NOT_ALLOWED");
+    const automatic=input({automatic:true});
+    assert.throws(()=>submit(automatic,"paired"),/Permission|owner/);
+    db.prepare("INSERT INTO sobol_control_charges VALUES('unknown',?,'a','{}',0,NULL)").run(scope.branchId);
+    assert.deepEqual(view().automaticEligible,[]);
+    assert.equal(submit(input({automatic:true})).error?.code,"EXTERNAL_EFFECT_UNRESOLVED");
+    db.exec("UPDATE sobol_control_charges SET settlement='[0,0]' WHERE attempt='unknown'");
+    const action=submit(automatic);
+    assert.equal(action.status,"succeeded");
+    assert.deepEqual(submit(automatic),action);
+    assert.equal(submit({...automatic,args:{entityId,modelId}}).error?.code,"IDEMPOTENCY_CONFLICT");
+    assert.equal(officeEntityModel(graph(),worker.key),undefined);
+    assert.equal(officeEntityModel(run(historicalOrgGraph(scope.branchId,manual.branchRevision)),worker.key),modelId);
+    assert.deepEqual(view().automaticMembers,[entityId]);
+    assert.deepEqual(view().automaticEligible,[]);
+    assert.equal(submit(input({modelId:alt})).status,"succeeded");
+    assert.equal(officeEntityModel(graph(),worker.key),alt);
+    assert.deepEqual(view().automaticMembers,[]);
+    assert.deepEqual(view().automaticEligible,[entityId]);
+    run(saveOfficeConfiguration(graph(),modelId));
+    assert.deepEqual(view().automaticEligible,[]);
+    assert.equal(submit(input({automatic:true,modelId:alt})).error?.code,"MODEL_NOT_ALLOWED");
+    assert.equal(officeEntityModel(graph(),worker.key),alt);
   }finally{db.close();}
 });
 

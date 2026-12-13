@@ -360,6 +360,9 @@ it.each(["live", "historical"])(
         }
         await view.getByRole("button", { name: "Проверить команду" }).click();
         const confirmation = view.container.querySelector<HTMLElement>("section.so-confirm")!;
+        expect(confirmation.innerText).toContain("Ревизия политики");
+        expect(confirmation.innerText).not.toContain("policyRevision");
+        await view.getByText("Реквизиты команды", { exact: true }).click();
         expect(confirmation.innerText).toContain("Ожидаемое состояние");
         await view.getByRole("button", { name: "Подтвердить" }).click();
         const status = view.getByRole("status", { name: "Квитанция", exact: true });

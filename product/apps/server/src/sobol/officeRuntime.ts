@@ -21,10 +21,13 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import type { SobolOperation } from "@t3tools/contracts/sobol-office";
 import { execute } from "./orgRuntime.ts";
 import { officeProgram } from "./officeProgram.ts";
+import type { ActivationEvidence } from "./officeActivation.ts";
 import type { OfficeCaller } from "./officeAuthority.ts";
 
 export type { OfficeCaller };
-export function officeRequest(sql:SqlClient.SqlClient, caller:OfficeCaller, operation:SobolOperation, input:unknown, ownerProfile=false) {
+export function officeRequest(sql:SqlClient.SqlClient, caller:OfficeCaller, operation:SobolOperation, input:unknown,
+    owner:Pick<ActivationEvidence,"ownerProfile"|"automatic"|"ownerGoalDeadlineMs">={}) {
+  const {ownerProfile=false,automatic=false,ownerGoalDeadlineMs}=owner;
   const response = Effect.gen(function* () {
     const providers = operation === "capabilities.get" || operation === "branch.configure" || operation === "scope.resume"
       ? yield* Effect.withFiber(fiber => Context.getOrUndefined(fiber.context, ProviderRegistry)?.getProviders ?? Effect.succeed([]))
@@ -54,7 +57,8 @@ export function officeRequest(sql:SqlClient.SqlClient, caller:OfficeCaller, oper
         for(const key of catalog.keys())if(!eligible.has(key))catalog.delete(key);
       }
       const result = yield* execute(sql, officeProgram(caller,operation,input,catalog,verified,proof,cwd,{
-        ownerProfile,profiles,repair:officeRepairEvidence,plan:officePlanAt,review:officeReviewerContext,
+        ...(ownerGoalDeadlineMs===undefined?{}:{ownerGoalDeadlineMs}),
+        ownerProfile,automatic,profiles,repair:officeRepairEvidence,plan:officePlanAt,review:officeReviewerContext,
         preferred:g=>preferredRoutes(g,providers,Date.now()),
       }));
       if(operation==="scope.resume" && result && typeof result==="object" && "status" in result && result.status==="accepted"

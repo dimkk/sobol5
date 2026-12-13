@@ -1,4 +1,6 @@
 import { orderProcedure } from "./officeMethods.ts";
+import { validGoalDeadline } from "./officeGoalInput.ts";
+import { automaticDecision, automaticMember, queuedAutomatic, type RouteChoice, type RoutePlan } from "./officeAutomatic.ts";
 import type { OwnerProfile } from "@t3tools/contracts/sobol-office";
 import {correctionAdvice,feedbackMode} from "./officeFeedback.ts";
 import {authorizeResume,type ResumeAuthority} from "./officeKeeperRepair.ts";
@@ -15,7 +17,7 @@ type Entity=NonNullable<ReturnType<Graph["nodes"]["get"]>>;
 export type RepairEvidence={marker:string;report:string;assets:{name:string;oid:string;mediaType:string}[]};
 export type ReviewerContext={producerWorkOrderId:string;artifact:{id:string;digest:string;oid:string;name:string};
   criteria:{id:string;revision:number;digest:string;body:string};input:{path:string;oid:string;digest:string};plan:{revision:number;steps:unknown[];digest:string}};
-export type ActivationEvidence={ownerProfile?:boolean;profiles?:readonly OwnerProfile[];preferred?:(g:Graph)=>Program<Map<string,string|null>>;review?:(g:Graph,order:string)=>Program<ReviewerContext|null>;repair?:(g:Graph,order:string,previousThread:string)=>Program<RepairEvidence|null>;plan?:(g:Graph,order:Entity)=>{planVersion:number|null;planRef:unknown;steps:readonly unknown[]}};
+export type ActivationEvidence={ownerProfile?:boolean;automatic?:boolean;ownerGoalDeadlineMs?:number;profiles?:readonly OwnerProfile[];preferred?:RoutePlan;review?:(g:Graph,order:string)=>Program<ReviewerContext|null>;repair?:(g:Graph,order:string,previousThread:string)=>Program<RepairEvidence|null>;plan?:(g:Graph,order:Entity)=>{planVersion:number|null;planRef:unknown;steps:readonly unknown[]}};
 export type ActivationContext = ActivationEvidence & { catalog: ModelCatalog; workspaceRoot?: string | undefined; resume?:ResumeAuthority|undefined; caller: OfficeCaller };
 export const activationScope = (a: OrgRow, g: Graph): Scope => ({
   organizationId: String(a.org), branchId: g.branch, rootId: a.root === null ? null : instanceId(g.namespace,String(a.root)),
@@ -89,7 +91,7 @@ export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{request
     const physical = instanceId(g.namespace,e.key);
     // Forks/independent resumes receive new T3 identities. A live or completed
     // launch for this exact work order cannot be issued again by another request.
-    const [prior] = yield* rows(`SELECT j.thread,j.settled,j.sealed_tree FROM sobol_control_native_orders j JOIN sobol_control_activations a ON a.id=j.activation
+    const [prior] = yield* rows(`SELECT j.thread,j.settled,j.sealed_tree,j.model_id FROM sobol_control_native_orders j JOIN sobol_control_activations a ON a.id=j.activation
       WHERE j.order_id=? AND (a.status NOT IN ('failed','cancelled') OR j.attempt IS NOT NULL) ORDER BY a.rowid DESC LIMIT 1`,physical);
     if(!prior && dispatched.has(e.key))continue;
     let repair:RepairEvidence|null=null;
@@ -100,9 +102,14 @@ export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{request
     } else if (prior) fail("EXTERNAL_EFFECT_UNRESOLVED","This work order already has native execution evidence.");
     const pinned=officeEntityModel(g,e.key);
     const recommendation=routes.get(physical);
+    const member=automaticMember(g,e.key);
+    const automaticRoute=member?automaticDecision(member,physical,recommendation,Date.now()):undefined;
+    const choice=typeof recommendation==="string"?recommendation:recommendation?.modelId;
+    if(automaticRoute && repair && prior?.model_id!==choice)
+      fail("MODEL_NOT_ALLOWED","Automatic selection cannot change a signed repair model.");
     if (!pinned && recommendation===null)
       fail("MODEL_NOT_ALLOWED","No qualified profile fits the remaining resource envelope.");
-    const modelId = pinned ?? recommendation ?? defaultId;
+    const modelId = automaticRoute ? choice : pinned ?? choice ?? defaultId;
     const selection = modelId ? context.catalog.get(modelId) : undefined;
     if(context.resume?.marker && (context.resume.marker!==repair?.marker || context.resume.priorModel!==modelId))
       fail("EVIDENCE_INVALID","The returned work lost its signed marker or original registered model.");
@@ -136,6 +143,8 @@ export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{request
     const procedure=orderProcedure(g,e);
     const prompt = JSON.stringify({...(procedure?{procedure}:{}),...(correction?{correction}:{}),plan,workspaceTree,reviewInput:reviewInputs[0]??null,...(review?{reviewBaseTree:workspaceTree,review:{...review,
       paths:{input:"review/input/"+review.input.path,artifact:"review/artifact/"+review.artifact.name}}}:{}),...(repair?{repair:{decision:repair.marker,report:repair.report,assets:repair.assets.map(({name,mediaType})=>({name,mediaType}))}}:{}),workOrderId:physical,title:fields.title,description:fields.description,
+      ...(validGoalDeadline(fields.deadlineMs)?{deadlineMs:fields.deadlineMs}:{}),
+      ...(automaticRoute?{automaticRoute}:{}),
       resultDelivery:"Write deliverable files beneath results/ in this private workspace. Each regular file there can be independently reviewed.",
       criteria:{...fields.criteriaRef,id:instanceId(g.namespace,criterion.key),draft:JSON.parse(criterion.text!).officeV1.draft},
       ...(strategy?{strategy}:{})});
@@ -232,7 +241,7 @@ function* onlyKeeperDelivery(a:OrgRow,g:Graph):Program<boolean>{
   return events.length===delta && events.every((e,i)=>e.rev===cut+i+1 && e.action===(i===0?"reserve":"settle"));
 }
 
-export function* readActivation(id:string, catalog:ModelCatalog,repairEvidence?:ActivationEvidence["repair"],reviewer?:ActivationEvidence["review"]):Program<{a:OrgRow;jobs:OrgRow[];revision:number}|null> {
+export function* readActivation(id:string, catalog:ModelCatalog,repairEvidence?:ActivationEvidence["repair"],reviewer?:ActivationEvidence["review"],preferred?:RoutePlan):Program<{a:OrgRow;jobs:OrgRow[];revision:number}|null> {
   const [a]=yield* rows("SELECT * FROM sobol_control_activations WHERE id=?",id);
   if (!a || !["preparing","ready"].includes(String(a.status))) return null;
   if(a.status==="ready" && (yield* rows("SELECT 1 FROM sobol_control_native_orders WHERE activation=? AND settled=0 AND (submitted=1 OR attempt IS NOT NULL) LIMIT 1",id)).length)return null;
@@ -243,6 +252,7 @@ export function* readActivation(id:string, catalog:ModelCatalog,repairEvidence?:
     fail("GENERATION_CHANGED","Preparation was superseded.");
   const allowed=yield* permittedModelIds(actor,branch,resume.grantScope,g,catalog);
   const jobs=yield* rows("SELECT * FROM sobol_control_native_orders WHERE activation=? ORDER BY thread",id);
+  let routes:ReadonlyMap<string,RouteChoice>|undefined;
   for (const j of jobs) {
     yield* assertRepairCurrent(g,j,repairEvidence);
     yield* assertReviewerCurrent(g,j,reviewer);
@@ -251,6 +261,16 @@ export function* readActivation(id:string, catalog:ModelCatalog,repairEvidence?:
     // the catalogue since the first delivery. Keep all authority and evidence
     // checks above, and require a live model for every pending order.
     if(a.status==="ready" && j.settled===1 && j.attempt!==null)continue;
+    const automatic=queuedAutomatic(g,j);
+    if(automatic){
+      if(!preferred || !actor.owner || resume.marker)fail("MODEL_NOT_ALLOWED","Missing automatic route authority.");
+      routes??=yield* preferred(g);
+      const current=routes.get(String(j.order_id));
+      const proof=automaticDecision(automatic.member,String(j.order_id),current,Date.now());
+      if(!current || typeof current==="string" || current.modelId!==j.model_id ||
+          proof.expiresAtMs!==automatic.decision.expiresAtMs || proof.digest!==automatic.decision.digest)
+        fail("MODEL_NOT_ALLOWED","The approved automatic route changed before dispatch.");
+    }
     const model=catalog.get(String(j.model_id));
     if (!model || !allowed.includes(String(j.model_id)) || model.instanceId!==j.instance || model.model!==j.model)
       fail("MODEL_NOT_ALLOWED","The native instance or selected model is unavailable.");
@@ -273,8 +293,8 @@ export function* assertRepairCurrent(g:Graph,job:OrgRow,evidence:ActivationEvide
   if(!current || current.marker!==job.repair_marker || hash(current)!==hash(JSON.parse(String(job.repair_evidence))))
     fail("EVIDENCE_INVALID","Independent repair evidence changed before delivery.");
 }
-export function* releasePreparedActivation(id:string,catalog:ModelCatalog,evidence?:ActivationEvidence["repair"],reviewer?:ActivationEvidence["review"]):Program<void>{
-  const batch=yield* readActivation(id,catalog,evidence,reviewer);
+export function* releasePreparedActivation(id:string,catalog:ModelCatalog,evidence?:ActivationEvidence["repair"],reviewer?:ActivationEvidence["review"],preferred?:RoutePlan):Program<void>{
+  const batch=yield* readActivation(id,catalog,evidence,reviewer,preferred);
   if(!batch || batch.a.status!=="preparing")return;
   if(batch.jobs.some(j=>!j.prepared))fail("TEMPORARILY_UNAVAILABLE","Native threads are still being prepared.");
   const a=batch.a,branch=String(a.branch);

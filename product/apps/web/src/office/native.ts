@@ -158,6 +158,24 @@ export async function ownerOverview(
   return data;
 }
 
+export async function createTimedGoal(
+  environmentId: EnvironmentId,
+  input: SobolInput<"workOrder.create"> & { deadlineMs: number },
+) {
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    command,
+    { environmentId, input: { operation: "owner.goal", input } },
+    { reportFailure: false },
+  );
+  if (result._tag !== "Success") throw squashAtomCommandFailure(result);
+  const receipt = parseSobolOutput("workOrder.create", result.value);
+  if (receipt.requestId !== input.requestId || receipt.audit.operation !== "workOrder.create") {
+    throw Error("Получен ответ на другой запрос.");
+  }
+  return receipt;
+}
+
 export async function setOwnerProfile(environmentId: EnvironmentId, input: OwnerProfileIntent) {
   const result = await runAtomCommand(
     appAtomRegistry,

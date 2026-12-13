@@ -35,8 +35,13 @@ export async function captureOfficeDecision({browser,context,origin,targetScope,
     await page.getByLabel("Артефакт",{exact:true}).selectOption(artifactRef.id);
     const fromLog=page.getByLabel("Решение из журнала источника",{exact:true});
     await fromLog.selectOption(acceptanceRef.id,{timeout:15000});
+    const proof=page.getByText("Реквизиты решения",{exact:true});
+    await proof.click();
+    assert.equal(await page.getByLabel("Идентификатор решения",{exact:true}).inputValue(),acceptanceRef.id);
     assert.equal(await page.getByLabel("Отпечаток решения",{exact:true}).inputValue(),acceptanceRef.digest);
+    await proof.click();
     await button("Проверить решение").click();
+    await page.getByText("Реквизиты приёмки",{exact:true}).click();
     const reviewer=page.getByText("Независимый приёмщик · "+reviewerIdentityRef,{exact:true});
     await reviewer.waitFor();await shot("independent-review",reviewer);
     await button("Проверить команду").last().click();
