@@ -86,6 +86,19 @@ def barrier_observation(database, receipts, entered):
     return result
 
 
+def rebind_main(original, latest, before, current):
+    """Keep the original paused obligation. Only its branch revision may advance."""
+    earlier, later = original["expected"], latest["expected"]
+    if (original["scope"] != latest["scope"] or original["args"] != latest["args"]
+            or original["requestId"] == latest["requestId"]
+            or earlier["policyRevision"] != later["policyRevision"]
+            or earlier["activationGeneration"] != later["activationGeneration"]
+            or later["branchRevision"] < earlier["branchRevision"]
+            or not before["entities"] or before != current):
+        raise AssertionError("main obligation, permissions or generation changed before parallel admission")
+    return latest
+
+
 def overlap_and_pause(witness, database, main, experiment, launch_main, launch_experiment, pause, read_paused, read_fixed_pause,
                       main_reply, approve_main, main_wire, experiment_wire, record):
     """Both launch functions submit native funded canonical commands and return their receipts."""
@@ -122,10 +135,18 @@ def overlap_and_pause(witness, database, main, experiment, launch_main, launch_e
             "workOrders":[main,experiment],"instances":[witness.instance_id,witness.alternate_instance_id]})
     try:
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as workers:
-            source=workers.submit(launch_main)
+            # The advisor lives in the source branch. Its native MCP call can
+            # advance that branch before the owner can submit a conditional
+            # resume. Bind the owner command after the child admission ACK.
+            # The provider barrier is already armed. Neither POST is released.
             child=workers.submit(launch_experiment)
             try:
-                a,b=source.result(timeout=45),child.result(timeout=45)
+                b=child.result(timeout=45)
+                if b.get("status")!="accepted":
+                    raise AssertionError("advisor failed to admit the experiment")
+                a=workers.submit(launch_main).result(timeout=45)
+                if a.get("status")!="accepted":
+                    raise AssertionError("owner failed to admit the main branch")
                 with guard:
                     if not guard.wait_for(lambda:len(observations)>=1,timeout=75):
                         raise TimeoutError("neither native funded branch reached its actual deterministic provider")

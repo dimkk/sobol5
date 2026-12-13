@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 
 from advisor_scenario import native_office_actor
-from branch_barrier import overlap_and_pause
+from branch_barrier import overlap_and_pause, rebind_main
 from effect_scenario import lost_ack_witness
 from execution_scenario import approve_bounded_command, output_artifact, producer_script
 from experiment_results import build_result, compare_and_transfer, fixed_projection, grade_result
@@ -387,6 +387,16 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
         for region,rights in ((study,perms),(child,rights)):
             actor.grant(region,rights)
         source_start=envelope(source_local,{"reason":"Start main research under its separate existing allowance"})
+        frozen_main=read("organization.get",source_local)["data"]
+        def resume_main():
+            latest=envelope(source_local,source_start["args"])
+            main_now=read("organization.get",source_local)["data"]
+            command=rebind_main(source_start,latest,frozen_main,main_now)
+            result=domain("Command","scope.resume",command)
+            args.verified.append({"phase":"main-conditional-resume","prior":source_start["expected"],
+                "current":latest["expected"],"receipt":result,
+                "sourceSha256":hashlib.sha256(canonical(main_now)).hexdigest()})
+            return result
         alternate_start=envelope(child,{"reason":"Start the permitted alternate deterministic experiment"})
         def paused(out):
             selected=next(b for b in read("branches.list",child)["data"]["items"] if b["id"]==child["branchId"])
@@ -424,7 +434,7 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
         main_wire=PhysicalRequestWitness(database,primary,witness,[])
         alternate_wire=PhysicalRequestWitness(database,alternate,witness,[])
         race=overlap_and_pause(witness,database,primary,alternate,
-              lambda:domain("Command","scope.resume",source_start),lambda:actor.call("scope.resume",alternate_start),
+              resume_main,lambda:actor.call("scope.resume",alternate_start),
               prepare_obligation_and_pause,paused,fixed_pause,handler,approve_main,main_wire,alternate_wire,args.verified.append)
         args.verified.append(race)
         if len(build_calls)!=2 or "outcomeSha256" not in build_calls[-1] or not follow:

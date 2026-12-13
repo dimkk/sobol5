@@ -137,3 +137,54 @@ for (const [name,change] of Object.entries(counterexamples)) it("preserves hold 
   assert.equal(run(db,finishMeasuredInterruption("worker")),false);
   assert.equal(db.prepare("SELECT settled FROM sobol_control_native_orders").get()?.settled,0);
 });
+
+function refusedFixture() {
+  const db=fixture();
+  db.exec(`
+    ALTER TABLE sobol_control_native_orders ADD COLUMN instance TEXT DEFAULT 'opencode';
+    ALTER TABLE sobol_control_native_orders ADD COLUMN provider_thread TEXT DEFAULT 'pt';
+    UPDATE orchestration_v2_projection_runs SET status='failed';
+    UPDATE orchestration_v2_projection_run_attempts SET status='failed';
+    DELETE FROM orchestration_v2_projection_provider_turns;
+    ALTER TABLE orchestration_v2_projection_provider_turns ADD COLUMN provider_thread_id TEXT DEFAULT 'pt';
+    ALTER TABLE orchestration_v2_projection_provider_turns ADD COLUMN provider_turn_id TEXT DEFAULT 'turn-id';
+    CREATE TABLE orchestration_v2_projection_turn_items(thread_id,run_id,provider_thread_id,provider_turn_id,type,status,payload_json);
+    INSERT INTO orchestration_v2_projection_turn_items VALUES('worker','run','pt','turn-id','error','failed',
+      '{"failure":{"class":"provider_error","message":"Native model admission: reserve was refused"}}');
+  `);
+  db.prepare("INSERT INTO orchestration_v2_projection_provider_turns(thread_id,run_attempt_id,status,payload_json) VALUES('worker','turn','failed',?)")
+    .run(JSON.stringify({turnTokenUsage:{usageScope:"main_agent",usageStatus:"partial",models:["model"],
+      hasSubagents:false,inputTokens:2,outputTokens:3}}));
+  addRequest(db,"paid","ses_root",{rates:[0,0],wall:28});
+  return db;
+}
+
+it("reconciles an OpenCode reserve refusal once without converting failure to a pause or success",()=>{
+  using db=refusedFixture();
+  const body={state:"failed",thread:"worker",modelId:"price",nativeSession:"ses_root",tokens:5,
+    run:"run",attempt:"turn",workOrder:"work"};
+  db.prepare("INSERT INTO sobol_control_native_observations VALUES(1,'worker',?)").run("sha256:"+hash(body));
+  assert.equal(run(db,interruptedPhysicalTokens("worker")),null);
+  assert.equal(run(db,finishMeasuredInterruption("worker","failed")),true);
+  assert.equal(run(db,finishMeasuredInterruption("worker","failed")),false);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sobol_control_charge_evidence").get()?.n,2);
+});
+
+for (const [condition,sql] of Object.entries({
+  "a different error":"UPDATE orchestration_v2_projection_turn_items SET payload_json='{}'",
+  "an unbound error":"UPDATE orchestration_v2_projection_turn_items SET provider_turn_id='wrong'",
+  "a different provider":"UPDATE sobol_control_native_orders SET instance='sobol-hermes'",
+  "a missing error":"DELETE FROM orchestration_v2_projection_turn_items",
+  "a running attempt":"UPDATE orchestration_v2_projection_run_attempts SET status='running'",
+  "a different model":"UPDATE orchestration_v2_projection_provider_turns SET payload_json=json_set(payload_json,'$.turnTokenUsage.models[0]','other')",
+  "undercounted input":"UPDATE orchestration_v2_projection_provider_turns SET payload_json=json_set(payload_json,'$.turnTokenUsage.inputTokens',1)",
+  "missing counters":"UPDATE orchestration_v2_projection_provider_turns SET payload_json='{}'",
+  "an ambiguous turn":"INSERT INTO orchestration_v2_projection_provider_turns SELECT * FROM orchestration_v2_projection_provider_turns",
+  "a charge problem":"UPDATE sobol_control_native_orders SET usage_problem='OUTCOME_UNKNOWN'",
+  "an unresolved charge":"",
+})) it("refuses failed-turn reconciliation with "+condition,()=>{
+  using db=refusedFixture();
+  if (sql) db.exec(sql); else addRequest(db,"pending","ses_root",{measured:false});
+  assert.equal(run(db,finishMeasuredInterruption("worker","failed")),false);
+  assert.equal(db.prepare("SELECT settled FROM sobol_control_native_orders").get()?.settled,0);
+});

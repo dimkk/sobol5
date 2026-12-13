@@ -109,14 +109,49 @@ class Update(unittest.TestCase):
                 record["closure"][kind]["worker/new"] = "new"
             with self.assertRaisesRegex(ValueError, "native dependency update"):
                 update.compatible(json.loads((self.runtime / "runtime.json").read_bytes()),
-                                  {**record, "hermes": {**self.release,"shim":record["hermesFiles"]["sobol_hermes.py"]}})
+                                  {**record, "hermes": {**self.release,"shim":record["hermesFiles"]["sobol_hermes.py"]}},
+                                  digest(self.app / "distribution.json"))
 
     def test_updating_the_app_cannot_add_other_hermes_profiles(self):
         target = json.loads((self.kit / "distribution.json").read_bytes())
         target["hermes"] = {**self.release, "shim": target["hermesFiles"]["sobol_hermes.py"],
                             "profiles": [{"model": "extra", "effort": "high"}]}
         with self.assertRaisesRegex(ValueError, "profile change"):
-            update.compatible(json.loads((self.runtime / "runtime.json").read_bytes()), target)
+            update.compatible(json.loads((self.runtime / "runtime.json").read_bytes()), target,
+                              digest(self.app / "distribution.json"))
+
+    def test_multi_profile_pair_preserves_each_profile_and_the_same_executable(self):
+        previous = digest(self.app / "distribution.json")
+        self.put(self.hermes / "profile.json", canonical({"model": "local", "effort": "low"}))
+        provider = self.hermes / "t3-provider.json"
+        data = json.loads(provider.read_bytes())
+        primary = data["providerInstances"]["sobol-hermes"]
+        primary["enabled"] = True
+        primary["config"]["customModels"] = ["local"]
+        self.put(provider, canonical(data))
+        release = {**self.release, "profile": digest(self.hermes / "profile.json"),
+                   "profiles": [{"model": "local", "effort": "high"}]}
+        self.put(self.hermes / "release.json", canonical(release))
+        old = json.loads((self.app / "distribution.json").read_bytes())
+        self.put(self.runtime / "runtime.json", canonical({**old, "hermes": release}))
+        self.put(self.app / "sobol", update.launcher(digest(self.runtime / "runtime.json")))
+        prior = old["nativeOpenCodeSha256"]
+        candidate = self.kit / "runtime"
+        self.put(self.kit / "hermes/sobol_hermes.py", self.shim.read_bytes())
+        with mock.patch.object(update, "MULTI_PROFILE_PREDECESSOR", previous), \
+                mock.patch.object(update, "NATIVE_TRANSITION", ("0" * 64, prior)):
+            self.put(self.kit / "distribution.json", canonical({**old, "closure": fingerprints(candidate)}))
+            with self.assertRaisesRegex(ValueError, "unsupported OpenCode"):
+                self.change()
+            binary = candidate / "bin/opencode"
+            binary.unlink()
+            shutil.copy2(self.runtime / "bin/opencode", binary)
+            self.put(self.kit / "distribution.json", canonical({**old, "closure": fingerprints(candidate)}))
+            for rollback in (False, True, False):
+                self.change(rollback=rollback)
+                self.assertEqual(digest(self.runtime / "bin/opencode"), prior)
+                self.assertEqual((self.hermes / "release.json").read_bytes(), canonical(release))
+                self.assertEqual(len(update.hermes_providers(self.hermes)), 2)
 
     def test_interruption_requires_same_direction(self):
         for rollback, stage in ((False, "after_exchange"), (True, "before_launcher")):
@@ -128,6 +163,15 @@ class Update(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "retry the original"):
                 self.change(rollback=not rollback)
             self.change(rollback=rollback)
+
+    def test_multi_profile_pair_cannot_drop_or_reorder_entries(self):
+        old = json.loads((self.runtime / "runtime.json").read_bytes())
+        profiles = [{"model": "local", "effort": effort} for effort in ("medium", "high")]
+        old["hermes"]["profiles"] = profiles
+        for revised in (profiles[:1], profiles[::-1]):
+            target = {**old, "hermes": {**old["hermes"], "profiles": revised}}
+            with self.assertRaisesRegex(ValueError, "profile change"):
+                update.compatible(old, target, update.MULTI_PROFILE_PREDECESSOR)
 
     def test_failed_flush_never_publishes_staged_application(self):
         original = update.flush

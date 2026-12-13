@@ -382,6 +382,62 @@ def require_fresh_sessions(source, receiver):
             raise AssertionError("cold receiver did not establish a fresh native identity: "+key)
 
 
+# Retain a public reason, never a transport payload, account, grant or error detail.
+_RECEIVER_CODES = frozenset("""
+    INVALID_ARGUMENT UNAUTHENTICATED FORBIDDEN SCOPE_MISMATCH READ_POINT_MISMATCH NOT_FOUND
+    STALE_REVISION POLICY_CHANGED GENERATION_CHANGED IDEMPOTENCY_CONFLICT HISTORY_UNAVAILABLE
+    HISTORY_TIME_UNAVAILABLE CURSOR_EXPIRED RESNAPSHOT_REQUIRED CHECKPOINT_INCOMPLETE
+    NATIVE_FORK_UNAVAILABLE MODEL_NOT_ALLOWED BRANCH_NOT_PAUSED BRANCH_ALREADY_ACTIVATED
+    EXTERNAL_EFFECT_UNRESOLVED INSUFFICIENT_BUDGET BUDGET_RESERVED SELF_ACCEPTANCE_FORBIDDEN
+    LINEAGE_ACCEPTANCE_FORBIDDEN EVIDENCE_INVALID CRITERIA_CHANGED ARTIFACT_CHANGED TRANSFER_CONFLICT
+    MANIFEST_INVALID ASSET_CLOSURE_INCOMPLETE PAYLOAD_TOO_LARGE RATE_LIMITED TEMPORARILY_UNAVAILABLE
+    OUTCOME_UNKNOWN INTERNAL_ERROR BINDING_STALE PAUSED UNSUPPORTED_CAPABILITY RESOURCE_EXPIRED
+""".split())
+
+
+def receiver_command(args, step, operation, issue):
+    """Keep refusals out of the verified positive steps, including before a variant can dispatch."""
+    from office_mcp_scenario import public_http_failure
+    code = None
+    try:
+        result = issue()
+        receipt = result[0] if isinstance(result, tuple) else result
+        error = receipt.get("error")
+        if isinstance(error, dict):
+            code = error.get("code")
+        required = "accepted" if operation == "scope.resume" else "succeeded"
+        if error is not None or receipt.get("status") != required:
+            raise AssertionError("receiver command refused")
+        return result
+    except Exception as exc:
+        # A scenario surface validates the public result before returning it.
+        match = re.fullmatch(r"(?:api|office|mcp) " + re.escape(operation)
+                             + r" expected None, observed '([A-Z_]+)'", str(exc))
+        if match:
+            code = match.group(1)
+        if not isinstance(code, str) or code not in _RECEIVER_CODES:
+            code = None
+        failure = {"phase":"receiver-command-refused","at":step,"requestedOperation":operation,
+                   "errorCode":code,**public_http_failure(exc)}
+        args.verified.append(failure)
+        raise AssertionError(f"receiver {step} {operation} failed: {code or 'no public code'}") from None
+
+
+def allocate_receiver_budget(args, origin, secret, seed, scope, read, funding):
+    """S19 funds the recovered root using the receiver's own installation owner."""
+    from handoff_host import branch_expected
+    from office_mcp_scenario import request_id
+    from rendezvous import owner_rpc
+    # The imported root has no local fork lineage. An MCP grant for allocating
+    # to descendants does not confer authority to cross that boundary.
+    payload = {"requestId":request_id(), "scope":seed, "expected":branch_expected(read,seed),
+               "args":{"sourceScope":seed, "targetScope":scope, "sourceBudgetId":funding["budgetId"],
+                       "sourceBudgetRevision":funding["budgetRevision"], "targetExpected":branch_expected(read,scope),
+                       "amount":{"money":{"currency":"XTS","minorUnits":20000},"tokens":20000,"wallTimeMs":None}}}
+    return receiver_command(args, "S19", "budget.allocate",
+                            lambda: owner_rpc(args,origin,secret,"Command","budget.allocate",payload))
+
+
 def reconcile_receiver(args,origin,secret,owner,http,target,read,record,restored_entities):
     from office_mcp_scenario import owner_command,request_id
     from rendezvous import await_signal,owner_rpc,signal,status
@@ -413,8 +469,9 @@ def reconcile_receiver(args,origin,secret,owner,http,target,read,record,restored
     from transfer_surface import product_command, receipt_query
     surface = getattr(args, "transfer_surface", None)
     native = lambda payload: owner_rpc(args,origin,secret,"Command","decision.record",payload)
-    receipt, dispatched = product_command(surface, "S18", "decision.record", target, decision,
-                                           lambda: branch_expected(read,target), native)
+    receipt, dispatched = receiver_command(args, "S18", "decision.record",
+        lambda: product_command(surface, "S18", "decision.record", target, decision,
+                                lambda: branch_expected(read,target), native))
     checked = (receipt_query(surface, {"scope":target, "args":{"requestId":dispatched["requestId"]},
                                       "readPoint":{"mode":"live"}})["data"]["receipt"] if surface else native(dispatched))
     if receipt["status"]!="succeeded" or checked!=receipt:
@@ -437,8 +494,12 @@ def resume_receiver(args,origin,secret,owner,http,mcp,session_id,scope,seed,read
     by_op={row["operation"]:row for row in specs}
     def name(op):
         return by_op[op]["mcpName"]
-    def call(op,scope,arguments):
-        return mcp.call(name(op),{"requestId":request_id(),"scope":scope,"expected":branch_expected(read,scope),"args":arguments})
+    def native_resume(payload):
+        reply = mcp.post("tools/call", {"name":name("scope.resume"), "arguments":payload})
+        result = reply.get("structuredContent")
+        if not isinstance(result,dict) or (reply.get("isError") and not result.get("error")):
+            raise AssertionError("missing native resume receipt")
+        return result
     local=args.physical_witness
     model={"instanceId":"opencode","model":local.selection}
     public_rpc(args,origin,secret,"projects.mutate",{"type":"project.update","commandId":request_id(),
@@ -454,15 +515,11 @@ def resume_receiver(args,origin,secret,owner,http,mcp,session_id,scope,seed,read
                       "authorizationRef":{"id":"new-host-9001","digest":"sha256:"+hashlib.sha256(b"fresh receiver funding 9001").hexdigest()},
                       "amount":{"money":{"currency":"XTS","minorUnits":100000},"tokens":100000,"wallTimeMs":None},
                       "tariff":{"inputTokenMinorUnits":1,"outputTokenMinorUnits":4}})
-    permissions=sorted({by_op[k]["neededPermission"] for k in ("branches.list","organization.get","resources.get","scope.resume","budget.allocate","operation.get")})
+    permissions=sorted({by_op[k]["neededPermission"] for k in ("branches.list","organization.get","resources.get","scope.resume","operation.get")})
     change_grant(origin,owner,http,session_id,seed,branch_expected(read,seed)["policyRevision"],"control.grant",permissions)
     change_grant(origin,owner,http,session_id,scope,branch_expected(read,scope)["policyRevision"],"control.grant",
                  sorted(set(permissions)|{"sobol:model:select:"+model_id}))
-    allocation=call("budget.allocate",seed,{"sourceScope":seed,"targetScope":scope,"sourceBudgetId":funding["budgetId"],
-              "sourceBudgetRevision":funding["budgetRevision"],"targetExpected":branch_expected(read,scope),
-              "amount":{"money":{"currency":"XTS","minorUnits":20000},"tokens":20000,"wallTimeMs":None}})
-    if allocation["status"]!="succeeded":
-        raise AssertionError("restored installation did not receive its own budget")
+    allocation=allocate_receiver_budget(args,origin,secret,seed,scope,read,funding)
     def fresh_wallets():
         result = {}
         for label, area, cap in (("opening",seed,80000),("restored",scope,20000)):
@@ -507,9 +564,10 @@ def resume_receiver(args,origin,secret,owner,http,mcp,session_id,scope,seed,read
         from transfer_surface import product_command
         surface = getattr(args, "transfer_surface", None)
         command_ns=time.monotonic_ns()
-        issued, _ = product_command(surface, "S20", "scope.resume", scope,
+        issued, _ = receiver_command(args, "S20", "scope.resume",
+            lambda: product_command(surface, "S20", "scope.resume", scope,
                 {"reason":"Verify the pending portable obligation after external reconciliation"},
-                lambda: branch_expected(read,scope), lambda payload: mcp.call(name("scope.resume"),payload))
+                lambda: branch_expected(read,scope), native_resume))
         started_ns=time.monotonic_ns()
         approvals=[]
         def approve(row):

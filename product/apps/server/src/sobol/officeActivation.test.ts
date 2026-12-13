@@ -43,7 +43,7 @@ import type { SobolTurn } from "./intent.ts";
 
 const selection={instanceId:"test-instance",model:"local-catalog/lab-model-v42"};
 const catalog=new Map([[nativeSelectionId(selection),selection]]);
-function fixture(assignCanonicalAdvisor=false,filename=":memory:",models=catalog){
+function fixture(assignCanonicalAdvisor=false,filename=":memory:",models=catalog,model=selection){
   const db=new DatabaseSync(filename);
   for(const statement of [...orgSchema,...officeSchema,...nativeHistorySchema,...officeActivationSchema,...officeBudgetSchema,...officeUsageSchema,...officeRestoreSchema,...officeHostSchema])db.exec(statement);
   db.exec(`CREATE TABLE auth_sessions(session_id TEXT,subject TEXT,scopes TEXT,expires_at TEXT,revoked_at TEXT);
@@ -57,7 +57,7 @@ function fixture(assignCanonicalAdvisor=false,filename=":memory:",models=catalog
   db.exec("CREATE TABLE sobol_model_attempts(work_order_id TEXT,attempt_id TEXT PRIMARY KEY,state TEXT,generation INTEGER)");
   db.exec("CREATE TABLE sobol_tool_reservations(work_order_id TEXT,invocation_id TEXT PRIMARY KEY,action_digest TEXT,generation INTEGER)");
   for (const sql of [...delegationSchema,...officePhysicalSchema,...officePhysicalPriceSchema]) db.exec(sql);
-  db.prepare("INSERT INTO projection_projects VALUES ('project','/workspace',?,NULL,NULL)").run(JSON.stringify(selection));
+  db.prepare("INSERT INTO projection_projects VALUES ('project','/workspace',?,NULL,NULL)").run(JSON.stringify(model));
   function tx<T>(p:Program<T>):T{
     db.exec("BEGIN IMMEDIATE");
     try{const result=runOrg(db,null,p);db.exec("COMMIT");return result;}
@@ -84,7 +84,7 @@ function fixture(assignCanonicalAdvisor=false,filename=":memory:",models=catalog
       : db.prepare("SELECT * FROM sobol_control_native_orders LIMIT 1").get()!;
     const turn:SobolTurn={mcpCredentialId:"registry-credential",mcpFingerprint:"a".repeat(64),t3ProviderSessionId:"projected-provider-session",
       nativeMessageId:String(row.message),threadId:String(row.thread),attemptId:"actual-attempt",runId:"actual-run",
-      providerThreadId:"actual-provider-thread",providerInstanceId:selection.instanceId,model:selection.model,
+      providerThreadId:"actual-provider-thread",providerInstanceId:model.instanceId,model:model.model,
       driver:"opencode",sessionID:"actual-native-session",catalogSelectionAvailable:true,physicalAdmissionSupported:true};
     return {row,turn};
   }
@@ -332,9 +332,10 @@ test("continuing a ready queue requires the pending profile, never a settled sib
   }finally{f.db.close();}
 });
 
-function completionFixture(){
+function completionFixture(model=selection){
   const dir=mkdtempSync(join(tmpdir(),"sobol-wake-")),filename=join(dir,"test.sqlite");
-  const f=fixture(false,filename);
+  const models=new Map([[nativeSelectionId(model),model]]);
+  const f=fixture(false,filename,models,model);
   try{
     const sibling=f.request("workOrder.create",{...f.resume(f.fund()),args:{
       title:"Second",description:"Independent next item",priority:"normal",assigneeId:null,parentWorkOrderId:null,
@@ -344,7 +345,7 @@ function completionFixture(){
     assert.equal(pending.length,2);
     const {turn}=f.job(String(pending[0]!.order_id));
     f.db.exec("UPDATE sobol_control_native_orders SET prepared=1");
-    f.tx(releasePreparedActivation(receipt.operationId,catalog));
+    f.tx(releasePreparedActivation(receipt.operationId,models));
     f.tx(admitOfficeNativeTurn(turn));
     f.db.prepare("INSERT INTO orchestration_v2_projection_threads VALUES (?,?,NULL,NULL)").run(turn.threadId,turn.providerThreadId);
     f.db.prepare("INSERT INTO orchestration_v2_projection_runs VALUES (?,?,'running',?)").run(turn.threadId,turn.runId,JSON.stringify({activeAttemptId:turn.attemptId}));
@@ -357,7 +358,7 @@ function completionFixture(){
       maxWallMs:10_000,bodyDigest:"c".repeat(64),turnAttempt:turn.attemptId,endpoint:"http://127.0.0.1:4387/v1/chat/completions"};
     assert.equal(f.tx(physicalAdmission(issued.bearer,packet)).allowed,true);
     const close={...packet,kind:"office.model.settle",inputTokens:4,outputTokens:1};
-    return {dir,filename,f,receipt,pending,turn,issued,close};
+    return {dir,filename,f,receipt,pending,turn,issued,close,packet};
   }catch(error){f.db.close();rmSync(dir,{recursive:true,force:true});throw error;}
 }
 
@@ -699,4 +700,71 @@ for(const stop of ["regular","completed","pause-work","pause-organization","lega
     assert.throws(()=>provision("control.grant",child,["sobol:read"]),stale);
     try{assert.equal(reserve().allowed,false);}catch(error){assert.ok(stale(error));}
   } finally { f.db.close(); }
+});
+
+for(const phase of ["callback","late-payment","upgrade","missing-error"] as const)
+test("OpenCode refusal reconciles only measured failure without retrying its work, "+phase,async()=>{
+  const {dir,filename,f,receipt,pending,turn,issued,close,packet}=completionFixture({...selection,instanceId:"opencode"});
+  try {
+    const {db}=f;
+    if(phase!=="late-payment"){
+      assert.equal(f.tx(physicalAdmission(issued.bearer,close)).allowed,true);
+      assert.throws(()=>f.tx(physicalAdmission(issued.bearer,{...packet,attemptID:randomUUID(),
+        logicalID:randomUUID(),maxInputTokens:500})),/Insufficient available balance/);
+    }
+    const now=Date.now();
+    db.exec(`
+      CREATE TABLE orchestration_v2_effect_outbox(effect_id PRIMARY KEY,command_id,thread_id,effect_type,
+        payload_json,status,attempt_count,available_at,created_at,updated_at);
+      ALTER TABLE orchestration_v2_projection_runs ADD COLUMN completed_at TEXT;
+      ALTER TABLE orchestration_v2_projection_provider_turns ADD COLUMN provider_thread_id TEXT;
+      ALTER TABLE orchestration_v2_projection_provider_turns ADD COLUMN provider_turn_id TEXT;
+      CREATE TABLE orchestration_v2_projection_turn_items(thread_id,run_id,provider_thread_id,provider_turn_id,type,status,payload_json);
+      UPDATE orchestration_v2_projection_run_attempts SET status='failed'`);
+    db.prepare("UPDATE orchestration_v2_projection_runs SET status='failed', completed_at=?").run(new Date(now).toISOString());
+    db.prepare("INSERT INTO orchestration_v2_projection_provider_turns VALUES(?,?,'failed',?,?,'id')")
+      .run(turn.threadId,turn.attemptId,JSON.stringify({turnTokenUsage:{usageScope:"main_agent",usageStatus:"partial",
+        models:[turn.model],hasSubagents:false,inputTokens:4,outputTokens:1}}),turn.providerThreadId);
+    const error=()=>db.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES(?,?,?,'id','error','failed',?)")
+      .run(turn.threadId,turn.runId,turn.providerThreadId,JSON.stringify({failure:{
+        class:"provider_error",message:"Native model admission: reserve was refused"}}));
+    const interrupted=phase==="upgrade" || phase==="missing-error";
+    if(!interrupted)error();
+    const next={operation:receipt.operationId,thread:pending[1]!.thread};
+    const settled=()=>db.prepare("SELECT settled FROM sobol_control_native_orders WHERE thread=?").get(turn.threadId)?.settled;
+    assert.deepEqual(f.tx(settleOfficeNativeUsage(turn.threadId)),phase==="callback"?next:undefined);
+    if(phase==="late-payment"){
+      assert.equal(settled(),0);
+      const wakes:unknown[]=[];
+      const ack=()=>f.tx(physicalAdmission(issued.bearer,close,(_,wake)=>wakes.push(wake)));
+      assert.equal(ack().allowed,true);assert.equal(ack().allowed,true);
+      assert.deepEqual(wakes,[next]);
+    }
+    if(interrupted){
+      // Earlier binaries retained the failure and its tree, then the owner paused.
+      assert.equal(settled(),0);
+      if(phase==="upgrade")error();
+      const expected={policyRevision:1,activationGeneration:1,branchRevision:f.tx(historicalOrgGraph(f.scope.branchId)).at};
+      assert.equal(f.request("scope.pause",{...f.resume(0),expected}).status,"succeeded");
+      f.tx(attachNativeWorkspace(turn.threadId,{tree:"a".repeat(40),results:[]}));
+      const poll=(elapsed:number)=>Effect.runPromise(Effect.gen(function*(){
+        const sql=yield* SqlClient.SqlClient,outbox=yield* EffectOutboxV2;
+        yield* recoverOfficeCompletions(sql,outbox,now+elapsed);
+      }).pipe(Effect.provide(outboxLayer),Effect.provide(NodeSqlite.layer({filename}))));
+      await poll(completionGraceMs-100);
+      assert.equal(settled(),0);
+      await poll(completionGraceMs);
+      await poll(2*completionGraceMs);
+      assert.equal(db.prepare("SELECT COUNT(*) AS n FROM orchestration_v2_effect_outbox").get()?.n,0);
+      assert.equal(db.prepare("SELECT status FROM sobol_control_activations WHERE id=?").get(receipt.operationId)?.status,"cancelled");
+    }
+    assert.equal(settled(),phase==="missing-error"?0:1);
+    assert.equal(f.tx(settleOfficeNativeUsage(turn.threadId)),undefined);
+    const latest=db.prepare("SELECT body FROM sobol_control_native_observations WHERE thread=? ORDER BY seq DESC LIMIT 1").get(turn.threadId)!;
+    const observed=JSON.parse(String(latest.body));
+    assert.equal(observed.state,"failed");
+    assert.equal(observed.tokens,phase==="missing-error"?null:5);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sobol_control_charges").get()?.n,1);
+    assert.equal(db.prepare("SELECT COUNT(*) AS n FROM sobol_control_charge_evidence WHERE action='settle'").get()?.n,1);
+  } finally {f.db.close();rmSync(dir,{recursive:true,force:true});}
 });

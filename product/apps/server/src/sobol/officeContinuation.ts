@@ -4,6 +4,7 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import type { EffectOutboxV2Shape } from "../orchestration-v2/EffectOutbox.ts";
 import { execute } from "./orgRuntime.ts";
 import { nextNativeOrder, settleOfficeNativeUsage, terminalWorkspace } from "./officeNativeAdmission.ts";
+import { finishMeasuredInterruption } from "./officeInterruptedUsage.ts";
 import { notifyOfficeCommit } from "./officeSignal.ts";
 
 // The deadline starts at durable completion, never at submission. A silent
@@ -49,6 +50,25 @@ export const recoverOfficeCompletions = (
       threadId: ThreadId.make(next.thread), commandId: CommandId.make(next.operation),
       request: { type: "sobol.scope.activate", operationId: next.operation } }]);
   }
-  return due.length > 0;
+  // Older builds recorded failed turns without reconciling their settled
+  // physical requests. A subsequent pause may have cancelled the activation.
+  // Reconcile accounting only, never reissue the failed turn or wake a stopped
+  // activation. A current ready sibling still goes through the normal poll.
+  const failed = yield* sql<{thread:string}>`
+    SELECT j.thread FROM sobol_control_native_orders j
+    JOIN sobol_control_activations a ON a.id=j.activation
+    JOIN orchestration_v2_projection_runs r ON r.run_id=j.run AND r.thread_id=j.thread
+    JOIN orchestration_v2_projection_run_attempts t ON t.run_id=j.run AND t.attempt_id=j.attempt AND t.thread_id=j.thread
+    WHERE j.instance='opencode' AND j.settled=0 AND j.usage_problem IS NULL AND j.sealed_tree IS NOT NULL
+      AND r.status='failed' AND t.status='failed' AND julianday(r.completed_at)<=julianday(${cutoff})
+      AND EXISTS (SELECT 1 FROM sobol_control_native_observations o WHERE o.thread=j.thread
+        AND o.seq=(SELECT MAX(seq) FROM sobol_control_native_observations WHERE branch=a.branch AND subject=j.order_key)
+        AND json_extract(o.body,'$.state')='failed')
+    ORDER BY r.completed_at,j.thread LIMIT 16`;
+  let changed = due.length > 0;
+  for (const job of failed) {
+    if (yield* execute(sql,finishMeasuredInterruption(job.thread,"failed"))) changed=true;
+  }
+  return changed;
 })).pipe(Effect.flatMap(changed => changed
   ? outbox.notifyAvailable().pipe(Effect.andThen(Effect.sync(notifyOfficeCommit))) : Effect.void));

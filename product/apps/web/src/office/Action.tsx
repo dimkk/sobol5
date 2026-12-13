@@ -7,7 +7,7 @@ import {
   type OwnerDirectory,
 } from "@t3tools/contracts/sobol-office";
 import { Button } from "../components/ui/button";
-import { operationLabels, label, consequences } from "./OwnerLabels";
+import { operationLabels, label, consequences, receiptError } from "./OwnerLabels";
 import { Fields, argsSchema, initial, pretty, type Value } from "./fields";
 import { OrganizationFields, type OrganizationDraft, usesPreset } from "./OrganizationFields";
 import { HouseFields } from "./HouseFields";
@@ -66,7 +66,7 @@ export function ReceiptView({ receipt: r }: { receipt: Receipt }) {
       ) : (
         r.error && (
           <p>
-            {r.error.code} · {r.error.detail}
+            {r.error.code} · {receiptError(r.audit.operation, r.error)}
           </p>
         )
       )}

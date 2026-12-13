@@ -13,6 +13,7 @@ import { orgSchema } from "./orgSchema.ts";
 import { officeSchema } from "./officeSchema.ts";
 import { nativeHistorySchema, publishNative } from "./officeNativeHistory.ts";
 import { officeProgram } from "./officeProgram.ts";
+import { provisionProgram } from "./officeProvision.ts";
 import { openOfficeBudget } from "./officeBudget.ts";
 import { officeBudgetSchema } from "./officeBudgetSchema.ts";
 import { officeBranchSchema } from "./officeBranchSchema.ts";
@@ -237,6 +238,18 @@ for(const unknown of [false,true]) test(unknown ? "a drained source retains its 
     assert.deepEqual(invoke(b,activate),ok);
     assert.equal(status(b,dest).phase,"receiver-authorized");
     assert.equal(b.prepare("SELECT count(*) n FROM sobol_control_grants").get()!.n,0);
+    // A grant on both roots authorizes ordinary allocation, but cannot turn
+    // the receiver's MCP observer into the owner of the imported lineage.
+    b.exec(`INSERT INTO auth_sessions VALUES
+      ('receiver-observer','mcp-client','["orchestration:read","orchestration:operate"]','2100-01-01',NULL)`);
+    const observer={channel:"mcp",sessionId:"receiver-observer"} as const;
+    for(const scope of [budgetScope,dest]){
+      call(b,provisionProgram("owner",{op:"control.grant",requestId:randomUUID(),
+        target:{sessionId:observer.sessionId},scope,expected:{policyRevision:stamp(b,scope).policyRevision},
+        permissions:["sobol:budget:allocate"]}));
+    }
+    const denied=JSON.parse(JSON.stringify(call(b,officeProgram(observer,"budget.allocate",allocation()))));
+    assert.equal(denied.error.code,"SCOPE_MISMATCH");
     const transfer=allocation(),funded=allocate(transfer);
     assert.equal(funded.status,"succeeded");assert.deepEqual(allocate(transfer),funded);
     const remaining=(scope:typeof dest)=>{

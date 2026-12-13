@@ -12,13 +12,15 @@ import tempfile
 
 from recovery import canonical, digest, flush, publish, require
 from runtime_generation import fingerprints
-from runtime_health import managed_hermes, verifier_bytes
+from runtime_health import hermes_providers, verifier_bytes
 
+MULTI_PROFILE_PREDECESSOR = "521c395061892b9fa2ed9e64c83d6f8fe985014034fa21dcfc3106c038c65c65"
 PREDECESSORS = frozenset({
     "d80baf8127d2aa8e02165692b085e17001ae592a531eb846b494c767c3636cf6",
     "3f387e348781931207de98a678f21892c03d75c69609dcd21b8a96b29208f33b",
     "224e7163fb00b5dc3ffc64832cefea5591cd1243a31484f61846d51497c70d17",
     "0fe9c03516efff5147ebf9df34c73a0253d41ebe670a0064cd37843cbf3a426a",
+    MULTI_PROFILE_PREDECESSOR,
 })
 # Both Linux binaries were built and tested separately. The reviewed pair
 # does not authorize other builds, even if they claim identical source pins.
@@ -88,14 +90,17 @@ def inspect(runtime):
     return distribution(record, runtime), digest(manifest), record
 
 
-def compatible(old, new):
+def compatible(old, new, previous):
+    multi = previous == MULTI_PROFILE_PREDECESSOR
     require(old["sources"]["sources"]["opencode"] == new["sources"]["sources"]["opencode"]
             and old["hermesFiles"]["install.py"] == new["hermesFiles"]["install.py"]
             and old.get("verifierSha256") == new.get("verifierSha256")
-            and "profiles" not in old["hermes"]
+            and (old["hermesFiles"] == new["hermesFiles"] if multi else "profiles" not in old["hermes"])
             and {**old["hermes"], "shim": new["hermes"]["shim"]} == new["hermes"],
             "installation profile change is unsupported")
-    for record, pin in zip((old, new), NATIVE_TRANSITION, strict=True):
+    # The multi-profile predecessor already shipped the reviewed new binary.
+    pins = (NATIVE_TRANSITION[1],) * 2 if multi else NATIVE_TRANSITION
+    for record, pin in zip((old, new), pins, strict=True):
         require(record.get("nativeOpenCodeSha256") == pin
                 and record["closure"]["files"].get("bin/opencode") == [pin, True],
                 "unsupported OpenCode executable transition")
@@ -152,7 +157,7 @@ def change(root, kit, unpack, rollback=False, fault=None):
         if not os.path.lexists(backup):
             require(not rollback and current in PREDECESSORS and command.read_bytes() == launcher(anchor),
                     "no compatible predecessor")
-            managed_hermes(hermes)
+            hermes_providers(hermes)
             require(record["hermes"] == json.loads(release.read_bytes()), "Hermes profile changed")
             with tempfile.TemporaryDirectory(dir=root, prefix=".preparing-") as tmp:
                 stage = Path(tmp) / "pair"
@@ -165,7 +170,7 @@ def change(root, kit, unpack, rollback=False, fault=None):
                     new["verifierSha256"] = record["verifierSha256"]
                 new["hermes"] = {**record["hermes"], "shim": new["hermesFiles"]["sobol_hermes.py"]}
                 new["closure"] = fingerprints(stage / "runtime")
-                compatible(record, new)
+                compatible(record, new, current)
                 # Persist the private copies and then their parent directories.
                 # The verified closure lists regular files separately from links.
                 for name in new["closure"]["files"]:
@@ -181,9 +186,9 @@ def change(root, kit, unpack, rollback=False, fault=None):
         previous = other if current == target else current
         require(previous in PREDECESSORS and target in (current, other), "unexpected retained application")
         if current == target:
-            compatible(alternate, record)
+            compatible(alternate, record, previous)
         else:
-            compatible(record, alternate)
+            compatible(record, alternate, previous)
         desired = previous if rollback else target
         selected, pin = (record, anchor) if current == desired else (alternate, other_anchor)
         source = backup / "old-shim.py" if rollback else kit / "hermes/sobol_hermes.py"
@@ -192,7 +197,7 @@ def change(root, kit, unpack, rollback=False, fault=None):
         # A previous interruption can only leave the old launcher pointing at
         # the retained manifest. Finish in the same direction before switching back.
         if command.read_bytes() == launcher(anchor):
-            managed_hermes(hermes)
+            hermes_providers(hermes)
             require(json.loads(release.read_bytes()) == record["hermes"], "active Hermes pin mismatch")
             if current != desired:
                 exchange(active, retained)
@@ -206,7 +211,7 @@ def change(root, kit, unpack, rollback=False, fault=None):
         require(digest(active / "runtime.json") == pin, "unexpected active manifest")
         replace_bytes(shim, source.read_bytes(), 0o600)
         replace_bytes(release, canonical(selected["hermes"]), 0o600)
-        managed_hermes(hermes)
+        hermes_providers(hermes)
         if fault:
             fault("before_launcher")
         replace_bytes(command, launcher(pin), 0o500)

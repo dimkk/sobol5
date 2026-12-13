@@ -60,6 +60,7 @@ export const consequences: Partial<Record<SobolOperation, string>> = {
 
 export const stateLabels: Record<string, string> = {
   NOT_RUN: "Экзамен не проводился",
+  INVALID: "Допуск недействителен",
   PASS: "Экзамен пройден",
   FAIL: "Экзамен не пройден",
   EXPIRED: "Срок допуска истёк",
@@ -86,6 +87,7 @@ export const stateLabels: Record<string, string> = {
   owner_accepted: "Принято владельцем",
   stale: "Нужна новая проверка",
   advisor: "Советник",
+  developer: "Разработчик",
   guardian: "Хранитель",
   worker: "Исполнитель",
   organization: "Дом",
@@ -111,3 +113,13 @@ export const stateLabels: Record<string, string> = {
 
 export const label = (code: string) =>
   Object.hasOwn(stateLabels, code) ? stateLabels[code] : code;
+
+export function receiptError(
+  operation: SobolOperation | null,
+  error: { code: string; detail: string } | null,
+) {
+  if (operation === "branch.configure" && error?.code === "EXTERNAL_EFFECT_UNRESOLVED") {
+    return "Смена профиля или процедуры заблокирована. Откройте «Цели и ресурсы» и проверьте незавершённые запуски и списания по ветви. После сверки обновите данные.";
+  }
+  return error?.detail;
+}

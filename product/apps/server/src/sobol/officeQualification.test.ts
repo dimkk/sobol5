@@ -86,6 +86,10 @@ test("no fabricated, reused, self-certified, stale or cross-profile approvals",(
   assert.equal(assess(ex,[a,review(ex,1,undefined,undefined,shaBytes("other-output"))]).qualified,false);
   assert.equal(assess(ex,[a,review(ex,1,q=>{q.checks.push(q.checks[0]!);})]).qualified,false);
   assert.equal(assess(ex,[a,b],[...actions,actions[0]!]).qualified,false);
+  for (const artifact of ["output","not-the-approved-output"]) {
+    const observed=actions.map((action,i)=>i===2?{...action,artifact:shaBytes(artifact)}:action);
+    assert.equal(assess(ex,[a,b],observed).qualified,artifact==="output");
+  }
   assert.equal(assess(ex,[a,b],actions.filter(o=>o.kind!=="denied")).qualified,false);
   assert.equal(assess(ex,[a,b],actions,ex.profile,1000).status,"EXPIRED");
   assert.equal(evaluateQualification(ex.profile,ex,[a,b],trusted,100,actions,[]).qualified,false);
@@ -132,7 +136,7 @@ test("a configured route and an Office role alone are NOT_RUN",()=>{
 
 // Exercise the actual receipt, usage, observation and witness queries on a
 // synthetic, isolated database. This is a projection test, not a live exam.
-test("only the exact settled native attempt, two signed records and observed actions project PASS",()=>{
+for(const fileWrite of [false,true]) test("exact settled native attempt with signed practice (file write "+fileWrite+")",()=>{
   const db=new DatabaseSync(":memory:");
   const tmp=mkdtempSync(join(tmpdir(),"sobol-exam-"));
   const prior=process.env.SOBOL_VERIFIER_PUBLIC_KEY;
@@ -193,12 +197,25 @@ test("only the exact settled native attempt, two signed records and observed act
     db.prepare("INSERT INTO orchestration_events VALUES ('event-1',0,'sobol-managed-tool','sobol.tool.admission',?,NULL,?,NULL,?,?,'server')").run(denied,p.workOrderId,JSON.stringify({openCodeProductTree}),p.threadId);
     for(const n of [0,2])db.prepare("INSERT INTO orchestration_v2_projection_turn_items VALUES (?,?,?,'pt','turn',?,'command_execution','completed')").run(
       "event-"+n,p.threadId,p.runId,JSON.stringify({title:"observed-"+n}));
+    const invocation="qualified-write";
+    const allowedId="managed-tool."+shaBytes(JSON.stringify([p.threadId,p.attemptId,invocation]));
+    const allowed={thread:p.threadId,workOrderId:p.workOrderId,turnAttempt:p.attemptId,sessionID:p.nativeSessionId,
+      generation:p.generation,allowed:true,invocation,actionDigest:shaBytes(JSON.stringify(["write_result","result.txt"]))};
+    const file=JSON.stringify({type:"file_change",id:"event-2",threadId:p.threadId,runId:p.runId,
+      providerThreadId:"pt",providerTurnId:"turn",status:"completed",fileName:"write_result",newStr:"output",
+      nativeItemRef:{driver:"opencode",strength:"strong",nativeId:invocation}});
+    if(fileWrite){
+      db.prepare("UPDATE orchestration_v2_projection_turn_items SET payload_json=?,type='file_change' WHERE turn_item_id='event-2'").run(file);
+      db.prepare("INSERT INTO orchestration_events VALUES (?,0,'sobol-managed-tool','sobol.tool.admission',?,NULL,?,NULL,?,?,'server')").run(
+        allowedId,JSON.stringify(allowed),p.workOrderId,JSON.stringify({openCodeProductTree}),p.threadId);
+    }
     const read=()=>runOrg(db,null,qualifiedOfficeProfiles(graph,[profile],100)).find(row=>row.memberId===id("member"))!;
     for(const [i,party] of parties.entries()){
       put(party,"matryoshka","house",party);
       put("marker-"+party,"decision","order");
       const {record}=review(exam,i,q=>{
-        for(const row of q.checks)if(row.eventId)row.digest=shaBytes(row.eventId==="event-1"?denied:JSON.stringify({title:row.eventId.replace("event","observed")}));
+        for(const row of q.checks)if(row.eventId)row.digest=shaBytes(row.eventId==="event-1"?denied:
+          (fileWrite && row.eventId==="event-2")?file:JSON.stringify({title:row.eventId.replace("event","observed")}));
       });
       const event="review-"+party,command=reviewCommandId(record.command.request);
       db.prepare("INSERT INTO sobol_office_review_records VALUES (?,?,?)").run(id("marker-"+party),id(party),event);
@@ -208,6 +225,18 @@ test("only the exact settled native attempt, two signed records and observed act
       db.prepare("INSERT INTO orchestration_command_receipts VALUES (?,?,'sobol.review.submit','accepted',?)").run(
         command,i+1,shaBytes(canonical(record)));
       assert.equal(read().status,i===0?"INCOMPLETE":"PASS");
+    }
+    if(fileWrite){
+      const grant=db.prepare("UPDATE orchestration_events SET payload_json=?,metadata_json=? WHERE event_id=?");
+      for (const change of [{invocation:"another"},{allowed:false},{workOrderId:"elsewhere"},
+          {turnAttempt:"foreign"},{sessionID:"other"},{generation:2},{actionDigest:shaBytes(JSON.stringify(["write_result","other.txt"]))}]){
+        grant.run(JSON.stringify({...allowed,...change}),JSON.stringify({openCodeProductTree}),allowedId);
+        assert.equal(read().status,"INVALID","the signed edit still needs its exact write permission");
+      }
+      grant.run(JSON.stringify(allowed),"{}",allowedId);
+      assert.equal(read().status,"INVALID");
+      grant.run(JSON.stringify(allowed),JSON.stringify({openCodeProductTree}),allowedId);
+      assert.equal(read().status,"PASS");
     }
     const setRuntime = db.prepare("UPDATE orchestration_events SET metadata_json=? WHERE event_id='event-1'");
     for (const metadata of [{origin:"live"},{openCodeProductTree:"0".repeat(40)}]) {

@@ -203,7 +203,7 @@ export function* settleOfficeNativeUsage(thread:string):Program<NativeWake|undef
     JOIN orchestration_v2_projection_runs r ON r.run_id=j.run AND r.thread_id=j.thread AND r.status IN ('completed','failed','interrupted','cancelled')
     WHERE j.thread=? AND j.attempt IS NOT NULL AND j.settled=0`,thread);
   if(!job)return;
-  if ((job.status==="interrupted" || job.status==="cancelled") && (yield* finishMeasuredInterruption(thread)))
+  if (job.status!=="completed" && (yield* finishMeasuredInterruption(thread,job.status==="failed"?"failed":"paused")))
     return yield* nextNativeOrder(String(owned.activation));
   const turns=yield* rows(`SELECT status,json_extract(payload_json,'$.turnTokenUsage') AS usage
     FROM orchestration_v2_projection_provider_turns WHERE run_attempt_id=? AND thread_id=?`,String(job.attempt),thread);

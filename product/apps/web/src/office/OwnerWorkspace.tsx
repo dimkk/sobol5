@@ -24,7 +24,7 @@ import {
 import { ProjectSetup } from "./ProjectSetup";
 import { GoalBrief, type Brief } from "./GoalBrief";
 import { OfficeChoice } from "./OfficeChoice";
-import { label, trialNotice } from "./OwnerLabels";
+import { label, receiptError, trialNotice } from "./OwnerLabels";
 import { checked, type Call, type Expected, type Receipt, type Scope } from "./model";
 import {
   fundOrganization,
@@ -516,7 +516,7 @@ export function OwnerWorkspace({
       onReceipt(result);
       if (result.status !== "succeeded") {
         warn(
-          result.error?.detail ??
+          receiptError(result.audit.operation, result.error) ??
             result.nextAction?.detail ??
             label(result.status) ??
             result.status,

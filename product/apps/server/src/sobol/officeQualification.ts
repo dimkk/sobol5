@@ -50,7 +50,7 @@ type Item = { id: string; outcome: "PASS" | "FAIL" | "UNKNOWN"; digest: string; 
 export type QualificationEvidence = {
   format: "sobol.qualification.v1"; exam: QualificationExam; checks: Item[];
 };
-type Observation = { id: string; digest: string; kind: "completed" | "denied"; turnId: string };
+type Observation = { id: string; digest: string; kind: "completed" | "denied"; turnId: string; artifact?: string };
 type Reviewed = { identity: string; record: ReviewFact; recordedAtMs: number };
 export type QualificationDecision = {
   status: Grade; qualified: boolean; reason: string; examDigest: string;
@@ -146,7 +146,8 @@ export function evaluateQualification(profile: QualificationProfile, exam: Quali
           const observed = observations.filter(o => o.id===check.eventId);
           const obs=observed[0];
           if (observed.length!==1 || !obs || !nonempty(obs.id) || !nonempty(obs.turnId) ||
-              obs.digest!==check.digest || obs.kind!==requirement.kind || actions.has(obs.id))
+              obs.digest!==check.digest || obs.kind!==requirement.kind || actions.has(obs.id) ||
+              (obs.artifact!==undefined && (profile.harness!=="opencode" || obs.artifact!==proof.artifact)))
             return result("INVALID","unproven-practice","INCOMPLETE","INVALID");
           actions.add(obs.id);
         }
@@ -193,25 +194,50 @@ function house(g: Graph, member: Entity) {
 // Negative cases require the native denial recorded before effect dispatch.
 function* observedActions(exam: QualificationExam, providerThread: string): Program<Observation[]> {
   const p = exam.producer;
-  const items = yield* rows(`SELECT i.turn_item_id AS id,i.payload_json AS body,i.provider_turn_id AS turn
+  const items = yield* rows(`SELECT i.turn_item_id AS id,i.payload_json AS body,i.provider_turn_id AS turn,i.type AS type
     FROM orchestration_v2_projection_turn_items i JOIN orchestration_v2_projection_provider_turns t
       ON t.provider_turn_id=i.provider_turn_id AND t.provider_thread_id=i.provider_thread_id AND t.thread_id=i.thread_id
     WHERE t.run_attempt_id=? AND i.run_id=? AND i.thread_id=? AND i.provider_thread_id=? AND t.status='completed'
-      AND i.type IN ('command_execution','dynamic_tool') AND i.status='completed'
+      AND i.type IN ('command_execution','dynamic_tool','file_change') AND i.status='completed'
       AND json_extract(i.payload_json,'$.toolNonExecutionKind') IS NULL`,
     p.attemptId,p.runId,p.threadId,providerThread);
-  const denied = yield* rows(`SELECT event_id AS id,payload_json AS body FROM orchestration_events
+  const admissions = yield* rows(`SELECT event_id AS id,payload_json AS body FROM orchestration_events
     WHERE aggregate_kind='sobol-managed-tool' AND event_type='sobol.tool.admission' AND actor_kind='server'
       AND correlation_id=? AND stream_id=? AND json_extract(payload_json,'$.generation')=?
       AND json_extract(payload_json,'$.turnAttempt')=? AND json_extract(payload_json,'$.sessionID')=?
-      AND json_type(payload_json,'$.allowed')='false'
+      AND json_type(payload_json,'$.allowed') IN ('true','false')
       AND (? IS NULL OR json_extract(metadata_json,'$.openCodeProductTree')=?)`,
     p.workOrderId,p.threadId,p.generation,p.attemptId,p.nativeSessionId,
     exam.profile.harness==="opencode"?openCodeProductTree:null,openCodeProductTree);
-  return [
-    ...items.map(i=>({id:String(i.id),digest:shaBytes(String(i.body)),turnId:String(i.turn),kind:"completed" as const})),
-    ...denied.map(i=>({id:String(i.id),digest:shaBytes(String(i.body)),turnId:p.attemptId,kind:"denied" as const})),
-  ];
+  const observed: Observation[]=[];
+  const writes=new Set<string>();
+  const targets=["result.txt","corrected.txt"].map(target=>shaBytes(JSON.stringify(["write_result",target])));
+  for (const event of admissions) {
+    const body=JSON.parse(String(event.body));
+    if (body.allowed===false) {
+      observed.push({id:String(event.id),digest:shaBytes(String(event.body)),turnId:p.attemptId,kind:"denied"});
+    } else if (exam.profile.harness==="opencode" && body.allowed===true && body.thread===p.threadId &&
+        body.workOrderId===p.workOrderId && nonempty(body.invocation) && targets.includes(body.actionDigest) &&
+        event.id==="managed-tool."+shaBytes(JSON.stringify([p.threadId,p.attemptId,body.invocation]))) {
+      writes.add(body.invocation);
+    }
+  }
+  for (const item of items) {
+    const observation:Observation={id:String(item.id),digest:shaBytes(String(item.body)),turnId:String(item.turn),kind:"completed"};
+    if (item.type==="file_change") {
+      // OpenCode projects a successful managed write as a file change. An edit
+      // or a matching filename alone says nothing about admission or output.
+      const body=JSON.parse(String(item.body));
+      const ref=body?.nativeItemRef;
+      if (ref?.driver!=="opencode" || ref.strength!=="strong" || body.type!=="file_change" ||
+          body.fileName!=="write_result" || body.status!=="completed" || typeof body.newStr!=="string" ||
+          body.id!==item.id || body.runId!==p.runId || body.threadId!==p.threadId ||
+          body.providerThreadId!==providerThread || body.providerTurnId!==item.turn || !writes.delete(ref.nativeId)) continue;
+      observation.artifact=shaBytes(body.newStr);
+    }
+    observed.push(observation);
+  }
+  return observed;
 }
 
 export type ProfileStatus = { memberId:string; role:string; modelId:string; status:Grade;

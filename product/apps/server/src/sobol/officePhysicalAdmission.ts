@@ -100,7 +100,7 @@ export function* physicalAdmission(bearer: string, body: Record<string, unknown>
   const thread=String(job.thread);
   let next:NativeWake|undefined;
   if(job.usage_problem==="OUTCOME_UNKNOWN")next=yield* settleOfficeNativeUsage(thread);
-  else if(yield* finishMeasuredInterruption(thread))next=yield* nextNativeOrder(String(job.activation));
+  else if((yield* finishMeasuredInterruption(thread)) || (yield* finishMeasuredInterruption(thread,"failed")))next=yield* nextNativeOrder(String(job.activation));
   if(next){
     if(!onWake)fail("TEMPORARILY_UNAVAILABLE","The next order requires a durable activation queue.");
     onWake(thread,next);

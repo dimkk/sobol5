@@ -11,6 +11,7 @@ import {
   type Account,
 } from "./ownerActions";
 import type { Entity } from "./model";
+import { label, receiptError } from "./OwnerLabels";
 
 const context = {
   scope: { organizationId: "org", branchId: "main", rootId: null, extent: "subtree" as const },
@@ -47,6 +48,18 @@ const source: Account = {
   reserved: limits("100", "5"),
 };
 describe("owner commands", () => {
+  it("explains unresolved work when switching profiles without hiding other errors", () => {
+    const error = {
+      code: "EXTERNAL_EFFECT_UNRESOLVED",
+      detail: "Reconcile prior work and charges before switching.",
+    };
+    expect(receiptError("branch.configure", error)).toContain("незавершённые запуски и списания");
+    expect(receiptError("branch.fork", error)).toBe(error.detail);
+    expect(receiptError("branch.configure", { code: "OTHER", detail: "reason" })).toBe("reason");
+    expect(receiptError("branch.configure", null)).toBeUndefined();
+    expect(label("developer")).toBe("Разработчик");
+    expect(label("INVALID")).toBe("Допуск недействителен");
+  });
   it("binds a measurable goal to the scoped instance, never its shared origin", () => {
     const result = goalRequest(context, draft, [member]);
     expect(result.args).toMatchObject({
