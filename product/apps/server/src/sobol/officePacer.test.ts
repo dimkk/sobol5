@@ -589,3 +589,32 @@ it("plans each measured producer and review pool once, even when two reviewer pr
     assert.equal(evaluate(40,10,providers.slice(0,2))[0]!.decision,"unknown");
   }finally{db.close();}
 });
+
+it("breaks a priority tie using the full set of pools needed by each feasible episode",()=>{
+  const make=(id:string,poolId:string,reviewPool:string,inputs:number):PacerRoute=>{
+    const metered=[poolId,reviewPool,reviewPool].map((poolId,i)=>({
+      poolId,modelId:i?reviewPool+"-review-"+i:id,requests:i?1:2,inputTokens:i?1:inputs,
+      outputTokens:i?1:2,wallTimeMs:i?1000:2000,observedMinorUnits:i?2:inputs+2
+    }));
+    return {id,poolId,modelId:id,harness:poolId==="oc"?"opencode":"hermes",effort:"high",
+      qualified:true,permitted:true,available:true,
+      estimate:{metered,requests:4,inputTokens:inputs+2,outputTokens:4,wallTimeMs:4000,
+        observedMoney:{currency:"XTS",minorUnits:inputs+6},acceptanceBps:10000,uncertaintyBps:10000}};
+  };
+  const routes=[make("cheap","oc","h",2),make("alt","oc","oc",3),make("only","h","h",2)];
+  const flexible={...goal,id:"a",routeIds:["cheap","alt"]};
+  const fixed={...goal,id:"z",routeIds:["only"]};
+  const pool=(id:string,seats:number,limit:number):PacerPool=>({...base,id,seats,limits:[{
+    id:"hour",metric:"requests",limit,used:0,reserve:0,checkedAt:nowMs,committed:0,maxAgeMs:1000,resetAt:null
+  }]});
+  for(const mode of ["forecast","dispatch"] as const){
+    for(const h of [pool("h",1,100),pool("h",2,8)]){
+      const ids=(goals:Input["goals"])=>forecastPortfolio({
+        branch,nowMs,routes,pools:[pool("oc",1,8),h],goals,usage:[]},mode).goals.map(g=>g.routeId);
+      assert.deepEqual(ids([flexible]),["cheap"]);
+      assert.deepEqual(ids([fixed,flexible]),["only","alt"]);
+      assert.deepEqual(ids([flexible,fixed]),["only","alt"]);
+      assert.deepEqual(ids([{...flexible,priority:"high"},fixed]),["cheap",null]);
+    }
+  }
+});

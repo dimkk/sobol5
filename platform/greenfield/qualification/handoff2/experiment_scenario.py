@@ -30,6 +30,36 @@ def amount(n):
     return {"money":{"currency":"XTS","minorUnits":n},"tokens":n,"wallTimeMs":None}
 
 
+def advisor_progress(db, actor, order, branch, at, record):
+    """Observe the original turn only. Never copy session identifiers or failure text."""
+    bound = actor.binding
+    row = db.execute("""SELECT j.settled=0, a.status IN ('ready','running'),
+        j.run=? AND j.attempt=? AND j.native_session=? AND j.provider_session=? AND j.instance=?,
+        r.status='running' AND json_extract(r.payload_json,'$.activeAttemptId')=j.attempt,
+        x.status='running' AND x.provider_thread_id=j.provider_thread,
+        p.status='active' AND p.provider_session_id=j.provider_session AND p.owner_node_id IS NULL
+          AND json_extract(p.payload_json,'$.nativeThreadRef.strength')='strong'
+          AND json_extract(p.payload_json,'$.nativeThreadRef.nativeId')=j.native_session
+          AND json_extract(p.payload_json,'$.providerInstanceId')=j.instance,
+        t.active_provider_thread_id=j.provider_thread AND t.archived_at IS NULL AND t.deleted_at IS NULL,
+        r.status='completed', r.status='failed', r.status IN ('cancelled','interrupted')
+        FROM sobol_control_native_orders j JOIN sobol_control_activations a ON a.id=j.activation
+        LEFT JOIN orchestration_v2_projection_threads t ON t.thread_id=j.thread
+        LEFT JOIN orchestration_v2_projection_runs r ON r.run_id=j.run AND r.thread_id=j.thread
+        LEFT JOIN orchestration_v2_projection_run_attempts x ON x.thread_id=j.thread AND x.run_id=j.run AND x.attempt_id=j.attempt
+        LEFT JOIN orchestration_v2_projection_provider_threads p ON p.thread_id=j.thread AND p.provider_thread_id=j.provider_thread
+        WHERE j.thread=? AND j.order_id=? AND a.branch=?""",
+        (bound["runId"],bound["attemptId"],bound["nativeSessionId"],bound["providerSessionId"],
+         bound["providerInstanceId"],bound["threadId"],order,branch)).fetchone()
+    flags = ("unsettled","activationLive","sameBinding","runLive","attemptLive","sessionLive","threadLive",
+             "completed","failed","interrupted")
+    live = bool(row and all(row[:7]) and actor.failure is None and not actor.ended.is_set())
+    record({"phase":"advisor-progress","at":at,"present":row is not None,"live":live,
+            "modelEnded":actor.ended.is_set(),"modelFailed":actor.failure is not None,
+            **dict(zip(flags,map(bool,row or ())))})
+    return live
+
+
 def configure_experiment_child(surface, actor, child, rights, envelope, settings):
     # S15/S17 share one external MCP permission. Grant it first: it advances
     # the global revision without refreshing the native advisor's binding.
@@ -504,6 +534,10 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
               resume_main,lambda:actor.call("scope.resume",alternate_start),
               prepare_obligation_and_pause,paused,fixed_pause,handler,approve_main,main_wire,alternate_wire,args.verified.append)
         args.verified.append(race)
+        def observe_advisor(at):
+            with closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db:
+                advisor_progress(db,actor,advisor_order,study["branchId"],at,args.verified.append)
+        observe_advisor("S16")
         if len(build_calls)!=2 or "outcomeSha256" not in build_calls[-1] or not follow:
             raise AssertionError("main build or the funded child obligation was not observed across the pause")
         main_job=race["sourceSettlement"]
@@ -534,6 +568,7 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
                                      allow_unsettled=True,expected_model=witness.alternate_selection,expected_instance=alternate_instance),
                      "resumedExperiment":resumed_wire.verify(fixture,model_alias="inert-alt",expected_model=witness.alternate_selection,
                                                               expected_instance=alternate_instance)}
+        observe_advisor("S17")
         cumulative=read("resources.get",child)
         if total_limit(cumulative)!=child_limit:
             raise AssertionError("the resumed research received a renewed allowance")
@@ -548,8 +583,10 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
         branch_reviewer=assigned["resultRef"]["id"]
         accepted_main=grade_result(args,origin,secret,owner,http,database,witness,scope,primary,ids["reviewer_a"],"a",
             source_bytes,criteria,staged,source_plan,main_job,main_artifact,read,write)
+        observe_advisor("S18-left")
         accepted_child=grade_result(args,origin,secret,owner,http,database,witness,child,follow,branch_reviewer,"b",
             source_bytes,criteria,child_good,child_plan,next_job,child_artifact,read,write)
+        observe_advisor("S18-right")
         args.verified.append({"phase":"both-independent-branch-decisions","scenarioId":"E2E-02","stepId":"S18",
                               "surface":"real_runtime","coverage":"operation_and_assertions",
                               "left":accepted_main,"right":accepted_child})
@@ -562,6 +599,7 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
             permission=by_op["compare"]["neededPermission"]
             with closing(sqlite3.connect(database.as_uri()+"?mode=ro",uri=True)) as db:
                 db.execute("BEGIN")
+                live=advisor_progress(db,actor,advisor_order,study["branchId"],"S19",args.verified.append)
                 binding=db.execute("""SELECT j.mcp_policy,k.policy,a.generation+1,b.generation,a.revision,
                     a.status IN ('ready','running'),j.provider_session=?,j.instance=?,
                     EXISTS (SELECT 1 FROM orchestration_v2_projection_runs r
@@ -603,9 +641,11 @@ def _exercise_experiment(args,origin,secret,session_id,mcp,database,witness,spec
                 "fences":[dict(zip(("revision","resume","selfOnly","generation","owner","conditional"),f)) for f in fences]})
             if not {(study["branchId"],instance_key(study["rootId"])),(child["branchId"],"")}.issubset(held):
                 raise AssertionError("the advisor lost an explicitly named comparison right before the fixed reads")
+            if not all(binding[5:11]) or not live:
+                raise AssertionError("S19 lost the original advisor attempt, session or issuer")
             if binding[0]!=binding[1]:
                 try:
-                    refreshed=actor.grant(study,[permission])
+                    refreshed=actor.grant(study,[permission],observed_policy=binding[1])
                 except urllib.error.HTTPError as exc:
                     try:
                         code=json.loads(exc.read(1024)).get("error")

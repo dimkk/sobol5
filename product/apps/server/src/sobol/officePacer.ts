@@ -337,18 +337,18 @@ export function forecastPortfolio(input:Proposal,mode:"forecast"|"dispatch"="for
       !w?"escalate":best?(goal.currentRouteId&&goal.currentRouteId!==best.routeId?"switch":"continue"):
       !alternatives.length||alternatives.some(a=>a.reason?.startsWith("unknown"))?"unknown":
       alternatives.some(a=>a.reason==="busy"||resettable.has(a.routeId))?"wait":"escalate";
-    return {best,alternatives,decision,allocation:best?allocations.get(best.routeId):undefined};
+    return {best,alternatives,decision,allocations};
   };
-  // Only break equal priority/deadline ties by scarcity. Count independent
-  // usable pools, not the number of aliases or unqualified alternatives.
+  // Only break equal priority/deadline ties by scarcity. Profiles sharing one
+  // producer can still differ in whether they need a scarce reviewer pool.
   // This pass has no side effects. Recheck after each higher-ranked allocation.
   const scarcity=new Map<Goal,number>();
   const choices=(goal:Goal)=>{
     if(goal.routeIds.length<2)return goal.routeIds.length || Infinity;
     let n=scarcity.get(goal);
     if(n===undefined){
-      const available=assess(goal).alternatives.filter(a=>a.reason===null);
-      n=new Set(available.map(a=>a.poolId)).size || Infinity;
+      const viable=assess(goal).allocations.values();
+      n=new Set(Array.from(viable,({groups})=>JSON.stringify(groups.map(p=>p.id).sort()))).size || Infinity;
       scarcity.set(goal,n);
     }
     return n;
@@ -358,7 +358,8 @@ export function forecastPortfolio(input:Proposal,mode:"forecast"|"dispatch"="for
     priority[b.priority]-priority[a.priority]||
     (a.deadlineMs??Infinity)-(b.deadlineMs??Infinity)||choices(a)-choices(b)||a.id.localeCompare(b.id,"en"));
   const recommendations=ordered.map(goal=>{
-    const {best,alternatives,decision,allocation}=assess(goal);
+    const {best,alternatives,decision,allocations}=assess(goal);
+    const allocation=best?allocations.get(best.routeId):undefined;
     const w=goal.account,remaining=goal.remaining;
     if(best && w && allocation){
       // A shared gateway needs one seat per episode, not one per alias.

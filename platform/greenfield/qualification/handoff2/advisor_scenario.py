@@ -120,17 +120,17 @@ class NativeOfficeActor:
         self.settlement = None
         self._provision = None
 
-    def _change(self, operation, scope, permissions):
+    def _change(self, operation, scope, permissions, observed_policy=None):
         rights = sorted(set(permissions))
         allowed = {entry[1] for entry in TOOLS.values()}
         if not rights or any(p not in allowed and not re.fullmatch(r"sobol:model:select:t3\.[a-f0-9]{64}", p) for p in rights):
             raise ValueError("unknown advisor qualification permission")
-        reply = self._provision(operation, scope, rights)
+        reply = self._provision(operation, scope, rights, observed_policy)
         self.grants.append({"operation": operation, "scope": scope, "permissions": rights, "commitSeq": reply["commitSeq"]})
         return reply
 
-    def grant(self, scope, permissions):
-        return self._change("control.grant", scope, permissions)
+    def grant(self, scope, permissions, *, observed_policy=None):
+        return self._change("control.grant", scope, permissions, observed_policy)
 
     def revoke(self, scope, permissions):
         return self._change("control.revoke", scope, permissions)
@@ -326,8 +326,11 @@ def native_office_actor(args, origin, bootstrap, database, witness, current_scop
         if actor.failure:
             raise actor.failure
         actor.binding = locate_binding(args,origin,bootstrap,read,scope,order,expected_instance=expected_instance)
-        def provision(op, target_scope, rights):
-            revision = read("capabilities.get",scope)["data"]["policyRevision"]
+        def provision(op, target_scope, rights, observed_policy):
+            # A revalidation is conditional on the cut where the right was seen.
+            # Re-reading here could accidentally restore a concurrent revocation.
+            revision = (read("capabilities.get",scope)["data"]["policyRevision"]
+                        if observed_policy is None else observed_policy)
             id_ = request_id()
             result = owner_command(origin,administrative,http,{"op":op,"requestId":id_,"expected":{"policyRevision":revision},
                  "scope":target_scope,"target":{k:actor.binding[k] for k in ("threadId","providerInstanceId","providerSessionId")},
