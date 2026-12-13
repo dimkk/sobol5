@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { isRecord } from "./intent.ts";
 import { rows } from "./officeAuthority.ts";
-import { managedPlanInput, managedProducer } from "./officeNativePlan.ts";
+import { managedProducer } from "./officeNativePlan.ts";
 import { execute } from "./orgRuntime.ts";
 import { opaqueAttempt, planIdentifier } from "./planFormat.ts";
 
@@ -26,15 +26,15 @@ export function* nativeToolAdmission(bearer:string,b:Record<string,unknown>) {
     JOIN sobol_control_native_orders j ON j.thread=n.thread AND j.attempt=n.turn_attempt
     JOIN sobol_control_activations a ON a.id=j.activation WHERE n.bearer_sha=? AND n.turn_attempt=?
     AND j.native_session=? AND j.model=?`,sha(bearer),b.turnAttempt,b.rootSession,b.model);
-  if (!job || !(yield* managedPlanInput(job))) return refused;
-  yield* managedProducer(job);
+  if (!job) return refused;
+  const {examGrant}=yield* managedProducer(job);
   const thread=String(job.thread),workOrderId=String(job.order_id);
   const [post]=yield* rows(`SELECT 1 FROM sobol_control_native_plan_posts p
     JOIN sobol_control_plan_snapshots s ON s.thread=p.thread AND s.context=p.context
     JOIN sobol_control_plan_versions v ON v.thread=p.thread AND v.revision=s.revision AND v.digest=s.digest
     WHERE p.thread=? AND p.context=? LIMIT 1`,thread,b.context);
   if (!post) return refused;
-  const [grant]=yield* rows(`SELECT g.actions,p.classes AS profile,d.classes AS classes
+  const [grant]=examGrant?[examGrant]:yield* rows(`SELECT g.actions,p.classes AS profile,d.classes AS classes
     FROM sobol_control_delegate_bounds d JOIN sobol_control_delegation_profiles p ON p.parent=d.parent
     JOIN sobol_delegation_grants g ON g.work_order=d.work AND g.parent_order=d.parent AND g.state='active'
     WHERE d.work=?`,workOrderId);

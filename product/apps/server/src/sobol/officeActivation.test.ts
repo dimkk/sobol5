@@ -1,3 +1,4 @@
+import type { RoutePlan } from "./officeAutomatic.ts";
 import { recoverOfficeCompletions, completionGraceMs } from "./officeContinuation.ts";
 import { EffectOutboxV2 } from "../orchestration-v2/EffectOutbox.ts";
 import { forecastForOffice, readPacerUsage } from "./officePacerUsage.ts";
@@ -281,7 +282,11 @@ test("parent resume prepares its eligible sibling and preserves the independent 
     assert.equal(paused.status,"succeeded");
     const expected={branchRevision:paused.branchRevision,activationGeneration:1,policyRevision:1};
     const input={...f.resume(paused.branchRevision),expected};
-    const receipt=f.request("scope.resume",input);
+    const batches:string[][]=[];
+    const receipt=f.request("scope.resume",input,{preferred:function*(_graph,batch){
+      batches.push([...batch.keys()]);return new Map();
+    }});
+    assert.deepEqual(batches,[[f.work.resultRef.id]]);
     assert.equal(receipt.status,"accepted");
     const queued=f.db.prepare("SELECT order_id FROM sobol_control_native_orders WHERE activation=?").all(receipt.operationId);
     assert.deepEqual(queued.map(row=>row.order_id),[f.work.resultRef.id]);
@@ -527,6 +532,50 @@ test("continuing a ready queue requires the pending profile, never a settled sib
     const ready=f.tx(readActivation(receipt.operationId,onlySecond));
     assert.deepEqual(ready?.jobs.filter(j=>!j.settled).map(j=>j.thread),[second!.thread]);
     assert.throws(()=>f.tx(admitOfficeNativeTurn(turn)),/no current issued/);
+    assert.equal(f.db.prepare("SELECT COUNT(*) n FROM sobol_control_charges").get()?.n,1);
+  }finally{f.db.close();}
+});
+
+test("the pending automatic sibling keeps its issued profile but must still satisfy the current forecast",()=>{
+  const f=fixture(true);
+  try{
+    const graph=()=>f.tx(historicalOrgGraph(f.scope.branchId));
+    const memberId=f.request("organization.get",{scope:f.scope,readPoint:{mode:"live"},args:{}}).data.advisorId;
+    const modelId=nativeSelectionId(selection);
+    const sibling=f.request("workOrder.create",{...f.resume(f.fund()),args:{
+      title:"Peer",description:"Another goal",priority:"urgent",assigneeId:memberId,parentWorkOrderId:null,
+      criteria:{kind:"draft",draft:{items:[{id:"check",description:"Result",verification:{kind:"test",instruction:"Verify."},required:true}]}}}});
+    assert.equal(sibling.status,"succeeded");
+    for(const mode of [{},{automatic:true}]){
+      const {intent,automatic}=ownerProfileAction({...f.resume(graph().at),args:{entityId:memberId,modelId,...mode}});
+      assert.equal(f.request("branch.configure",intent,{ownerProfile:true,automatic}).status,"succeeded");
+    }
+    const pick={modelId,memberId,expiresAtMs:Date.now()+60000,examDigest:"a".repeat(64)};
+    const captured:Array<[string,string|null][]>=[];
+    const preferred:RoutePlan=function*(_g,batch){
+      captured.push([...batch]);
+      return new Map([...batch.keys()].map(id=>[id,pick]));
+    };
+    const receipt=f.request("scope.resume",f.resume(graph().at),{preferred});
+    assert.equal(receipt.status,"accepted");
+    f.db.exec("UPDATE sobol_control_native_orders SET prepared=1");
+    f.tx(releasePreparedActivation(receipt.operationId,catalog,undefined,undefined,preferred));
+    const {jobs}=f.tx(readActivation(receipt.operationId,catalog,undefined,undefined,preferred))!;
+    assert.equal(jobs.length,2);
+    assert.ok(captured.length===3&&captured.every(batch=>batch.length===2&&batch.every(([,model])=>model===null)));
+    const {row,turn}=f.job(String(jobs[0]!.order_id));
+    f.tx(admitOfficeNativeTurn(turn));
+    f.tx(chargeOfficeAttempt(String(row.order_id),turn.attemptId,"reserve"));
+    f.db.prepare("INSERT INTO orchestration_v2_projection_runs VALUES (?,?,'completed',?)")
+      .run(turn.threadId,turn.runId,JSON.stringify({userMessageId:turn.nativeMessageId}));
+    f.db.prepare("INSERT INTO orchestration_v2_projection_provider_turns VALUES (?,?,'completed',?)")
+      .run(turn.threadId,turn.attemptId,JSON.stringify({turnTokenUsage:{
+        usageScope:"main_agent",usageStatus:"complete",hasSubagents:false,inputTokens:4,outputTokens:1}}));
+    assert.deepEqual(f.tx(settleOfficeNativeUsage(turn.threadId)),{operation:receipt.operationId,thread:jobs[1]!.thread});
+    const read=(route:RoutePlan)=>f.tx(readActivation(receipt.operationId,catalog,undefined,undefined,route));
+    assert.throws(()=>read(function*(){return new Map();}),/current, measured/);
+    assert.deepEqual(read(preferred)?.jobs.filter(j=>!j.settled).map(j=>j.thread),[jobs[1]!.thread]);
+    assert.deepEqual(captured.at(-1),[[jobs[1]!.order_id,modelId]]);
     assert.equal(f.db.prepare("SELECT COUNT(*) n FROM sobol_control_charges").get()?.n,1);
   }finally{f.db.close();}
 });

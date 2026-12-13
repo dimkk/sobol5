@@ -30,7 +30,9 @@ export type OwnerOverview = {
   workspaceRoot?: string;
   projectReady?: boolean;
   briefs?: {workOrderId: string; title: string; description: string; deadlineMs?: number; criteria: {description: string; verification: string}[]}[];
-  inputs?: {workOrderId: string; path: string; digest: string; managed: boolean}[];
+  advisorExamEligible?: string[];
+  inputs?: {workOrderId: string; path: string; digest: string; managed: boolean;
+    advisorExam?: {units:number; expiresAt:number; state:"active"|"closed"|"expired"}}[];
   profiles: OwnerProfile[];
   automaticEligible?: string[];
   automaticMembers?: string[];

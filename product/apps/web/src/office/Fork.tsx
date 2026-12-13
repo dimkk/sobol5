@@ -301,6 +301,7 @@ export function Fork({
               receiptInParent
               key={[point.digest, mode].join("/")}
               op="branch.fork"
+              forkCut={point.readPoint.commitSeq}
               scope={scope}
               expected={expected}
               call={call}

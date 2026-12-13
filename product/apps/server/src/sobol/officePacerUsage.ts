@@ -1,4 +1,5 @@
 import type { OwnerProfile } from "@t3tools/contracts/sobol-office";
+import type { RouteBatch } from "./officeAutomatic.ts";
 import type { ServerProvider } from "@t3tools/contracts";
 import { isHermesInstance, nativeSelectionCatalog, nativeSelectionId } from "./nativeModelSelection.ts";
 import { officeReviewState } from "./officeAcceptance.ts";
@@ -145,7 +146,7 @@ export type OfficePacerPolicy = {
 
 // Called inside the authenticated owner facade on its authorized branch graph.
 // Never infer completion from an ended run or an arbitrary number of plan items.
-export function* forecastForOffice(g:Graph,commitSeq:number,policy:OfficePacerPolicy={},mode:"forecast"|"dispatch"="forecast"){
+export function* forecastForOffice(g:Graph,commitSeq:number,policy:OfficePacerPolicy={},dispatch?:RouteBatch){
   const usage=policy.measured?.branch===g.branch && policy.measured.revision===g.at?policy.measured.usage:
     yield* readPacerUsage(g.branch,g.at);
   const reviews=yield* officeReviewState(g,commitSeq);
@@ -153,10 +154,14 @@ export function* forecastForOffice(g:Graph,commitSeq:number,policy:OfficePacerPo
   const accounts=wallets.map(w=>({...w,key:instanceId(g.namespace,w.key)}));
   const accountByKey=new Map(wallets.map((w,index)=>[w.key,accounts[index]!]));
   const work=new Map(policy.work?.map(v=>[v.id,v]));
+  const models=new Map(policy.routes?.map(r=>[r.id,r.modelId]));
   const goals:Array<Parameters<typeof forecastPortfolio>[0]["goals"][number]>=[];
   for(const node of g.nodes.values()){
     if(node.kind!=="order")continue;
     const id=instanceId(g.namespace,node.key);
+    // Keep all physical usage, occupied seats and wallet holds at the
+    // branch cut, even when dispatching only one order from the queue.
+    if(dispatch && !dispatch.has(id))continue;
     let account=null;
     try{account=accountByKey.get(dispatchAccount(g,node.key,wallets).key)??null;}
     catch(error){if(!(error instanceof OfficeFault&&error.code==="INSUFFICIENT_BUDGET"))throw error;}
@@ -167,11 +172,13 @@ export function* forecastForOffice(g:Graph,commitSeq:number,policy:OfficePacerPo
     const deadlineMs=record(authored)&&validGoalDeadline(authored.deadlineMs)?authored.deadlineMs:null;
     const goal=work.get(id)??{id,remaining:null,routeIds:[]};
     const remaining=reviews.accepted.has(node.key)?0:goal.remaining===0?null:goal.remaining;
-    goals.push({...goal,remaining,deadlineMs,houseId:parent?instanceId(g.namespace,parent.key):null,account,
+    const fixed=dispatch?.get(id);
+    const routeIds=fixed==null?goal.routeIds:goal.routeIds.filter(r=>models.get(r)===fixed);
+    goals.push({...goal,routeIds,remaining,deadlineMs,houseId:parent?instanceId(g.namespace,parent.key):null,account,
       priority:priority==="urgent"||priority==="high"||priority==="low"?priority:"normal" as const});
   }
   return {...forecastPortfolio({branch:g.branch,nowMs:policy.nowMs??Date.now(),accounts,goals,usage,
-    routes:policy.routes??[],pools:policy.pools??[],reserveBps:policy.reserveBps??0},mode),commitSeq,reviews};
+    routes:policy.routes??[],pools:policy.pools??[],reserveBps:policy.reserveBps??0},dispatch?"dispatch":"forecast"),commitSeq,reviews};
 }
 
 type Exam = {

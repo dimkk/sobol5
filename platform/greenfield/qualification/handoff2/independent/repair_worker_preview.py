@@ -20,7 +20,7 @@ def raster(data):
         return size, image.convert("RGBA").tobytes()
 
 
-def player_from_ocr(read):
+def player_from_ocr(read, read_identity=None):
     def status(scale):
         match = re.search(r"Player\s+(.+?)\s*\|\s*Players\s+0\s*\|\s*Hits\s+0", read(scale))
         require(match, "could not read the frozen worker preview identity from the original pixels")
@@ -29,6 +29,13 @@ def player_from_ocr(read):
     player = re.sub("[^0-9a-f-]", "", status(3))
     if PLAYER.fullmatch(player):
         return player
+    if read_identity is not None:
+        # Separate the UUID from the English labels. A leading hex character
+        # can otherwise be recognized as a currency sign. A cropped hint must
+        # agree verbatim at all three scales, before the full RGBA replay.
+        hints = {read_identity(scale) for scale in (4, 5, 6)}
+        if len(hints) == 1 and PLAYER.fullmatch(next(iter(hints))):
+            return hints.pop()
     # At 3x OCR may confuse the digit 1 with a letter. Do not guess or
     # substitute characters. All three raw readings must agree before the
     # original complete raster and restoration checks can even run.
@@ -39,17 +46,31 @@ def player_from_ocr(read):
 
 
 def player_hint(data, size):
-    from PIL import Image
+    from PIL import Image, ImageOps
     with Image.open(io.BytesIO(data)) as image:
         strip = image.crop((0, 119, min(size[0], 850), min(size[1], 146)))
 
-    def read(scale):
+    def recognize(region, scale, *options):
         result = io.BytesIO()
-        strip.resize((strip.width * scale, strip.height * scale), Image.Resampling.LANCZOS).save(result, "PNG")
-        return subprocess.check_output(["tesseract", "stdin", "stdout", "--psm", "7"], input=result.getvalue(),
+        region.resize((region.width * scale, region.height * scale), Image.Resampling.LANCZOS).save(result, "PNG")
+        return subprocess.check_output(["tesseract", "stdin", "stdout", "--psm", "7", *options], input=result.getvalue(),
                                        stderr=subprocess.DEVNULL, timeout=15).decode()
 
-    return player_from_ocr(read)
+    def identity(scale):
+        # The frozen 120 px canvas ends just above the status line. Isolate
+        # only the text between the blank columns following Player and the
+        # first separator. Other browser metrics may not provide these gaps.
+        line = strip.crop((0, 1, strip.width, strip.height)).convert("L")
+        def gap(start, stop):
+            return next((x+1 for x in range(start, min(stop, line.width-1))
+                         if line.crop((x, 0, x+2, line.height)).getextrema()[0] == 255), None)
+        left, right = gap(25, 70), gap(275, 375)
+        if left is None or right is None:
+            return ""
+        region = ImageOps.expand(line.crop((left, 0, right, line.height)), 8, 255)
+        return recognize(region, scale, "-c", "tessedit_char_whitelist=0123456789abcdef-").strip()
+
+    return player_from_ocr(lambda scale: recognize(strip, scale), identity)
 
 
 def normalize(store, original, clean, rejected):

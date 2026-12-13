@@ -1,3 +1,4 @@
+import { advisorExamEligible } from "./officeAdvisorExam.ts";
 import { methodChoices } from "./officeMethods.ts";
 import type { Trial } from "./officeQualification.ts";
 import { localAllowances } from "./officeOwnerAllowance.ts";
@@ -77,7 +78,8 @@ export function* ownerOverview(sessionId:string,raw:unknown,providers:readonly S
   yield* authorize(actor,branch,scope,"sobol:read",g);
   const [cut]=yield* rows("SELECT MAX(seq) AS seq FROM sobol_control_commits");
   const commitSeq=Number(cut?.seq??0);
-  const accounts=officeAccounts(g).map(a=>({id:instanceId(g.namespace,a.key),subjectId:instanceId(g.namespace,a.subject),
+  const wallets=officeAccounts(g);
+  const accounts=wallets.map(a=>({id:instanceId(g.namespace,a.key),subjectId:instanceId(g.namespace,a.subject),
     revision:a.revision,spent:a.spent,reserved:a.reserved,limit:a.limit}));
   const canFund=!accounts.length && branch.base===null && branch.imported===null &&
     [...g.fences.values()].some(f=>f.root===null&&f.scope==="subtree") && !(yield* hostFenceReason(g.branch));
@@ -102,11 +104,12 @@ export function* ownerOverview(sessionId:string,raw:unknown,providers:readonly S
   }
   const signals=yield* officeSignals(g,commitSeq,trace,goals,undefined,reviews);
   const inputs=yield* inputReadback(g);
+  const briefs=goalBriefs(g);
   const workspace=workspaceRoot?{workspaceRoot,projectReady:!!(yield* rows(
     "SELECT 1 FROM projection_projects WHERE workspace_root=? AND archived_at IS NULL AND deleted_at IS NULL LIMIT 1",
     workspaceRoot)).length}:{};
   return {branchId:g.branch,commitSeq,canFund,profiles,accounts,goals,windows,trace,signals,exams,methods,
-    briefs:goalBriefs(g),inputs,allowances:yield* localAllowances(g),...workspace,...(yield* automaticProfileView(g,profiles))};
+    briefs,inputs,advisorExamEligible:yield* advisorExamEligible(g,branch,briefs,wallets),allowances:yield* localAllowances(g),...workspace,...(yield* automaticProfileView(g,profiles))};
 }
 
 export function* firstFunding(sessionId:string,raw:unknown) {

@@ -1,5 +1,7 @@
+import { advisorExamGrant, localFileActions } from "./officeAdvisorExam.ts";
+import { provisionDelegation } from "./officeDelegation.ts";
 import {officeAccounts as localAccounts} from "./officeBudget.ts";
-import { delegationSchema } from "./delegation.ts";
+import { delegationProgram, delegationSchema } from "./delegation.ts";
 import { grantLocalProducer, localProducerWorkspace } from "./officeOwnerAllowance.ts";
 import { officeDelegationSchema } from "./officeDelegationSchema.ts";
 import { goalInput } from "./officeGoalInput.ts";
@@ -325,5 +327,66 @@ test("owner can freeze exact criteria and inspect a retained non-executable revi
     db.prepare("UPDATE sobol_delegation_grants SET state='closed' WHERE work_order=?").run(child);
     assert.equal(files(child),undefined);
 
+  }finally{db.close();}
+});
+
+test("advisor exam requires the original assigned goal, a finite direct allowance and no delegation",()=>{
+  const {db,run,scope,overview}=world();
+  try{
+    db.exec("CREATE TABLE sobol_model_attempts(work_order_id TEXT,attempt_id TEXT PRIMARY KEY,state TEXT,generation INTEGER);CREATE TABLE sobol_tool_reservations(work_order_id TEXT,invocation_id TEXT PRIMARY KEY,action_digest TEXT,generation INTEGER)");
+    for(const stmt of delegationSchema)db.exec(stmt);
+    const graph=()=>run(historicalOrgGraph(scope.branchId));
+    const at=()=>expected(graph().at);
+    const root=graph();
+    const advisor=instanceId(root.namespace,[...root.nodes.values()].find(e=>e.kind==="matryoshka")!.key);
+    const order=(assigneeId:string|null)=>(run(officeProgram(owner,"workOrder.create",{scope,expected:at(),requestId:randomUUID(),
+      args:{title:"Priorities",description:"Reconcile two deadlines",assigneeId,priority:"normal",parentWorkOrderId:null,
+        criteria:{kind:"draft",draft:{items:[{id:"capacity",description:"Stay within available time",required:true,
+          verification:{kind:"domain",instruction:"Check both commitments."}}]}}}})) as Receipt).resultRef!.id;
+    const unassigned=order(null),workOrderId=order(advisor),other=order(advisor);
+    const advisorExam={units:6,expiresAt:Math.floor(Date.now()/1000)+3600};
+    const command=(work=workOrderId)=>({scope,expected:at(),requestId:randomUUID(),workOrderId:work,advisorExam});
+    const snapshot={tree:"d".repeat(40),results:[{name:"goal.md",oid:"e".repeat(40)}]};
+    const stage=(raw:unknown)=>run(commitStageInput("owner",parseStageInput(raw),snapshot));
+    const input=()=>run(goalInput("owner",command()));
+    assert.throws(()=>run(goalInput("paired",command())),/owner/);
+    for(const invalid of [null,{}, {...advisorExam,units:0},{...advisorExam,expiresAt:1.5},{...advisorExam,actions:[]}])
+      assert.throws(()=>run(goalInput("owner",{...command(),advisorExam:invalid})),/finite/);
+    assert.throws(()=>stage(run(goalInput("owner",command(unassigned)))),/root advisor/);
+    assert.throws(()=>stage(input()),/local budget/);
+    assert.throws(()=>stage({...input(),files:[{path:"goal.md",contentBase64:"YQ==",executable:false}]}),/original/);
+    assert.throws(()=>stage({...input(),files:[{path:"goal.md",contentBase64:"YQ==",executable:true}]}),/non-executable/);
+    const amount={tokens:12000,wallTimeMs:60000,money:null};
+    const funding=run(firstFunding("owner",{scope,expected:at(),requestId:randomUUID(),amount,
+      tariff:{inputTokenMinorUnits:0,outputTokenMinorUnits:0}})) as {budgetId:string;budgetRevision:number};
+    const allocation=run(officeProgram(owner,"budget.allocate",{scope,expected:at(),requestId:randomUUID(),args:{
+      sourceScope:scope,sourceBudgetId:funding.budgetId,sourceBudgetRevision:funding.budgetRevision,
+      targetScope:{...scope,rootId:workOrderId},targetExpected:at(),amount}})) as Receipt;
+    assert.equal(allocation.status,"succeeded");
+    assert.throws(()=>stage({...input(),advisorExam:{...advisorExam,expiresAt:1}}),/future expiry/);
+    assert.equal(db.prepare("SELECT COUNT(*) n FROM sobol_delegation_grants").get()?.n,0);
+    assert.deepEqual(overview().advisorExamEligible,[workOrderId]);
+    const raw=input(),receipt=stage(raw);
+    assert.deepEqual(overview().advisorExamEligible,[]);
+    assert.deepEqual(stage(raw),receipt);
+    assert.throws(()=>stage({...raw,advisorExam:{...advisorExam,units:7}}),/another digest/);
+    assert.deepEqual(overview().inputs?.[0]?.advisorExam,{...advisorExam,state:"active"});
+    assert.equal(overview().inputs?.[0]?.managed,true);
+    assert.deepEqual(overview().allowances,[]);
+    const key=[...graph().nodes.values()].find(e=>instanceId(root.namespace,e.key)===workOrderId)!.key;
+    const grant=run(advisorExamGrant(graph(),key,workOrderId,advisorExam));
+    assert.deepEqual(JSON.parse(grant.actions),["read_workspace,goal.md","write_result,result.txt","write_result,corrected.txt"]
+      .map(value=>createHash("sha256").update(JSON.stringify(value.split(","))).digest("hex")).sort());
+    assert.throws(()=>run(advisorExamGrant(graph(),key,unassigned,advisorExam)),/unavailable/);
+    assert.throws(()=>run(provisionDelegation("owner",{op:"control.delegationProfile",branchId:scope.branchId,
+      parentWorkOrderId:workOrderId,expectedPolicyRevision:1,requestId:randomUUID(),attemptUnits:1,
+      actionClasses:{read:[localFileActions[0]]}})),/cannot delegate/);
+    const invoke=(op:string,fields:Record<string,unknown>)=>run(delegationProgram({op,branch:scope.branchId,
+      expected:graph().at,request:randomUUID(),order:key,...fields}));
+    assert.throws(()=>invoke("delegation.allocate",{parent:key,order:[...graph().nodes.values()].find(e=>instanceId(root.namespace,e.key)===other)!.key,
+      units:1,actions:[]}),/cannot delegate/);
+    invoke("delegation.cancel",{});
+    assert.throws(()=>run(advisorExamGrant(graph(),key,workOrderId,advisorExam)),/unavailable/);
+    assert.equal(overview().inputs?.[0]?.advisorExam?.state,"closed");
   }finally{db.close();}
 });

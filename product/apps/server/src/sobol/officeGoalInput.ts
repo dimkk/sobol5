@@ -1,3 +1,4 @@
+import { advisorExamStatuses, parseAdvisorExam } from "./officeAdvisorExam.ts";
 import type { OwnerOverview } from "@t3tools/contracts/sobol-office";
 import { parseSobolInput } from "@t3tools/contracts/sobol-office";
 import { isRecord } from "./intent.ts";
@@ -55,17 +56,20 @@ export function* inputReadback(g:Graph):Program<NonNullable<OwnerOverview["input
   const orders=new Set([...g.nodes.values()].filter(n=>n.kind==="order").map(n=>instanceId(g.namespace,n.key)));
   const imports=yield* rows(`SELECT i.response FROM sobol_control_input_imports i JOIN sobol_control_commits c
     ON i.request=c.request AND c.operation='control.stageInput' WHERE c.branch=? AND c.rev<=?`,g.branch,g.at);
-  for(const record of imports){
-    const value=JSON.parse(String(record.response));
+  const values=imports.map(record=>JSON.parse(String(record.response)));
+  const status=yield* advisorExamStatuses(values.filter(v=>v.purpose==="advisor-qualification").map(v=>v.workOrderId));
+  for(const value of values){
     if(!orders.has(value.workOrderId)||value.scope?.branchId!==g.branch)continue;
+    const exam=value.purpose==="advisor-qualification"?parseAdvisorExam(value.advisorExam):null;
+    const advisorExam=exam?{...exam,state:status(value.workOrderId,exam)}:undefined;
     for(const input of value.inputs)if(input.path===value.reviewInputPath)
-      outputs.push({workOrderId:value.workOrderId,path:input.path,digest:input.digest,managed:value.purpose==="managed-work-plan"});
+      outputs.push({workOrderId:value.workOrderId,path:input.path,digest:input.digest,managed:!!exam||value.purpose==="managed-work-plan",...(advisorExam?{advisorExam}:{})});
   }
   return outputs;
 }
 
 export function* goalInput(sessionId:string,raw:unknown){
-  if(!isRecord(raw)||Object.keys(raw).sort().join()!=="expected,requestId,scope,workOrderId"||
+  if(!isRecord(raw)||Object.keys(raw).sort().join()!==(("advisorExam" in raw?"advisorExam,":"")+"expected,requestId,scope,workOrderId")||
      typeof raw.workOrderId!=="string")fail("INVALID_ARGUMENT","Choose a retained goal.");
   const actor=yield* identify({channel:"office",sessionId});
   if(!actor.owner)fail("FORBIDDEN","Installation owner required.");
@@ -80,12 +84,14 @@ export function* goalInput(sessionId:string,raw:unknown){
   if(!brief)fail("CRITERIA_CHANGED","The original goal or acceptance criteria cannot be verified.");
   const [bound]=yield* rows("SELECT classes FROM sobol_control_delegate_bounds WHERE work=?",brief.workOrderId);
   const managed=bound&&JSON.parse(String(bound.classes)).includes("produce");
+  const advisorExam="advisorExam" in raw?parseAdvisorExam(raw.advisorExam):undefined;
+  if (advisorExam && bound) fail("FORBIDDEN","A delegated order cannot become an advisor exam.");
   const path="goal.md";
   const deadline=brief.deadlineMs===undefined?[]:["Срок цели (UTC) — "+new Date(brief.deadlineMs).toISOString()];
   const text=["# "+brief.title,brief.description,...deadline,...brief.criteria.map((item,i)=>
     "## "+String(i+1)+". "+item.description+"\n\n"+item.verification)].join("\n\n")+"\n";
   if(Buffer.byteLength(text)>262144)fail("INVALID_ARGUMENT","The original goal exceeds the review input limit.");
   return {op:"control.stageInput",scope,expected:raw.expected,requestId:raw.requestId,
-    workOrderId:brief.workOrderId,reviewInputPath:path,...(managed?{purpose:"managed-work-plan"}:{}),
+    workOrderId:brief.workOrderId,reviewInputPath:path,...(advisorExam?{purpose:"advisor-qualification",advisorExam}:managed?{purpose:"managed-work-plan"}:{}),
     files:[{path,contentBase64:Buffer.from(text).toString("base64"),executable:false}]};
 }

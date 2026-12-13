@@ -1448,6 +1448,43 @@ describe("EnvironmentSupervisor", () => {
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
+  it.effect.each([
+    { host: "127.0.0.1", minimum: 500, maximum: 1_000 },
+    { host: "environment.example.test", minimum: 2_000, maximum: 4_000 },
+  ])("backs off after losing an established primary socket on $host", ({ host, minimum, maximum }) =>
+    Effect.gen(function* () {
+      const target = new PrimaryConnectionTarget({
+        ...TARGET,
+        httpBaseUrl: "http://" + host,
+        wsBaseUrl: "ws://" + host,
+      });
+      const harness = yield* makeHarness({
+        prepare: (attempt) =>
+          attempt === 2 || attempt === 3
+            ? Effect.fail(transient())
+            : Effect.succeed({ ...PREPARED_CONNECTION, target }),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(
+        { ...TARGET_ENTRY, target },
+        { initiallyDesired: true },
+      ).pipe(Effect.provide(harness.dependencies));
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      yield* harness.closeLatestSession(Exit.fail(transient()));
+      yield* awaitState(supervisor.state, (state) => state.phase === "backoff");
+      yield* TestClock.adjust("250 millis");
+      for (const multiplier of [1, 2]) {
+        const failed = yield* awaitState(supervisor.state, (state) => state.phase === "backoff");
+        const delay = (failed.retryAt ?? 0) - (yield* Clock.currentTimeMillis);
+        // Up to 125 ms of the second wait may already have elapsed.
+        expect(delay).toBeGreaterThanOrEqual(minimum * multiplier - (multiplier === 1 ? 125 : 0));
+        expect(delay).toBeLessThanOrEqual(maximum * multiplier);
+        yield* TestClock.adjust(delay);
+      }
+      const replaced = yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      expect(replaced.generation).toBe(2);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect("checks the primary environment's socket when the device reports offline", () =>
     Effect.gen(function* () {
       const harness = yield* makeSilentSocketHarness();

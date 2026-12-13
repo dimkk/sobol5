@@ -229,6 +229,11 @@ export function* checkDelegatedOrder(
   const grant = yield* balance(workId);
   return !!grant && (yield* validChain(v, grant, yield* now()));
 }
+export function* enrolledAdvisorExam(work:string):Program<boolean> {
+  if (!(yield* sql("SELECT 1 FROM sqlite_schema WHERE name='sobol_control_input_imports'")).length) return false;
+  return !!(yield* sql(`SELECT 1 FROM sobol_control_input_imports WHERE json_extract(response,'$.purpose')='advisor-qualification'
+    AND json_extract(response,'$.workOrderId')=? LIMIT 1`,work)).length;
+}
 export function* delegationProgram(c: Cmd, keeperModule?: string): Program<Record<string, unknown>> {
   if (c.op === "delegation.repair-profile") {
     requireValue(Object.keys(c).every(key => key === "op" || key === "branch"), "unsupported repair profile parameters");
@@ -404,6 +409,7 @@ export function* delegationProgram(c: Cmd, keeperModule?: string): Program<Recor
     let issuedLineage: string[] | NonNullable<ReturnType<typeof keeperLineage>> = line;
     if (op === "delegation.allocate" || repairing) {
       parent = member(v, id(c.parent, 40));
+      requireValue(!(yield* enrolledAdvisorExam(parent.id)), "advisor exam cannot delegate authority");
       requireValue(!(yield* enrolledRepair(parent.id)), "repair cannot delegate authority");
       const from = yield* balance(parent.id);
       requireValue(

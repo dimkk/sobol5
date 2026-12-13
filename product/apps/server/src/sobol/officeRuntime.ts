@@ -1,3 +1,4 @@
+import { officeReadTransaction } from "./officeReadTransaction.ts";
 import { preferredRoutes, localHarness } from "./officeRouting.ts";
 import { ownerProfiles } from "./officeOwnerView.ts";
 import {transferClosurePlan} from "./officeTransfer.ts";
@@ -29,7 +30,8 @@ export function officeRequest(sql:SqlClient.SqlClient, caller:OfficeCaller, oper
     owner:Pick<ActivationEvidence,"ownerProfile"|"automatic"|"ownerGoalDeadlineMs">={}) {
   const {ownerProfile=false,automatic=false,ownerGoalDeadlineMs}=owner;
   const response = Effect.gen(function* () {
-    const providers = operation === "capabilities.get" || operation === "branch.configure" || operation === "scope.resume"
+    const returning = operation === "acceptance.record" && caller.channel === "office" && process.env.SOBOL_FEEDBACK === "ACTIVE";
+    const providers = returning || operation === "capabilities.get" || operation === "branch.configure" || operation === "scope.resume"
       ? yield* Effect.withFiber(fiber => Context.getOrUndefined(fiber.context, ProviderRegistry)?.getProviders ?? Effect.succeed([]))
       : [];
     let verified: ReadonlySet<string> = new Set();
@@ -49,24 +51,29 @@ export function officeRequest(sql:SqlClient.SqlClient, caller:OfficeCaller, oper
     }
     const cwd = yield* Effect.withFiber(f => Effect.succeed(Context.getOrUndefined(f.context,ServerConfig)?.cwd));
     const outbox = yield* Effect.withFiber(f => Effect.succeed(Context.getOrUndefined(f.context,EffectOutboxV2)));
-    return yield* sql.withTransaction(Effect.gen(function*(){
+    let notify = false;
+    const request = Effect.gen(function*(){
       const catalog=nativeSelectionCatalog(providers);
       const profiles=ownerProfile?ownerProfiles(providers,localHarness()):[];
       if(ownerProfile){
         const eligible=new Set(profiles.map(p=>p.modelId));
         for(const key of catalog.keys())if(!eligible.has(key))catalog.delete(key);
       }
+      let correction: string | undefined;
       const result = yield* execute(sql, officeProgram(caller,operation,input,catalog,verified,proof,cwd,{
         ...(ownerGoalDeadlineMs===undefined?{}:{ownerGoalDeadlineMs}),
+        ...(returning && outbox ? {onCorrection:(id:string)=>{ correction=id; }} : {}),
         ownerProfile,automatic,profiles,repair:officeRepairEvidence,plan:officePlanAt,review:officeReviewerContext,
-        preferred:g=>preferredRoutes(g,providers,Date.now()),
+        preferred:(g,batch)=>preferredRoutes(g,providers,Date.now(),batch),
       }));
-      if(operation==="scope.resume" && result && typeof result==="object" && "status" in result && result.status==="accepted"
-          && "operationId" in result && typeof result.operationId==="string"){
+      const activation = operation==="scope.resume" && result && typeof result==="object" && "status" in result && result.status==="accepted"
+          && "operationId" in result && typeof result.operationId==="string" ? result.operationId : correction;
+      if(activation){
         if(!outbox)return yield* Effect.fail("TEMPORARILY_UNAVAILABLE");
-        const [job]=yield* sql<{thread:string}>`SELECT thread FROM sobol_control_native_orders WHERE activation=${result.operationId} ORDER BY thread LIMIT 1`;
-        if(job)yield* outbox.enqueue([{id:"sobol.activate."+result.operationId,commandId:CommandId.make(result.operationId),
-          threadId:ThreadId.make(job.thread),request:{type:"sobol.scope.activate",operationId:result.operationId}}]);
+        const [job]=yield* sql<{thread:string}>`SELECT thread FROM sobol_control_native_orders WHERE activation=${activation} ORDER BY thread LIMIT 1`;
+        notify = !!job;
+        if(job)yield* outbox.enqueue([{id:"sobol.activate."+activation,commandId:CommandId.make(activation),
+          threadId:ThreadId.make(job.thread),request:{type:"sobol.scope.activate",operationId:activation}}]);
       }
       if(operation==="scope.pause" && result && typeof result==="object" && "status" in result && result.status==="succeeded"){
         const acknowledged=parseSobolOutput("scope.pause",result);
@@ -78,11 +85,17 @@ export function officeRequest(sql:SqlClient.SqlClient, caller:OfficeCaller, oper
             AND r.status IN ('preparing','queued','starting','waiting','running')
           WHERE a.branch=${branch} AND j.stop_id IS NOT NULL AND j.attempt IS NOT NULL`;
         if(jobs.length && !outbox)return yield* Effect.fail("TEMPORARILY_UNAVAILABLE");
-        if(outbox)yield* outbox.enqueue(jobs.map(job=>({id:"sobol.stop."+job.stop_id,commandId:CommandId.make(job.stop_id),
+        notify = jobs.length > 0;
+        if(outbox && notify)yield* outbox.enqueue(jobs.map(job=>({id:"sobol.stop."+job.stop_id,commandId:CommandId.make(job.stop_id),
           threadId:ThreadId.make(job.thread),request:{type:"sobol.scope.stop" as const,run:job.run}})));
       }
       return result;
-    })).pipe(Effect.tap(()=>(operation==="scope.resume"||operation==="scope.pause") && outbox ? outbox.notifyAvailable() : Effect.void));
+    });
+    if (sobolOperation(operation)?.kind === "query")
+      return yield* officeReadTransaction(sql, input, request);
+    const result = yield* sql.withTransaction(request);
+    if (notify && outbox) yield* outbox.notifyAvailable();
+    return result;
   });
   return sobolOperation(operation)?.kind === 'mutation' ? response.pipe(Effect.tap(() => Effect.sync(notifyOfficeCommit))) : response;
 }

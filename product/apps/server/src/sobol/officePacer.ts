@@ -157,7 +157,7 @@ function unique<T extends {id:string}>(values:readonly T[]) {
   return map;
 }
 
-function depletion(limit:Limit,poolUsage:readonly PacerUsage[]|null,nowMs:number,available:number) {
+function peakRate(limit:Limit,poolUsage:readonly PacerUsage[]|null,nowMs:number) {
   if(!poolUsage || !["requests","tokens","minorUnits","wallTimeMs"].includes(limit.metric))return null;
   let peak=0;
   for(const hours of [1,3,6,12]){
@@ -173,6 +173,9 @@ function depletion(limit:Limit,poolUsage:readonly PacerUsage[]|null,nowMs:number
     }
     peak=Math.max(peak,used/hours);
   }
+  return peak;
+}
+function depletion(peak:number|null|undefined,nowMs:number,available:number) {
   const at=peak?nowMs+Math.floor(Math.max(0,available)*hour/peak):null;
   return count(at)?at:null;
 }
@@ -203,25 +206,25 @@ export function forecastPortfolio(input:Proposal,mode:"forecast"|"dispatch"="for
     throw new Error("Duplicate physical attempt.");
   const usedSeats=new Map<PacerPool,number>(), allocated=new Map<Limit,number>();
   const commitments=new Map<string,Cost>();
-  const rates=new Map<PacerPool,typeof usage>();
+  // Historical rates and pending work are invariant within this read cut.
+  // Available capacity still changes after each proposed allocation.
+  const unresolved=new Set(usage?.filter(u=>u.pending).map(u=>u.goalId));
+  const rates=new Map<PacerPool,Map<Limit,number|null>>();
   for(const pool of pools.values()){
     unique(pool.limits);
     const modelIds=new Set(input.routes.filter(r=>r.poolId===pool.id).map(r=>r.modelId));
     for(const id of pool.usageModelIds??[])modelIds.add(id);
     const ambiguous=input.routes.some(r=>r.poolId!==pool.id&&modelIds.has(r.modelId));
-    rates.set(pool,ambiguous?null:usage?.filter(u=>modelIds.has(u.modelId))??null);
+    const observations=ambiguous?null:usage?.filter(u=>modelIds.has(u.modelId))??null;
+    rates.set(pool,new Map(pool.limits.map(l=>[l,peakRate(l,observations,nowMs)])));
   }
-  const priority={low:0,normal:1,high:2,urgent:3};
-  const ordered=[...goals].sort((a,b)=>Number(!!b.critical)-Number(!!a.critical)||
-    priority[b.priority]-priority[a.priority]||
-    (a.deadlineMs??Infinity)-(b.deadlineMs??Infinity)||a.id.localeCompare(b.id,"en"));
-  const recommendations=ordered.map(goal=>{
+  const assess=(goal:Goal)=>{
     const w=goal.account,remaining=goal.remaining;
     // The owner needs a visible missed target. At dispatch, still evaluate
     // every resource constraint and prefer an on-time route, then the fastest
     // permitted late route. Never turn a deadline into a revocation.
     const lateRank=(ms:number)=>missesDeadline(goal.deadlineMs,nowMs,ms) ? Math.max(ms,1) : 0;
-    const pending=usage?.some(u=>u.goalId===goal.id&&u.pending);
+    const pending=unresolved.has(goal.id);
     const resettable=new Set<string>();
     const check=(route:PacerRoute)=>{
       const pool=pools.get(route.poolId);
@@ -229,7 +232,7 @@ export function forecastPortfolio(input:Proposal,mode:"forecast"|"dispatch"="for
       const limits=pool?.limits.filter(l=>!l.modelIds||l.modelIds.includes(route.modelId))??[];
       const constraints=limits.map(l=>{
         const remaining=l.limit-l.used-l.committed-(goal.critical?0:l.reserve)-(allocated.get(l)??0);
-        const depletedAt=depletion(l,rates.get(pool!)??null,nowMs,remaining);
+        const depletedAt=depletion(rates.get(pool!)?.get(l),nowMs,remaining);
         return {id:l.id,metric:l.metric,remaining,resetAt:l.resetAt,depletedAt};
       });
       function reason(){
@@ -294,6 +297,29 @@ export function forecastPortfolio(input:Proposal,mode:"forecast"|"dispatch"="for
       !w?"escalate":best?(goal.currentRouteId&&goal.currentRouteId!==best.routeId?"switch":"continue"):
       !alternatives.length||alternatives.some(a=>a.reason?.startsWith("unknown"))?"unknown":
       alternatives.some(a=>a.reason==="busy"||resettable.has(a.routeId))?"wait":"escalate";
+    return {best,alternatives,decision};
+  };
+  // Only break equal priority/deadline ties by scarcity. Count independent
+  // usable pools, not the number of aliases or unqualified alternatives.
+  // This pass has no side effects. Recheck after each higher-ranked allocation.
+  const scarcity=new Map<Goal,number>();
+  const choices=(goal:Goal)=>{
+    if(goal.routeIds.length<2)return goal.routeIds.length || Infinity;
+    let n=scarcity.get(goal);
+    if(n===undefined){
+      const available=assess(goal).alternatives.filter(a=>a.reason===null);
+      n=new Set(available.map(a=>a.poolId)).size || Infinity;
+      scarcity.set(goal,n);
+    }
+    return n;
+  };
+  const priority={low:0,normal:1,high:2,urgent:3};
+  const ordered=[...goals].sort((a,b)=>Number(!!b.critical)-Number(!!a.critical)||
+    priority[b.priority]-priority[a.priority]||
+    (a.deadlineMs??Infinity)-(b.deadlineMs??Infinity)||choices(a)-choices(b)||a.id.localeCompare(b.id,"en"));
+  const recommendations=ordered.map(goal=>{
+    const {best,alternatives,decision}=assess(goal);
+    const w=goal.account,remaining=goal.remaining;
     if(best && w){
       const pool=pools.get(best.poolId)!;
       usedSeats.set(pool,(usedSeats.get(pool)??0)+1);

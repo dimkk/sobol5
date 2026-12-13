@@ -1,3 +1,5 @@
+import { eligibleReturn, queueFirstReturn } from "./officeAutomaticRepair.ts";
+import { feedbackMode } from "./officeFeedback.ts";
 import {effectPermit} from "./officeEffectPermit.ts";
 import {configureOfficeProfile} from "./officeProfile.ts";
 import {validGoalDeadline} from "./officeGoalInput.ts";
@@ -227,5 +229,20 @@ export function* officeProgram(caller:OfficeCaller,op:SobolOperation,input:unkno
     if(!bound.length)fail("IDEMPOTENCY_CONFLICT","Bootstrap approval already names another operation.");
   }
   yield* rows("DELETE FROM sobol_control_pending WHERE branch=?",target.branchId);
+  if (op==="acceptance.record" && result && !fault && evidence.onCorrection) {
+    const args=intent.args as SobolInput<"acceptance.record">["args"];
+    if (eligibleReturn(feedbackMode(),actor.owner,caller.channel,target,args.verdict)) {
+      yield* rows("SAVEPOINT signed_local_return");
+      try {
+        const queued=yield* queueFirstReturn(target,args.producerWorkOrderId,result.id,policy,
+          (next,cmd)=>officeProgram(caller,next,cmd,catalog,verifiedRoots,undefined,workspaceRoot,evidence));
+        if (queued) evidence.onCorrection(queued);
+      } catch(error) {
+        yield* rows("ROLLBACK TO signed_local_return");
+        if (!classified(error)) throw error;
+      }
+      yield* rows("RELEASE signed_local_return");
+    }
+  }
   return response;
 }

@@ -6,7 +6,10 @@ import { reviewWorker } from "./officeReviewerIdentity.ts";
 // opaque digest and expiry, never a review record, another goal or a grant.
 export type AutomaticRoute={modelId:string;memberId:string;examDigest:string;expiresAtMs:number};
 export type RouteChoice=string|null|AutomaticRoute;
-export type RoutePlan=(g:Graph)=>Program<ReadonlyMap<string,RouteChoice>>;
+// Writer-only set of pending physical orders. A non-null model constrains a
+// manual appointment or signed return. This is neither a grant nor a ledger.
+export type RouteBatch=ReadonlyMap<string,string|null>;
+export type RoutePlan=(g:Graph,batch:RouteBatch)=>Program<ReadonlyMap<string,RouteChoice>>;
 
 export function automaticMember(g:Graph,key:string) {
   const order=g.nodes.get(key);

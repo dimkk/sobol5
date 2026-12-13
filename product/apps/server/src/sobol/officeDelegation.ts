@@ -1,7 +1,7 @@
 import {randomUUID} from "node:crypto";
 import type {SobolInput} from "@t3tools/contracts/sobol-office";
 import {authorOfficeDraft,historicalOrgGraph,instanceId,type Graph} from "./orgTime.ts";
-import {delegationProgram} from "./delegation.ts";
+import {delegationProgram,enrolledAdvisorExam} from "./delegation.ts";
 import {contains,fail,keyOf,hash,identify,requireDelegatedBounds,rows,type Actor,type Program,type Scope} from "./officeAuthority.ts";
 import {officeAccounts,transferBudget} from "./officeBudget.ts";
 import type {Change} from "./officeProgram.ts";
@@ -26,6 +26,7 @@ export function* provisionDelegation(sessionId:string,cmd:Record<string,unknown>
   const g=yield* historicalOrgGraph(cmd.branchId);
   const parent=keyOf(g,cmd.parentWorkOrderId);
   if(!parent||g.nodes.get(parent)?.kind!=="order")fail("INVALID_ARGUMENT","Target must be an order.");
+  if(yield* enrolledAdvisorExam(cmd.parentWorkOrderId))fail("FORBIDDEN","An advisor exam cannot delegate.");
   const [grant]=yield* rows("SELECT actions,units FROM sobol_delegation_grants WHERE work_order=? AND state='active'",cmd.parentWorkOrderId);
   if(!grant||Number(grant.units)<cmd.attemptUnits)fail("INSUFFICIENT_BUDGET","No sufficient native parent escrow.");
   const allowed=new Set<string>(JSON.parse(String(grant.actions)));

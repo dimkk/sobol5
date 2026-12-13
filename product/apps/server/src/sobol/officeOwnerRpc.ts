@@ -1,3 +1,5 @@
+import { officeReadTransaction } from "./officeReadTransaction.ts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { grantLocalProducer } from "./officeOwnerAllowance.ts";
 import { ServerConfig } from "../config.ts";
 import { goalInput, goalIntent } from "./officeGoalInput.ts";
@@ -18,11 +20,11 @@ export function ownerRpc(sql:SqlClient.SqlClient,sessionId:string,kind:"query"|"
   const {operation,input}=payload;
   return Effect.gen(function*(){
     if(kind==="query"&&operation==="owner.list")
-      return yield* sql.withTransaction(execute(sql,ownerList(sessionId,input)));
+      return yield* sql.withTransaction(execute(sql,ownerList(sessionId,input))).pipe(NodeSqliteClient.readOnly);
     if(kind==="query"&&operation==="owner.overview"){
       const cwd=yield* Effect.withFiber(f=>Effect.succeed(Context.getOrUndefined(f.context,ServerConfig)?.cwd));
       const providers=yield* Effect.withFiber(f=>Context.getOrUndefined(f.context,ProviderRegistry)?.getProviders??Effect.succeed([]));
-      return yield* sql.withTransaction(execute(sql,ownerOverview(sessionId,input,providers,Date.now(),
+      return yield* officeReadTransaction(sql,input,execute(sql,ownerOverview(sessionId,input,providers,Date.now(),
         localHarness(),cwd)));
     }
     if(kind==="mutation"&&operation==="owner.stage"){

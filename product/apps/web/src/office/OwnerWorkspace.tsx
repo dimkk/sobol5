@@ -44,6 +44,8 @@ import {
   opening,
   remaining,
   verifyStagedInput,
+  examLimit,
+  type ExamLimit,
   verifyAllowance,
   allowanceReadback,
   canGrantAllowance,
@@ -603,12 +605,13 @@ export function OwnerWorkspace({
     });
   }
 
-  function prepareBrief(brief: Brief) {
+  function prepareBrief(brief: Brief, advisorExam?: ExamLimit) {
     if (
       !active ||
       !expected ||
       action ||
       pending ||
+      (advisorExam && !active.advisorExamEligible?.includes(brief.workOrderId)) ||
       active.inputs?.some((item) => item.workOrderId === brief.workOrderId) ||
       active.trace.some((run) => run.workOrderId === brief.workOrderId)
     )
@@ -617,8 +620,16 @@ export function OwnerWorkspace({
     review({
       action: "owner.stage",
       brief,
-      input: { scope, expected, requestId: uuidV4Unsafe(), workOrderId: brief.workOrderId },
-      summary: "Подготовить задание «" + brief.title + "» для первого запуска.",
+      input: {
+        scope,
+        expected,
+        requestId: uuidV4Unsafe(),
+        workOrderId: brief.workOrderId,
+        ...(advisorExam ? { advisorExam } : {}),
+      },
+      summary: advisorExam
+        ? "Разрешить экзамен Советника по заданию «" + brief.title + "»."
+        : "Подготовить задание «" + brief.title + "» для первого запуска.",
     });
   }
 
@@ -726,7 +737,9 @@ export function OwnerWorkspace({
         ("profileDigest" in result
           ? "Полномочия делегирования сохранены и сверены. Работа остаётся на паузе."
           : "managed" in result
-            ? "Файл goal.md сохранён и сверен. Исполнение остаётся на паузе."
+            ? pending.action === "owner.stage" && pending.input.advisorExam
+              ? "Задание, лимит и срок экзамена сверены. Исполнение остаётся на паузе."
+              : "Файл goal.md сохранён и сверен. Исполнение остаётся на паузе."
             : pending.summary),
     );
   }
@@ -782,6 +795,12 @@ export function OwnerWorkspace({
     !!expected &&
     !outdated &&
     (!recovery || recovery === "retry") &&
+    !(
+      pending?.action === "owner.stage" &&
+      pending.input.advisorExam &&
+      (!active.advisorExamEligible?.includes(pending.input.workOrderId) ||
+        pending.input.advisorExam.expiresAt * 1000 <= Date.now())
+    ) &&
     !(uncertain && pending?.action === "owner.fund" && !active.canFund) &&
     !(
       uncertain &&
@@ -942,8 +961,21 @@ export function OwnerWorkspace({
               <p>
                 В рабочем месте поручения будет закреплён файл goal.md с названием, описанием и
                 критериями. Файлы проекта не копируются. После подготовки заменить файл нельзя.
-                Запуск и выдача полномочий выполняются отдельно.
+                {!pending.input.advisorExam && " Запуск и выдача полномочий выполняются отдельно."}
               </p>
+              {pending.input.advisorExam && (
+                <div className="space-y-2">
+                  <p>
+                    Лимит запросов к локальной модели — {pending.input.advisorExam.units}.
+                    Разрешение действует до{" "}
+                    {deadlineLabel(pending.input.advisorExam.expiresAt * 1000)}.
+                  </p>
+                  <p>
+                    {allowanceLimits} Делегировать задания нельзя. После подтверждения поручение
+                    останется на паузе.
+                  </p>
+                </div>
+              )}
             </>
           )}
           {pending.action === "workOrder.create" && (
@@ -1482,13 +1514,31 @@ export function OwnerWorkspace({
                         </p>
                       )}
                       {inputs.map((item) => (
-                        <details key={item.path}>
-                          <summary>
-                            {item.path} ·{" "}
-                            {item.managed ? "Делегированная работа по плану" : "Входные материалы"}
-                          </summary>
-                          <small>Контрольная сумма · {item.digest}</small>
-                        </details>
+                        <div key={item.path}>
+                          {item.advisorExam && (
+                            <p>
+                              Экзамен Советника ·{" "}
+                              {item.advisorExam.state === "active"
+                                ? "разрешение действует"
+                                : item.advisorExam.state === "expired"
+                                  ? "срок истёк"
+                                  : "разрешение закрыто"}{" "}
+                              · лимит запросов — {item.advisorExam.units} · до{" "}
+                              {deadlineLabel(item.advisorExam.expiresAt * 1000)}
+                            </p>
+                          )}
+                          <details>
+                            <summary>
+                              {item.path} ·{" "}
+                              {item.advisorExam
+                                ? "Задание экзамена"
+                                : item.managed
+                                  ? "Делегированная работа по плану"
+                                  : "Входные материалы"}
+                            </summary>
+                            <small>Контрольная сумма · {item.digest}</small>
+                          </details>
+                        </div>
                       ))}
                     </div>
                   ) : canPrepare && brief ? (
@@ -1499,6 +1549,9 @@ export function OwnerWorkspace({
                       <span className="text-muted-foreground">
                         Закрепить условия перед первым запуском
                       </span>
+                      {active.advisorExamEligible?.includes(goal.id) && (
+                        <AdvisorExamForm onReview={(limit) => prepareBrief(brief, limit)} />
+                      )}
                     </div>
                   ) : (
                     !runs.length &&
@@ -1646,5 +1699,50 @@ export function OwnerWorkspace({
         </>
       )}
     </section>
+  );
+}
+
+function AdvisorExamForm({ onReview }: { onReview: (exam: ExamLimit) => void }) {
+  const [requests, setRequests] = useState("");
+  const [expiry, setExpiry] = useState("");
+  const [error, setError] = useState("");
+  return (
+    <details className="basis-full">
+      <summary>Экзамен Советника</summary>
+      <div className="mt-2 grid max-w-lg gap-3">
+        <p>
+          Выберите этот режим до подготовки задания. Советник сможет прочитать только задание и
+          записать результат и одно исправление. Расход ограничен локальным бюджетом поручения.
+        </p>
+        <label>
+          Лимит запросов к модели
+          <Input
+            type="number"
+            min={1}
+            max={1000}
+            value={requests}
+            onChange={(e) => setRequests(e.target.value)}
+          />
+        </label>
+        <label>
+          Окончание экзамена по местному времени
+          <Input type="datetime-local" value={expiry} onChange={(e) => setExpiry(e.target.value)} />
+        </label>
+        {error && <p role="alert">{error}</p>}
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            try {
+              onReview(examLimit(requests, expiry, Date.now()));
+            } catch (e) {
+              setError(e instanceof Error ? e.message : "Проверьте условия экзамена.");
+            }
+          }}
+        >
+          Проверить условия экзамена
+        </Button>
+      </div>
+    </details>
   );
 }

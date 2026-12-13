@@ -98,6 +98,25 @@ describe("resource proposals",()=>{
       assert.equal(result.alternatives[0]!.reason,"unknown-telemetry");
     }
   });
+  it("preserves the only usable pool for a tied goal without overriding priority, deadline, review or holds",()=>{
+    const flexible={...goal,id:"a"},limited={...goal,id:"z",routeIds:[left.id,"alias","offline"]};
+    const alias={...left,id:"alias",modelId:"other-effort"};
+    const offline={...right,id:"offline",available:false};
+    const one={...base,seats:1};
+    const propose=(goals:Input["goals"],mode:"forecast"|"dispatch",pools:Input["pools"]=[one,local])=>{
+      const result=forecastPortfolio({branch,nowMs,goals,routes:[left,right,alias,offline],pools,usage:[]},mode);
+      return result.goals.map(g=>[g.id,g.routeId]);
+    };
+    for(const mode of ["forecast","dispatch"] as const){
+      for(const pair of [[flexible,limited],[limited,flexible]]){
+        assert.deepEqual(propose(pair,mode),[["z","alias"],["a","right"]]);
+        assert.deepEqual(propose(pair,mode,[{...one,occupied:1},local]).find(([id])=>id==="a"),["a","right"]);
+      }
+      for(const precedence of [{critical:true},{deadlineMs:nowMs+30000},{priority:"high" as const}]){
+        assert.deepEqual(propose([{...flexible,...precedence},limited],mode),[["a","left"],["z",null]]);
+      }
+    }
+  });
   it("only waits for the exhausted windows of competing goals when a reset can actually help",()=>{
     const firstGoal={...goal,id:"urgent",priority:"urgent" as const};
     const second={...goal,houseId:"another",deadlineMs:nowMs+30000};
@@ -330,6 +349,43 @@ it("binds a recommendation to the exact runtime, member and measured independent
       assert.equal(forecast([{...exam,...delta}]).goals.some(x=>x.routeId),false);
     db.exec("UPDATE orchestration_v2_projection_runs SET thread_id='unrelated' WHERE run_id='r0'");
     assert.equal(forecast().goals.some(x=>x.routeId),false);
+  }finally{db.close();}
+});
+
+it("separates the resume queue from portfolio demand without discarding other seats, charges or review reserves",()=>{
+  const db=new DatabaseSync(":memory:");
+  try{
+    const namespace="e".repeat(32);
+    const id=(key:string)=>instanceId(namespace,key);
+    const g:Graph={branch,namespace,at:1,imported:null,fences:new Map(),nodes:new Map()};
+    g.nodes.set("house",{key:"house",kind:"organization",parent:null,links:[],refs:[]});
+    g.nodes.set("wallet",{key:"wallet",kind:"budget",parent:"house",state:"funded",refs:[],links:[],
+      text:JSON.stringify({officeBudget:{...account,key:"wallet",subject:"house"}})});
+    for(const key of ["held","ready"])g.nodes.set(key,{key,kind:"order",parent:"house",links:[],refs:[],
+      text:JSON.stringify({officeV1:{priority:key==="held"?"urgent":"normal"}})});
+    const routeIds=[left.id,right.id];
+    const work=["held","ready"].map(key=>({id:id(key),remaining:1,routeIds}));
+    const single={...base,seats:1};
+    const policy={nowMs,work,routes:[left,right],pools:[single,local],
+      measured:{branch,revision:g.at,usage:[{...charge,goalId:id("held")}]}};
+    const resume=(batch?:ReadonlyMap<string,string|null>,limits={})=>
+      runOrg(db,null,forecastForOffice(g,1,{...policy,...limits},batch));
+    // Both goals have a use for the same cheap seat in a full portfolio.
+    assert.deepEqual(resume().goals.map(v=>v.routeId),[left.id,right.id]);
+    const queue=new Map([[id("ready"),null]]);
+    const active=resume(queue);
+    assert.deepEqual(active.goals.map(v=>[v.id,v.routeId]),[[id("ready"),left.id]]);
+    assert.equal(active.windows[0]!.requests,1);
+    assert.deepEqual(active.accounts[0]!.available,amount(450));
+    assert.deepEqual(resume(new Map()).goals,[]);
+    const required=new Map([[id("ready"),right.modelId]]);
+    assert.equal(resume(required).goals[0]!.routeId,right.id);
+    assert.equal(resume(required,{routes:[left,{...right,qualified:false}]}).goals[0]!.routeId,null);
+    assert.equal(resume(queue,{pools:[{...single,occupied:1},local]}).goals[0]!.routeId,right.id);
+    assert.equal(resume(queue,{pools:[{...single,reserveSeats:1},local]}).goals[0]!.routeId,right.id);
+    assert.equal(resume(queue,{reserveBps:9000}).goals[0]!.routeId,null);
+    assert.deepEqual(resume(new Map([...queue,[id("held"),null]])).goals.map(v=>v.routeId),[left.id,right.id]);
+    assert.deepEqual(resume().goals.map(v=>v.routeId),[left.id,right.id]);
   }finally{db.close();}
 });
 

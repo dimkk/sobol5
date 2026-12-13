@@ -1,3 +1,4 @@
+import { localFileActions as actions, localFileClasses as classes } from "./officeAdvisorExam.ts";
 import { createHash } from "node:crypto";
 import { dirname, isAbsolute, join } from "node:path";
 import { parseSobolInput, type OwnerOverview } from "@t3tools/contracts/sobol-office";
@@ -11,14 +12,14 @@ import { assertOfficeHostCanRun } from "./officeHostAuthority.ts";
 import { publishNative } from "./officeNativeHistory.ts";
 import { historicalOrgGraph, instanceId, pausedOrgMembers, type Graph } from "./orgTime.ts";
 
-const digest=(tool:string,path:string)=>createHash("sha256").update(JSON.stringify([tool,path])).digest("hex");
-const classes={read:[digest("read_workspace","goal.md")],
-  produce:[digest("write_result","result.txt"),digest("write_result","corrected.txt")]};
-const actions=[...classes.read,...classes.produce];
 type Grants=NonNullable<OwnerOverview["allowances"]>;
 
-// Discovery only. A matching parent profile and a live, narrower child
-// delegation are both required. Every invocation still reserves its own action.
+// Discovery only. Every invocation still reserves its own action.
+export function localFileWorkspace(thread:string,read:boolean,store=process.env.SOBOL_ORG_GIT_DIR) {
+  if(!store || !isAbsolute(store) || !/^[a-f0-9-]{36}$/.test(thread))return;
+  const pathDigest=createHash("sha256").update(join(dirname(store),"work-orders",thread)).digest("hex");
+  return {thread,pathDigest,read};
+}
 export function* localProducerWorkspace(order:string,thread:string,store=process.env.SOBOL_ORG_GIT_DIR) {
   if(!store || !isAbsolute(store) || !/^[a-f0-9-]{36}$/.test(thread))return;
   const [row]=yield* rows(`SELECT p.classes AS profile,d.classes,g.actions
@@ -30,8 +31,7 @@ export function* localProducerWorkspace(order:string,thread:string,store=process
   if(!selected.includes("produce") || selected.some(c=>c!=="read" && c!=="produce"))return;
   const read=selected.includes("read");
   if(hash(JSON.parse(String(row.actions)).sort())!==hash([...(read?actions:classes.produce)].sort()))return;
-  const pathDigest=createHash("sha256").update(join(dirname(store),"work-orders",thread)).digest("hex");
-  return {thread,pathDigest,read};
+  return localFileWorkspace(thread,read,store);
 }
 
 export function* localAllowances(graph:Graph):Program<Grants>{

@@ -16,6 +16,18 @@ from repair_worker_preview import player_from_ocr
 
 
 class PlayerIdentity(unittest.TestCase):
+    def test_verbatim_hex_crop_requires_consensus_and_full_status(self):
+        uuid = "f0000000-0000-4000-8000-000000000001"
+        line = "Player £0000000-0000-4000-8000-000000000001 | Players 0 | Hits 0"
+        hints = {scale: uuid for scale in (4, 5, 6)}
+        self.assertEqual(player_from_ocr(lambda _: line, hints.__getitem__), uuid)
+        for scale in hints:
+            for bad in (uuid[:-1]+"2", uuid.replace("f", "£"), " " + uuid):
+                with self.subTest(scale=scale, bad=bad), self.assertRaises(ValueError):
+                    player_from_ocr(lambda _: line, {**hints, scale: bad}.__getitem__)
+        with self.assertRaises(ValueError):
+            player_from_ocr(lambda _: line.replace("Hits 0", "Hits 1"), hints.__getitem__)
+
     def test_only_three_identical_raw_uuids_resolve_an_ambiguous_hint(self):
         uuid = "00000000-0000-4000-8000-000000000001"
         line = f"Player {uuid} | Players 0 | Hits 0"

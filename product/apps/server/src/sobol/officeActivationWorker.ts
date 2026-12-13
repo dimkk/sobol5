@@ -35,7 +35,7 @@ export const activationWorkerLayer=Layer.effect(OfficeActivationWorker,Effect.ge
   const sql=yield* SqlClient.SqlClient, launch=yield* ThreadLaunchService, orchestrator=yield* OrchestratorV2, registry=yield* ProviderRegistry;
   const tx=<T>(g:Program<T>)=>sql.withTransaction(execute(sql,g));
   const lookup=(id:string)=>Effect.flatMap(registry.getProviders,providers=>tx(readActivation(id,nativeSelectionCatalog(providers),
-    officeRepairEvidence,officeReviewerContext,g=>preferredRoutes(g,providers,Date.now()))));
+    officeRepairEvidence,officeReviewerContext,(g,batch)=>preferredRoutes(g,providers,Date.now(),batch))));
   const process=Effect.fn("sobol.activateNativeOrders")(function*(id:string) {
     const current=yield* lookup(id);
     if(!current)return;
@@ -68,7 +68,7 @@ export const activationWorkerLayer=Layer.effect(OfficeActivationWorker,Effect.ge
       }
       const providers=yield* registry.getProviders;
       yield* tx(releasePreparedActivation(id,nativeSelectionCatalog(providers),officeRepairEvidence,
-        officeReviewerContext,g=>preferredRoutes(g,providers,Date.now())));
+        officeReviewerContext,(g,batch)=>preferredRoutes(g,providers,Date.now(),batch)));
       yield* Effect.sync(notifyOfficeCommit);
     }
     // Preparation may have pinned the reviewer workspace and updated its

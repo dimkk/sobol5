@@ -18,7 +18,7 @@ type Entity=NonNullable<ReturnType<Graph["nodes"]["get"]>>;
 export type RepairEvidence={marker:string;report:string;assets:{name:string;oid:string;mediaType:string}[]};
 export type ReviewerContext={producerWorkOrderId:string;artifact:{id:string;digest:string;oid:string;name:string};
   criteria:{id:string;revision:number;digest:string;body:string};input:{path:string;oid:string;digest:string};plan:{revision:number;steps:unknown[];digest:string}};
-export type ActivationEvidence={ownerProfile?:boolean;automatic?:boolean;ownerGoalDeadlineMs?:number;profiles?:readonly OwnerProfile[];preferred?:RoutePlan;review?:(g:Graph,order:string)=>Program<ReviewerContext|null>;repair?:(g:Graph,order:string,previousThread:string)=>Program<RepairEvidence|null>;plan?:(g:Graph,order:Entity)=>{planVersion:number|null;planRef:unknown;steps:readonly unknown[]}};
+export type ActivationEvidence={onCorrection?:(operationId:string)=>void;ownerProfile?:boolean;automatic?:boolean;ownerGoalDeadlineMs?:number;profiles?:readonly OwnerProfile[];preferred?:RoutePlan;review?:(g:Graph,order:string)=>Program<ReviewerContext|null>;repair?:(g:Graph,order:string,previousThread:string)=>Program<RepairEvidence|null>;plan?:(g:Graph,order:Entity)=>{planVersion:number|null;planRef:unknown;steps:readonly unknown[]}};
 export type ActivationContext = ActivationEvidence & { catalog: ModelCatalog; workspaceRoot?: string | undefined; resume?:ResumeAuthority|undefined; caller: OfficeCaller };
 export const activationScope = (a: OrgRow, g: Graph): Scope => ({
   organizationId: String(a.org), branchId: g.branch, rootId: a.root === null ? null : instanceId(g.namespace,String(a.root)),
@@ -74,8 +74,6 @@ export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{request
     VALUES(?,?,?,?,?,?,?,?,?,?,?,'preparing')`, operationId,g.branch,scope.organizationId,root,scope.extent,intent.requestId,
     JSON.stringify(context.caller),actor.principal,policy,Number(branch.generation),g.at);
   const strategy = officeConfiguration(g)?.strategy;
-  const routes=actor.owner && !context.resume?.marker && context.preferred ?
-    yield* context.preferred(g) : new Map<string,string|null>();
   // A fork/restore changes physical order IDs. Its new installation need not
   // have any local activation rows from the source. Never replay a launched
   // order just because that lookup is empty. Earlier snapshots can also carry
@@ -86,7 +84,8 @@ export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{request
         || child.kind==="effect" || child.kind==="acceptance"
         || (child.kind==="artifact" && child.state==="produced"))) dispatched.add(child.parent);
   }
-  let queued=0;
+  const queued:Array<{e:Entity;physical:string;prior:OrgRow|undefined;repair:RepairEvidence|null}>=[];
+  const batch=new Map<string,string|null>();
   for (const e of orders) {
     if(stillPaused.has(e.key))continue;
     const physical = instanceId(g.namespace,e.key);
@@ -101,6 +100,15 @@ export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{request
       if(!repair)continue;
       if(!(yield* claimableRepair(g.branch,physical,prior,repair)))continue;
     } else if (prior) fail("EXTERNAL_EFFECT_UNRESOLVED","This work order already has native execution evidence.");
+    queued.push({e,physical,prior,repair});
+    batch.set(physical,officeEntityModel(g,e.key)??(repair && automaticMember(g,e.key)?String(prior!.model_id):null));
+  }
+  if(!queued.length)fail("INVALID_ARGUMENT","The scope contains no pending native work orders.");
+  // Only actual siblings compete for this launch. The portfolio may also
+  // contain paused, previously delivered or separately scoped obligations.
+  const routes=actor.owner && !context.resume?.marker && context.preferred ?
+    yield* context.preferred(g,batch) : new Map<string,string|null>();
+  for(const {e,physical,prior,repair} of queued){
     const pinned=officeEntityModel(g,e.key);
     const recommendation=routes.get(physical);
     const member=automaticMember(g,e.key);
@@ -156,9 +164,7 @@ export function* enqueueOfficeActivation(g: Graph, scope: Scope, intent:{request
     yield* rows(`INSERT INTO sobol_control_native_orders(thread,activation,order_id,order_key,project,model_id,instance,model,title,prompt,create_id,dispatch_id,message,stop_id,tree_oid,workspace_key,previous_thread,repair_marker,repair_evidence,review_context)
       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,randomUUID(),operationId,physical,e.key,String(project.project_id),modelId,
       selection.instanceId,selection.model,String(fields.title),prompt,randomUUID(),randomUUID(),randomUUID(),randomUUID(),workspaceTree,workspaces[0]?.key??randomUUID(),repair?String(prior!.thread):null,repair?.marker??null,repair?JSON.stringify(repair):null,review?JSON.stringify(review):null);
-    queued++;
   }
-  if(!queued)fail("INVALID_ARGUMENT","The scope contains no pending native work orders.");
   return {scope,rev:g.at,kind:"scope",id:scope.rootId??g.branch,key:root,digest:null,event:"operation.changed",phase:"preparing" as const,status:"accepted" as const};
 }
 
@@ -263,6 +269,7 @@ export function* readActivation(id:string, catalog:ModelCatalog,repairEvidence?:
     fail("GENERATION_CHANGED","Preparation was superseded.");
   const allowed=yield* permittedModelIds(actor,branch,resume.grantScope,g,catalog);
   const jobs=yield* rows("SELECT * FROM sobol_control_native_orders WHERE activation=? ORDER BY thread",id);
+  const delivered=(job:OrgRow)=>a.status==="ready" && job.settled===1 && job.attempt!==null;
   let routes:ReadonlyMap<string,RouteChoice>|undefined;
   for (const j of jobs) {
     yield* assertRepairCurrent(g,j,repairEvidence);
@@ -271,11 +278,23 @@ export function* readActivation(id:string, catalog:ModelCatalog,repairEvidence?:
     // A settled sibling cannot be dispatched again. Its model may have left
     // the catalogue since the first delivery. Keep all authority and evidence
     // checks above, and require a live model for every pending order.
-    if(a.status==="ready" && j.settled===1 && j.attempt!==null)continue;
+    if(delivered(j))continue;
     const automatic=queuedAutomatic(g,j);
     if(automatic){
       if(!preferred || !actor.owner || resume.marker)fail("MODEL_NOT_ALLOWED","Missing automatic route authority.");
-      routes??=yield* preferred(g);
+      if(!routes){
+        const batch=new Map<string,string|null>();
+        // A settled sibling may have freed a cheaper seat. A prepared
+        // thread cannot silently switch to it. Revalidate each issued
+        // profile, including its current eligibility and remaining cost.
+        const continuing=jobs.some(delivered);
+        for(const pending of jobs){
+          if(delivered(pending))continue;
+          batch.set(String(pending.order_id),continuing||pending.repair_marker?
+            String(pending.model_id):officeEntityModel(g,String(pending.order_key))??null);
+        }
+        routes=yield* preferred(g,batch);
+      }
       const current=routes.get(String(j.order_id));
       const proof=automaticDecision(automatic.member,String(j.order_id),current,Date.now());
       if(!current || typeof current==="string" || current.modelId!==j.model_id ||

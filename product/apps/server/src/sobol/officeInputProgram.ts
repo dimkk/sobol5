@@ -1,3 +1,5 @@
+import { fundAdvisorExam, parseAdvisorExam } from "./officeAdvisorExam.ts";
+import { goalInput } from "./officeGoalInput.ts";
 import {parseOfficeInputFiles} from "./officeInputFiles.ts";
 import {workerPreview} from "./officeWorkerPreview.ts";
 import {reviewFinalizationPath} from "./officeReviewFinalizer.ts";
@@ -11,7 +13,7 @@ const exact=(x:unknown,keys:string[]):x is Record<string,unknown>=>record(x)&&Ob
 const id=(x:unknown):x is string=>typeof x==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,191}$/.test(x);
 
 export function parseStageInput(raw:unknown){
-  if(!exact(raw,["op","requestId","scope","expected","workOrderId","files",...(record(raw)&&"declaredEffects" in raw?["declaredEffects"]:[]),...(record(raw)&&"reviewInputPath" in raw?["reviewInputPath"]:[]),...(record(raw)&&"purpose" in raw?["purpose"]:[]),...(record(raw)&&"workerPreview" in raw?["workerPreview"]:[])]) || raw.op!=="control.stageInput" ||
+  if(!exact(raw,["op","requestId","scope","expected","workOrderId","files",...(record(raw)&&"advisorExam" in raw?["advisorExam"]:[]),...(record(raw)&&"declaredEffects" in raw?["declaredEffects"]:[]),...(record(raw)&&"reviewInputPath" in raw?["reviewInputPath"]:[]),...(record(raw)&&"purpose" in raw?["purpose"]:[]),...(record(raw)&&"workerPreview" in raw?["workerPreview"]:[])]) || raw.op!=="control.stageInput" ||
     typeof raw.requestId!=="string"||!/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(raw.requestId)||
     !id(raw.workOrderId)||!exact(raw.scope,["organizationId","branchId","rootId","extent"])||!id(raw.scope.branchId)||!id(raw.scope.organizationId)||
     !(raw.scope.rootId===null||id(raw.scope.rootId))||!["self","subtree"].includes(String(raw.scope.extent)) ||
@@ -31,7 +33,11 @@ export function parseStageInput(raw:unknown){
   if(raw.reviewInputPath!==undefined && (typeof raw.reviewInputPath!=="string"||!paths.has(raw.reviewInputPath)))fail("INVALID_ARGUMENT","The review input must be a staged file.");
   const reviewInputPath=typeof raw.reviewInputPath==="string"?raw.reviewInputPath:(files.length===1?files[0]!.path:null);
   const purpose=raw.purpose;
-  if(purpose!==undefined && purpose!=="review-finalization" && purpose!=="managed-work-plan")
+  const advisorExam=purpose==="advisor-qualification"?parseAdvisorExam(raw.advisorExam):undefined;
+  if(!advisorExam && "advisorExam" in raw)fail("INVALID_ARGUMENT","Unexpected advisor exam.");
+  if(advisorExam && (reviewInputPath!=="goal.md" || files.length!==1 || files[0]!.executable || effects.length))
+    fail("INVALID_ARGUMENT","An advisor exam requires one non-executable goal and no external effects.");
+  if(!advisorExam && purpose!==undefined && purpose!=="review-finalization" && purpose!=="managed-work-plan")
     fail("INVALID_ARGUMENT","Unknown staged input purpose.");
   if(purpose==="managed-work-plan" && !reviewInputPath)
     fail("INVALID_ARGUMENT","Managed work plans require a designated immutable input.");
@@ -41,8 +47,8 @@ export function parseStageInput(raw:unknown){
   const preview=raw.workerPreview===undefined?undefined:workerPreview(raw.workerPreview,paths);
   if(preview && purpose!=="managed-work-plan")fail("INVALID_ARGUMENT","Worker previews require an enrolled producer.");
   const scope=raw.scope as Scope;
-  const digest="sha256:"+hash([scope,raw.workOrderId,raw.expected,files.map(f=>[f.path,f.digest,f.executable]),effects,reviewInputPath,...(purpose?[purpose]:[]),...(preview?[preview]:[])]);
-  return {request:raw.requestId,scope,expected:raw.expected,orderId:raw.workOrderId,files,effects,reviewInputPath,purpose,preview,digest};
+  const digest="sha256:"+hash([scope,raw.workOrderId,raw.expected,files.map(f=>[f.path,f.digest,f.executable]),effects,reviewInputPath,...(purpose?[purpose]:[]),...(preview?[preview]:[]),...(advisorExam?[advisorExam]:[])]);
+  return {request:raw.requestId,scope,expected:raw.expected,orderId:raw.workOrderId,files,effects,reviewInputPath,purpose,preview,digest,advisorExam};
 }
 type Cmd=ReturnType<typeof parseStageInput>;
 export function* inputPermission(session:string,cmd:Cmd){
@@ -73,13 +79,20 @@ export function* inputPermission(session:string,cmd:Cmd){
 export function* commitStageInput(session:string,cmd:Cmd,snapshot:{tree:string;results:{name:string;oid:string}[]}):Program<unknown>{
   const {g,order,branch,actor,prior}=yield* inputPermission(session,cmd);
   if(prior)return prior;
+  let base=g;
+  if(cmd.advisorExam){
+    const original=yield* goalInput(session,{requestId:cmd.request,scope:cmd.scope,expected:cmd.expected,
+      workOrderId:cmd.orderId,advisorExam:cmd.advisorExam});
+    if(parseStageInput(original).digest!==cmd.digest)fail("EVIDENCE_INVALID","Use the original retained advisor goal.");
+    base=yield* fundAdvisorExam(g,order,cmd.request,cmd.advisorExam);
+  }
   const files=snapshot.results.map((item,i)=>({...item,digest:cmd.files[i]!.digest,reviewInput:item.name===cmd.reviewInputPath}));
-  const workspace=randomUUID(), rev=yield* recordNativeOrderWorkspace(g,order,workspace,snapshot.tree,files,true);
+  const workspace=randomUUID(), rev=yield* recordNativeOrderWorkspace(base,order,workspace,snapshot.tree,files,true);
   const operation=randomUUID();
   const [entry]=yield* rows(`INSERT INTO sobol_control_commits(branch,rev,generation,policy,recorded,principal,request,operation_id,digest,operation,subject,event_type)
     VALUES(?,?,?,?,?,?,?,?,?,'control.stageInput',?,'workOrder.changed') RETURNING seq`,g.branch,rev,Number(branch.generation),Number(branch.policy),new Date().toISOString(),actor.principal,cmd.request,operation,cmd.digest,order);
   for(const effect of cmd.effects)yield* rows("INSERT INTO sobol_control_declared_effects VALUES(?,?,?,?)",cmd.orderId,effect.operationId,effect.actionDigest,Number(entry!.seq));
-  const result={requestId:cmd.request,declaredEffects:cmd.effects,...(cmd.preview?{workerPreview:cmd.preview}:{}),...(cmd.purpose?{purpose:cmd.purpose}:{}),reviewInputPath:cmd.reviewInputPath,workOrderId:cmd.orderId,scope:cmd.scope,branchRevision:rev,activationGeneration:Number(branch.generation),
+  const result={...(cmd.advisorExam?{advisorExam:cmd.advisorExam}:{}),requestId:cmd.request,declaredEffects:cmd.effects,...(cmd.preview?{workerPreview:cmd.preview}:{}),...(cmd.purpose?{purpose:cmd.purpose}:{}),reviewInputPath:cmd.reviewInputPath,workOrderId:cmd.orderId,scope:cmd.scope,branchRevision:rev,activationGeneration:Number(branch.generation),
     policyRevision:Number(branch.policy),commitSeq:Number(entry!.seq),workspaceId:instanceId(g.namespace,workspace),tree:snapshot.tree,
     inputs:snapshot.results.map((item,i)=>({path:item.name,oid:item.oid,id:instanceId(g.namespace,officeFileKey(order,item.name,item.oid,true)),digest:cmd.files[i]!.digest}))};
   yield* rows("INSERT INTO sobol_control_input_imports VALUES(?,?,?)",cmd.request,cmd.digest,JSON.stringify(result));

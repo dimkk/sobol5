@@ -625,7 +625,7 @@ function Board({
                     <>
                       {ownerView && available.includes("entity.get") && (
                         <ScopeParents
-                          key={[scope.rootId, seq, page.capabilities.grantEpoch].join("/")}
+                          key={JSON.stringify([authority, snapshot.readPoint.branchRevision])}
                           call={call}
                           scope={scope}
                           seq={snapshot.readPoint.commitSeq}

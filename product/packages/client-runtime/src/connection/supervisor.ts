@@ -170,8 +170,8 @@ export interface EnvironmentSupervisorOptions {
   >;
 }
 
-function retryDelayMs(failureCount: number, random: number): number {
-  const ceiling = Math.min(RETRY_MAX_DELAY_MS, RETRY_BASE_DELAY_MS * 2 ** (failureCount + 1));
+function retryDelayMs(failureCount: number, random: number, baseMs = RETRY_BASE_DELAY_MS): number {
+  const ceiling = Math.min(RETRY_MAX_DELAY_MS, baseMs * 2 ** (failureCount + 1));
   return Math.round(ceiling / 2 + (ceiling / 2) * random);
 }
 
@@ -299,6 +299,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   | ConnectionWakeups.ConnectionWakeups
 > {
   const target = entry.target;
+  const localPrimary =
+    target._tag === "PrimaryConnectionTarget" &&
+    connectionRoutes(entry).length === 1 &&
+    connectionRouteKind(entry) === "loopback";
   const usesRelay = connectionRoutes(entry).some(
     (route) => route.target._tag === "RelayConnectionTarget",
   );
@@ -1353,6 +1357,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       const awaitingApproval =
         error.reason === "approval-pending" && approvalWaits <= APPROVAL_PENDING_FAST_RETRIES;
       if (!awaitingApproval) backoffFailures += 1;
+      // A local server can still be restarting on the first attempt after a
+      // socket loss. Start its transport backoff at the session retry interval,
+      // retaining exponential growth, jitter and the ordinary ceiling.
+      const retryBase =
+        localPrimary && generation > 0 && error.reason === "transport"
+          ? SESSION_LOSS_RETRY_DELAY_MS
+          : RETRY_BASE_DELAY_MS;
       const delayMs = awaitingApproval
         ? APPROVAL_PENDING_RETRY_DELAY_MS
         : firstLoss
@@ -1362,7 +1373,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
                 APPROVAL_PENDING_RETRY_DELAY_MS,
                 retryDelayMs(backoffFailures - 1, yield* Random.next),
               )
-            : retryDelayMs(backoffFailures - 1, yield* Random.next);
+            : retryDelayMs(backoffFailures - 1, yield* Random.next, retryBase);
       pendingRetry = Option.map(attemptSpan, (previousAttempt) => ({
         previousAttempt,
         failureCount,

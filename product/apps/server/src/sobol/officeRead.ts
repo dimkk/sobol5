@@ -12,7 +12,7 @@ import {createHmac,randomBytes,randomUUID,timingSafeEqual} from "node:crypto";
 import {sobolOperations,sobolOperation,type SobolOperation,type SobolInput,type SobolOutput} from "@t3tools/contracts/sobol-office";
 import {visibleBranches,visiblePoints} from "./officeBranches.ts";
 import {historicalOrgGraph,instanceId,officeEntityModel,pausedOrgMembers,type Graph,type OrgRow} from "./orgTime.ts";
-import {authorize,contains,fail,hash,keyOf,OfficeFault,rows,type Actor,type Program,type Scope,type OfficeCaller} from "./officeAuthority.ts";
+import {authorize,snapshotAuthorizer,contains,fail,hash,keyOf,OfficeFault,rows,type Actor,type Program,type Scope,type OfficeCaller} from "./officeAuthority.ts";
 
 export const available=new Set<SobolOperation>([
   ...editOperations, "budget.allocate", "budget.adjust", "resources.get", "plan.get", "dependencies.list",
@@ -220,10 +220,11 @@ export function* officeRead(actor:Actor,op:SobolOperation,req:ReadInput,branch:O
   if(op==="capabilities.get"){
     const ops=[];
     const disabled=[];
+    const check = snapshotAuthorizer(actor,branch,scope,live);
     for(const spec of sobolOperations){
       if(!available.has(spec.operation)||(spec.operation==="organization.create"&&!actor.owner))continue;
       try{
-        yield* authorize(actor,branch,scope,spec.neededPermission,live);
+        yield* check(spec.neededPermission);
         if(spec.operation==="branch.configure"){
           if(scope.rootId!==null || scope.extent!=="subtree")continue;
           try {yield* requireFreshPausedFork(live);}

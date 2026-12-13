@@ -160,6 +160,7 @@ export function Action({
   call,
   defaults,
   transfer,
+  forkCut,
   locked,
   houseMembers,
   setup,
@@ -172,6 +173,7 @@ export function Action({
   expected: Expected | { policyRevision: number };
   call: Call;
   defaults?: Record<string, Value> | undefined;
+  forkCut?: number;
   transfer?: { from: string; to: string; title: string; file: string };
   locked?: Record<string, Value> | undefined;
   houseMembers?: readonly Entity[] | undefined;
@@ -338,6 +340,19 @@ export function Action({
             {submittedTitle && " · «" + submittedTitle + "»"}
           </h3>
           {consequences[op] && <p>{consequences[op]}</p>}
+          {op === "branch.fork" && forkCut !== undefined && (
+            <p>Исходный срез — {forkCut}. Новая ветвь начнёт работу на паузе.</p>
+          )}
+          {op === "plan.set" && "steps" in pending.args && (
+            <ol className="list-decimal space-y-2 pl-5 wrap-anywhere">
+              {pending.args.steps.map((step) => (
+                <li key={step.id}>
+                  <p>{step.text}</p>
+                  <p className="text-muted-foreground">Проверка — {step.verify}</p>
+                </li>
+              ))}
+            </ol>
+          )}
           {setup && "advisorDefinitionRef" in pending.args && (
             <p>
               {usesPreset(pending.args.advisorDefinitionRef, setup)

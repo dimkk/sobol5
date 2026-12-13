@@ -3,7 +3,7 @@ import { installedHermesProfiles, hermesToolNames } from "@t3tools/provider-acp-
 import { ownerProfiles } from "./officeOwnerView.ts";
 import { officeForecastPolicy, forecastForOffice } from "./officePacerUsage.ts";
 import { qualifiedOfficeProfiles, type ProfileStatus } from "./officeQualification.ts";
-import { automaticMember, type RouteChoice } from "./officeAutomatic.ts";
+import { automaticMember, type RouteBatch, type RouteChoice } from "./officeAutomatic.ts";
 import type { PacerRoute } from "./officePacer.ts";
 import { rows, type Program } from "./officeAuthority.ts";
 import { instanceId, type Graph } from "./orgTime.ts";
@@ -16,7 +16,7 @@ export function localHarness() {
 // Resolve recommendations in the writer transaction. The caller still enforces
 // catalog access, active fences and physical admission. No installation-wide
 // default can override an explicit appointment or a signed repair obligation.
-export function* preferredRoutes(g:Graph, providers:readonly ServerProvider[],nowMs:number):Program<Map<string,RouteChoice>> {
+export function* preferredRoutes(g:Graph, providers:readonly ServerProvider[],nowMs:number,batch:RouteBatch):Program<Map<string,RouteChoice>> {
   const decisions=new Map<string,RouteChoice>();
   const profiles=ownerProfiles(providers,localHarness());
   if(!profiles.length)return decisions;
@@ -24,7 +24,7 @@ export function* preferredRoutes(g:Graph, providers:readonly ServerProvider[],no
   if(!exams.some(e=>e.status!=="NOT_RUN"))return decisions;
   const [cut]=yield* rows("SELECT MAX(seq) AS seq FROM sobol_control_commits");
   const policy=yield* officeForecastPolicy(g,profiles,exams,providers,nowMs);
-  const {goals}=yield* forecastForOffice(g,Number(cut?.seq??0),policy,"dispatch");
+  const {goals}=yield* forecastForOffice(g,Number(cut?.seq??0),policy,batch);
   const orders=new Map([...g.nodes.values()].filter(e=>e.kind==="order").map(e=>[instanceId(g.namespace,e.key),e.key]));
   for(const goal of goals){
     if(!goal.alternatives.length || goal.decision==="complete")continue;

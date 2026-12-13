@@ -190,8 +190,26 @@ export function allocate(
   return parseSobolInput("budget.allocate", input);
 }
 
-export type StageIntent = Context & { workOrderId: string };
+export type ExamLimit = { units: number; expiresAt: number };
+export type StageIntent = Context & { workOrderId: string; advisorExam?: ExamLimit };
+
+export function examLimit(requests: string, localExpiry: string, now: number): ExamLimit {
+  const units = Number(requests);
+  if (!/^[1-9][0-9]{0,3}$/.test(requests) || units > 1000)
+    throw Error("Укажите от 1 до 1000 запросов к модели.");
+  const end = localDeadline(localExpiry);
+  if (!end || end <= now) throw Error("Укажите время окончания экзамена в будущем.");
+  return { units, expiresAt: Math.floor(end / 1000) };
+}
+
+function sameLimit(expected: ExamLimit | undefined, actual: ExamLimit | undefined) {
+  return expected === undefined
+    ? actual === undefined
+    : expected.units === actual?.units && expected.expiresAt === actual.expiresAt;
+}
 type Staged = {
+  purpose?: string;
+  advisorExam?: ExamLimit;
   workOrderId: string;
   requestId?: string;
   reviewInputPath: string;
@@ -208,6 +226,9 @@ export function readStagedInput(input: StageIntent, response: unknown) {
     !file ||
     result.workOrderId !== input.workOrderId ||
     (result.requestId !== undefined && result.requestId !== input.requestId) ||
+    !sameLimit(input.advisorExam, result.advisorExam) ||
+    (result.purpose === "advisor-qualification") !== !!input.advisorExam ||
+    (input.advisorExam && result.requestId !== input.requestId) ||
     result.reviewInputPath !== "goal.md" ||
     file.path !== result.reviewInputPath ||
     !/^sha256:[a-f0-9]{64}$/.test(file.digest) ||
@@ -220,6 +241,7 @@ export function readStagedInput(input: StageIntent, response: unknown) {
   }
   return {
     workOrderId: result.workOrderId,
+    ...(input.advisorExam ? { advisorExam: input.advisorExam } : {}),
     path: file.path,
     digest: file.digest,
     commitSeq: result.commitSeq,
@@ -238,7 +260,9 @@ export function verifyStagedInput(
     scope.branchId !== overview.branchId ||
     receipt.commitSeq > overview.commitSeq ||
     matches?.length !== 1 ||
-    matches[0]?.digest !== receipt.digest
+    matches[0]?.digest !== receipt.digest ||
+    !sameLimit(receipt.advisorExam, matches[0].advisorExam) ||
+    (receipt.advisorExam && (!matches[0].managed || matches[0].advisorExam?.state !== "active"))
   ) {
     throw Error("Сохранённое задание пока не удалось сверить. Обновите сводку перед запуском.");
   }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   allowanceIntent,
+  examLimit,
   allowanceReadback,
   verifyAllowance,
   readStagedInput,
@@ -257,4 +258,65 @@ it("explains a disconnected read without showing raw transport details or hiding
     expect(officeReadError(reason)).not.toContain(reason);
   }
   expect(officeReadError("Получена сводка другой ветви.")).toBe("Получена сводка другой ветви.");
+});
+
+it("verifies the exact exam mandate on the retained goal at a fresh cut", () => {
+  const expiry = "2030-01-21T11:24";
+  const advisorExam = examLimit("12", expiry, 0);
+  expect(advisorExam).toEqual({ units: 12, expiresAt: new Date(expiry).getTime() / 1000 });
+  for (const units of ["", "0", "1001", "1.5", "1e2"])
+    expect(() => examLimit(units, expiry, 0)).toThrow();
+  expect(() => examLimit("1", "", 0)).toThrow();
+  expect(() => examLimit("1", expiry, new Date(expiry).getTime())).toThrow();
+  const base = { ...context, workOrderId: "exam" };
+  const input = { ...base, advisorExam };
+  const file = { path: "goal.md", digest: "sha256:" + "f".repeat(64) };
+  const result = {
+    workOrderId: "exam",
+    purpose: "advisor-qualification",
+    advisorExam,
+    requestId: base.requestId,
+    commitSeq: 19,
+    branchRevision: 8,
+    reviewInputPath: "goal.md",
+    inputs: [file],
+  };
+  const receipt = readStagedInput(input, result);
+  expect(() => readStagedInput(base, result)).toThrow();
+  expect(() => readStagedInput(input, { ...result, advisorExam: undefined })).toThrow();
+  expect(() => readStagedInput(input, { ...result, purpose: "managed-work-plan" })).toThrow();
+  expect(() => readStagedInput(input, { ...result, requestId: undefined })).toThrow();
+  const saved = {
+    ...file,
+    workOrderId: "exam",
+    managed: true,
+    advisorExam: { ...advisorExam, state: "active" as const },
+  };
+  const overview = {
+    branchId: "main",
+    commitSeq: 19,
+    canFund: false,
+    accounts: [],
+    goals: [],
+    profiles: [],
+    windows: [],
+    trace: [],
+    signals: [],
+    exams: [],
+    inputs: [saved],
+  };
+  expect(verifyStagedInput(base.scope, receipt, overview)).toEqual(saved);
+  for (const changed of [
+    { units: 13 },
+    { expiresAt: advisorExam.expiresAt + 1 },
+    { state: "closed" as const },
+    { state: "expired" as const },
+  ]) {
+    expect(() =>
+      verifyStagedInput(base.scope, receipt, {
+        ...overview,
+        inputs: [{ ...saved, advisorExam: { ...saved.advisorExam, ...changed } }],
+      }),
+    ).toThrow();
+  }
 });

@@ -534,3 +534,68 @@ it.each([undefined, 13])(
     }
   },
 );
+
+it("retains scoped path labels only for the same graph revision and reading authority", async () => {
+  let head = 20;
+  let revision = 4;
+  let epoch = 1;
+  let notify: (event: Signal) => void = () => {};
+  const reads: number[] = [];
+  const read = async (
+    op: string,
+    input: Parameters<typeof readHistorical>[1] & { args: { entityId?: string } },
+  ) => {
+    const commitSeq = input.readPoint.commitSeq ?? head;
+    const readPoint = { branchId: "main", commitSeq, branchRevision: revision };
+    if (op === "entity.get") {
+      reads.push(commitSeq);
+      const entity = nodes.find((row) => row.id === input.args.entityId)!;
+      return { readPoint, data: { entity: { ...entity, title: entity.title + revision } } };
+    }
+    if (op === "capabilities.get") {
+      return {
+        readPoint,
+        data: {
+          availableOperations: ["organization.get", "entity.get", "organization.create"],
+          serverEpoch: "test",
+          grantEpoch: epoch,
+          bindingEpoch: 1,
+        },
+      };
+    }
+    return { ...(await readHistorical(op, input)), readPoint };
+  };
+  vi.mocked(officeClient).mockReturnValue(read as Call);
+  vi.mocked(officeObserver).mockReturnValue((_, signal) => {
+    notify = signal;
+    return () => {};
+  });
+  try {
+    await using view = await render(
+      <OfficePage
+        organization="org"
+        location={{ branch: "main", root: "guardian", view: "table" }}
+        open={vi.fn()}
+      />,
+    );
+    const nav = view.getByRole("navigation", { name: "Область" });
+    await expect.element(nav).toHaveTextContent("Советник4");
+    expect(reads).toEqual([20, 20, 20]);
+    const refresh = async () => {
+      head++;
+      await act(() => notify({ kind: "committed", through: head }));
+      await expect.element(view.getByTestId("office-commit")).toHaveTextContent(String(head));
+    };
+    await refresh();
+    expect(reads).toEqual([20, 20, 20]);
+    revision++;
+    await refresh();
+    await expect.element(nav).toHaveTextContent("Советник5");
+    epoch++;
+    await refresh();
+    await expect.poll(() => reads).toEqual([20, 20, 20, 22, 22, 22, 23, 23, 23]);
+  } finally {
+    vi.mocked(officeObserver).mockReset();
+    vi.mocked(officeClient).mockReset();
+  }
+});

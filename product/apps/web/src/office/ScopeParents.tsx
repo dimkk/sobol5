@@ -15,14 +15,18 @@ export function ScopeParents({
   seq: number;
   onSelect: (id: string) => void;
 }) {
-  const [parents, show] = useState<Entity[]>([]);
+  // OfficePage remounts this component on a change of branch revision,
+  // authority or selected cut. A receipt-only commit cannot reparent a node.
+  // Keep only the labels used here. Failed reads retry on the next live cut.
+  const [parents, show] = useState<Pick<Entity, "id" | "title">[] | null>(null);
   useEffect(() => {
+    if (parents !== null) return;
     let current = true;
     async function read() {
       const root = scope.rootId;
       if (!root) return;
       const seen = new Set<string>();
-      const chain: Entity[] = [];
+      const chain: Pick<Entity, "id" | "title">[] = [];
       let id: string | null = root;
       while (current && id && !seen.has(id)) {
         seen.add(id);
@@ -40,21 +44,21 @@ export function ScopeParents({
           node.id !== id
         )
           return;
-        if (id !== root && node.parentId) chain.push(node);
+        if (id !== root && node.parentId) chain.push({ id: node.id, title: node.title });
         id = node.parentId;
       }
       if (current && !id) show(chain.reverse());
     }
     void read().catch(() => {
-      if (current) show([]);
+      if (current) show(null);
     });
     return () => {
       current = false;
     };
-  }, [call, scope, seq]);
+  }, [call, scope, seq, parents]);
   return (
     <>
-      {parents.map((node) => (
+      {parents?.map((node) => (
         <span key={node.id}>
           {" "}
           /{" "}

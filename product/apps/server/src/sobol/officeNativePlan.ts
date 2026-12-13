@@ -3,7 +3,8 @@ import {createHash} from "node:crypto";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import {contains,fail,keyOf,rows,type Program} from "./officeAuthority.ts";
-import {localProducerWorkspace} from "./officeOwnerAllowance.ts";
+import {advisorExamGrant, parseAdvisorExam} from "./officeAdvisorExam.ts";
+import {localFileWorkspace,localProducerWorkspace} from "./officeOwnerAllowance.ts";
 import {nativeOfficeActor} from "./officeNativeAdmission.ts";
 import {publishNative} from "./officeNativeHistory.ts";
 import {officePlanAt} from "./officePlans.ts";
@@ -28,29 +29,40 @@ function current(graph:Graph,orderKey:string):Snapshot {
   return {revision:retained.planVersion,digest:digest(body),body};
 }
 
-export function* managedPlanInput(job:OrgRow):Program<boolean>{
+function* planEnrollment(job:OrgRow){
   const prompt=JSON.parse(String(job.prompt));
   const input=prompt?.reviewInput;
   if(!isRecord(input)||typeof input.path!=="string"||typeof input.oid!=="string"||typeof input.digest!=="string")return false;
-  const [optIn]=yield* rows(`SELECT 1 FROM sobol_control_input_imports
-    WHERE json_extract(response,'$.purpose')='managed-work-plan' AND json_extract(response,'$.workOrderId')=?
+  const [optIn]=yield* rows(`SELECT json_extract(response,'$.purpose') AS purpose,
+      json_extract(response,'$.advisorExam') AS exam FROM sobol_control_input_imports
+    WHERE json_extract(response,'$.purpose') IN ('managed-work-plan','advisor-qualification') AND json_extract(response,'$.workOrderId')=?
       AND json_extract(response,'$.reviewInputPath')=?
       AND EXISTS(SELECT 1 FROM json_each(response,'$.inputs') f WHERE json_extract(f.value,'$.path')=?
         AND json_extract(f.value,'$.oid')=? AND json_extract(f.value,'$.digest')=?)`,
     String(job.order_id),input.path,input.path,input.oid,input.digest);
-  return !!optIn;
+  return optIn?.purpose==="advisor-qualification" ? parseAdvisorExam(JSON.parse(String(optIn.exam))) : !!optIn;
+}
+
+export function* managedPlanInput(job:OrgRow):Program<boolean>{
+  return !!(yield* planEnrollment(job));
 }
 
 export function* managedProducer(job:OrgRow){
   const actor=yield* nativeOfficeActor(String(job.thread),String(job.instance),String(job.credential_id));
-  if(actor?.workOrder!==job.order_id)return invalid("Stale managed producer.");
+  if(!actor?.workOrder || actor.workOrder!==job.order_id)return invalid("Stale managed producer.");
   const graph=yield* historicalOrgGraph(String(job.branch));
+  const enrollment=yield* planEnrollment(job);
+  if(!enrollment)return invalid("Missing managed input.");
+  if(typeof enrollment!=="boolean"){
+    const examGrant=yield* advisorExamGrant(graph,String(job.order_key),actor.workOrder,enrollment);
+    return {graph,examGrant};
+  }
   const [d]=yield* rows("SELECT target,classes FROM sobol_control_delegate_bounds WHERE work=?",String(job.order_id));
   if(!d || !JSON.parse(String(d.classes)).includes("produce"))return invalid("A delegated producer grant is required.");
   const target=JSON.parse(String(d.target));
   if(target.organizationId!==job.org||target.branchId!==graph.branch||!target.rootId||target.extent!=="subtree"||
      !contains(graph,keyOf(graph,target.rootId),String(job.order_key)))return invalid("Producer is outside its delegated scope.");
-  return graph;
+  return {graph,examGrant:undefined};
 }
 
 export function* recordManagedPlanPost(job:OrgRow,attempt:string,session:string,kind:string,stamp:unknown):Program<void>{
@@ -76,7 +88,7 @@ export function* nativeWorkPlan(bearer:string,b:Record<string,unknown>){
   if(!job)return denied;
   const enabled=yield* managedPlanInput(job);
   if(!enabled)return b.kind==="office.plan.capture"?{allowed:true,enabled:false}:denied;
-  const graph=yield* managedProducer(job),thread=String(job.thread);
+  const {graph,examGrant}=yield* managedProducer(job),thread=String(job.thread);
   const [prior]=yield* rows("SELECT * FROM sobol_control_plan_snapshots WHERE thread=? AND context=?",thread,b.context);
   const live=current(graph,String(job.order_key));
   if(b.kind==="office.plan.capture"){
@@ -85,7 +97,7 @@ export function* nativeWorkPlan(bearer:string,b:Record<string,unknown>){
     const already=yield* rows("SELECT 1 FROM sobol_control_plan_versions WHERE thread=? AND revision<=? LIMIT 1",thread,captured.revision);
     const workspace=b.workspaceTools===true && !isHermesInstance(job.instance) &&
       JSON.parse(String(job.prompt)).reviewInput.path==="goal.md"
-      ? yield* localProducerWorkspace(String(job.order_id),thread) : undefined;
+      ? (examGrant ? localFileWorkspace(thread,true) : yield* localProducerWorkspace(String(job.order_id),thread)) : undefined;
     return {allowed:true,enabled:true,requiresPlan:!already.length,context:b.context,revision:captured.revision,digest:captured.digest,
       ...(workspace?{workspace}:{}),steps:captured.body?JSON.parse(captured.body).steps:[]};
   }
